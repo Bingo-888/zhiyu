@@ -1,0 +1,478 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve } from 'node:path';
+import { chromium, _android, _electron } from 'playwright-core';
+import { strToU8, zipSync } from 'fflate';
+import initSqlJs from 'sql.js';
+import { importApkg } from '../src/anki.js';
+
+const reviewText = '浏览器测试卡片';
+const pdfText = 'A test for PDF.js';
+const packageName = process.platform === 'win32' ? '知屿.exe' : 'electron';
+const scratch = await mkdtemp(join(tmpdir(), 'zhiyu-smoke-'));
+const requests = [];
+const transcriptions = [];
+console.log('Evidence directory: ' + scratch);
+const mimeTypes = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
+  '.css': 'text/css', '.wasm': 'application/wasm', '.pdf': 'application/pdf',
+};
+const server = createServer(async (request, response) => {
+  if (request.url === '/favicon.ico') { response.writeHead(204).end(); return; }
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, {
+      'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    }).end();
+    return;
+  }
+  if (request.url === '/v1/chat/completions') {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const json = JSON.parse(body);
+    requests.push(json);
+    const instruction = json.messages.at(-1).content;
+    const content = instruction.includes('JSON')
+      ? '[{"front":"关键概念？","back":"间隔复习"}]'
+      : '章节总结：间隔复习可以帮助记忆。';
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+    response.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    return;
+  }
+  if (request.url === '/v1/audio/transcriptions') {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    transcriptions.push(Buffer.concat(chunks).toString('latin1'));
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+    response.end(JSON.stringify({ text: '语音接口返回的视频逐字稿' }));
+    return;
+  }
+  try {
+    const path = new URL(request.url, 'http://127.0.0.1').pathname;
+    const root = resolve('dist');
+    const target = resolve(root, '.' + (path === '/' ? '/index.html' : path));
+    if (!target.startsWith(root) || !path.startsWith('/')) throw new Error('Invalid path');
+    const data = await readFile(target);
+    response.writeHead(200, { 'Content-Type': mimeTypes[extname(target)] || 'application/octet-stream' });
+    response.end(data);
+  } catch { response.writeHead(404).end(); }
+});
+
+function pdfFixture() {
+  const stream = 'BT /F1 20 Tf 72 690 Td (' + pdfText + ') Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream',
+  ];
+  let file = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = file.length;
+    file += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    return String(offset).padStart(10, '0') + ' 00000 n \n';
+  });
+  const xref = file.length;
+  file += 'xref\n0 6\n0000000000 65535 f \n' + offsets.join('')
+    + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  return Buffer.from(file);
+}
+
+function epubFixture() {
+  const chapter = text => '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>测试</title></head><body><h1>' + text
+    + '</h1><p>间隔复习可以帮助记忆。</p></body></html>';
+  const entries = {
+    mimetype: 'application/epub+zip',
+    'META-INF/container.xml': '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    'book.opf': '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:zhiyu-smoke</dc:identifier><dc:title>学习样本</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+    'nav.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol><li><a href="a.xhtml">第一章</a></li><li><a href="b.xhtml">第二章</a></li></ol></nav></body></html>',
+    'a.xhtml': chapter('第一章正文'),
+    'b.xhtml': chapter('第二章正文'),
+  };
+  return Buffer.from(zipSync(Object.fromEntries(Object.entries(entries).map(([key, body]) => [key, strToU8(body)]))));
+}
+
+function sampleVideo(extension) {
+  try {
+    const output = join(scratch, 'video.' + extension);
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+      'color=c=green:s=320x180:r=15:d=8', '-c:v',
+      extension === 'mp4' ? 'libx264' : 'libvpx-vp9', output], { windowsHide: true });
+    return readFileSync(output);
+  } catch {
+    if (!process.env.ZHIYU_SKIP_VIDEO) throw new Error('此检查需要 PATH 中的 FFmpeg');
+    return null;
+  }
+}
+
+async function upload(page, destination, trigger, input, files) {
+  if (destination === 'android') {
+    await page.locator(input).evaluate((element, entries) => {
+      const transfer = new DataTransfer();
+      for (const entry of entries) {
+        const bytes = Uint8Array.from(atob(entry.bytes), char => char.charCodeAt(0));
+        transfer.items.add(new File([bytes], entry.name, { type: entry.type }));
+      }
+      element.files = transfer.files;
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    }, files.map(file => ({ name: file.name, type: file.mimeType, bytes: file.buffer.toString('base64') })));
+    return;
+  }
+  const chooser = page.waitForEvent('filechooser');
+  await trigger.click();
+  await (await chooser).setFiles(files);
+}
+
+async function browse(page, destination) {
+  console.log('Verifying ' + destination);
+  const errors = [];
+  page.on('pageerror', error => {
+    errors.push(error.message);
+    console.error('Page error:', error.stack || error.message);
+  });
+  page.on('console', message => {
+    if (message.type() === 'error') console.error('Console:', message.text());
+  });
+  const heading = label => page.getByRole('heading', { name: label, exact: true });
+  const headingOn = (target, label) => target.getByRole('heading', { name: label, exact: true });
+  async function openResourceReader(name) {
+    await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+    const link = page.getByRole('link', { name });
+    await link.waitFor();
+    const separateWindow = destination !== 'android'
+      && await page.evaluate(() => !matchMedia('(max-width: 700px)').matches);
+    if (!separateWindow) {
+      await link.click();
+      await page.locator('.reader-screen').waitFor();
+      return page;
+    }
+    const opened = destination === 'electron'
+      ? app.waitForEvent('window')
+      : page.waitForEvent('popup');
+    await link.click();
+    const readerPage = await opened;
+    readerPage.on('pageerror', error => {
+      errors.push(error.message);
+      console.error('Reader page error:', error.stack || error.message);
+    });
+    readerPage.on('console', message => {
+      if (message.type() === 'error') console.error('Reader console:', message.text());
+    });
+    await readerPage.waitForLoadState('domcontentloaded');
+    await readerPage.locator('.reader-screen').waitFor();
+    return readerPage;
+  }
+  async function closeReader(readerPage) {
+    if (readerPage === page) {
+      await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+      return;
+    }
+    await readerPage.close();
+  }
+  if (destination === 'browser') await page.goto(base);
+  await heading('学习总览').waitFor();
+  if (destination === 'browser') {
+    for (const [width, height] of [[1280, 800], [768, 900], [375, 812]]) {
+      await page.setViewportSize({ width, height });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '横向溢出 ' + width);
+      await page.screenshot({ path: join(scratch, 'home-' + width + '.png') });
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+  const extension = destination === 'android' ? 'mp4' : 'webm';
+  const video = sampleVideo(extension);
+  const files = [
+    { name: '阅读测试.pdf', mimeType: 'application/pdf', buffer: pdfFixture() },
+    { name: '电子书测试.epub', mimeType: 'application/epub+zip', buffer: epubFixture() },
+  ];
+  const kindle = process.env.ZHIYU_KINDLE_FIXTURES;
+  if (kindle) {
+    for (const extension of ['mobi', 'azw3']) {
+      files.push({
+        name: extension + '-alice.' + extension,
+        mimeType: 'application/octet-stream',
+        buffer: await readFile(join(kindle, 'alice.' + extension)),
+      });
+    }
+  }
+  if (video) files.push(
+    { name: '视频测试.' + extension, mimeType: 'video/' + extension, buffer: video },
+    { name: '语音转写测试.' + extension, mimeType: 'video/' + extension, buffer: video },
+  );
+  await upload(page, destination, page.getByRole('button', { name: '导入资料', exact: true }), '#import-file', files);
+  await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+  await page.getByRole('link', { name: /阅读测试/ }).waitFor();
+  let readerPage = await openResourceReader(/阅读测试/);
+  await readerPage.locator('canvas[aria-label="PDF 第 1 页"]').waitFor();
+  assert.ok(await readerPage.evaluate(() => {
+    const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
+    return screen && Math.abs(screen.width - innerWidth) < 2 && Math.abs(screen.height - innerHeight) < 2
+      && getComputedStyle(document.querySelector('.sidebar')).display === 'none';
+  }), '阅读界面未占满窗口或仍显示应用侧栏');
+  await readerPage.getByRole('button', { name: '用 AI 学习本页' }).click();
+  await headingOn(readerPage, 'AI 工作台').waitFor();
+  assert.match(await readerPage.getByLabel('章节、逐字稿或笔记').inputValue(), /A test for PDF\.js/);
+  await closeReader(readerPage);
+
+  readerPage = await openResourceReader(/电子书测试/);
+  const directory = readerPage.getByLabel('章节目录');
+  await readerPage.getByRole('button', { name: '下一页' }).click();
+  await readerPage.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
+    .some(({ doc }) => doc.body?.textContent?.includes('第二章正文')));
+  await directory.selectOption({ label: '第二章' });
+  await readerPage.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
+    .some(({ doc }) => doc.body?.textContent?.includes('第二章正文')));
+  await readerPage.getByLabel('阅读字体').selectOption('kai');
+  await readerPage.getByRole('button', { name: '增大字号' }).click();
+  const fontSize = Number((await readerPage.getByLabel('当前字号').textContent()).match(/\d+/)?.[0]);
+  assert.ok(fontSize >= 15 && fontSize <= 32);
+  await readerPage.waitForFunction(size => document.querySelector('foliate-view')?.renderer?.getContents()
+    .some(({ doc }) => getComputedStyle(doc.documentElement).fontSize === size + 'px'
+      && /Kaiti|KaiTi/.test(getComputedStyle(doc.body).fontFamily)), fontSize);
+  await readerPage.getByRole('button', { name: '滚动阅读' }).click();
+  await readerPage.waitForFunction(() =>
+    document.querySelector('foliate-view')?.renderer?.getAttribute('flow') === 'scrolled');
+  await readerPage.screenshot({ path: join(scratch, 'reader-desktop.png') });
+  const resourceId = await readerPage.evaluate(() => decodeURIComponent(location.hash.split('/').at(-1)));
+  await readerPage.waitForFunction(({ id, size }) => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('settings').objectStore('settings').get('reader');
+      request.onsuccess = () => {
+        const saved = request.result?.perResource?.[id];
+        resolve(saved?.fontFamily === 'kai' && saved?.fontSize === size && saved?.mode === 'scroll');
+        db.close();
+      };
+      request.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), { id: resourceId, size: fontSize });
+  await readerPage.reload();
+  await readerPage.locator('foliate-view').waitFor();
+  await readerPage.waitForFunction(size => document.querySelector('foliate-view')?.renderer?.getAttribute('flow')
+    === 'scrolled' && document.querySelector('foliate-view')?.renderer?.getContents()
+    .some(({ doc }) => getComputedStyle(doc.documentElement).fontSize === size + 'px'
+      && /Kaiti|KaiTi/.test(getComputedStyle(doc.body).fontFamily)), fontSize);
+  await readerPage.locator('.reader-more > summary').click();
+  await readerPage.getByRole('button', { name: '设为全局默认' }).click();
+  await readerPage.getByText('本书跟随全局阅读设置。', { exact: true }).waitFor();
+  await readerPage.getByRole('button', { name: '用 AI 学习本章' }).click();
+  await headingOn(readerPage, 'AI 工作台').waitFor();
+  assert.match(await readerPage.getByLabel('章节、逐字稿或笔记').inputValue(), /第二章正文/);
+  await closeReader(readerPage);
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
+  assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'kai');
+  assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), String(fontSize));
+  assert.equal(await page.locator('.reader-settings-form [name=mode]').inputValue(), 'scroll');
+  if (destination === 'browser') {
+    await page.setViewportSize({ width: 375, height: 812 });
+    readerPage = await openResourceReader(/电子书测试/);
+    assert.equal(readerPage, page);
+    assert.ok(await page.evaluate(() => {
+      const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
+      return document.body.classList.contains('reader-active')
+        && screen.height <= innerHeight && screen.height >= innerHeight - 1
+        && document.documentElement.scrollWidth <= innerWidth;
+    }), '手机阅读没有占满视口或出现横向溢出');
+    await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
+      .some(({ doc }) => /第[一二]章正文/.test(doc.body?.textContent || ''))
+      && !document.querySelector('[data-turn="1"]')?.disabled);
+    await page.screenshot({ path: join(scratch, 'reader-mobile.png') });
+    await page.getByRole('button', { name: '退出阅读' }).click();
+    await heading('资料库').waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+  if (kindle) {
+    for (const extension of ['mobi', 'azw3']) {
+      readerPage = await openResourceReader(new RegExp(extension + '-alice'));
+      const directory = readerPage.getByLabel('章节目录');
+      await directory.locator('option').first().waitFor({ state: 'attached' });
+      const headings = await directory.locator('option').allTextContents();
+      const rabbitChapter = headings.find(title => /rabbit.hole|chapter i\b/i.test(title));
+      if (rabbitChapter) await directory.selectOption({ label: rabbitChapter });
+      await readerPage.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
+        .some(({ doc }) => /alice|rabbit/i.test(doc.body?.textContent || '')));
+      assert.ok(await readerPage.evaluate(() => document.documentElement.scrollWidth <= Math.ceil(visualViewport.width)),
+        '阅读界面超出可见宽度 ' + extension);
+      await readerPage.locator('.reader-more > summary').click();
+      await readerPage.getByRole('button', { name: '用 AI 学习本章' }).click();
+      await headingOn(readerPage, 'AI 工作台').waitFor();
+      assert.match(await readerPage.getByLabel('章节、逐字稿或笔记').inputValue(), /alice|rabbit/i);
+      await closeReader(readerPage);
+      console.log('Kindle chapter text read from ' + extension);
+    }
+  }
+  if (video) {
+    await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+    await page.getByRole('link', { name: /视频测试/ }).click();
+    await page.waitForFunction(() => Number.isFinite(document.querySelector('video')?.duration));
+    await page.locator('video').evaluate(video => video.play());
+    await page.waitForFunction(() => document.querySelector('video').currentTime > 0.1);
+    await page.locator('video').evaluate(video => video.pause());
+    await upload(page, destination, page.getByRole('button', { name: '导入字幕' }), 'input[accept=".srt,.vtt"]', [{
+      name: 'test.srt', mimeType: 'text/plain',
+      buffer: Buffer.from('1\n00:00:04,000 --> 00:00:07,000\n视频复习样本'),
+    }]);
+    await page.getByRole('button', { name: /视频复习样本/ }).click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video.currentTime >= 3.9 && !video.seeking;
+    });
+    await page.waitForFunction(() => new Promise(resolve => {
+      const open = indexedDB.open('zhiyu');
+      open.onsuccess = () => {
+        const db = open.result;
+        const request = db.transaction('resources').objectStore('resources').get(location.hash.split('/')[1]);
+        request.onsuccess = () => { resolve(request.result?.position >= 3.9); db.close(); };
+        request.onerror = () => { resolve(false); db.close(); };
+      };
+      open.onerror = () => resolve(false);
+    }));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 3.9);
+    await page.getByRole('button', { name: '用 AI 学习', exact: true }).click();
+    await heading('AI 工作台').waitFor();
+    assert.match(await page.getByLabel('章节、逐字稿或笔记').inputValue(), /\[00:04\] 视频复习样本/);
+  }
+  await page.getByRole('link', { name: 'API 设置' }).click();
+  await page.getByRole('button', { name: '添加 API' }).click();
+  await page.getByLabel('名称', { exact: true }).fill('本地测试服务');
+  
+  await page.getByLabel('API 基础地址', { exact: true }).fill(base + '/v1');
+  await page.getByLabel('模型名称', { exact: true }).fill('test-model');
+  await page.getByText('视频转写接口', { exact: true }).click();
+  await page.getByLabel('转写模型名称', { exact: true }).fill('test-speech');
+  await page.getByRole('button', { name: '保存接口' }).click();
+  await page.getByText('本地测试服务', { exact: true }).waitFor();
+  await page.getByRole('navigation').getByRole('link', { name: 'AI 工作台' }).click();
+  await page.getByRole('button', { name: '生成总结', exact: true }).click();
+  await page.getByText('章节总结：间隔复习可以帮助记忆。').waitFor();
+  await page.getByRole('button', { name: '保存总结' }).click();
+  await page.getByRole('button', { name: '已保存', exact: true }).waitFor();
+  await page.getByRole('button', { name: '生成卡片', exact: true }).click();
+  await page.getByText('已生成 1 张卡片，可以编辑后保存。', { exact: true }).waitFor();
+  await page.getByRole('textbox', { name: /^正面/ }).fill(reviewText);
+  await page.getByRole('button', { name: '保存选中的卡片' }).click();
+  await page.getByRole('button', { name: '已保存 1 张卡片' }).waitFor();
+  await page.getByRole('navigation').getByRole('link', { name: '抽认卡' }).click();
+  await page.getByRole('link', { name: '复习到期卡片' }).click();
+  await page.getByText(reviewText, { exact: true }).waitFor();
+  await page.getByRole('button', { name: '显示答案' }).click();
+  await page.getByText('间隔复习', { exact: true }).waitFor();
+  await page.getByRole('button', { name: /^良好/ }).click();
+  await heading('本轮复习完成').waitFor();
+  await page.reload();
+  await heading('没有到期的卡片').waitFor();
+  if (video) {
+    await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+    await page.getByRole('link', { name: /语音转写测试/ }).click();
+    await page.getByRole('button', { name: '用 AI 学习', exact: true }).click();
+    await page.getByRole('button', { name: '准备学习材料' }).click();
+    await heading('AI 工作台').waitFor();
+    assert.equal(await page.getByLabel('章节、逐字稿或笔记').inputValue(), '语音接口返回的视频逐字稿');
+    assert.equal(transcriptions.length, 1);
+    assert.ok(transcriptions[0].includes('zhiyu-video.' + extension));
+    assert.match(transcriptions[0], /test-speech/);
+  }
+  await page.getByRole('navigation').getByRole('link', { name: '抽认卡' }).click();
+  await upload(page, destination, page.getByRole('button', { name: '导入 Anki' }), '#anki-file', [{
+    name: 'Anki 交换测试.tsv', mimeType: 'text/tab-separated-values',
+    buffer: Buffer.from('#separator:tab\nAnki 导入测试\t答案'),
+  }]);
+  await heading('Anki 交换测试').waitFor();
+  if (destination !== 'android') {
+    const downloadPath = join(scratch, 'export.apkg');
+    if (destination === 'electron') {
+      await app.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+      }, downloadPath);
+    }
+    await page.getByRole('button', { name: '导出', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const download = destination === 'browser' ? page.waitForEvent('download') : null;
+    await dialog.getByRole('button', { name: '导出', exact: true }).click();
+    if (download) await (await download).saveAs(downloadPath);
+    await dialog.waitFor({ state: 'hidden' });
+    const exchanged = importApkg(await initSqlJs(), new Uint8Array(await readFile(downloadPath)));
+    assert.equal(exchanged.length, 2);
+    assert.ok(exchanged.some(card => card.front === 'Anki 导入测试'));
+    assert.ok(exchanged.some(card => card.front === reviewText && card.schedule.reps === 1));
+  }
+  if (destination === 'electron') {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(390, 844));
+    readerPage = await openResourceReader(/电子书测试/);
+    assert.equal(readerPage, page);
+    assert.ok(await page.evaluate(() => {
+      const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
+      return document.body.classList.contains('reader-active')
+        && screen.height <= innerHeight && screen.height >= innerHeight - 1
+        && getComputedStyle(document.querySelector('.sidebar')).display === 'none'
+        && document.documentElement.scrollWidth <= innerWidth;
+    }), '窄屏阅读没有占满视口或仍显示应用侧栏');
+    await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
+      .some(({ doc }) => doc.body?.textContent?.includes('第二章正文'))
+      && !document.querySelector('[data-turn="1"]')?.disabled);
+    await page.screenshot({ path: join(scratch, 'reader-mobile.png') });
+    await page.getByRole('button', { name: '退出阅读' }).click();
+    await heading('资料库').waitFor();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1320, 880));
+  }
+  assert.deepEqual(errors, []);
+  console.log(destination + ': PDF, EPUB, ' + (video ? 'video/subtitles, video transcription, ' : '')
+    + 'AI summary/cards, FSRS persistence and Anki import' + (destination !== 'android' ? '/export' : '') + ' passed');
+}
+
+const isElectron = process.argv.includes('--electron');
+const isAndroid = process.argv.includes('--android');
+await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+const base = 'http://127.0.0.1:' + server.address().port;
+let app, browser, page, device;
+let reverse;
+try {
+  if (isElectron) {
+    const executablePath = resolve('release/win-unpacked', packageName);
+    app = await _electron.launch({ executablePath, args: ['--user-data-dir=' + join(scratch, 'userdata')] });
+    page = await app.firstWindow();
+    await browse(page, 'electron');
+  } else if (isAndroid) {
+    const adb = process.env.ZHIYU_ADB || 'adb';
+    const port = 'tcp:' + server.address().port;
+    const serial = process.env.ZHIYU_ANDROID_SERIAL || 'emulator-5584';
+    device = (await _android.devices({ omitDriverInstall: true })).find(item => item.serial() === serial);
+    if (!device) throw new Error('未找到指定 Android 模拟器 ' + serial);
+    execFileSync(adb, ['-s', serial, 'reverse', port, port], { windowsHide: true });
+    reverse = () => execFileSync(adb, ['-s', serial, 'reverse', '--remove', port], { windowsHide: true });
+    const webView = await device.webView({ pkg: 'org.zhiyu.study' });
+    page = await webView.page();
+    await browse(page, 'android');
+    await page.screenshot({ path: join(scratch, 'android.png') });
+  } else {
+    browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL || 'msedge', headless: true });
+    page = await browser.newPage();
+    await browse(page, 'browser');
+  }
+  assert.equal(requests.length, 2);
+  console.log('Evidence directory: ' + scratch);
+} catch (error) {
+  if (page) {
+    await page.screenshot({ path: join(scratch, 'failure.png'), timeout: 5000 }).catch(() => {});
+    const messages = await page.locator('main [role=alert], main [role=status]').allTextContents().catch(() => []);
+    if (messages.some(Boolean)) console.error('UI messages:', messages.filter(Boolean));
+  }
+  throw error;
+} finally {
+  await app?.close();
+  await browser?.close();
+  await device?.close();
+  try { reverse?.(); }
+  catch (error) { console.warn('Could not remove temporary ADB reverse port:', error.message); }
+  server.close();
+}
+
+

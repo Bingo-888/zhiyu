@@ -1,0 +1,6 @@
+{
+  "appId": "org.zhiyu.study",
+  "appName": "知屿",
+  "webDir": "dist",
+  "loggingBehavior": "none"
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+.tools/
+.npm-cache/
+*.local
+android/.gradle/
+android/local.properties
