@@ -39,6 +39,10 @@ Windows ZIP 输出到 `release/`。Android 使用 `ANDROID_HOME` 或 `android/lo
 
 使用 `npm run build` 生成前端资源。安装 Edge 和 FFmpeg 后可运行 `npm run test:ui`，它会在本机生成测试资料，启动模拟模型服务，并验证导入、阅读、视频进度、AI 和复习。使用 `npm run test:ui -- --electron` 可对 `release/win-unpacked` 执行同一组交互检查。
 
+## 0.1.2
+
+- 修复 Android 端 0.1.1 更新后全屏阅读失效的问题：系统 WebView 无法真正进入全屏时，阅读器改用原生沉浸式全屏，并为旧版 WebView 补充视口高度回退。
+
 ## 0.1.1
 
 - 手机打开电子书或 PDF 时进入占满视口的沉浸式阅读，桌面端从资料库打开时使用独立阅读窗口。
