@@ -9,6 +9,7 @@ import {
   withGlobalReaderSettings, withResourceReaderSettings, withoutResourceReaderSettings,
 } from './reader-preferences.js';
 import { closeReaderWindow } from './platform.js';
+import { mountReaderFullscreen } from './reader-fullscreen.js';
 
 const kinds = { video: '视频', pdf: 'PDF', book: '电子书' };
 const grouping = resource => resource.collection || '未分组';
@@ -166,6 +167,7 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
       + '<div class="reader-heading"><h1>' + html(resource.title) + '</h1><p>'
       + html([kinds[resource.kind], grouping(resource)].join(' · ')) + '</p></div>'
       + '<button type="button" class="button small reader-fullscreen" aria-pressed="false">全屏</button></header>'
+      + '<button type="button" class="button small reader-fullscreen-exit" hidden>退出全屏</button>'
       + '<div class="reader-body"><div class="content-view"></div>'
       + '<p class="reader-status" role="status" id="loading-resource">正在打开…</p></div></section>';
     screen = content.querySelector('.reader-screen');
@@ -177,23 +179,11 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
       } catch (error) { report(error); }
       location.hash = 'library';
     };
-    const fullscreen = screen.querySelector('.reader-fullscreen');
-    if (!screen.requestFullscreen) fullscreen.hidden = true;
-    else {
-      fullscreen.onclick = () => {
-        const change = document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen();
-        change.catch(report);
-      };
-      document.addEventListener('fullscreenchange', () => {
-        const active = document.fullscreenElement === screen;
-        fullscreen.textContent = active ? '退出全屏' : '全屏';
-        fullscreen.setAttribute('aria-pressed', String(active));
-      }, { signal });
-    }
+    mountReaderFullscreen(screen, screen.querySelector('.reader-fullscreen'),
+      screen.querySelector('.reader-fullscreen-exit'), signal);
     signal.addEventListener('abort', () => {
       document.body.classList.remove('reader-active');
       document.title = '知屿';
-      if (document.fullscreenElement === screen) document.exitFullscreen().catch(() => {});
     }, { once: true });
   } else {
     content.innerHTML = heading(resource.title, [kinds[resource.kind], grouping(resource)].join(' · '),

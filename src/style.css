@@ -35,6 +35,7 @@ a { color: inherit; }
   width: 208px;
   position: sticky;
   top: 0;
+  height: 100vh;
   height: 100dvh;
   padding: 38px 17px 22px;
   border-right: 1px solid var(--line);
@@ -171,7 +172,7 @@ input[type=checkbox] { width: 17px; min-height: 17px; accent-color: var(--green)
 .reader { overflow: auto; min-width: 0; background: #e7e9e1; text-align: center; border-radius: 12px; min-height: 300px; }
 .pdf-reader { max-height: 74vh; padding: 12px; }
 .reader canvas { display: block; margin: 0 auto; max-width: none; background: white; }
-.reader foliate-view { display: block; height: 68dvh; min-height: 280px; width: 100%; background: #fff; color: #141c17; }
+.reader foliate-view { display: block; height: 68vh; height: 68dvh; min-height: 280px; width: 100%; background: #fff; color: #141c17; }
 .reader-control-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .book-controls { display: grid; gap: 9px; }
 .reader-control-primary .chapters { flex: 1 1 210px; }
@@ -201,14 +202,14 @@ input[type=checkbox] { width: 17px; min-height: 17px; accent-color: var(--green)
 .reader-settings-form { max-width: 720px; margin-top: 13px; }
 
 body.reader-active { overflow: hidden; background: #e7e4da; }
-body.reader-active #shell { display: block; min-height: 100dvh; }
+body.reader-active #shell { display: block; min-height: 100vh; min-height: 100dvh; }
 body.reader-active .sidebar, body.reader-active .skip { display: none; }
 body.reader-active .workspace, body.reader-active main {
-  width: 100%; max-width: none; height: 100dvh; min-height: 0; margin: 0; padding: 0;
+  width: 100%; max-width: none; height: 100vh; height: 100dvh; min-height: 0; margin: 0; padding: 0;
 }
-body.reader-active #content { height: 100dvh; outline: 0; }
+body.reader-active #content { height: 100vh; height: 100dvh; outline: 0; }
 .reader-screen {
-  height: 100dvh; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh; height: 100dvh; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
   color: var(--ink); background: #eeece3;
 }
 .reader-titlebar {
@@ -238,6 +239,19 @@ body.reader-active #content { height: 100dvh; outline: 0; }
 }
 .reader-status.error-text { color: #fff; background: #833733ec; }
 .reader-screen:fullscreen { background: #eeece3; }
+.reader-screen.is-pseudo-fullscreen {
+  position: fixed; inset: 0; z-index: 9; height: 100vh; height: 100dvh;
+  grid-template-rows: minmax(0, 1fr); background: #eeece3;
+}
+.reader-screen.is-pseudo-fullscreen .reader-titlebar { display: none; }
+.reader-screen.is-pseudo-fullscreen .reader-body {
+  padding: max(10px, env(safe-area-inset-top)) 0 max(10px, env(safe-area-inset-bottom));
+}
+.reader-fullscreen-exit {
+  position: fixed; z-index: 10; top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right)); color: #fff; background: #173d31e8;
+  border-color: transparent; box-shadow: 0 5px 20px #102a1d33;
+}
 .transcript { max-height: 270px; overflow: auto; margin-top: 10px; }
 .transcript button { text-align: left; color: var(--ink); display: block; width: 100%; background: white; border: 0; padding: 8px 0; overflow-wrap: anywhere; }
 .transcript button:hover { color: var(--green); text-decoration: underline; }
@@ -248,7 +262,7 @@ body.reader-active #content { height: 100dvh; outline: 0; }
 .card-draft { margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 dialog {
   width: min(calc(100% - 28px), 490px); border: 1px solid var(--line); border-radius: 15px;
-  color: var(--ink); background: white; padding: 20px; max-height: 89dvh; overflow: auto;
+  color: var(--ink); background: white; padding: 20px; max-height: 89vh; max-height: 89dvh; overflow: auto;
 }
 dialog::backdrop { background: #11271fb0; }
 dialog h2 { margin: 0 0 14px; }
