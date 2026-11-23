@@ -1,5 +1,6 @@
 import { timeLabel, readSubtitles, subtitleTranscript } from './subtitles.js';
 import { get } from './store.js';
+import { onAppearanceChange } from './appearance.js';
 import { button, notice, report, options } from './ui.js';
 import {
   READER_FONTS, READER_FONT_SIZE, READER_MODES, normalizeReaderPreferences, readerStyleText,
@@ -163,6 +164,38 @@ function mountVideo(container, resource, file, { update, study, transcribe }, si
   }, { signal });
 }
 
+const READER_COLOR_FALLBACKS = Object.freeze({
+  paper: '#ffffff',
+  ink: '#141c17',
+  link: '#4f378b',
+  selectionBg: '#eaddff',
+  selectionInk: '#21005d',
+});
+const READER_COLOR_FALLBACKS_DARK = Object.freeze({
+  paper: '#141218',
+  ink: '#e6e0e9',
+  link: '#d0bcff',
+  selectionBg: '#4a4458',
+  selectionInk: '#e6e0e9',
+});
+
+function readerColorTokens() {
+  const root = typeof document === 'undefined' ? null : document.documentElement;
+  const mode = root?.dataset?.mode === 'dark' ? 'dark' : 'light';
+  const fallback = mode === 'dark' ? READER_COLOR_FALLBACKS_DARK : READER_COLOR_FALLBACKS;
+  if (typeof getComputedStyle !== 'function' || !root) return { ...fallback, colorScheme: mode };
+  const style = getComputedStyle(root);
+  const read = name => style.getPropertyValue(name).trim();
+  return {
+    paper: read('--reader-paper') || fallback.paper,
+    ink: read('--reader-paper-ink') || fallback.ink,
+    link: read('--reader-link') || fallback.link,
+    selectionBg: read('--reader-selection-bg') || fallback.selectionBg,
+    selectionInk: read('--reader-selection-ink') || fallback.selectionInk,
+    colorScheme: mode,
+  };
+}
+
 async function mountBook(container, resource, file, { update, study, reader }, signal) {
   await import('../vendor/foliate/view.js');
   if (signal.aborted) return;
@@ -261,9 +294,13 @@ async function mountBook(container, resource, file, { update, study, reader }, s
   syncControls();
   function applyStyle() {
     if (rendererReady && !view.isFixedLayout) {
-      view.renderer.setStyles?.(readerStyleText(preferences));
+      view.renderer.setStyles?.(readerStyleText(preferences, readerColorTokens()));
     }
   }
+  const stopAppearance = onAppearanceChange(() => {
+    if (rendererReady && !view.isFixedLayout) applyStyle();
+  });
+  signal.addEventListener('abort', stopAppearance, { once: true });
   function queueSave(next) {
     customized = true;
     syncControls();

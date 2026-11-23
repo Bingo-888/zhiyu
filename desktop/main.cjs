@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, protocol, net } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, net } = require('electron');
 const { writeFile } = require('node:fs/promises');
 const { basename, resolve, sep } = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -64,11 +64,15 @@ ipcMain.handle('provider-request', async (event, address, options) => {
   return { status: result.status, text: await result.text() };
 });
 
+function windowBackground() {
+  return nativeTheme.shouldUseDarkColors ? '#202020' : '#F3F3F3';
+}
+
 function secureWindow(options) {
   const window = new BrowserWindow({
     ...options,
     autoHideMenuBar: true,
-    backgroundColor: '#f7f6f2',
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: resolve(__dirname, 'preload.cjs'),
       sandbox: true,
@@ -113,6 +117,11 @@ ipcMain.handle('close-reader', event => {
 });
 
 app.whenReady().then(() => {
+  nativeTheme.on('updated', () => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.setBackgroundColor(windowBackground());
+    }
+  });
   protocol.handle('zhiyu', async request => {
     const url = new URL(request.url);
     if (url.hostname !== 'app') return new Response(null, { status: 404 });

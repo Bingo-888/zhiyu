@@ -163,7 +163,7 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
   if (immersive) {
     content.innerHTML = '<section class="reader-screen" aria-label="阅读器">'
       + '<header class="reader-titlebar"><button type="button" class="button ghost small reader-exit"'
-      + ' aria-label="退出阅读">←<span>返回</span></button>'
+      + ' aria-label="退出阅读（返回）">←<span>返回</span></button>'
       + '<div class="reader-heading"><h1>' + html(resource.title) + '</h1><p>'
       + html([kinds[resource.kind], grouping(resource)].join(' · ')) + '</p></div>'
       + '<button type="button" class="button small reader-fullscreen" aria-pressed="false">全屏</button></header>'
@@ -272,6 +272,7 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     if (signal.aborted) return;
     status.textContent = error.name === 'PasswordException' ? '此 PDF 需要密码。请导入已解锁的文件。'
       : '打开失败。' + error.message;
-    status.className = 'error-text';
+    status.classList.add('error-text');
+    status.hidden = false;
   }
 }

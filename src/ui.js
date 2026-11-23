@@ -1,3 +1,5 @@
+let modalSequence = 0;
+
 const icons = {
   home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
   library: '<path d="M4 4h4v16H4zm6 0h4v16h-4zm6 1 3-1 4 15-4 1z"/>',
@@ -71,10 +73,12 @@ export function empty(title, description, glyph, control = '') {
 export function modal(title, content, submit, handle) {
   const dialog = document.getElementById('dialog');
   if (dialog.open) dialog.close();
-  dialog.innerHTML = '<form class="form"><h2>' + html(title) + '</h2>' + content
+  const titleId = 'dialog-title-' + (++modalSequence);
+  dialog.innerHTML = '<form class="form"><h2 id="' + titleId + '">' + html(title) + '</h2>' + content
     + '<p class="error-text" role="alert" hidden></p><footer class="actions">'
     + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button primary">'
     + html(submit) + '</button></footer></form>';
+  dialog.setAttribute('aria-labelledby', titleId);
   dialog.querySelector('[data-close]').onclick = () => dialog.close();
   const form = dialog.querySelector('form');
   form.onsubmit = async event => {

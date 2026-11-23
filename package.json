@@ -1,6 +1,6 @@
 {
   "name": "zhiyu",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "知屿 · 本地学习平台",
   "author": "知屿贡献者",
   "private": true,
@@ -18,7 +18,9 @@
     "package:windows": "npm run build && electron-builder --win zip",
     "android:sync": "npm run build && cap sync android",
     "package:android": "npm run android:sync && node scripts/android.mjs",
-    "test:ui": "node scripts/smoke.mjs"
+    "test:ui": "node scripts/smoke.mjs",
+    "test:ui:electron": "node scripts/smoke.mjs --electron",
+    "audit:ui": "npm run build && node scripts/ui-audit.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.1",

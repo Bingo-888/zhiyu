@@ -1,0 +1,238 @@
+/* ==========================================================================
+   Material 3 (Android) — phone-first bottom navigation, navigation rail,
+   tonal surfaces, full-radius controls, CSS-only ripple.
+   Scoped to html[data-ui="md3"]. Tokens carry the palette.
+   ========================================================================== */
+
+html[data-ui="md3"] {
+  --seg-radius: var(--radius-pill);
+}
+
+/* Shared MD3 flavour ----------------------------------------------------- */
+html[data-ui="md3"] .button {
+  overflow: hidden;
+  font-weight: 500;
+}
+
+html[data-ui="md3"] .button.small {
+  --btn-h: var(--control-h);
+  --btn-pad-x: 12px;
+  font-size: var(--fs-label);
+}
+
+html[data-ui="md3"] .segmented .button {
+  --btn-h: var(--control-h);
+  font-size: var(--fs-label);
+}
+
+/* CSS-only ripple: a soft circular state layer on press. */
+html[data-ui="md3"] .button::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  width: 260px;
+  height: 260px;
+  margin: -130px 0 0 -130px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: scale(0);
+  pointer-events: none;
+}
+
+html[data-ui="md3"] .button:active::after {
+  animation: md3-ripple var(--dur-3) var(--ease-decel);
+}
+
+@keyframes md3-ripple {
+  from {
+    opacity: .16;
+    transform: scale(.15);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+html[data-ui="md3"] dialog {
+  padding: 24px;
+}
+
+html[data-ui="md3"] #toast:not(:empty) {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow-3);
+}
+
+/* Compact layout: bottom navigation bar (<600) ------------------------- */
+@media (max-width: 599px) {
+  html[data-ui="md3"] #shell {
+    display: block;
+  }
+
+  html[data-ui="md3"] .sidebar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    height: auto;
+    padding: 0 0 env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-top: 1px solid var(--md-surface-container-highest);
+    background: var(--md-surface-container);
+    box-shadow: var(--nav-shadow);
+  }
+
+  html[data-ui="md3"] .sidebar .brand,
+  html[data-ui="md3"] .sidebar .local {
+    display: none;
+  }
+
+  html[data-ui="md3"] .sidebar nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+
+  html[data-ui="md3"] .nav-link {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-height: 80px;
+    padding: 12px 2px 16px;
+    border-radius: 0;
+    background: transparent;
+    color: var(--md-on-surface-variant);
+    font-size: var(--fs-label-sm);
+    line-height: 16px;
+    font-weight: 500;
+    text-align: center;
+  }
+
+  html[data-ui="md3"] .nav-link:hover {
+    background: transparent;
+  }
+
+  html[data-ui="md3"] .nav-link .icon {
+    width: 64px;
+    height: 32px;
+    border-radius: var(--radius-pill);
+  }
+
+  html[data-ui="md3"] .nav-link[aria-current="page"] {
+    background: transparent;
+    color: var(--md-on-surface);
+  }
+
+  html[data-ui="md3"] .nav-link[aria-current="page"] .icon {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  html[data-ui="md3"] main {
+    padding: max(16px, env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-left, 0px))
+      calc(96px + env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  html[data-ui="md3"] #toast {
+    left: 16px;
+    right: 16px;
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+}
+
+/* Navigation rail (>=600): compact and medium windows ------------------ */
+@media (min-width: 600px) {
+  html[data-ui="md3"] #shell {
+    grid-template-columns: calc(80px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
+  }
+
+  html[data-ui="md3"] .sidebar {
+    width: calc(80px + env(safe-area-inset-left, 0px));
+    padding: 12px 0 12px env(safe-area-inset-left, 0px);
+    gap: 12px;
+    border-right: 0;
+    background: var(--md-surface);
+  }
+
+  html[data-ui="md3"] .brand {
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+  }
+
+  html[data-ui="md3"] .brand > span:last-child,
+  html[data-ui="md3"] .local {
+    display: none;
+  }
+
+  html[data-ui="md3"] .sidebar nav {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: 12px;
+    overflow: visible;
+  }
+
+  html[data-ui="md3"] .nav-link {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: 80px;
+    min-height: 56px;
+    padding: 4px 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--md-on-surface-variant);
+    font-size: var(--fs-label-sm);
+    line-height: 16px;
+    font-weight: 500;
+    text-align: center;
+  }
+
+  html[data-ui="md3"] .nav-link:hover {
+    background: transparent;
+  }
+
+  html[data-ui="md3"] .nav-link .icon {
+    width: 56px;
+    height: 32px;
+    border-radius: var(--radius-pill);
+  }
+
+  html[data-ui="md3"] .nav-link[aria-current="page"] {
+    background: transparent;
+    color: var(--md-on-surface);
+  }
+
+  html[data-ui="md3"] .nav-link[aria-current="page"] .icon {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  html[data-ui="md3"] main {
+    padding: 32px max(clamp(24px, 3.2vw, 40px), env(safe-area-inset-left, 0px)) 64px max(clamp(24px, 3.2vw, 40px), env(safe-area-inset-right, 0px));
+  }
+}
+
+/* Medium windows (600–839): rail, so no 80px bar space at the bottom. */
+@media (min-width: 600px) and (max-width: 839px) {
+  html[data-ui="md3"] main {
+    padding: 24px max(24px, env(safe-area-inset-left, 0px)) max(48px, env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-right, 0px));
+  }
+}

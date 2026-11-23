@@ -6,6 +6,7 @@ import { cardsView, importCards, studyView } from './flashcards-view.js';
 import { settingsView, studioView } from './studio.js';
 import { normalizeReaderStore, watchReaderSettings } from './reader-preferences.js';
 import { canOpenReaderWindow, openReaderWindow } from './platform.js';
+import { initAppearance } from './appearance.js';
 
 const content = document.getElementById('content');
 const nav = document.getElementById('navigation');
@@ -17,7 +18,8 @@ const routes = [
 ];
 
 nav.innerHTML = routes.map(([id, name, glyph]) =>
-  '<a class="nav-link" href="#' + id + '">' + icon(glyph) + '<span>' + html(name) + '</span></a>').join('');
+  '<a class="nav-link" href="#' + id + '" title="' + html(name) + '">'
+  + icon(glyph) + '<span>' + html(name) + '</span></a>').join('');
 
 const state = {
   resources: [], cards: [], profiles: [], notes: [],
@@ -119,6 +121,8 @@ skipLink.addEventListener('click', event => {
   event.preventDefault();
   content.focus();
 });
+
+try { await initAppearance(); } catch { /* appearance must never block the app */ }
 
 try {
   const [resources, cards, profiles, notes, reader] = await Promise.all([

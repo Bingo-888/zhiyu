@@ -113,13 +113,43 @@ export function readerFont(preferences) {
   return READER_FONTS.find(font => font.id === normalized.fontFamily) ?? READER_FONTS[0];
 }
 
-export function readerStyleText(preferences) {
+function cssColor(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : '';
+}
+
+export function readerStyleText(preferences, colors = {}) {
   const normalized = normalizeReaderPreferences(preferences);
   const family = readerFont(normalized).family;
-  return 'html { font-size: ' + normalized.fontSize + 'px !important; }\n'
-    + 'body { font-family: ' + family + ' !important; }\n'
-    + 'body :where(p, li, blockquote, dd, dt, h1, h2, h3, h4, h5, h6, figcaption, td, th) '
-    + '{ font-family: ' + family + ' !important; }\n';
+  // Theme colors are opt-in: callers without a palette keep the original typography-only output.
+  const palette = colors && typeof colors === 'object' ? colors : {};
+  const paper = cssColor(palette.paper);
+  const ink = cssColor(palette.ink);
+  const link = cssColor(palette.link);
+  const selectionBg = cssColor(palette.selectionBg);
+  const selectionInk = cssColor(palette.selectionInk);
+  const colorScheme = cssColor(palette.colorScheme);
+  const htmlDeclarations = ['font-size: ' + normalized.fontSize + 'px !important'];
+  if (colorScheme) htmlDeclarations.push('color-scheme: ' + colorScheme + ' !important');
+  const parts = [
+    'html { ' + htmlDeclarations.join('; ') + '; }',
+    'body { font-family: ' + family + ' !important; }',
+    'body :where(p, li, blockquote, dd, dt, h1, h2, h3, h4, h5, h6, figcaption, td, th) '
+      + '{ font-family: ' + family + ' !important; }',
+  ];
+  if (paper || ink) {
+    const declarations = [];
+    if (paper) declarations.push('background: ' + paper + ' !important');
+    if (ink) declarations.push('color: ' + ink + ' !important');
+    parts.push('html, body { ' + declarations.join('; ') + '; }');
+  }
+  if (link) parts.push('a { color: ' + link + ' !important; text-decoration: underline !important; }');
+  if (selectionBg || selectionInk) {
+    const declarations = [];
+    if (selectionBg) declarations.push('background: ' + selectionBg + ' !important');
+    if (selectionInk) declarations.push('color: ' + selectionInk + ' !important');
+    parts.push('::selection { ' + declarations.join('; ') + '; }');
+  }
+  return parts.join('\n') + '\n';
 }
 
 export function publishReaderSettings(store) {

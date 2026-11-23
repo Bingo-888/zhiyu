@@ -436,7 +436,7 @@ let app, browser, page, device;
 let reverse;
 try {
   if (isElectron) {
-    const executablePath = resolve('release/win-unpacked', packageName);
+    const executablePath = process.env.ZHIYU_ELECTRON_PATH || resolve('release/win-unpacked', packageName);
     app = await _electron.launch({ executablePath, args: ['--user-data-dir=' + join(scratch, 'userdata')] });
     page = await app.firstWindow();
     await browse(page, 'electron');

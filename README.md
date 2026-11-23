@@ -37,7 +37,14 @@ npm run package:android
 
 Windows ZIP 输出到 `release/`。Android 使用 `ANDROID_HOME` 或 `android/local.properties` 中配置的 SDK，调试 APK 输出到 `android/app/build/outputs/apk/debug/`。生产分发可通过 Gradle 配置自己的发布签名。
 
-使用 `npm run build` 生成前端资源。安装 Edge 和 FFmpeg 后可运行 `npm run test:ui`，它会在本机生成测试资料，启动模拟模型服务，并验证导入、阅读、视频进度、AI 和复习。使用 `npm run test:ui -- --electron` 可对 `release/win-unpacked` 执行同一组交互检查。
+使用 `npm run build` 生成前端资源。安装 Edge 和 FFmpeg 后可运行 `npm run test:ui`，它会在本机生成测试资料，启动模拟模型服务，并验证导入、阅读、视频进度、AI 和复习。使用 `npm run test:ui:electron` 可对 `release/win-unpacked` 执行同一组交互检查；若安装目录受系统策略限制，可用 `ZHIYU_ELECTRON_PATH` 指向解压后的可执行文件。
+
+## 0.2.0
+
+- Android 采用 Material 3、Windows 采用 WinUI 3 界面重构，覆盖首页、资料库、抽认卡、AI 工作台与设置。
+- 设置新增「外观」：可在跟随系统、浅色、深色之间即时切换并持久化，应用会在界面绘制前应用所选模式。
+- 阅读器重做：双主题工具栏、深色 EPUB 纸面、PDF 白纸配深色外框，以及横屏、全屏和「更多」面板。
+- 现有资料、抽认卡、AI 配置与 Anki 数据及操作保持不变，无需迁移。
 
 ## 0.1.2
 

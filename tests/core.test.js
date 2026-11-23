@@ -129,8 +129,26 @@ test('阅读偏好校验字体、字号和阅读方式，并区分全局与单�
 
 test('阅读样式会应用所选字体和像素字号，且不覆盖代码排版', () => {
   const css = readerStyleText({ fontFamily: 'kai', fontSize: 22, mode: 'scroll' });
-  assert.match(css, /font-size: 22px !important/);
+  assert.match(css, /html \{ font-size: 22px !important; \}/);
   assert.match(css, /Kaiti/);
   assert.match(css, /h1/);
+  assert.doesNotMatch(css, /code|pre/);
+  assert.doesNotMatch(css, /background|::selection|color-scheme/);
+});
+
+test('阅读样式在提供主题颜色时输出纸张、链接、色板与选区样式', () => {
+  const css = readerStyleText({ fontFamily: 'sans', fontSize: 18 }, {
+    paper: '#141218',
+    ink: '#e6e0e9',
+    link: '#d0bcff',
+    selectionBg: '#4a4458',
+    selectionInk: '#e6e0e9',
+    colorScheme: 'dark',
+  });
+  assert.match(css, /html \{ font-size: 18px !important; color-scheme: dark !important; \}/);
+  assert.match(css, /font-family: "Microsoft YaHei UI"/);
+  assert.match(css, /html, body \{ background: #141218 !important; color: #e6e0e9 !important; \}/);
+  assert.match(css, /a \{ color: #d0bcff !important; text-decoration: underline !important; \}/);
+  assert.match(css, /::selection \{ background: #4a4458 !important; color: #e6e0e9 !important; \}/);
   assert.doesNotMatch(css, /code|pre/);
 });

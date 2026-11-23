@@ -1,5 +1,8 @@
 import { action, empty, heading, html, icon, link, modal, notice, options, report } from './ui.js';
 import { endpoint, generate, presets } from './ai.js';
+import {
+  APPEARANCE_MODES, currentAppearanceMode, onAppearanceChange, resolvedAppearance, setAppearanceMode,
+} from './appearance.js';
 import { requestProvider } from './provider.js';
 import { createCard } from './cards.js';
 import { put, putCards } from './store.js';
@@ -15,6 +18,12 @@ export function settingsView(content, state, refresh) {
     (_, index) => READER_FONT_SIZE.min + index * READER_FONT_SIZE.step);
   content.innerHTML = heading('设置', '设置全局阅读体验，并连接你选择的大模型和语音转写服务。',
     action('添加 API', 'add-profile', 'primary', 'plus'))
+    + '<section class="surface padded"><div class="section-title"><h2>外观</h2></div>'
+    + '<p class="muted smaller">选择浅色、深色，或跟随系统设置。切换后立即生效。</p>'
+    + '<div class="segmented appearance-modes" role="group" aria-label="外观模式">'
+    + APPEARANCE_MODES.map(([id, label]) => '<button type="button" class="button small" data-appearance="'
+      + html(id) + '" aria-pressed="false">' + html(label) + '</button>').join('')
+    + '</div><p class="muted smaller" data-appearance-hint aria-live="polite"></p></section>'
     + '<section class="surface padded section"><div class="section-title"><h2>电子书阅读偏好</h2></div>'
     + '<p class="muted smaller">这里是所有电子书的全局默认。打开具体书籍后，可单独调整字体、字号和阅读方式。</p>'
     + '<form class="form reader-settings-form"><div class="form-two">'
@@ -36,6 +45,30 @@ export function settingsView(content, state, refresh) {
       + '">移除</button></div>').join('')
       : '<p>还没有配置 API。添加接口后，即可用 AI 总结资料或生成卡片。</p>') + '</section>'
     + '<p class="section smaller"><a href="./OPEN-SOURCE-LICENSES.txt" download>开源许可证</a></p>';
+  const appearanceModes = content.querySelector('.appearance-modes');
+  const appearanceHint = content.querySelector('[data-appearance-hint]');
+  function syncAppearance() {
+    const preference = currentAppearanceMode();
+    const { mode } = resolvedAppearance();
+    const current = mode === 'dark' ? '深色' : '浅色';
+    for (const button of appearanceModes.querySelectorAll('[data-appearance]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.appearance === preference));
+    }
+    appearanceHint.textContent = preference === 'auto'
+      ? '跟随系统，当前为' + current + '。'
+      : '始终使用' + current + '。';
+  }
+  appearanceModes.addEventListener('click', event => {
+    const mode = event.target.closest('[data-appearance]')?.dataset.appearance;
+    if (!mode) return;
+    Promise.resolve(setAppearanceMode(mode)).catch(report);
+    syncAppearance();
+  });
+  syncAppearance();
+  const stopAppearanceSync = onAppearanceChange(() => {
+    if (!appearanceModes.isConnected) { stopAppearanceSync(); return; }
+    syncAppearance();
+  });
   const readingForm = content.querySelector('.reader-settings-form');
   readingForm.onsubmit = async event => {
     event.preventDefault();

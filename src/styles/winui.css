@@ -1,0 +1,177 @@
+/* ==========================================================================
+   WinUI 3 / Fluent (Windows) — NavigationView pane, Mica-substitute layering,
+   compact 32px controls, flat state fills, InfoBar-style toast.
+   Scoped to html[data-ui="winui"].
+   ========================================================================== */
+
+html[data-ui="winui"] .sidebar {
+  padding: 8px 4px 12px;
+  gap: 4px;
+}
+
+html[data-ui="winui"] .sidebar nav {
+  padding: 4px;
+  margin-top: 4px;
+}
+
+html[data-ui="winui"] .nav-link {
+  min-height: 36px;
+  padding: 0 8px 0 14px;
+  border-radius: 4px;
+  color: var(--text);
+}
+
+html[data-ui="winui"] .nav-link::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transform: scaleY(.4);
+}
+
+html[data-ui="winui"] .nav-link[aria-current="page"]::before {
+  opacity: 1;
+  transform: none;
+}
+
+html[data-ui="winui"] .brand {
+  padding: 4px 8px 10px;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* Content buttons get a comfortable 36px target; chrome stays 32px. */
+html[data-ui="winui"] .page-heading .button {
+  min-height: 36px;
+}
+
+html[data-ui="winui"] .appearance-modes .button {
+  min-height: 32px;
+}
+
+/* InfoBar-style toast ---------------------------------------------------- */
+html[data-ui="winui"] #toast:not(:empty) {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--dialog-bg);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+}
+
+html[data-ui="winui"] #toast.error {
+  border-left-color: var(--danger);
+  background: var(--dialog-bg);
+  color: var(--text);
+}
+
+/* Fluent focus visual: 2px outer + 1px inner (FocusStrokeColor tokens). ---- */
+html[data-ui="winui"] :focus-visible {
+  outline-width: 2px;
+  outline-offset: 2px;
+  box-shadow: inset 0 0 0 1px var(--focus-inner);
+}
+
+/* Keep component shadows that share the box-shadow property. */
+html[data-ui="winui"] .skip:focus-visible {
+  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--focus-inner);
+}
+
+html[data-ui="winui"] dialog:focus-visible {
+  box-shadow: var(--shadow-3), inset 0 0 0 1px var(--focus-inner);
+}
+
+html[data-ui="winui"] input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+html[data-ui="winui"] select:focus-visible,
+html[data-ui="winui"] textarea:focus-visible {
+  box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 1px var(--focus-inner);
+}
+
+/* Segmented controls clip overflow, so their ring sits inside. */
+html[data-ui="winui"] .segmented .button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Compact pane: 48px icon rail (641–1007 and everything narrower) -------- */
+@media (max-width: 1007px) {
+  html[data-ui="winui"] #shell {
+    grid-template-columns: calc(48px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
+  }
+
+  html[data-ui="winui"] .sidebar {
+    width: calc(48px + env(safe-area-inset-left, 0px));
+    padding: 6px 0 8px env(safe-area-inset-left, 0px);
+    gap: 8px;
+  }
+
+  html[data-ui="winui"] .brand {
+    justify-content: center;
+    gap: 0;
+    padding: 4px 0 8px;
+  }
+
+  html[data-ui="winui"] .brand > span:last-child,
+  html[data-ui="winui"] .nav-link > span:not(.icon) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  html[data-ui="winui"] .sidebar nav {
+    padding: 4px;
+    gap: 2px;
+  }
+
+  html[data-ui="winui"] .nav-link {
+    justify-content: center;
+    gap: 0;
+    width: 40px;
+    min-height: 36px;
+    padding: 0;
+    margin: 0;
+  }
+
+  html[data-ui="winui"] .local {
+    display: none;
+  }
+
+  html[data-ui="winui"] main {
+    padding: 24px max(24px, env(safe-area-inset-left, 0px)) 56px max(24px, env(safe-area-inset-right, 0px));
+  }
+}
+
+/* Expanded pane: 320px NavigationView ------------------------------------ */
+@media (min-width: 1008px) {
+  html[data-ui="winui"] #shell {
+    grid-template-columns: calc(320px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
+  }
+
+  html[data-ui="winui"] .sidebar {
+    width: calc(320px + env(safe-area-inset-left, 0px));
+    padding: 8px 4px 12px env(safe-area-inset-left, 0px);
+  }
+}
+
+@media (max-width: 640px) {
+  html[data-ui="winui"] main {
+    padding: 16px max(12px, env(safe-area-inset-left, 0px)) 48px max(12px, env(safe-area-inset-right, 0px));
+  }
+}

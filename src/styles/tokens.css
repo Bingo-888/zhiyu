@@ -1,0 +1,562 @@
+/* ==========================================================================
+   知屿 0.2.0 — design tokens
+   1. shared primitives
+   2. raw palettes: WinUI 3 (light default) → MD3 baseline (light / dark)
+   3. platform metrics + semantic aliases (the only names components use)
+   Values come from .slim/deepwork/ui-refresh-0.2.0/design-tokens.md.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Shared primitives
+   -------------------------------------------------------------------------- */
+:root {
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 340ms;
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --ease-decel: cubic-bezier(.05, .7, .1, 1);
+
+  --radius-pill: 9999px;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --tracking: 0px;
+  --lh-prose: 1.6;
+
+  --paper: #ffffff;
+  --paper-ink: #141c17;
+  --video-bg: #000000;
+}
+
+/* --------------------------------------------------------------------------
+   2a. WinUI 3 brushes — light (also the default first paint)
+   -------------------------------------------------------------------------- */
+:root {
+  --win-accent: #005fb8;
+  --win-on-accent: #ffffff;
+  --win-accent-hover: #1a6fc2;
+  --win-accent-active: #004c94;
+  --win-accent-soft: rgba(0, 95, 184, .09);
+  --win-accent-soft-hover: rgba(0, 95, 184, .14);
+  --win-accent-soft-text: #004c94;
+
+  --win-text-1: rgba(0, 0, 0, .894);
+  --win-text-2: rgba(0, 0, 0, .62);
+  --win-text-3: rgba(0, 0, 0, .446);
+
+  --win-base: #f3f3f3;
+  --win-layer: rgba(255, 255, 255, .5);
+  --win-card: rgba(255, 255, 255, .7);
+  --win-card-secondary: rgba(246, 246, 246, .5);
+  --win-card-stroke: rgba(0, 0, 0, .06);
+  --win-control: rgba(255, 255, 255, .7);
+  --win-control-hover: rgba(249, 249, 249, .5);
+  --win-control-pressed: rgba(249, 249, 249, .3);
+  --win-control-stroke-strong: rgba(0, 0, 0, .16);
+  --win-divider: rgba(0, 0, 0, .08);
+  --win-subtle-secondary: rgba(0, 0, 0, .037);
+  --win-subtle-tertiary: rgba(0, 0, 0, .024);
+
+  --win-critical: #c42b1c;
+  --win-critical-soft: rgba(196, 43, 28, .08);
+  --win-critical-soft-text: #9e1b0f;
+  --win-on-critical: #ffffff;
+
+  --win-dialog: #f9f9f9;
+  --win-inverse: #1f1f1f;
+  --win-on-inverse: #ffffff;
+  --win-focus: rgba(0, 0, 0, .894);
+  --win-focus-inner: rgba(255, 255, 255, .7);
+  --win-smoke: rgba(0, 0, 0, .3);
+  --win-selection: rgba(0, 95, 184, .22);
+  --win-scroll-thumb: rgba(0, 0, 0, .28);
+  --win-scroll-thumb-hover: rgba(0, 0, 0, .45);
+
+  --win-shadow-1: 0 2px 4px rgba(0, 0, 0, .08);
+  --win-shadow-2: 0 8px 16px rgba(0, 0, 0, .14);
+  --win-shadow-3: 0 32px 64px rgba(0, 0, 0, .19), 0 2px 21px rgba(0, 0, 0, .15);
+}
+
+/* 2b. WinUI 3 brushes — dark */
+html[data-ui="winui"][data-mode="dark"] {
+  --win-accent: #60cdff;
+  --win-on-accent: #000000;
+  --win-accent-hover: #7bd7ff;
+  --win-accent-active: #4fb8e6;
+  --win-accent-soft: rgba(96, 205, 255, .14);
+  --win-accent-soft-hover: rgba(96, 205, 255, .2);
+  --win-accent-soft-text: #60cdff;
+
+  --win-text-1: #ffffff;
+  --win-text-2: rgba(255, 255, 255, .77);
+  --win-text-3: rgba(255, 255, 255, .53);
+
+  --win-base: #202020;
+  --win-layer: rgba(58, 58, 58, .3);
+  --win-card: rgba(255, 255, 255, .05);
+  --win-card-secondary: rgba(255, 255, 255, .03);
+  --win-card-stroke: rgba(255, 255, 255, .09);
+  --win-control: rgba(255, 255, 255, .06);
+  --win-control-hover: rgba(255, 255, 255, .08);
+  --win-control-pressed: rgba(255, 255, 255, .03);
+  --win-control-stroke-strong: rgba(255, 255, 255, .16);
+  --win-divider: rgba(255, 255, 255, .09);
+  --win-subtle-secondary: rgba(255, 255, 255, .06);
+  --win-subtle-tertiary: rgba(255, 255, 255, .04);
+
+  --win-critical: #ff99a4;
+  --win-critical-soft: rgba(255, 153, 164, .14);
+  --win-critical-soft-text: #ff99a4;
+  --win-on-critical: #2b0000;
+
+  --win-dialog: #282828;
+  --win-inverse: #f2f2f2;
+  --win-on-inverse: #1a1a1a;
+  --win-focus: #ffffff;
+  --win-focus-inner: rgba(0, 0, 0, .7);
+  --win-smoke: rgba(0, 0, 0, .45);
+  --win-selection: rgba(96, 205, 255, .28);
+  --win-scroll-thumb: rgba(255, 255, 255, .28);
+  --win-scroll-thumb-hover: rgba(255, 255, 255, .45);
+
+  --win-shadow-1: 0 2px 4px rgba(0, 0, 0, .24);
+  --win-shadow-2: 0 8px 16px rgba(0, 0, 0, .32);
+  --win-shadow-3: 0 32px 64px rgba(0, 0, 0, .55), 0 2px 21px rgba(0, 0, 0, .4);
+}
+
+/* --------------------------------------------------------------------------
+   2c. Material 3 baseline purple — light
+   -------------------------------------------------------------------------- */
+html[data-ui="md3"] {
+  --md-primary: #6750a4;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #eaddff;
+  --md-on-primary-container: #21005d;
+  --md-secondary: #625b71;
+  --md-on-secondary: #ffffff;
+  --md-secondary-container: #e8def8;
+  --md-on-secondary-container: #1d192b;
+  --md-tertiary: #7d5260;
+  --md-on-tertiary: #ffffff;
+  --md-tertiary-container: #ffd8e4;
+  --md-on-tertiary-container: #31111d;
+  --md-error: #b3261e;
+  --md-on-error: #ffffff;
+  --md-error-container: #f9dedc;
+  --md-on-error-container: #410e0b;
+
+  --md-surface: #fef7ff;
+  --md-on-surface: #1d1b20;
+  --md-surface-variant: #e7e0ec;
+  --md-on-surface-variant: #49454f;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #f7f2fa;
+  --md-surface-container: #f3edf7;
+  --md-surface-container-high: #ece6f0;
+  --md-surface-container-highest: #e6e0e9;
+  --md-outline: #79747e;
+  --md-outline-variant: #cac4d0;
+  --md-inverse-surface: #322f35;
+  --md-inverse-on-surface: #f5eff7;
+
+  --md-card: #ffffff;
+  --md-accent-hover: #725ca9;
+  --md-accent-active: #7865b2;
+  --md-accent-soft-hover: #ded3ed;
+  --md-state-hover: rgba(29, 27, 32, .08);
+  --md-state-pressed: rgba(29, 27, 32, .12);
+  --md-scrim: rgba(0, 0, 0, .32);
+  --md-selection: rgba(103, 80, 164, .22);
+}
+
+/* 2d. Material 3 baseline purple — dark */
+html[data-ui="md3"][data-mode="dark"] {
+  --md-primary: #d0bcff;
+  --md-on-primary: #381e72;
+  --md-primary-container: #4f378b;
+  --md-on-primary-container: #eaddff;
+  --md-secondary: #ccc2dc;
+  --md-on-secondary: #332d41;
+  --md-secondary-container: #4a4458;
+  --md-on-secondary-container: #e8def8;
+  --md-tertiary: #efb8c8;
+  --md-on-tertiary: #492532;
+  --md-tertiary-container: #633b48;
+  --md-on-tertiary-container: #ffd8e4;
+  --md-error: #f2b8b5;
+  --md-on-error: #601410;
+  --md-error-container: #8c1d18;
+  --md-on-error-container: #f9dedc;
+
+  --md-surface: #141218;
+  --md-on-surface: #e6e0e9;
+  --md-surface-variant: #49454f;
+  --md-on-surface-variant: #cac4d0;
+  --md-surface-container-lowest: #0f0d13;
+  --md-surface-container-low: #1d1b20;
+  --md-surface-container: #211f26;
+  --md-surface-container-high: #2b2930;
+  --md-surface-container-highest: #36343b;
+  --md-outline: #938f99;
+  --md-outline-variant: #49454f;
+  --md-inverse-surface: #e6e0e9;
+  --md-inverse-on-surface: #322f35;
+
+  --md-card: #1d1b20;
+  --md-accent-hover: #c6b2f8;
+  --md-accent-active: #c0abf4;
+  --md-accent-soft-hover: #514b60;
+  --md-state-hover: rgba(230, 224, 233, .08);
+  --md-state-pressed: rgba(230, 224, 233, .12);
+  --md-scrim: rgba(0, 0, 0, .5);
+  --md-selection: rgba(208, 188, 255, .28);
+}
+
+/* --------------------------------------------------------------------------
+   2e. Reader surfaces — platform × mode
+   --reader-paper / --reader-paper-ink / --reader-link / --reader-selection-bg
+   / --reader-selection-ink are read by media.js and injected into the EPUB
+   iframe. Keep those names stable. PDF paper stays white inside dark chrome.
+   -------------------------------------------------------------------------- */
+
+/* WinUI light is also the default first paint. */
+:root {
+  --reader-paper: #ffffff;
+  --reader-paper-ink: #1a1a1a;
+  --reader-chrome: #f9f9f9;
+  --reader-chrome-raised: #ffffff;
+  --reader-chrome-border: rgba(0, 0, 0, .08);
+  --reader-link: #005fb8;
+  --reader-selection-bg: rgba(0, 95, 184, .22);
+  --reader-selection-ink: #1a1a1a;
+  --reader-pdf-paper: #ffffff;
+}
+
+html[data-ui="winui"][data-mode="dark"] {
+  --reader-paper: #272727;
+  --reader-paper-ink: #ffffff;
+  --reader-chrome: #202020;
+  --reader-chrome-raised: #2b2b2b;
+  --reader-chrome-border: rgba(255, 255, 255, .09);
+  --reader-link: #60cdff;
+  --reader-selection-bg: rgba(96, 205, 255, .28);
+  --reader-selection-ink: #ffffff;
+  --reader-pdf-paper: #ffffff;
+}
+
+html[data-ui="md3"] {
+  --reader-paper: #ffffff;
+  --reader-paper-ink: #1d1b20;
+  --reader-chrome: #f3edf7;
+  --reader-chrome-raised: #ece6f0;
+  --reader-chrome-border: #cac4d0;
+  --reader-link: #6750a4;
+  --reader-selection-bg: rgba(103, 80, 164, .22);
+  --reader-selection-ink: #1d1b20;
+  --reader-pdf-paper: #ffffff;
+}
+
+html[data-ui="md3"][data-mode="dark"] {
+  --reader-paper: #1d1b20;
+  --reader-paper-ink: #e6e0e9;
+  --reader-chrome: #211f26;
+  --reader-chrome-raised: #2b2930;
+  --reader-chrome-border: #49454f;
+  --reader-link: #d0bcff;
+  --reader-selection-bg: rgba(208, 188, 255, .28);
+  --reader-selection-ink: #e6e0e9;
+  --reader-pdf-paper: #ffffff;
+}
+
+/* --------------------------------------------------------------------------
+   3a. WinUI 3 — type ramp, metrics, semantic aliases
+   -------------------------------------------------------------------------- */
+html[data-ui="winui"] {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+
+  --fs-display: 28px;
+  --lh-display: 36px;
+  --fw-display: 600;
+  --fs-headline: 20px;
+  --lh-headline: 28px;
+  --fw-headline: 600;
+  --fs-title-lg: 20px;
+  --lh-title-lg: 28px;
+  --fw-title-lg: 600;
+  --fs-title: 14px;
+  --lh-title: 20px;
+  --fw-title: 600;
+  --fs-body-lg: 18px;
+  --lh-body-lg: 24px;
+  --fs-body: 14px;
+  --lh-body: 20px;
+  --fs-body-sm: 12px;
+  --lh-body-sm: 16px;
+  --fs-label: 14px;
+  --lh-label: 20px;
+  --fw-label: 400;
+  --fs-label-sm: 12px;
+  --lh-label-sm: 16px;
+  --fs-caption: 12px;
+  --lh-caption: 16px;
+  --fs-hero: 24px;
+  --lh-hero: 32px;
+  --fw-hero: 600;
+  --fs-count: 40px;
+  --lh-count: 48px;
+  --fw-body: 400;
+  --fw-strong: 600;
+
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-overlay: 8px;
+
+  --control-h: 32px;
+  --control-h-sm: 28px;
+  --btn-radius: 4px;
+  --btn-pad-x: 11px;
+  --btn-icon-size: 16px;
+  --field-h: 32px;
+  --field-pad: 5px 11px;
+  --field-radius: 4px;
+  --icon-size: 18px;
+  --nav-icon-size: 16px;
+  --tile-size: 40px;
+  --tile-radius: 4px;
+  --row-h: 56px;
+  --brand-size: 32px;
+  --dialog-w: 548px;
+  --dialog-pad: 24px;
+  --toast-radius: 4px;
+  --disabled-opacity: .4;
+  --scroll-size: 10px;
+  --content-max: 1120px;
+  --page-pad-x: 24px;
+  --page-pad-y: 24px;
+  --nav-w: 320px;
+  --nav-radius: 4px;
+
+  --bg: var(--win-base);
+  --layer: var(--win-layer);
+  --surface: var(--win-card);
+  --surface-2: var(--win-card-secondary);
+  --text: var(--win-text-1);
+  --text-2: var(--win-text-2);
+  --text-3: var(--win-text-3);
+  --border: var(--win-card-stroke);
+  --border-strong: var(--win-control-stroke-strong);
+  --divider: var(--win-divider);
+
+  --accent: var(--win-accent);
+  --on-accent: var(--win-on-accent);
+  --accent-hover: var(--win-accent-hover);
+  --accent-active: var(--win-accent-active);
+  --accent-soft: var(--win-accent-soft);
+  --accent-soft-hover: var(--win-accent-soft-hover);
+  --on-accent-soft: var(--win-accent-soft-text);
+  --danger: var(--win-critical);
+  --on-danger: var(--win-on-critical);
+  --danger-soft: var(--win-critical-soft);
+  --on-danger-soft: var(--win-critical-soft-text);
+
+  --fill-subtle-hover: var(--win-subtle-secondary);
+  --fill-subtle-pressed: var(--win-subtle-tertiary);
+  --control-bg: var(--win-control);
+  --control-bg-hover: var(--win-control-hover);
+  --control-bg-pressed: var(--win-control-pressed);
+  --field-bg: var(--win-control);
+  --field-border: var(--win-control-stroke-strong);
+
+  --nav-bg: var(--win-layer);
+  --nav-border: var(--win-divider);
+  --nav-selected-bg: var(--win-subtle-secondary);
+  --focus-color: var(--win-focus);
+  --focus-inner: var(--win-focus-inner);
+  --scrim: var(--win-smoke);
+  --selection-bg: var(--win-selection);
+  --selection-fg: inherit;
+
+  --dialog-bg: var(--win-dialog);
+  --dialog-border: var(--win-card-stroke);
+  --toast-bg: var(--win-dialog);
+  --toast-fg: var(--win-text-1);
+  --inverse-surface: var(--win-inverse);
+  --on-inverse-surface: var(--win-on-inverse);
+
+  --shadow-1: var(--win-shadow-1);
+  --shadow-2: var(--win-shadow-2);
+  --shadow-3: var(--win-shadow-3);
+
+  --hero-bg: linear-gradient(140deg, var(--win-accent-soft), transparent 62%), var(--win-card);
+  --hero-fg: var(--win-text-1);
+  --hero-muted: var(--win-text-2);
+  --hero-muted-opacity: 1;
+  --hero-border: var(--win-card-stroke);
+  --review-bg: var(--win-card);
+  --review-fg: var(--win-text-1);
+  --review-muted: var(--win-text-2);
+  --review-muted-opacity: 1;
+  --review-count-fg: var(--win-accent);
+  --review-border: var(--win-card-stroke);
+
+  --tile-video-bg: var(--win-accent-soft);
+  --tile-video-fg: var(--win-accent);
+  --tile-pdf-bg: var(--win-critical-soft);
+  --tile-pdf-fg: var(--win-critical);
+  --tile-book-bg: var(--win-subtle-secondary);
+  --tile-book-fg: var(--win-text-1);
+
+  --scroll-thumb: var(--win-scroll-thumb);
+  --scroll-thumb-hover: var(--win-scroll-thumb-hover);
+}
+
+/* --------------------------------------------------------------------------
+   3b. Material 3 — type ramp, metrics, semantic aliases
+   -------------------------------------------------------------------------- */
+html[data-ui="md3"] {
+  --font-ui: Roboto, "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei UI", "Heiti SC", system-ui, sans-serif;
+  --font-display: var(--font-ui);
+
+  --fs-display: 32px;
+  --lh-display: 40px;
+  --fw-display: 400;
+  --fs-headline: 28px;
+  --lh-headline: 36px;
+  --fw-headline: 400;
+  --fs-title-lg: 22px;
+  --lh-title-lg: 28px;
+  --fw-title-lg: 400;
+  --fs-title: 16px;
+  --lh-title: 24px;
+  --fw-title: 500;
+  --fs-body-lg: 16px;
+  --lh-body-lg: 24px;
+  --fs-body: 14px;
+  --lh-body: 20px;
+  --fs-body-sm: 12px;
+  --lh-body-sm: 16px;
+  --fs-label: 14px;
+  --lh-label: 20px;
+  --fw-label: 500;
+  --fs-label-sm: 12px;
+  --lh-label-sm: 16px;
+  --fs-caption: 11px;
+  --lh-caption: 16px;
+  --fs-hero: 28px;
+  --lh-hero: 36px;
+  --fw-hero: 400;
+  --fs-count: 44px;
+  --lh-count: 52px;
+  --fw-body: 400;
+  --fw-strong: 500;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-overlay: 28px;
+
+  --control-h: 40px;
+  --control-h-sm: 40px;
+  --btn-radius: var(--radius-pill);
+  --btn-pad-x: 24px;
+  --btn-icon-size: 18px;
+  --field-h: 56px;
+  --field-pad: 16px;
+  --field-radius: 4px;
+  --icon-size: 20px;
+  --nav-icon-size: 24px;
+  --tile-size: 40px;
+  --tile-radius: 12px;
+  --row-h: 72px;
+  --brand-size: 40px;
+  --dialog-w: 460px;
+  --dialog-pad: 24px;
+  --toast-radius: 4px;
+  --disabled-opacity: .38;
+  --scroll-size: 8px;
+  --content-max: 1180px;
+  --page-pad-x: 24px;
+  --page-pad-y: 24px;
+  --nav-w: 80px;
+  --nav-radius: var(--radius-pill);
+  --focus-width: 3px;
+
+  --bg: var(--md-surface);
+  --layer: var(--md-surface);
+  --surface: var(--md-card);
+  --surface-2: var(--md-surface-container);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-3: var(--md-outline);
+  --border: var(--md-outline-variant);
+  --border-strong: var(--md-outline);
+  --divider: var(--md-outline-variant);
+
+  --accent: var(--md-primary);
+  --on-accent: var(--md-on-primary);
+  --accent-hover: var(--md-accent-hover);
+  --accent-active: var(--md-accent-active);
+  --accent-soft: var(--md-secondary-container);
+  --accent-soft-hover: var(--md-accent-soft-hover);
+  --on-accent-soft: var(--md-on-secondary-container);
+  --danger: var(--md-error);
+  --on-danger: var(--md-on-error);
+  --danger-soft: var(--md-error-container);
+  --on-danger-soft: var(--md-on-error-container);
+
+  --fill-subtle-hover: var(--md-state-hover);
+  --fill-subtle-pressed: var(--md-state-pressed);
+  --control-bg: transparent;
+  --control-bg-hover: var(--md-state-hover);
+  --control-bg-pressed: var(--md-state-pressed);
+  --field-bg: transparent;
+  --field-border: var(--md-outline);
+
+  --nav-bg: var(--md-surface);
+  --nav-border: transparent;
+  --nav-selected-bg: var(--md-secondary-container);
+  --focus-color: var(--md-primary);
+  --scrim: var(--md-scrim);
+  --selection-bg: var(--md-selection);
+  --selection-fg: inherit;
+
+  --dialog-bg: var(--md-surface-container-high);
+  --dialog-border: transparent;
+  --toast-bg: var(--md-inverse-surface);
+  --toast-fg: var(--md-inverse-on-surface);
+  --inverse-surface: var(--md-inverse-surface);
+  --on-inverse-surface: var(--md-inverse-on-surface);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px 1px rgba(0, 0, 0, .15);
+  --shadow-2: 0 1px 2px rgba(0, 0, 0, .3), 0 2px 6px 2px rgba(0, 0, 0, .15);
+  --shadow-3: 0 1px 3px rgba(0, 0, 0, .3), 0 4px 8px 3px rgba(0, 0, 0, .15);
+  --nav-shadow: 0 -1px 3px rgba(0, 0, 0, .12);
+
+  --hero-bg: var(--md-primary-container);
+  --hero-fg: var(--md-on-primary-container);
+  --hero-muted: var(--md-on-primary-container);
+  --hero-muted-opacity: .86;
+  --hero-border: transparent;
+  --review-bg: var(--md-tertiary-container);
+  --review-fg: var(--md-on-tertiary-container);
+  --review-muted: var(--md-on-tertiary-container);
+  --review-muted-opacity: .82;
+  --review-count-fg: var(--md-on-tertiary-container);
+  --review-border: transparent;
+
+  --tile-video-bg: var(--md-primary-container);
+  --tile-video-fg: var(--md-on-primary-container);
+  --tile-pdf-bg: var(--md-error-container);
+  --tile-pdf-fg: var(--md-on-error-container);
+  --tile-book-bg: var(--md-tertiary-container);
+  --tile-book-fg: var(--md-on-tertiary-container);
+
+  --scroll-thumb: var(--md-outline-variant);
+  --scroll-thumb-hover: var(--md-outline);
+}

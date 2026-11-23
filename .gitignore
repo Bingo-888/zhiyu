@@ -6,3 +6,5 @@ release/
 *.local
 android/.gradle/
 android/local.properties
+
+.slim/deepwork/
