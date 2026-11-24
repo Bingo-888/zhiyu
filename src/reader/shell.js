@@ -64,6 +64,13 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+function finiteOrNull(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && !value.trim()) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function readInitialUi(value) {
   const raw = isRecord(value) ? (isRecord(value.ui) ? value.ui : value) : {};
   return {
@@ -680,11 +687,13 @@ export function createReaderShell(container, options = {}) {
 
   function setProgress(progress = {}) {
     const requested = Number(progress.percent);
+    const page = finiteOrNull(progress.page);
+    const total = finiteOrNull(progress.total);
     lastProgress = {
       percent: Number.isFinite(requested) ? clamp(requested, 0, 100) : lastProgress.percent,
       chapter: progress.chapter === null || progress.chapter === undefined ? '' : String(progress.chapter),
-      page: Number.isFinite(Number(progress.page)) ? Math.max(1, Math.round(Number(progress.page))) : null,
-      total: Number.isFinite(Number(progress.total)) ? Math.max(0, Math.round(Number(progress.total))) : null,
+      page: page === null ? null : Math.max(1, Math.round(page)),
+      total: total === null ? null : Math.max(0, Math.round(total)),
     };
     if (!progressDragging) progressInput.value = String(lastProgress.percent);
     paintProgress(lastProgress.percent);

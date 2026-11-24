@@ -139,7 +139,7 @@ export async function mountBookReader(shell, options = {}) {
   let progressTimer = 0;
   let saveTimer = 0;
   let saveQueue = Promise.resolve();
-  let saveDirty = false;
+  let saveVersion = 0;
   let settingsUI = null;
   let selectionTimer = 0;
   let selectionSnapshot = null;
@@ -294,7 +294,7 @@ export async function mountBookReader(shell, options = {}) {
 
   function scheduleSettingsSave() {
     if (!settingsApi.save) return;
-    saveDirty = true;
+    const version = ++saveVersion;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = 0;
@@ -304,7 +304,7 @@ export async function mountBookReader(shell, options = {}) {
         const saved = await settingsApi.save(next);
         if (closed || signal.aborted || !saved) return;
         persisted = normalizeReaderPreferences(saved);
-        if (!saveDirty) {
+        if (version === saveVersion) {
           preferences = persisted;
           syncSettingsUI();
         }
@@ -316,6 +316,7 @@ export async function mountBookReader(shell, options = {}) {
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = 0;
+      saveVersion++;
       const next = preferences;
       saveQueue = saveQueue.then(async () => {
         if (closed || signal.aborted || !settingsApi.save) return;
@@ -951,10 +952,22 @@ export async function mountBookReader(shell, options = {}) {
   }
 
   function addNote() {
-    if (!selectionSnapshot?.cfi) return;
+    if (!selectionSnapshot?.cfi || signal.aborted) return Promise.resolve(null);
     const snapshot = selectionSnapshot;
     const existing = annotations.find(item => item.type === 'note' && item.cfi === snapshot.cfi);
     return new Promise(resolve => {
+      const dialog = document.getElementById('dialog');
+      let settled = false;
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        dialog?.removeEventListener('close', onClose);
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      };
+      const onClose = () => { if (!dialog?.open) finish(null); };
+      const onAbort = () => finish(null);
+      signal.addEventListener('abort', onAbort, { once: true });
       modal('记笔记',
         '<p class="muted smaller">' + html(clean(snapshot.text, 300)) + '</p>'
         + '<label>笔记<textarea name="note" required maxlength="4000">'
@@ -975,8 +988,9 @@ export async function mountBookReader(shell, options = {}) {
           });
           if (!record) throw new Error('无法保存这条笔记');
           await addAnnotation(record);
-          resolve(record);
+          finish(record);
         });
+      dialog?.addEventListener('close', onClose);
     });
   }
 
