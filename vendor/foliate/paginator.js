@@ -202,8 +202,10 @@ const makeMarginals = (length, part) => Array.from({ length }, () => {
     return div
 })
 
+// 知屿 0.3.0 teardown guard: iframe nodes can be gone while a queued frame runs.
 const setStylesImportant = (el, styles) => {
-    const { style } = el
+    const style = el?.style
+    if (!style) return
     for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
 }
 
@@ -292,6 +294,7 @@ class View {
     scrolled({ gap, columnWidth }) {
         const vertical = this.#vertical
         const doc = this.document
+        if (!doc?.documentElement || !doc.body) return
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'padding': vertical ? `${gap}px 0` : `0 ${gap}px`,
@@ -311,6 +314,7 @@ class View {
         this.#size = vertical ? height : width
 
         const doc = this.document
+        if (!doc?.documentElement || !doc.body) return
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${Math.trunc(columnWidth)}px`,
@@ -360,7 +364,9 @@ class View {
         }
     }
     expand() {
-        const { documentElement } = this.document
+        const doc = this.document
+        const documentElement = doc?.documentElement
+        if (!documentElement) return
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
             const otherSide = this.#vertical ? 'width' : 'height'
@@ -416,7 +422,8 @@ class View {
         return this.#overlayer
     }
     destroy() {
-        if (this.document) this.#observer.unobserve(this.document.body)
+        const doc = this.document
+        if (doc?.body) this.#observer.unobserve(doc.body)
     }
 }
 
@@ -621,7 +628,9 @@ export class Paginator extends HTMLElement {
 
         this.#mediaQueryListener = () => {
             if (!this.#view) return
-            this.#background.style.background = getBackground(this.#view.document)
+            const doc = this.#view.document
+            if (!doc?.body) return
+            this.#background.style.background = getBackground(doc)
         }
         this.#mediaQuery.addEventListener('change', this.#mediaQueryListener)
     }
@@ -753,10 +762,12 @@ export class Paginator extends HTMLElement {
     }
     render() {
         if (!this.#view) return
+        if (!this.#view?.document?.body) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
         }))
+        if (!this.#view?.document?.body) return
         this.#scrollToAnchor(this.#anchor)
     }
     get scrolled() {
@@ -943,14 +954,17 @@ export class Paginator extends HTMLElement {
         await this.#scrollToPage(newPage + 1, reason)
     }
     #getVisibleRange() {
-        if (this.scrolled) return getVisibleRange(this.#view.document,
+        const doc = this.#view?.document
+        if (!doc?.body) return null
+        if (this.scrolled) return getVisibleRange(doc,
             this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())
         const size = this.#rtl ? -this.size : this.size
-        return getVisibleRange(this.#view.document,
+        return getVisibleRange(doc,
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
         const range = this.#getVisibleRange()
+        if (!range) return
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor
         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
@@ -1109,18 +1123,22 @@ export class Paginator extends HTMLElement {
         } else $style.textContent = styles
 
         // NOTE: needs `requestAnimationFrame` in Chromium
-        requestAnimationFrame(() =>
-            this.#background.style.background = getBackground(this.#view.document))
+        // 知屿 0.3.0 teardown guard: the iframe may be gone before this frame runs.
+        requestAnimationFrame(() => {
+            const doc = this.#view?.document
+            if (!doc?.body) return
+            this.#background.style.background = getBackground(doc)
+        })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand?.())
     }
     focusView() {
-        this.#view.document.defaultView.focus()
+        this.#view?.document?.defaultView?.focus?.()
     }
     destroy() {
         this.#observer.unobserve(this)
-        this.#view.destroy()
+        this.#view?.destroy()
         this.#view = null
         this.sections[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)

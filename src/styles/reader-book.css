@@ -1,0 +1,239 @@
+/* 知屿 0.3.0 — book (EPUB / MOBI / AZW3) surface and reader controls. */
+
+.reader-book-stage {
+  position: absolute;
+  inset: 0;
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--reader-paper-ink);
+  background: var(--reader-paper);
+}
+
+.reader-book-stage > foliate-view,
+.reader-book-stage .book-reader {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  color: var(--reader-paper-ink);
+  background: var(--reader-paper);
+}
+
+.reader-search,
+.reader-panel-toolbar .reader-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reader-search input[type="search"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.reader-search-submit {
+  flex: none;
+  min-width: 36px;
+  padding-inline: 8px;
+}
+
+.reader-search-results,
+.reader-search-state {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.reader-search-total {
+  margin: 4px 0 8px;
+  color: var(--text-2);
+  font-size: var(--fs-label-sm);
+}
+
+.reader-search-result {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.reader-search-result:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.reader-search-results details {
+  border-bottom: 1px solid var(--reader-chrome-border);
+}
+
+.reader-search-results summary {
+  padding: 8px 4px;
+  color: var(--text-2);
+  font-size: var(--fs-label-sm);
+  cursor: pointer;
+}
+
+.reader-toc-item {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.reader-toc-item:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.reader-toc-item[aria-current="location"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.reader-annotation-list {
+  display: grid;
+  gap: 2px;
+}
+
+.reader-annotation-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--reader-chrome-border);
+}
+
+.reader-annotation-text {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.reader-annotation-meta {
+  grid-column: 1;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-label-sm);
+}
+
+.reader-annotation-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.reader-color-select {
+  max-width: 82px;
+  min-height: 30px;
+  padding: 2px 4px;
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--field-bg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.reader-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.reader-theme-option {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--reader-chrome-border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--fs-label-sm);
+}
+
+.reader-theme-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.reader-setting-block {
+  display: grid;
+  gap: 6px;
+  margin-block: 10px;
+}
+
+.reader-setting-block > input[type="range"] {
+  width: 100%;
+}
+
+.reader-font-stepper {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+}
+
+.reader-font-stepper .button {
+  min-width: 38px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.reader-font-size {
+  min-width: 56px;
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: var(--fs-label-sm);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--reader-chrome-border);
+}
+
+.reader-scope {
+  margin: 6px 0;
+}
+
+.reader-segmented .button {
+  min-height: 36px;
+}
+
+@media (max-width: 700px) {
+  .reader-annotation-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  html[data-ui="md3"] .reader-theme-option {
+    min-height: 48px;
+  }
+}

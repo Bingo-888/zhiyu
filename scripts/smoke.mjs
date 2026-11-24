@@ -63,13 +63,20 @@ const server = createServer(async (request, response) => {
 });
 
 function pdfFixture() {
-  const stream = 'BT /F1 20 Tf 72 690 Td (' + pdfText + ') Tj ET';
+  // Two pages so the reader can prove continuous placeholders, page jumps,
+  // per-page bookmarks and full-text search results across pages.
+  const streams = [
+    'BT /F1 20 Tf 72 690 Td (' + pdfText + ') Tj ET',
+    'BT /F1 20 Tf 72 690 Td (A test for PDF.js second page) Tj ET',
+  ];
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream',
+    '<< /Length ' + streams[0].length + ' >>\nstream\n' + streams[0] + '\nendstream',
+    '<< /Length ' + streams[1].length + ' >>\nstream\n' + streams[1] + '\nendstream',
   ];
   let file = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {
@@ -78,8 +85,8 @@ function pdfFixture() {
     return String(offset).padStart(10, '0') + ' 00000 n \n';
   });
   const xref = file.length;
-  file += 'xref\n0 6\n0000000000 65535 f \n' + offsets.join('')
-    + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  file += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n' + offsets.join('')
+    + 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
   return Buffer.from(file);
 }
 
@@ -140,31 +147,37 @@ async function browse(page, destination) {
   });
   const heading = label => page.getByRole('heading', { name: label, exact: true });
   const headingOn = (target, label) => target.getByRole('heading', { name: label, exact: true });
-  async function openResourceReader(name) {
+  async function openResourceReader(name, kind) {
     await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
     const link = page.getByRole('link', { name });
     await link.waitFor();
     const separateWindow = destination !== 'android'
       && await page.evaluate(() => !matchMedia('(max-width: 700px)').matches);
-    if (!separateWindow) {
+    let readerPage = page;
+    if (separateWindow) {
+      const opened = destination === 'electron'
+        ? app.waitForEvent('window')
+        : page.waitForEvent('popup');
       await link.click();
-      await page.locator('.reader-screen').waitFor();
-      return page;
+      readerPage = await opened;
+      readerPage.on('pageerror', error => {
+        errors.push(error.message);
+        console.error('Reader page error:', error.stack || error.message);
+      });
+      readerPage.on('console', message => {
+        if (message.type() === 'error') console.error('Reader console:', message.text());
+      });
+      await readerPage.waitForLoadState('domcontentloaded');
+    } else {
+      await link.click();
     }
-    const opened = destination === 'electron'
-      ? app.waitForEvent('window')
-      : page.waitForEvent('popup');
-    await link.click();
-    const readerPage = await opened;
-    readerPage.on('pageerror', error => {
-      errors.push(error.message);
-      console.error('Reader page error:', error.stack || error.message);
-    });
-    readerPage.on('console', message => {
-      if (message.type() === 'error') console.error('Reader console:', message.text());
-    });
-    await readerPage.waitForLoadState('domcontentloaded');
     await readerPage.locator('.reader-screen').waitFor();
+    if (kind === 'book') await readerPage.locator('foliate-view').waitFor();
+    if (kind === 'pdf') await readerPage.locator('.pdf-pages').waitFor();
+    if (separateWindow) {
+      assert.match(await readerPage.evaluate(() => location.hash), /^#reader\//,
+        '桌面阅读器应打开独立的 #reader 窗口');
+    }
     return readerPage;
   }
   async function closeReader(readerPage) {
@@ -173,6 +186,143 @@ async function browse(page, destination) {
       return;
     }
     await readerPage.close();
+  }
+  // 阅读器外壳默认自动隐藏上下栏；鼠标移到上边缘（或手机点书页中央）唤出。
+  async function revealChrome(target, { tap = false } = {}) {
+    if (tap) {
+      const hidden = await target.evaluate(() =>
+        document.querySelector('.reader-screen')?.dataset.chrome !== 'visible');
+      if (hidden) {
+        const box = await target.locator('.reader-stage').boundingBox();
+        if (box) await target.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      }
+    }
+    const width = await target.evaluate(() => innerWidth);
+    await target.mouse.move(Math.round(width / 2), 12);
+    await target.waitForFunction(() =>
+      document.querySelector('.reader-screen')?.dataset.chrome === 'visible');
+  }
+  function navTrigger(target) {
+    return target.locator('.reader-actions [data-reader-action="nav"]');
+  }
+  async function readerPanel(target, name) {
+    const panel = target.locator('[data-reader-panel="' + name + '"]');
+    if (await panel.isVisible()) return panel;
+    // 模态/手机 sheet 打开时遮罩会盖住顶栏按钮，先关掉另一个面板。
+    for (const other of ['nav', 'settings']) {
+      if (other === name) continue;
+      if (await target.locator('[data-reader-panel="' + other + '"]').isVisible()) {
+        await closeReaderPanel(target, other);
+      }
+    }
+    await revealChrome(target);
+    if (name === 'nav') await navTrigger(target).click();
+    else await target.locator('[data-reader-action="settings"]').click();
+    await panel.waitFor({ state: 'visible' });
+    return panel;
+  }
+  async function readerTab(target, name, tab) {
+    const panel = await readerPanel(target, name);
+    const button = panel.locator('[data-reader-tab="' + tab + '"]');
+    if (await button.getAttribute('aria-selected') !== 'true') await button.click();
+    await panel.locator('[data-reader-tab="' + tab + '"][aria-selected="true"]').waitFor();
+    return panel;
+  }
+  async function closeReaderPanel(target, name) {
+    const panel = target.locator('[data-reader-panel="' + name + '"]');
+    if (!(await panel.isVisible())) return;
+    await panel.locator('.reader-panel-close').click();
+    await panel.waitFor({ state: 'hidden' });
+  }
+  async function waitReaderReady(target) {
+    await target.waitForFunction(() => Boolean(document.querySelector('.reader-status')?.hidden));
+  }
+  async function waitBookText(target, text) {
+    await target.waitForFunction(needle => document.querySelector('foliate-view')?.renderer?.getContents()
+      .some(({ doc }) => doc.body?.textContent?.includes(needle)), text);
+  }
+  async function waitBookChapter(target, chapter) {
+    await target.waitForFunction(label =>
+      (document.querySelector('[data-reader-chapter]')?.textContent || '').includes(label), chapter);
+  }
+  // 高亮 overlay：Foliate 的 Overlayer.highlight 给 <g> 设置 fill=rgba(250, 204, 21, …)，
+  // 高亮+笔记时会包一层无 fill 的 <g>，因此同时检查后代 <g> 的属性/内联/计算样式。
+  async function waitHighlightOverlay(target) {
+    await target.waitForFunction(() => {
+      const view = document.querySelector('foliate-view');
+      const contents = view?.renderer?.getContents?.() || [];
+      const isYellow = value => {
+        const text = String(value || '');
+        return /250[\s,]+204[\s,]+21/.test(text) || /rgba\(\s*250\b/.test(text);
+      };
+      return contents.some(({ overlayer }) => {
+        const svg = overlayer?.element;
+        if (!svg) return false;
+        return [...svg.querySelectorAll('g')].some(group => {
+          if (isYellow(group.getAttribute('fill')) || isYellow(group.style?.fill)) return true;
+          try { return isYellow(getComputedStyle(group).fill); } catch { return false; }
+        });
+      });
+    });
+  }
+  // waitForFunction 会在 Promise resolve（即使值为 false）时直接返回，
+  // 因此 IndexedDB 这类异步断言必须自己在 Node 侧轮询。
+  async function waitForIdb(target, probe, arg, message) {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      if (await target.evaluate(probe, arg)) return;
+      if (Date.now() > deadline) throw new Error(message);
+      await target.waitForTimeout(100);
+    }
+  }
+  const readerResourceId = target =>
+    target.evaluate(() => decodeURIComponent(location.hash.split('/').at(-1)));
+  // 在 foliate-view 当前 iframe 内用 Range 选中一段正文并触发 selectionchange，
+  // 让 book-selection.js 生成 CFI 并显示选区菜单。
+  async function selectBookParagraph(target, sectionText, paragraphText) {
+    await target.evaluate(({ section, paragraph }) => {
+      const view = document.querySelector('foliate-view');
+      const contents = view?.renderer?.getContents?.() || [];
+      const content = contents.find(item => item?.doc?.body?.textContent?.includes(section)) || contents[0];
+      const doc = content?.doc;
+      if (!doc) throw new Error('书页选区测试找不到当前 iframe');
+      const blocks = [...doc.querySelectorAll('p, h1, h2, li, blockquote')];
+      const node = blocks.find(element => element.textContent.includes(paragraph))
+        || blocks.find(element => (element.textContent || '').trim().length > 4)
+        || doc.body;
+      const range = doc.createRange();
+      range.selectNodeContents(node);
+      const selection = doc.getSelection();
+      if (!selection) throw new Error('书页选区测试无法访问 Selection');
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const SelectionEvent = doc.defaultView?.Event || Event;
+      doc.dispatchEvent(new SelectionEvent('selectionchange'));
+    }, { section: sectionText, paragraph: paragraphText });
+    const menu = target.locator('.reader-selection-menu');
+    await menu.waitFor({ state: 'visible' });
+    return menu;
+  }
+  // 等 annotations store 里出现指定类型的记录（DB v2 resourceId 索引）。
+  async function waitAnnotations(target, resourceId, types) {
+    await waitForIdb(target, ({ resourceId: id, wanted }) => new Promise(resolve => {
+      const open = indexedDB.open('zhiyu');
+      open.onsuccess = () => {
+        const db = open.result;
+        let request;
+        try {
+          request = db.transaction('annotations').objectStore('annotations')
+            .index('resourceId').getAll(id);
+        } catch { db.close(); resolve(false); return; }
+        request.onsuccess = () => {
+          const records = Array.isArray(request.result) ? request.result : [];
+          resolve(wanted.every(type => records.some(record => record.type === type)));
+          db.close();
+        };
+        request.onerror = () => { resolve(false); db.close(); };
+      };
+      open.onerror = () => resolve(false);
+    }), { resourceId, wanted: types }, '等待标注写入 IndexedDB 超时');
   }
   if (destination === 'browser') await page.goto(base);
   await heading('学习总览').waitFor();
@@ -207,101 +357,262 @@ async function browse(page, destination) {
   await upload(page, destination, page.getByRole('button', { name: '导入资料', exact: true }), '#import-file', files);
   await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
   await page.getByRole('link', { name: /阅读测试/ }).waitFor();
-  let readerPage = await openResourceReader(/阅读测试/);
-  await readerPage.locator('canvas[aria-label="PDF 第 1 页"]').waitFor();
+  let readerPage = await openResourceReader(/阅读测试/, 'pdf');
+  await waitReaderReady(readerPage);
+  await readerPage.waitForFunction(() => /第 \d+ \/ 2 页/.test(
+    document.querySelector('[data-reader-page]')?.textContent || ''));
+  assert.equal(await readerPage.locator('.pdf-page').count(), 2, 'PDF 连续模式应有两页占位');
+  await readerPage.locator('.pdf-page[data-page="1"] canvas').waitFor();
   assert.ok(await readerPage.evaluate(() => {
     const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
     return screen && Math.abs(screen.width - innerWidth) < 2 && Math.abs(screen.height - innerHeight) < 2
       && getComputedStyle(document.querySelector('.sidebar')).display === 'none';
   }), '阅读界面未占满窗口或仍显示应用侧栏');
-  await readerPage.getByRole('button', { name: '用 AI 学习本页' }).click();
+  // 书签：顶栏按钮 -> 导航面板书签 tab。
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-actions [data-reader-action="bookmark"]').click();
+  await readerPage.waitForFunction(() =>
+    document.querySelector('.reader-bookmark')?.getAttribute('aria-pressed') === 'true');
+  let readerNav = await readerTab(readerPage, 'nav', 'bookmarks');
+  await readerNav.locator('.pdf-bookmark-row').first().waitFor();
+  assert.match(await readerNav.locator('.pdf-bookmark-row').first().textContent(), /第 1 页/);
+  // 页码跳转：设置面板 -> 页面 tab -> 跳到第 2 页。
+  let readerSettings = await readerTab(readerPage, 'settings', 'page');
+  await readerSettings.getByLabel('跳转到 PDF 页码').fill('2');
+  await readerSettings.getByRole('button', { name: '跳转', exact: true }).click();
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'));
+  await readerPage.locator('.pdf-page[data-page="2"] canvas').waitFor();
+  assert.equal((await readerPage.locator('[data-reader-percent]').textContent()).trim(), '100%');
+  // 全文搜索：结果分页列出，点击第一条跳回第 1 页。
+  readerNav = await readerTab(readerPage, 'nav', 'toc');
+  await readerNav.getByLabel('搜索 PDF 全文').fill('A test');
+  await readerNav.getByLabel('搜索 PDF 全文').press('Enter');
+  await readerNav.locator('.pdf-search-summary').waitFor();
+  assert.match(await readerNav.locator('.pdf-search-summary').textContent(), /共 2 处/);
+  await readerNav.locator('.pdf-search-match').first().click();
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 1 / 2 页'));
+  // 先确认第 1 页已写入 resources.position，避免 reload 时恢复成第 2 页。
+  const pdfResourceId = await readerResourceId(readerPage);
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('resources').objectStore('resources').get(id);
+      request.onsuccess = () => { resolve(Number(request.result?.position) === 1); db.close(); };
+      request.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), pdfResourceId, '等待 PDF 阅读进度写入超时');
+  // 重载后按页书签仍存在。
+  await readerPage.reload();
+  await readerPage.locator('.reader-screen').waitFor();
+  await readerPage.locator('.pdf-pages').waitFor();
+  await waitReaderReady(readerPage);
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 1 / 2 页'));
+  await readerPage.waitForFunction(() =>
+    document.querySelector('.reader-bookmark')?.getAttribute('aria-pressed') === 'true');
+  readerNav = await readerTab(readerPage, 'nav', 'bookmarks');
+  await readerNav.locator('.pdf-bookmark-row').first().waitFor();
+  // 「用 AI 学习本页」在设置面板「更多」中。
+  readerSettings = await readerTab(readerPage, 'settings', 'more');
+  await readerSettings.getByRole('button', { name: '用 AI 学习本页', exact: true }).click();
   await headingOn(readerPage, 'AI 工作台').waitFor();
   assert.match(await readerPage.getByLabel('章节、逐字稿或笔记').inputValue(), /A test for PDF\.js/);
   await closeReader(readerPage);
 
-  readerPage = await openResourceReader(/电子书测试/);
-  const directory = readerPage.getByLabel('章节目录');
-  await readerPage.getByRole('button', { name: '下一页' }).click();
-  await readerPage.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
-    .some(({ doc }) => doc.body?.textContent?.includes('第二章正文')));
-  await directory.selectOption({ label: '第二章' });
-  await readerPage.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
-    .some(({ doc }) => doc.body?.textContent?.includes('第二章正文')));
-  await readerPage.getByLabel('阅读字体').selectOption('kai');
-  await readerPage.getByRole('button', { name: '增大字号' }).click();
-  const fontSize = Number((await readerPage.getByLabel('当前字号').textContent()).match(/\d+/)?.[0]);
-  assert.ok(fontSize >= 15 && fontSize <= 32);
+  readerPage = await openResourceReader(/电子书测试/, 'book');
+  await waitReaderReady(readerPage);
+  await waitBookText(readerPage, '第一章正文');
+  // 翻页：底栏下一页进入第二章。
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-bottombar [data-turn="1"]').click();
+  await waitBookText(readerPage, '第二章正文');
+  await waitBookChapter(readerPage, '第二章');
+  // 目录：导航面板 -> 章节目录树，点第二章再回第一章。
+  let bookNav = await readerTab(readerPage, 'nav', 'toc');
+  const toc = bookNav.locator('[aria-label="章节目录"]');
+  await toc.waitFor();
+  await toc.getByRole('button', { name: '第二章', exact: true }).click();
+  await waitBookText(readerPage, '第二章正文');
+  await waitBookChapter(readerPage, '第二章');
+  // 模态/底部面板在跳转后会关闭，重开目录再点第一章（docked 时幂等）。
+  await readerTab(readerPage, 'nav', 'toc');
+  await toc.getByRole('button', { name: '第一章', exact: true }).click();
+  await waitBookText(readerPage, '第一章正文');
+  await waitBookChapter(readerPage, '第一章');
+  // 搜索：输入「第二章」-> 共 N 处 -> 点击搜索结果跳回第二章。
+  await readerTab(readerPage, 'nav', 'toc');
+  const searchInput = bookNav.getByLabel('在书中搜索');
+  await searchInput.fill('第二章');
+  await searchInput.press('Enter');
+  await readerPage.waitForFunction(() => {
+    const status = document.querySelector('[data-reader-panel="nav"] .reader-search-status');
+    return /共 [1-9]\d* 处/.test(status?.textContent || '');
+  });
+  const searchHit = bookNav.locator('.reader-search-item').first();
+  await searchHit.waitFor();
+  await searchHit.click();
+  await waitBookText(readerPage, '第二章正文');
+  await waitBookChapter(readerPage, '第二章');
+  await closeReaderPanel(readerPage, 'nav');
+  // 高亮：在 foliate-view 当前 iframe 内选中段落 -> 选区菜单 -> 黄色高亮。
+  const menu = await selectBookParagraph(readerPage, '第二章正文', '间隔复习可以帮助记忆。');
+  await menu.locator('[data-selection-action="highlight-yellow"]').click();
+  await menu.waitFor({ state: 'hidden' });
+  // 黄色高亮必须真的画到书页上，而不只是写库/列表面板。
+  await waitHighlightOverlay(readerPage);
+  bookNav = await readerTab(readerPage, 'nav', 'highlights');
+  let visiblePane = bookNav.locator('.reader-pane:not([hidden])');
+  await visiblePane.locator('.reader-annotation-row').first().waitFor();
+  assert.match(await visiblePane.locator('.reader-annotation-text').first().textContent(), /间隔复习/);
+  // 书签：先关掉导航面板（手机/模态下遮罩会挡住顶栏），再点顶栏按钮。
+  await closeReaderPanel(readerPage, 'nav');
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-actions [data-reader-action="bookmark"]').click();
+  await readerPage.waitForFunction(() =>
+    document.querySelector('.reader-bookmark')?.getAttribute('aria-pressed') === 'true');
+  await readerTab(readerPage, 'nav', 'bookmarks');
+  visiblePane = bookNav.locator('.reader-pane:not([hidden])');
+  await visiblePane.locator('.reader-annotation-row').first().waitFor();
+  assert.equal(await visiblePane.locator('.reader-annotation-row').count(), 1, '书签列表应只有一条记录');
+  const resourceId = await readerResourceId(readerPage);
+  await waitAnnotations(readerPage, resourceId, ['bookmark', 'highlight']);
+  // 选区菜单点的是黄色，确认写入的高亮颜色与摘录。
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('annotations').objectStore('annotations')
+        .index('resourceId').getAll(id);
+      request.onsuccess = () => {
+        const highlight = (request.result || []).find(record => record.type === 'highlight');
+        resolve(highlight?.color === 'yellow' && String(highlight?.excerpt || '').includes('间隔复习'));
+        db.close();
+      };
+      request.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), resourceId, '等待黄色高亮写入超时');
+  // 字体 + 布局：设置面板即时应用，并写入单文件覆盖（layout 而不是旧 mode）。
+  let bookSettings = await readerTab(readerPage, 'settings', 'font');
+  await bookSettings.getByLabel('阅读字体').selectOption('kai');
+  await bookSettings.getByRole('button', { name: '增大字号' }).click();
+  const fontLabel = await bookSettings.locator('[aria-label="当前字号"]').textContent();
+  const fontSize = Number(fontLabel.match(/\d+/)?.[0]);
+  assert.ok(Number.isFinite(fontSize) && fontSize >= 15 && fontSize <= 32, '字号未在有效范围内：' + fontLabel);
   await readerPage.waitForFunction(size => document.querySelector('foliate-view')?.renderer?.getContents()
     .some(({ doc }) => getComputedStyle(doc.documentElement).fontSize === size + 'px'
       && /Kaiti|KaiTi/.test(getComputedStyle(doc.body).fontFamily)), fontSize);
-  await readerPage.getByRole('button', { name: '滚动阅读' }).click();
+  await readerTab(readerPage, 'settings', 'layout');
+  await bookSettings.locator('[aria-label="阅读布局"]')
+    .getByRole('button', { name: '滚动', exact: true }).click();
   await readerPage.waitForFunction(() =>
     document.querySelector('foliate-view')?.renderer?.getAttribute('flow') === 'scrolled');
   await readerPage.screenshot({ path: join(scratch, 'reader-desktop.png') });
-  const resourceId = await readerPage.evaluate(() => decodeURIComponent(location.hash.split('/').at(-1)));
-  await readerPage.waitForFunction(({ id, size }) => new Promise(resolve => {
+  await waitForIdb(readerPage, ({ id, size }) => new Promise(resolve => {
     const open = indexedDB.open('zhiyu');
     open.onsuccess = () => {
       const db = open.result;
       const request = db.transaction('settings').objectStore('settings').get('reader');
       request.onsuccess = () => {
         const saved = request.result?.perResource?.[id];
-        resolve(saved?.fontFamily === 'kai' && saved?.fontSize === size && saved?.mode === 'scroll');
+        resolve(saved?.fontFamily === 'kai' && saved?.fontSize === size && saved?.layout === 'scroll');
         db.close();
       };
       request.onerror = () => { resolve(false); db.close(); };
     };
     open.onerror = () => resolve(false);
-  }), { id: resourceId, size: fontSize });
+  }), { id: resourceId, size: fontSize }, '等待单文件阅读设置写入超时');
+  // 重载后单文件排版、标注与书签都还在（annotations store 持久化）。
   await readerPage.reload();
+  await readerPage.locator('.reader-screen').waitFor();
   await readerPage.locator('foliate-view').waitFor();
   await readerPage.waitForFunction(size => document.querySelector('foliate-view')?.renderer?.getAttribute('flow')
     === 'scrolled' && document.querySelector('foliate-view')?.renderer?.getContents()
     .some(({ doc }) => getComputedStyle(doc.documentElement).fontSize === size + 'px'
       && /Kaiti|KaiTi/.test(getComputedStyle(doc.body).fontFamily)), fontSize);
-  await readerPage.locator('.reader-more > summary').click();
-  await readerPage.getByRole('button', { name: '设为全局默认' }).click();
+  await waitReaderReady(readerPage);
+  await waitAnnotations(readerPage, resourceId, ['bookmark', 'highlight']);
+  // 确认恢复到第二章（高亮所在 section），且 overlay 已在页内重建。
+  await waitBookText(readerPage, '第二章正文');
+  await waitBookChapter(readerPage, '第二章');
+  await waitHighlightOverlay(readerPage);
+  bookNav = await readerTab(readerPage, 'nav', 'highlights');
+  visiblePane = bookNav.locator('.reader-pane:not([hidden])');
+  await visiblePane.locator('.reader-annotation-row').first().waitFor();
+  assert.match(await visiblePane.locator('.reader-annotation-text').first().textContent(), /间隔复习/);
+  await readerTab(readerPage, 'nav', 'bookmarks');
+  visiblePane = bookNav.locator('.reader-pane:not([hidden])');
+  await visiblePane.locator('.reader-annotation-row').first().waitFor();
+  assert.equal(await visiblePane.locator('.reader-annotation-row').count(), 1, '重载后书签应仍然存在');
+  // 更多：设为全局默认 -> 用 AI 学习本章。
+  bookSettings = await readerTab(readerPage, 'settings', 'more');
+  await bookSettings.getByRole('button', { name: '设为全局默认' }).click();
   await readerPage.getByText('本书跟随全局阅读设置。', { exact: true }).waitFor();
-  await readerPage.getByRole('button', { name: '用 AI 学习本章' }).click();
+  await bookSettings.getByRole('button', { name: '用 AI 学习本章' }).click();
   await headingOn(readerPage, 'AI 工作台').waitFor();
   assert.match(await readerPage.getByLabel('章节、逐字稿或笔记').inputValue(), /第二章正文/);
   await closeReader(readerPage);
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
   assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'kai');
   assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), String(fontSize));
-  assert.equal(await page.locator('.reader-settings-form [name=mode]').inputValue(), 'scroll');
+  assert.equal(await page.locator('.reader-settings-form [name=layout]').inputValue(), 'scroll');
   if (destination === 'browser') {
     await page.setViewportSize({ width: 375, height: 812 });
-    readerPage = await openResourceReader(/电子书测试/);
+    readerPage = await openResourceReader(/电子书测试/, 'book');
     assert.equal(readerPage, page);
+    assert.match(await page.evaluate(() => location.hash), /^#resource\//,
+      '窄屏应在资料页内沉浸阅读');
+    await waitReaderReady(page);
+    await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
+      .some(({ doc }) => /第[一二]章正文/.test(doc.body?.textContent || '')));
     assert.ok(await page.evaluate(() => {
       const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
       return document.body.classList.contains('reader-active')
         && screen.height <= innerHeight && screen.height >= innerHeight - 1
         && document.documentElement.scrollWidth <= innerWidth;
     }), '手机阅读没有占满视口或出现横向溢出');
-    await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
-      .some(({ doc }) => /第[一二]章正文/.test(doc.body?.textContent || ''))
-      && !document.querySelector('[data-turn="1"]')?.disabled);
+    // 手机：点书页中央唤出工具栏，再打开目录 sheet，从目录跳到第二章。
+    await revealChrome(page, { tap: true });
+    await navTrigger(page).click();
+    const mobileNav = page.locator('[data-reader-panel="nav"]');
+    await mobileNav.waitFor({ state: 'visible' });
+    await mobileNav.locator('[data-reader-tab="toc"]').click();
+    await mobileNav.locator('[aria-label="章节目录"]').waitFor();
+    await page.waitForTimeout(350);
+    const sheet = await mobileNav.boundingBox();
+    assert.ok(sheet && sheet.x >= 0 && sheet.y >= 0
+      && sheet.x + sheet.width <= 376 && sheet.y + sheet.height <= 813,
+    '手机阅读面板超出视口');
     await page.screenshot({ path: join(scratch, 'reader-mobile.png') });
-    await page.getByRole('button', { name: '退出阅读' }).click();
+    await mobileNav.getByRole('button', { name: '第二章', exact: true }).click();
+    await waitBookText(page, '第二章正文');
+    await revealChrome(page);
+    await page.getByRole('button', { name: /退出阅读/ }).click();
     await heading('资料库').waitFor();
     await page.setViewportSize({ width: 1280, height: 800 });
   }
   if (kindle) {
     for (const extension of ['mobi', 'azw3']) {
-      readerPage = await openResourceReader(new RegExp(extension + '-alice'));
-      const directory = readerPage.getByLabel('章节目录');
-      await directory.locator('option').first().waitFor({ state: 'attached' });
-      const headings = await directory.locator('option').allTextContents();
+      readerPage = await openResourceReader(new RegExp(extension + '-alice'), 'book');
+      await waitReaderReady(readerPage);
+      const kindleNav = await readerTab(readerPage, 'nav', 'toc');
+      const kindleToc = kindleNav.locator('[aria-label="章节目录"]');
+      await kindleToc.waitFor();
+      const headings = await kindleToc.getByRole('button').allTextContents();
       const rabbitChapter = headings.find(title => /rabbit.hole|chapter i\b/i.test(title));
-      if (rabbitChapter) await directory.selectOption({ label: rabbitChapter });
+      if (rabbitChapter) {
+        await kindleToc.getByRole('button', { name: rabbitChapter, exact: true }).click();
+      }
       await readerPage.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
         .some(({ doc }) => /alice|rabbit/i.test(doc.body?.textContent || '')));
       assert.ok(await readerPage.evaluate(() => document.documentElement.scrollWidth <= Math.ceil(visualViewport.width)),
         '阅读界面超出可见宽度 ' + extension);
-      await readerPage.locator('.reader-more > summary').click();
-      await readerPage.getByRole('button', { name: '用 AI 学习本章' }).click();
+      const kindleSettings = await readerTab(readerPage, 'settings', 'more');
+      await kindleSettings.getByRole('button', { name: '用 AI 学习本章', exact: true }).click();
       await headingOn(readerPage, 'AI 工作台').waitFor();
       assert.match(await readerPage.getByLabel('章节、逐字稿或笔记').inputValue(), /alice|rabbit/i);
       await closeReader(readerPage);
@@ -406,8 +717,12 @@ async function browse(page, destination) {
   }
   if (destination === 'electron') {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(390, 844));
-    readerPage = await openResourceReader(/电子书测试/);
+    readerPage = await openResourceReader(/电子书测试/, 'book');
     assert.equal(readerPage, page);
+    assert.match(await page.evaluate(() => location.hash), /^#resource\//,
+      '窄窗口应在资料页内沉浸阅读');
+    await waitReaderReady(page);
+    await waitBookText(page, '第二章正文');
     assert.ok(await page.evaluate(() => {
       const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
       return document.body.classList.contains('reader-active')
@@ -415,11 +730,9 @@ async function browse(page, destination) {
         && getComputedStyle(document.querySelector('.sidebar')).display === 'none'
         && document.documentElement.scrollWidth <= innerWidth;
     }), '窄屏阅读没有占满视口或仍显示应用侧栏');
-    await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents()
-      .some(({ doc }) => doc.body?.textContent?.includes('第二章正文'))
-      && !document.querySelector('[data-turn="1"]')?.disabled);
+    await revealChrome(page);
     await page.screenshot({ path: join(scratch, 'reader-mobile.png') });
-    await page.getByRole('button', { name: '退出阅读' }).click();
+    await page.getByRole('button', { name: /退出阅读/ }).click();
     await heading('资料库').waitFor();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1320, 880));
   }

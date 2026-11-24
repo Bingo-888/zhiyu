@@ -5,6 +5,7 @@ import { homeView, importResources, libraryView, resourceView } from './library.
 import { cardsView, importCards, studyView } from './flashcards-view.js';
 import { settingsView, studioView } from './studio.js';
 import { normalizeReaderStore, watchReaderSettings } from './reader-preferences.js';
+import { watchReaderProgress } from './reader/progress.js';
 import { canOpenReaderWindow, openReaderWindow } from './platform.js';
 import { initAppearance } from './appearance.js';
 
@@ -26,6 +27,7 @@ const state = {
   reader: normalizeReaderStore(), filters: { query: '', type: '', group: '' },
 };
 let pageScope = new AbortController();
+let progressRenderTimer = 0;
 
 function currentRoute() {
   const [route, segment] = location.hash.slice(1).split('/');
@@ -40,8 +42,7 @@ function render() {
   const [route, id] = currentRoute();
   const resource = state.resources.find(item => item.id === id);
   const readingResource = resource?.kind === 'book' || resource?.kind === 'pdf';
-  const immersive = route === 'reader'
-    || (route === 'resource' && readingResource && !canOpenReaderWindow());
+  const immersive = route === 'reader' || (route === 'resource' && readingResource);
   document.body.classList.toggle('reader-active', immersive);
   document.title = route === 'reader' ? '阅读 · 知屿' : '知屿';
   const parent = route === 'resource' ? 'library' : (route === 'deck' || route === 'study') ? 'cards' : route;
@@ -52,7 +53,7 @@ function render() {
   switch (route) {
     case 'library': libraryView(content, state, render); break;
     case 'resource':
-      resourceView(content, state, id, signal, render, { immersive }).catch(report);
+      resourceView(content, state, id, signal, render, { immersive: readingResource }).catch(report);
       break;
     case 'reader':
       resourceView(content, state, id, signal, render, { immersive: true, readerWindow: true }).catch(report);
@@ -136,6 +137,21 @@ try {
   watchReaderSettings(settings => {
     state.reader = settings;
     if (currentRoute()[0] === 'settings') render();
+  });
+  watchReaderProgress(entry => {
+    const resource = state.resources.find(item => item.id === entry.id);
+    if (!resource) return;
+    for (const key of ['position', 'percent', 'chapter', 'pageCount', 'lastOpened']) {
+      if (entry[key] !== undefined) resource[key] = entry[key];
+    }
+    if (document.body.classList.contains('reader-active')) return;
+    if (progressRenderTimer) clearTimeout(progressRenderTimer);
+    progressRenderTimer = setTimeout(() => {
+      progressRenderTimer = 0;
+      if (document.body.classList.contains('reader-active')) return;
+      const [route] = currentRoute();
+      if (route === 'home' || route === 'library') render();
+    }, 300);
   });
   render();
   addEventListener('hashchange', () => {

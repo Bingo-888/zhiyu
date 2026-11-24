@@ -1,12 +1,20 @@
 /* ==========================================================================
-   知屿 0.2.0 — immersive reader
-   Android  => Material 3: 64/56 top app bar, tonal 16px cards, pill controls,
-              inverse-surface snackbar, M3 menu + phone bottom sheet.
-   Windows  => WinUI 3: 52px title bar, 32px controls, layer/card chrome with
-              1px strokes, 4px controls / 8px flyout, InfoBar-style status.
-   Reader colours live in tokens.css (--reader-*). EPUB paper follows the
-   theme (media.js injects the same tokens into the iframe); PDF stays white.
-   All markup hooks and labels are unchanged.
+   知屿 0.3.0 — reader shell
+   One surface for EPUB/MOBI/AZW3 (Foliate) and PDF (pdfjs). The stage always
+   fills the viewport; topbar, bottombar and panels float above it so Foliate
+   never repaginates when chrome appears. Book/PDF typography lives in
+   reader-book.css / reader-pdf.css.
+
+   Stable test hooks kept here:
+   .reader-screen  .reader-status  .reader-fullscreen  .reader-fullscreen-exit
+   .reader-stage   .reader-chrome  [data-reader-chrome]
+   [data-turn]     [data-reader-action="back|nav|bookmark|fullscreen|settings"]
+   [data-reader-panel="nav|settings"]  [data-reader-tab]  [data-reader-progress]
+
+   MD3 (Android): 64/56 topbar, 72–76 bottombar, 360px tonal panels,
+   segmented pill tabs, bottom sheet under 700px.
+   WinUI 3: 52/48 topbar, 48px bottombar, 320px card panels with 1px stroke,
+   underline tabs, right side sheet under 900px.
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
@@ -45,292 +53,1156 @@ body.reader-active #content {
   outline: 0;
 }
 
-.reader-screen {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+.reader-screen[data-kind] {
+  --reader-hl-yellow: rgba(250, 204, 21, .45);
+  --reader-hl-green: rgba(74, 222, 128, .4);
+  --reader-hl-blue: rgba(96, 165, 250, .4);
+  --reader-hl-pink: rgba(244, 114, 182, .38);
+
+  position: relative;
+  display: block;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
   min-width: 0;
-  color: var(--text);
-  background: var(--bg);
+  overflow: hidden;
+  isolation: isolate;
   overscroll-behavior: none;
+  color: var(--reader-paper-ink);
+  background: var(--reader-paper);
+}
+
+html[data-mode="dark"] .reader-screen[data-kind] {
+  --reader-hl-yellow: rgba(250, 204, 21, .28);
+  --reader-hl-green: rgba(74, 222, 128, .26);
+  --reader-hl-blue: rgba(96, 165, 250, .28);
+  --reader-hl-pink: rgba(244, 114, 182, .26);
+}
+
+.reader-stage {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  outline: 0;
+  background: var(--reader-paper);
+}
+
+.reader-stage:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: -3px;
+}
+
+.reader-stage > foliate-view,
+.reader-stage > .reader-book-stage,
+.reader-stage > .reader-pdf-scroll {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.reader-screen[data-kind] .icon svg.icon-filled {
+  fill: currentColor;
+  stroke: none;
 }
 
 /* --------------------------------------------------------------------------
-   2. Title bar
+   2. Topbar / bottombar
    -------------------------------------------------------------------------- */
-.reader-titlebar {
+.reader-chrome {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--text);
+  background: var(--reader-chrome);
+  transition: opacity var(--dur-2) var(--ease-standard),
+    transform var(--dur-2) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+
+.reader-topbar {
+  top: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-2);
-  min-width: 0;
-  background: var(--reader-chrome);
-  border-bottom: 1px solid var(--reader-chrome-border);
-}
-
-html[data-ui="md3"] .reader-titlebar {
   min-height: 64px;
   padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
     8px max(16px, env(safe-area-inset-left));
-  border-bottom: 0;
 }
 
-html[data-ui="winui"] .reader-titlebar {
+html[data-ui="md3"] .reader-topbar {
+  border: 0;
+  box-shadow: var(--shadow-1);
+}
+
+html[data-ui="winui"] .reader-topbar {
   min-height: 52px;
   padding: max(5px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     5px max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--reader-chrome-border);
+  background: var(--reader-chrome);
+  box-shadow: none;
 }
 
+.reader-bottombar {
+  bottom: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 76px;
+  padding: 8px max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+
+html[data-ui="md3"] .reader-bottombar {
+  box-shadow: var(--shadow-1);
+}
+
+html[data-ui="winui"] .reader-bottombar {
+  min-height: 48px;
+  gap: var(--sp-3);
+  padding: 6px max(12px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  border-top: 1px solid var(--reader-chrome-border);
+  background: var(--reader-chrome-raised);
+  box-shadow: none;
+}
+
+.reader-screen[data-chrome="hidden"] .reader-chrome {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease-standard),
+    transform var(--dur-2) var(--ease-standard),
+    visibility 0s linear var(--dur-2);
+}
+
+.reader-screen[data-chrome="hidden"] .reader-topbar {
+  transform: translateY(-6px);
+}
+
+.reader-screen[data-chrome="hidden"] .reader-bottombar {
+  transform: translateY(6px);
+}
+
+/* Heading = title + chapter/percent; clicking opens the nav panel. */
 .reader-heading {
   min-width: 0;
-  overflow: hidden;
 }
 
-.reader-heading h1,
-.reader-heading p {
+.reader-heading-open {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reader-heading-open:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.reader-title {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-ui="md3"] .reader-title {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 500;
+}
+
+html[data-ui="winui"] .reader-title {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.reader-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.reader-subtitle {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.reader-heading h1 {
-  margin: 0;
-  color: var(--text);
-  letter-spacing: var(--tracking);
+.reader-top-percent {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
-.reader-heading p {
-  color: var(--text-2);
+.reader-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
 }
 
-html[data-ui="md3"] .reader-heading h1 {
-  font-size: 22px;
-  line-height: 28px;
-  font-weight: 500;
+html[data-ui="md3"] .reader-actions {
+  gap: 4px;
 }
 
-html[data-ui="md3"] .reader-heading p {
-  margin: 2px 0 0;
-  font-size: 12px;
-  line-height: 16px;
-}
-
-html[data-ui="winui"] .reader-heading h1 {
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 600;
-}
-
-html[data-ui="winui"] .reader-heading p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-}
-
-/* Back = 48px M3 icon button / 32px Fluent button with its text label. */
-.reader-exit {
-  gap: var(--sp-1);
-}
-
-.reader-exit span {
-  font-weight: 600;
-}
-
-html[data-ui="md3"] .reader-exit {
-  width: 48px;
-  min-width: 48px;
-  height: 48px;
+.reader-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   border-radius: 50%;
+  background: transparent;
   color: var(--text);
-  font-size: 24px;
-  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-standard),
+    color var(--dur-1) var(--ease-standard);
 }
 
-html[data-ui="md3"] .reader-exit:hover {
+.reader-icon-button:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.reader-icon-button:active {
+  background: var(--fill-subtle-pressed);
+}
+
+.reader-icon-button:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+
+.reader-icon-button .icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+html[data-ui="md3"] .reader-icon-button {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+}
+
+html[data-ui="winui"] .reader-icon-button {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 4px;
+}
+
+html[data-ui="winui"] .reader-icon-button .icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.reader-icon-button.is-active,
+.reader-bookmark[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.reader-icon-button.is-active:hover,
+.reader-bookmark[aria-pressed="true"]:hover {
+  background: var(--accent-soft-hover);
+}
+
+/* Bottom bar ------------------------------------------------------------- */
+.reader-turn {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reader-chapter-step {
+  flex: none;
+  min-height: 40px;
+  padding-inline: 10px;
+  color: var(--text-2);
+  font-size: var(--fs-label-sm);
+}
+
+.reader-chapter-step:hover {
+  color: var(--text);
+}
+
+html[data-ui="md3"] .reader-chapter-step {
+  min-height: 44px;
+}
+
+html[data-ui="winui"] .reader-chapter-step {
+  min-height: 32px;
+}
+
+.reader-progress-area {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+html[data-ui="winui"] .reader-progress-area {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.reader-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+html[data-ui="winui"] .reader-progress-meta {
+  justify-content: flex-end;
+}
+
+.reader-percent {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-chapter {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-page {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Range: 4px track / 20px M3 thumb / 16px WinUI thumb. --reader-progress is
+   set by shell.js as a percentage. */
+input.reader-progress[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input.reader-progress[type="range"]:focus,
+input.reader-range[type="range"]:focus {
+  box-shadow: none;
+}
+
+input.reader-progress[type="range"]::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right,
+    var(--accent) 0 var(--reader-progress, 0%),
+    var(--reader-chrome-border) var(--reader-progress, 0%) 100%);
+}
+
+input.reader-progress[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border: 2px solid var(--reader-chrome);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: var(--shadow-1);
+}
+
+input.reader-progress[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--reader-chrome-border);
+}
+
+input.reader-progress[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+input.reader-progress[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--reader-chrome);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+html[data-ui="winui"] input.reader-progress[type="range"] {
+  height: 20px;
+  min-height: 20px;
+}
+
+html[data-ui="winui"] input.reader-progress[type="range"]::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+}
+
+@media (pointer: coarse) {
+  input.reader-progress[type="range"] {
+    height: 32px;
+  }
+
+  input.reader-progress[type="range"]::-webkit-slider-thumb {
+    width: 24px;
+    height: 24px;
+    margin-top: -10px;
+  }
+
+  input.reader-progress[type="range"]::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. Panels, tabs, panel content primitives
+   -------------------------------------------------------------------------- */
+.reader-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  background: var(--scrim);
+}
+
+.reader-panel {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--reader-chrome-raised);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-2);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reader-panel.is-open {
+    animation: reader-panel-in var(--dur-2) var(--ease-decel);
+  }
+}
+
+@keyframes reader-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Panel placement — MD3 -------------------------------------------------- */
+html[data-ui="md3"] .reader-screen[data-panel-layout="docked"] .reader-panel {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 24px));
+  border-radius: 16px;
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="docked"] .reader-panel[data-side="left"] {
+  left: max(12px, env(safe-area-inset-left));
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="docked"] .reader-panel[data-side="right"] {
+  right: max(12px, env(safe-area-inset-right));
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="modal"] .reader-panel {
+  top: 0;
+  bottom: 0;
+  width: min(360px, 88vw);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 0;
+  box-shadow: var(--shadow-3);
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="modal"] .reader-panel[data-side="left"] {
+  left: 0;
+  border-radius: 0 16px 16px 0;
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="modal"] .reader-panel[data-side="right"] {
+  right: 0;
+  border-radius: 16px 0 0 16px;
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="sheet"] .reader-panel {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  max-height: 75vh;
+  max-height: 75dvh;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  border-radius: 28px 28px 0 0;
+  box-shadow: var(--shadow-3);
+}
+
+/* Panel placement — WinUI 3 ---------------------------------------------- */
+html[data-ui="winui"] .reader-screen[data-panel-layout="docked"] .reader-panel {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: min(320px, calc(100vw - 24px));
+  border: 1px solid var(--reader-chrome-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-2);
+}
+
+html[data-ui="winui"] .reader-screen[data-panel-layout="docked"] .reader-panel[data-side="left"] {
+  left: max(12px, env(safe-area-inset-left));
+}
+
+html[data-ui="winui"] .reader-screen[data-panel-layout="docked"] .reader-panel[data-side="right"] {
+  right: max(12px, env(safe-area-inset-right));
+}
+
+html[data-ui="winui"] .reader-screen[data-panel-layout="modal"] .reader-panel {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: min(320px, 92vw);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-width: 0 0 0 1px;
+  border-color: var(--reader-chrome-border);
+  border-radius: 0;
+  box-shadow: var(--shadow-3);
+}
+
+/* Panel head ------------------------------------------------------------- */
+.reader-panel-grip {
+  display: none;
+  flex: none;
+  width: 32px;
+  height: 4px;
+  margin: 10px auto 0;
+  border-radius: var(--radius-pill);
+  background: var(--reader-chrome-border);
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="sheet"] .reader-panel-grip {
+  display: block;
+}
+
+.reader-panel-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 16px 16px 8px;
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="sheet"] .reader-panel-head {
+  padding-top: 12px;
+}
+
+.reader-panel-context {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-panel-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.reader-panel-tools .reader-icon-button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+html[data-ui="winui"] .reader-panel-tools .reader-icon-button {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+html[data-ui="md3"] .reader-screen[data-panel-layout="modal"] .reader-panel-pin,
+html[data-ui="md3"] .reader-screen[data-panel-layout="sheet"] .reader-panel-pin,
+html[data-ui="winui"] .reader-screen[data-panel-layout="modal"] .reader-panel-pin {
+  display: none;
+}
+
+/* Tabs ------------------------------------------------------------------- */
+.reader-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 12px 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.reader-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.reader-tabs:empty {
+  display: none;
+}
+
+.reader-tab {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-label);
+  line-height: 20px;
+  font-weight: var(--fw-label);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-standard),
+    color var(--dur-1) var(--ease-standard);
+}
+
+.reader-tab:hover {
   background: var(--fill-subtle-hover);
   color: var(--text);
 }
 
-html[data-ui="md3"] .reader-exit span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
+.reader-tab[aria-selected="true"] {
+  color: var(--text);
 }
 
-html[data-ui="winui"] .reader-exit {
-  padding-inline: 11px;
-  font-size: 16px;
+.reader-tab:focus-visible {
+  outline-offset: -2px;
 }
 
-html[data-ui="winui"] .reader-exit span {
-  font-size: 14px;
-  font-weight: 400;
-}
-
-/* Fullscreen is a text button in M3, a standard secondary button in Fluent. */
-html[data-ui="md3"] .reader-fullscreen {
-  --btn-bg: transparent;
-  --btn-fg: var(--md-primary);
-  --btn-border: transparent;
-  --btn-hover-bg: var(--fill-subtle-hover);
-  --btn-hover-fg: var(--md-primary);
-  --btn-active-bg: var(--fill-subtle-pressed);
-  min-height: 40px;
-  padding: 0 16px;
+html[data-ui="md3"] .reader-tab {
+  min-height: 44px;
   border-radius: var(--radius-pill);
-  font-size: var(--fs-label);
   font-weight: 500;
 }
 
-html[data-ui="md3"] .reader-fullscreen[aria-pressed="true"] {
-  --btn-bg: var(--md-secondary-container);
-  --btn-fg: var(--md-on-secondary-container);
-  --btn-hover-bg: var(--md-secondary-container);
+html[data-ui="md3"] .reader-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
 }
 
-html[data-ui="winui"] .reader-fullscreen {
-  min-height: 32px;
-  padding: 0 11px;
+html[data-ui="winui"] .reader-tabs {
+  gap: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--reader-chrome-border);
 }
 
-html[data-ui="winui"] .reader-fullscreen[aria-pressed="true"] {
-  --btn-bg: var(--accent);
-  --btn-fg: var(--on-accent);
-  --btn-border: var(--accent);
-  --btn-hover-bg: var(--accent-hover);
-  --btn-hover-fg: var(--on-accent);
-  --btn-hover-border: var(--accent-hover);
-  --btn-active-bg: var(--accent-active);
+html[data-ui="winui"] .reader-tab {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 0;
 }
 
-/* --------------------------------------------------------------------------
-   3. Reader body and reading surfaces
-   -------------------------------------------------------------------------- */
-.reader-body {
-  position: relative;
+html[data-ui="winui"] .reader-tab[aria-selected="true"] {
+  background: transparent;
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.reader-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+}
+
+/* Panel toolbar (setToolbar: full-book search / filters) ----------------- */
+.reader-panel-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
   min-width: 0;
+  max-width: 100%;
+  padding: 0 16px 10px;
+}
+
+html[data-ui="winui"] .reader-panel-toolbar {
+  gap: var(--sp-2);
+  padding: 0 12px 8px;
+}
+
+.reader-panel-toolbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Direct inputs grow/shrink with the panel. The :not() pair raises
+   specificity above the global form input rules (which set width: 100%). */
+.reader-panel-toolbar > input:not([type="checkbox"]):not([type="radio"]),
+.reader-panel-toolbar > select {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.reader-panel-toolbar > label,
+.reader-panel-toolbar > .form,
+.reader-panel-toolbar > .field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.reader-panel-toolbar > .button,
+.reader-panel-toolbar > button {
+  flex: none;
+}
+
+/* Panel body ------------------------------------------------------------- */
+.reader-panel-body {
+  flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
-}
-
-html[data-ui="md3"] .reader-body {
-  padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
-    max(12px, env(safe-area-inset-left));
-}
-
-html[data-ui="winui"] .reader-body {
-  padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
-    max(16px, env(safe-area-inset-left));
-}
-
-.reader-body .content-view {
-  width: 100%;
-  max-width: 1440px;
-  height: 100%;
-  min-height: 0;
-  margin-inline: auto;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
-}
-
-.reader-body .player-bar {
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid transparent;
-  border-radius: 16px;
-  background: var(--reader-chrome);
-  box-shadow: none;
-}
-
-html[data-ui="winui"] .reader-body .player-bar {
-  gap: 8px;
-  padding: 10px;
-  border-color: var(--reader-chrome-border);
-  border-radius: 4px;
-  background: var(--reader-chrome-raised);
-}
-
-.reader-body .reader {
-  height: 100%;
-  min-height: 0;
-  color: var(--reader-paper-ink);
-  border: 1px solid var(--reader-chrome-border);
-  border-radius: 16px;
-  background: var(--reader-paper);
-  box-shadow: none;
-}
-
-html[data-ui="winui"] .reader-body .reader {
-  border-radius: 4px;
-}
-
-.reader-body .book-reader {
-  overflow: hidden;
-  background: var(--reader-paper);
-}
-
-/* The paper fills the card; the iframe is coloured with the same tokens to
-   avoid a white flash before foliate paints its first page. */
-.reader-body .book-reader foliate-view {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  color: var(--reader-paper-ink);
-  background: var(--reader-paper);
-}
-
-.reader-body .pdf-reader {
-  max-height: none;
-  height: 100%;
+  padding: 4px 12px 16px;
   overflow: auto;
-  padding: 14px 12px 18px;
-  background: var(--reader-chrome);
-  text-align: center;
   overscroll-behavior: contain;
 }
 
-html[data-ui="winui"] .reader-body .pdf-reader {
-  padding: 16px 12px 20px;
+.reader-pane {
+  min-width: 0;
 }
 
-.reader-body .pdf-reader canvas {
+.reader-pane:focus-visible {
+  outline-offset: -2px;
+}
+
+.reader-empty {
+  margin: 12px 4px;
+  padding: 20px 12px;
+  border: 1px dashed var(--reader-chrome-border);
+  border-radius: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  line-height: 1.6;
+  text-align: center;
+}
+
+html[data-ui="winui"] .reader-empty {
+  border-radius: 4px;
+}
+
+.reader-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reader-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reader-list-item:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.reader-list-item:focus-visible,
+.reader-tree-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.reader-list-item.is-current,
+.reader-list-item[aria-current="true"] {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.reader-list-item small {
   display: block;
-  margin: 0 auto;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+html[data-ui="winui"] .reader-list-item {
+  min-height: 36px;
+  border-radius: 4px;
+}
+
+.reader-tree {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reader-tree-item {
+  padding-left: calc(10px + var(--reader-depth, 0) * 14px);
+}
+
+/* Panel control primitives (setting rows / switches / sliders) ----------- */
+.reader-setting-group {
+  display: grid;
+  gap: var(--sp-3);
+  padding: 12px 4px;
+}
+
+.reader-setting-group + .reader-setting-group {
+  border-top: 1px solid var(--reader-chrome-border);
+}
+
+.reader-setting-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reader-setting-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+}
+
+.reader-setting-value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+input.reader-range[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input.reader-range[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--reader-chrome-border);
+}
+
+input.reader-range[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border: 2px solid var(--reader-chrome-raised);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+input.reader-range[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--reader-chrome-border);
+}
+
+input.reader-range[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--reader-chrome-raised);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.reader-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text);
+  font-size: var(--fs-label);
+}
+
+.reader-switch input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 24px;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--reader-chrome-border);
+  background-image: radial-gradient(circle at center, #ffffff 0 8px, transparent 8.5px);
+  background-repeat: no-repeat;
+  background-position: 4px center;
+  background-size: 18px 18px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-standard),
+    background-position var(--dur-1) var(--ease-standard);
+}
+
+.reader-switch input[type="checkbox"]:checked {
+  background-color: var(--accent);
+  background-position: calc(100% - 4px) center;
+}
+
+.reader-switch input[type="checkbox"]:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: var(--focus-offset);
+}
+
+/* --------------------------------------------------------------------------
+   4. Edge handles
+   -------------------------------------------------------------------------- */
+.reader-edge {
+  position: absolute;
+  top: 50%;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 96px;
+  margin-top: -48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.reader-edge-left {
+  left: 0;
+}
+
+.reader-edge-right {
+  right: 0;
+}
+
+.reader-edge-grip {
+  display: block;
+  width: 4px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  background: var(--reader-chrome-border);
+  transition: height var(--dur-2) var(--ease-standard),
+    background-color var(--dur-2) var(--ease-standard);
+}
+
+.reader-edge:hover .reader-edge-grip,
+.reader-edge:focus-visible .reader-edge-grip {
+  height: 56px;
+  background: var(--accent);
+}
+
+.reader-edge:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (max-width: 899px), (pointer: coarse) {
+  .reader-edge {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Selection menu (book-selection host)
+   -------------------------------------------------------------------------- */
+.reader-selection-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
   border: 1px solid var(--reader-chrome-border);
-  border-radius: 2px;
-  background: var(--reader-pdf-paper);
-  box-shadow: var(--shadow-1);
+  border-radius: 16px;
+  background: var(--reader-chrome-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-3);
 }
 
-/* Video keeps a black stage; its toolbar reuses the themed .player-bar. */
-.content-view video {
-  background: var(--video-bg);
+html[data-ui="winui"] .reader-selection-menu {
+  border-radius: 8px;
 }
 
-/* Status = M3 snackbar (inverse) / WinUI InfoBar. */
+.reader-selection-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-label);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reader-selection-action:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.reader-selection-action:focus-visible {
+  outline-offset: -2px;
+}
+
+.reader-selection-action .icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+html[data-ui="winui"] .reader-selection-action {
+  min-height: 36px;
+  border-radius: 4px;
+  font-size: var(--fs-body);
+}
+
+.reader-swatch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .16);
+}
+
+.reader-swatch[data-color="yellow"] { background: #f2c94c; }
+.reader-swatch[data-color="green"] { background: #4ade80; }
+.reader-swatch[data-color="blue"] { background: #60a5fa; }
+.reader-swatch[data-color="pink"] { background: #f472b6; }
+
+.reader-selection-menu.is-sheet {
+  top: auto;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: max(12px, env(safe-area-inset-left));
+  max-width: none;
+  justify-content: space-between;
+  padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.reader-selection-menu.is-sheet .reader-selection-action {
+  padding: 0 10px;
+}
+
+/* --------------------------------------------------------------------------
+   6. Status
+   -------------------------------------------------------------------------- */
 .reader-status {
   position: absolute;
-  z-index: 3;
+  z-index: 50;
   left: 50%;
-  bottom: calc(20px + env(safe-area-inset-bottom));
+  bottom: calc(88px + env(safe-area-inset-bottom));
   width: max-content;
   max-width: min(86%, 560px);
   min-height: 48px;
   margin: 0;
   padding: 12px 16px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--toast-radius);
   transform: translateX(-50%);
   color: var(--on-inverse-surface);
   background: var(--inverse-surface);
@@ -347,11 +1219,11 @@ html[data-ui="winui"] .reader-status {
   padding: 12px 14px;
   border: 1px solid var(--reader-chrome-border);
   border-left: 3px solid var(--accent);
+  border-radius: 4px;
   background: var(--reader-chrome-raised);
   color: var(--text);
 }
 
-/* Kept for the error path that swaps the status class. */
 html[data-ui="md3"] .reader-status.error-text {
   color: var(--md-on-error-container);
   background: var(--md-error-container);
@@ -363,488 +1235,47 @@ html[data-ui="winui"] .reader-status.error-text {
   border-left-color: var(--danger);
 }
 
-/* --------------------------------------------------------------------------
-   4. Reader controls
-   -------------------------------------------------------------------------- */
-.reader-control-row {
+.reader-status.is-busy {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: var(--sp-2);
 }
 
-.book-controls {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.reader-control-primary .chapters {
-  flex: 1 1 210px;
-  min-width: 0;
-}
-
-.reader-location {
-  flex: 0 0 auto;
-  min-width: 3.5em;
-  color: var(--text-2);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-html[data-ui="md3"] .reader-location {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-html[data-ui="winui"] .reader-location {
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.reader-turn {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
-}
-
-.reader-appearance {
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--reader-chrome-border);
-}
-
-html[data-ui="winui"] .reader-appearance {
-  border-top-color: var(--win-divider);
-}
-
-/* Fluent controls are 32px even where .button.small would be 28px. */
-html[data-ui="winui"] .reader-titlebar .button,
-html[data-ui="winui"] .reader-body .button {
-  min-height: 32px;
-}
-
-html[data-ui="winui"] .reader-fullscreen {
-  font-size: var(--fs-body);
-}
-
-/* M3 button labels are label-large; the compact 12px .small ramp is too small
-   once the buttons are the primary toolbar controls. */
-html[data-ui="md3"] .reader-body .button {
-  font-size: var(--fs-label);
-}
-
-/* M3 selects read as outlined 56px fields; Fluent keeps the 32px ramp. */
-.reader-body .player-bar select,
-.reader-body .player-bar input[type="number"] {
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
-  border: 1px solid var(--field-border);
-  border-radius: var(--field-radius);
-  background: var(--field-bg);
-  color: var(--text);
-}
-
-html[data-ui="md3"] .reader-body .player-bar select {
-  min-height: 56px;
-  padding: 0 44px 0 16px;
-  border-radius: 4px;
-  background: transparent;
-  font-size: 16px;
-  line-height: 24px;
-}
-
-html[data-ui="md3"] .reader-body .player-bar input[type="number"] {
-  width: 96px;
-  min-height: 56px;
-  padding: 0 16px;
-  border-radius: 4px;
-  background: transparent;
-  font-size: 16px;
-  text-align: center;
-}
-
-html[data-ui="winui"] .reader-body .player-bar select {
-  min-height: 32px;
-  padding: 5px 30px 5px 11px;
-  border-radius: 4px;
-  font-size: 14px;
-}
-
-html[data-ui="winui"] .reader-body .player-bar input[type="number"] {
-  width: 88px;
-  min-height: 32px;
-  padding: 5px 11px;
-  border-radius: 4px;
-  font-size: 14px;
-}
-
-.reader-font-field {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 8px;
-  min-width: 0;
-  color: var(--text-2);
-  font-size: var(--fs-label-sm);
-  line-height: 1.2;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.reader-font-field select {
-  width: auto;
-  min-width: 104px;
-}
-
-html[data-ui="md3"] .reader-font-field {
-  font-size: 12px;
-}
-
-html[data-ui="md3"] .reader-font-field select {
-  min-width: 128px;
-}
-
-/* Font stepper ----------------------------------------------------------- */
-.font-stepper {
-  display: flex;
-  align-items: stretch;
-  flex: 0 0 auto;
-  overflow: hidden;
-  border: 1px solid var(--field-border);
-  border-radius: var(--field-radius);
-  background: transparent;
-}
-
-.font-stepper .button {
-  min-width: 36px;
-  padding-inline: 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-size: 17px;
-}
-
-.font-stepper .button:hover {
-  background: var(--fill-subtle-hover);
-}
-
-/* The stepper clips overflow; keep the focus ring inside like .segmented. */
-.font-stepper .button:focus-visible {
-  position: relative;
-  z-index: 1;
-  outline-offset: -3px;
-}
-
-.reader-font-size {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-  padding: 0 4px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-html[data-ui="md3"] .font-stepper {
-  min-height: 40px;
-  border-radius: var(--radius-pill);
-}
-
-html[data-ui="md3"] .font-stepper .button {
-  min-width: 40px;
-  min-height: 38px;
-  padding: 0 8px;
-  font-size: 20px;
-  font-weight: 400;
-}
-
-html[data-ui="md3"] .font-stepper > * + * {
-  border-left: 1px solid var(--reader-chrome-border);
-}
-
-html[data-ui="winui"] .font-stepper {
-  min-height: 32px;
-  border-radius: 4px;
-}
-
-html[data-ui="winui"] .font-stepper .button {
-  min-width: 32px;
-  min-height: 30px;
-  padding: 0 6px;
-  font-size: 16px;
-}
-
-html[data-ui="winui"] .font-stepper .button:hover {
-  background: var(--control-bg-hover);
-}
-
-html[data-ui="winui"] .font-stepper > * + * {
-  border-left: 1px solid var(--win-divider);
-}
-
-/* Segmented reading mode ------------------------------------------------- */
-html[data-ui="md3"] .reader-body .segmented {
-  min-height: 40px;
-  border-color: var(--md-outline);
-  border-radius: var(--radius-pill);
-}
-
-html[data-ui="md3"] .reader-body .segmented .button {
-  min-height: 38px;
-  padding-inline: 16px;
-  font-size: var(--fs-label);
-}
-
-html[data-ui="md3"] .reader-body .segmented .button + .button {
-  border-left-color: var(--reader-chrome-border);
-}
-
-html[data-ui="winui"] .reader-body .segmented {
-  min-height: 32px;
-  border-radius: 4px;
-}
-
-html[data-ui="winui"] .reader-body .segmented .button {
-  min-height: 30px;
-  padding-inline: 11px;
-}
-
-/* “更多” — M3 menu / M3 bottom sheet, or Fluent flyout card ------------- */
-.reader-more {
-  position: relative;
-  margin-left: auto;
-}
-
-.reader-more > summary {
-  list-style: none;
-}
-
-.reader-more > summary::-webkit-details-marker {
-  display: none;
-}
-
-.reader-more > summary::marker {
+.reader-status.is-busy::before {
   content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: reader-spin .9s linear infinite;
 }
 
-.reader-more[open] > summary {
-  margin-bottom: 0;
+@keyframes reader-spin {
+  to { transform: rotate(1turn); }
 }
 
-.reader-more-panel {
-  position: absolute;
-  z-index: 8;
-  top: calc(100% + 8px);
-  right: 0;
-  width: min(320px, calc(100vw - 32px));
-  text-align: left;
-}
-
-.reader-more-panel p {
-  margin: 0 0 10px;
-}
-
-html[data-ui="md3"] .reader-more-panel {
-  max-height: min(440px, calc(100dvh - 180px));
-  padding: 8px;
-  overflow: auto;
-  border: 0;
-  border-radius: 16px;
-  background: var(--reader-chrome-raised);
-  box-shadow: var(--shadow-2);
-}
-
-html[data-ui="md3"] .reader-more-panel p {
-  margin: 0;
-}
-
-html[data-ui="md3"] .reader-more-panel .reader-scope {
-  padding: 8px 12px 10px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-html[data-ui="md3"] .reader-more-panel .actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-}
-
-html[data-ui="md3"] .reader-more-panel .button {
-  --btn-bg: transparent;
-  --btn-fg: var(--text);
-  --btn-border: transparent;
-  --btn-hover-bg: var(--fill-subtle-hover);
-  --btn-hover-fg: var(--text);
-  --btn-active-bg: var(--fill-subtle-pressed);
-  width: 100%;
-  min-height: 48px;
-  padding: 0 16px;
-  justify-content: flex-start;
-  border-radius: var(--radius-pill);
-  font-size: var(--fs-label);
-  font-weight: 500;
-}
-
-html[data-ui="md3"] .reader-more-panel .button.primary {
-  --btn-bg: var(--accent);
-  --btn-fg: var(--on-accent);
-  --btn-border: var(--accent);
-  --btn-hover-bg: var(--accent-hover);
-  --btn-hover-fg: var(--on-accent);
-  --btn-active-bg: var(--accent-active);
-  justify-content: center;
-  margin-top: 6px;
-}
-
-html[data-ui="md3"] .reader-more-panel .reader-ai-actions {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--reader-chrome-border);
-}
-
-html[data-ui="winui"] .reader-more-panel {
-  width: min(320px, calc(100vw - 24px));
-  max-height: min(440px, calc(100dvh - 160px));
-  padding: 8px;
-  overflow: auto;
-  border: 1px solid var(--reader-chrome-border);
-  border-radius: 8px;
-  background: var(--reader-chrome-raised);
-  box-shadow: var(--shadow-2);
-}
-
-html[data-ui="winui"] .reader-more-panel p {
-  margin: 0;
-}
-
-html[data-ui="winui"] .reader-more-panel .reader-scope {
-  padding: 6px 11px 8px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-html[data-ui="winui"] .reader-more-panel .actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-}
-
-html[data-ui="winui"] .reader-more-panel .button {
-  --btn-bg: transparent;
-  --btn-fg: var(--text);
-  --btn-border: transparent;
-  --btn-hover-bg: var(--control-bg-hover);
-  --btn-hover-fg: var(--text);
-  --btn-active-bg: var(--control-bg-pressed);
-  width: 100%;
-  min-height: 32px;
-  padding: 0 11px;
-  justify-content: flex-start;
-  border-radius: 4px;
-  font-size: var(--fs-body);
-}
-
-html[data-ui="winui"] .reader-more-panel .button.primary {
-  --btn-bg: var(--accent);
-  --btn-fg: var(--on-accent);
-  --btn-border: var(--accent);
-  --btn-hover-bg: var(--accent-hover);
-  --btn-hover-fg: var(--on-accent);
-  --btn-active-bg: var(--accent-active);
-  justify-content: center;
-  margin-top: 6px;
-}
-
-html[data-ui="winui"] .reader-more-panel .reader-ai-actions {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--win-divider);
-}
-
-@keyframes reader-pop {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes reader-sheet {
-  from {
-    opacity: 0;
-    transform: translateY(18px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .reader-more[open] .reader-more-panel {
-    animation: reader-pop var(--dur-2) var(--ease-decel);
-  }
-}
-
-.reader-settings-form {
-  max-width: 720px;
-  margin-top: var(--sp-3);
+.reader-screen[data-chrome="hidden"] .reader-status {
+  bottom: calc(16px + env(safe-area-inset-bottom));
 }
 
 /* --------------------------------------------------------------------------
-   5. Fullscreen and pseudo-fullscreen
+   7. Fullscreen / pseudo fullscreen
    -------------------------------------------------------------------------- */
-.reader-screen:fullscreen {
+.reader-screen[data-kind]:fullscreen {
   border-radius: 0;
-  background: var(--bg);
+  background: var(--reader-paper);
 }
 
-/* Reserve the floating exit control's band at the top of the body: the exit
-   is fixed at --reader-fs-top with height --reader-fs-exit, so the padding is
-   offset + exit + offset. This keeps the first toolbar row tappable. */
-.reader-screen.is-pseudo-fullscreen {
-  --reader-fs-top: max(12px, env(safe-area-inset-top));
-  --reader-fs-exit: 48px;
+.reader-screen[data-kind].is-pseudo-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 40;
-  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   border-radius: 0;
-  background: var(--bg);
-}
-
-html[data-ui="winui"] .reader-screen.is-pseudo-fullscreen {
-  --reader-fs-exit: 32px;
-}
-
-.reader-screen.is-pseudo-fullscreen .reader-titlebar {
-  display: none;
-}
-
-.reader-screen.is-pseudo-fullscreen .reader-fullscreen-exit {
-  top: var(--reader-fs-top);
-}
-
-.reader-screen.is-pseudo-fullscreen .reader-body {
-  padding: calc(var(--reader-fs-top) + var(--reader-fs-exit) + var(--reader-fs-top))
-    max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
-    max(12px, env(safe-area-inset-left));
+  background: var(--reader-paper);
 }
 
 .reader-fullscreen-exit {
@@ -855,26 +1286,32 @@ html[data-ui="winui"] .reader-screen.is-pseudo-fullscreen {
   border: 0;
 }
 
-html[data-ui="md3"] .reader-fullscreen-exit {
+.reader-screen[data-kind] .reader-fullscreen-exit {
+  display: none;
+  align-items: center;
+  gap: 6px;
   min-height: 48px;
-  padding: 0 20px;
+  padding: 0 18px;
   border-radius: var(--radius-pill);
-  color: var(--on-inverse-surface);
   background: var(--inverse-surface);
+  color: var(--on-inverse-surface);
   box-shadow: var(--shadow-2);
   font-size: var(--fs-label);
   font-weight: 500;
 }
 
-html[data-ui="winui"] .reader-fullscreen-exit {
+html[data-ui="winui"] .reader-screen[data-kind] .reader-fullscreen-exit {
   min-height: 32px;
   padding: 0 11px;
   border: 1px solid var(--reader-chrome-border);
   border-radius: 4px;
-  color: var(--text);
   background: var(--reader-chrome-raised);
-  box-shadow: var(--shadow-2);
-  font-size: var(--fs-label);
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+
+.reader-screen[data-kind].is-pseudo-fullscreen[data-chrome="hidden"] .reader-fullscreen-exit {
+  display: inline-flex;
 }
 
 body.reader-active #toast {
@@ -883,7 +1320,7 @@ body.reader-active #toast {
 }
 
 /* --------------------------------------------------------------------------
-   6. Non-immersive fallbacks (kept for direct resource views)
+   8. Embedded/legacy reader surfaces (video + old media.js paths)
    -------------------------------------------------------------------------- */
 .reader {
   overflow: auto;
@@ -916,178 +1353,230 @@ body.reader-active #toast {
   background: var(--reader-paper);
 }
 
+/* 0.2.0 immersive markup — temporary until the integration task replaces
+   library.js/media.js. Keeps the old title bar readable in the meantime. */
+.reader-screen:not([data-kind]) {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  background: var(--bg);
+}
+
+.reader-screen:not([data-kind]) .reader-titlebar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 64px;
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    8px max(16px, env(safe-area-inset-left));
+  background: var(--reader-chrome);
+}
+
+html[data-ui="winui"] .reader-screen:not([data-kind]) .reader-titlebar {
+  min-height: 52px;
+  padding: max(5px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    5px max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--reader-chrome-border);
+}
+
+.reader-screen:not([data-kind]) .reader-heading {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.reader-screen:not([data-kind]) .reader-heading h1,
+.reader-screen:not([data-kind]) .reader-heading p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-screen:not([data-kind]) .reader-heading h1 {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.reader-screen:not([data-kind]) .reader-heading p {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.reader-screen:not([data-kind]) .reader-body {
+  position: relative;
+  min-height: 0;
+  padding: 12px max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  overflow: hidden;
+}
+
+.reader-screen:not([data-kind]) .reader-body .content-view {
+  width: 100%;
+  max-width: 1440px;
+  height: 100%;
+  min-height: 0;
+  margin-inline: auto;
+}
+
+.reader-screen:not([data-kind]) .reader-body .reader,
+.reader-screen:not([data-kind]) .reader-body .pdf-reader {
+  height: 100%;
+}
+
+.reader-screen:not([data-kind]) .reader-body .pdf-reader {
+  max-height: none;
+}
+
+.reader-screen:not([data-kind]).is-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  background: var(--bg);
+}
+
+.reader-screen:not([data-kind]).is-pseudo-fullscreen .reader-titlebar {
+  display: none;
+}
+
+.reader-screen:not([data-kind]) .reader-fullscreen-exit {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--reader-chrome-border);
+  border-radius: var(--radius-pill);
+  background: var(--reader-chrome-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+}
+
 /* --------------------------------------------------------------------------
-   7. Phone
+   9. PDF page primitives (reader-pdf.css adds mode/zoom specifics)
    -------------------------------------------------------------------------- */
-@media (max-width: 700px) {
-  html[data-ui="md3"] .reader-titlebar {
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 100%;
+  padding: var(--sp-4) var(--sp-3);
+}
+
+.pdf-page {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  background: var(--reader-pdf-paper);
+  box-shadow: var(--shadow-1);
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--reader-pdf-paper);
+}
+
+/* --------------------------------------------------------------------------
+   10. Responsive / safe area / motion
+   -------------------------------------------------------------------------- */
+@media (max-width: 699px) {
+  html[data-ui="md3"] .reader-topbar {
     min-height: 56px;
     gap: 4px;
     padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
       4px max(8px, env(safe-area-inset-left));
   }
 
-  html[data-ui="winui"] .reader-titlebar {
-    gap: 6px;
-    padding-inline: max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-left));
+  html[data-ui="winui"] .reader-topbar {
+    min-height: 48px;
+    gap: 4px;
+    padding: max(2px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      2px max(8px, env(safe-area-inset-left));
   }
 
-  html[data-ui="md3"] .reader-heading h1 {
-    font-size: 18px;
-    line-height: 24px;
-  }
-
-  html[data-ui="winui"] .reader-heading h1 {
-    font-size: 16px;
-    line-height: 22px;
-  }
-
-  .reader-heading p {
+  .reader-meta {
     display: none;
   }
 
-  html[data-ui="md3"] .reader-fullscreen {
-    min-height: 44px;
-    padding-inline: 14px;
+  .reader-heading-open {
+    padding: 4px 6px;
   }
 
-  html[data-ui="md3"] .reader-body {
-    padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+  html[data-ui="md3"] .reader-title {
+    font-size: 17px;
+    line-height: 22px;
+  }
+
+  html[data-ui="winui"] .reader-title {
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .reader-chapter-step,
+  .reader-page {
+    display: none;
+  }
+
+  .reader-bottombar {
+    min-height: 64px;
+    gap: 6px;
+    padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom))
       max(8px, env(safe-area-inset-left));
   }
 
-  html[data-ui="winui"] .reader-body {
-    padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left));
-  }
-
-  .reader-body .content-view {
-    gap: 8px;
-  }
-
-  html[data-ui="md3"] .reader-body .player-bar {
-    gap: 8px;
-    padding: 8px;
-  }
-
-  html[data-ui="winui"] .reader-body .player-bar {
-    gap: 6px;
-    padding: 8px;
-  }
-
-  html[data-ui="md3"] .reader-body .button {
-    min-height: 44px;
-  }
-
-  .reader-control-row {
-    gap: 6px;
-  }
-
-  .reader-control-primary .chapters {
-    flex-basis: 120px;
-  }
-
-  .reader-turn {
-    gap: 4px;
-  }
-
-  .reader-appearance {
-    gap: 6px;
-    padding-top: 8px;
-  }
-
-  html[data-ui="md3"] .reader-body .player-bar select {
-    min-height: 44px;
-    padding: 0 40px 0 12px;
-    font-size: 14px;
-  }
-
-  html[data-ui="md3"] .reader-body .player-bar input[type="number"] {
-    min-height: 44px;
-    padding: 0 12px;
-    font-size: 14px;
-  }
-
-  .reader-font-field {
+  .reader-progress-area {
     gap: 0;
-    font-size: 0;
   }
 
-  .reader-font-field select {
-    width: 108px;
-    min-width: 0;
+  .reader-progress-meta {
+    justify-content: center;
+    gap: 6px;
+    font-size: 11px;
   }
 
-  html[data-ui="md3"] .reader-font-field select {
-    width: 108px;
-    min-width: 0;
+  .reader-percent {
+    font-size: 12px;
   }
 
-  html[data-ui="md3"] .font-stepper {
+  .reader-turn .reader-icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
     min-height: 44px;
   }
 
-  html[data-ui="md3"] .font-stepper .button {
-    min-width: 40px;
-    min-height: 42px;
-    font-size: 18px;
-  }
-
-  .reader-font-size {
+  html[data-ui="winui"] .reader-icon-button {
+    width: 44px;
+    height: 44px;
     min-width: 44px;
-  }
-
-  html[data-ui="md3"] .reader-body .segmented {
     min-height: 44px;
   }
 
-  html[data-ui="md3"] .reader-body .segmented .button {
+  html[data-ui="winui"] .reader-panel-tools .reader-icon-button {
+    width: 44px;
+    height: 44px;
     min-width: 44px;
-    min-height: 42px;
-    padding-inline: 10px;
+    min-height: 44px;
   }
 
-  html[data-ui="md3"] .reader-more-panel {
-    position: fixed;
-    top: auto;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    width: auto;
-    max-height: min(72dvh, 520px);
-    padding: 16px 12px max(16px, env(safe-area-inset-bottom));
-    border-radius: 28px 28px 0 0;
-    box-shadow: var(--shadow-3);
-  }
-
-  html[data-ui="md3"] .reader-more-panel::before {
-    content: "";
-    display: block;
-    width: 32px;
-    height: 4px;
-    margin: -4px auto 12px;
-    border-radius: var(--radius-pill);
-    background: var(--md-outline-variant);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    html[data-ui="md3"] .reader-more[open] .reader-more-panel {
-      animation-name: reader-sheet;
-    }
-  }
-
-  html[data-ui="md3"] .pdf-reader {
-    padding: 12px 12px 16px;
-  }
-
-  html[data-ui="winui"] .pdf-reader {
-    padding: 14px 12px 18px;
+  html[data-ui="winui"] .reader-tab,
+  html[data-ui="winui"] .reader-list-item,
+  html[data-ui="winui"] .reader-selection-action {
+    min-height: 44px;
   }
 
   .reader-status {
-    bottom: calc(12px + env(safe-area-inset-bottom));
+    bottom: calc(78px + env(safe-area-inset-bottom));
     max-width: calc(100% - 24px);
-    min-height: 48px;
+    min-height: 44px;
     padding: 10px 14px;
     font-size: 13px;
   }
@@ -1096,131 +1585,92 @@ body.reader-active #toast {
     min-width: 0;
   }
 
+  .reader-screen[data-chrome="hidden"] .reader-status {
+    bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .reader-panel-body {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
   .reader-fullscreen-exit {
     top: max(8px, env(safe-area-inset-top));
     right: max(8px, env(safe-area-inset-right));
   }
 
-  .reader-screen.is-pseudo-fullscreen {
-    --reader-fs-top: max(8px, env(safe-area-inset-top));
-  }
-
-  html[data-ui="md3"] .reader-screen.is-pseudo-fullscreen {
-    --reader-fs-exit: 44px;
-  }
-
-  html[data-ui="md3"] .reader-fullscreen-exit {
+  html[data-ui="md3"] .reader-screen[data-kind] .reader-fullscreen-exit {
     min-height: 44px;
-    padding: 0 18px;
-  }
-
-  body.reader-active #toast {
-    left: max(12px, env(safe-area-inset-left));
-    right: max(12px, env(safe-area-inset-right));
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    max-width: none;
+    padding-inline: 16px;
   }
 }
 
-/* Short wide windows (e.g. 812×375): escape .reader-body's clip with a
-   viewport-fixed sheet. Phones ≤700 already use their fixed bottom sheet;
-   tall desktop windows keep the absolute menu. */
-@media (max-height: 560px) and (min-width: 701px) {
-  html[data-ui="md3"] .reader-more-panel {
-    position: fixed;
-    top: auto;
-    right: env(safe-area-inset-right);
-    bottom: 0;
-    left: env(safe-area-inset-left);
-    width: auto;
-    /* Keep the sheet top below the .reader-more trigger row (≈164–204px at
-       812×375) so the summary stays visible and can close the panel. */
-    max-height: calc(100dvh - 230px);
-    padding: 12px 12px max(12px, env(safe-area-inset-bottom));
-    overflow: auto;
-    border-radius: 28px 28px 0 0;
-    box-shadow: var(--shadow-3);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    html[data-ui="md3"] .reader-more[open] .reader-more-panel {
-      animation-name: reader-sheet;
-    }
-  }
-}
-
-/* Narrow phones: 375 / 412 ------------------------------------------------ */
 @media (max-width: 440px) {
-  .reader-control-primary .chapters {
-    flex-basis: 100px;
+  html[data-ui="md3"] .reader-icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
-  .reader-location,
-  html[data-ui="md3"] .reader-location {
-    min-width: 3em;
+  .reader-actions {
+    gap: 0;
+  }
+
+  .reader-selection-action {
+    padding-inline: 9px;
     font-size: 12px;
   }
-
-  .reader-turn .button {
-    padding-inline: 10px;
-  }
-
-  .reader-font-field select,
-  html[data-ui="md3"] .reader-font-field select {
-    width: 108px;
-  }
-
-  .reader-font-size,
-  html[data-ui="md3"] .reader-font-size {
-    min-width: 40px;
-    padding-inline: 2px;
-  }
 }
 
-/* Large windows ----------------------------------------------------------- */
 @media (min-width: 1280px) {
-  html[data-ui="md3"] .reader-titlebar {
-    padding-inline: max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-left));
+  .reader-topbar {
+    padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
   }
 
-  html[data-ui="winui"] .reader-titlebar {
-    padding-inline: max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-left));
+  html[data-ui="winui"] .reader-topbar {
+    padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
   }
 
-  html[data-ui="md3"] .reader-body {
-    padding: 16px max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
-      max(24px, env(safe-area-inset-left));
-  }
-
-  html[data-ui="winui"] .reader-body {
-    padding: 20px max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
-      max(24px, env(safe-area-inset-left));
-  }
-
-  .reader-body .content-view {
-    gap: 14px;
-  }
-
-  .reader-body .player-bar {
-    padding: 14px;
+  .reader-bottombar {
+    padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
   }
 }
 
-/* Short landscape: keep the paper visible without page scroll -------------- */
-@media (max-height: 520px) {
-  .reader-heading p {
-    display: none;
+/* Short landscape windows: keep the paper visible. */
+@media (max-height: 560px) {
+  .reader-topbar {
+    min-height: 48px;
+    padding-top: max(2px, env(safe-area-inset-top));
+    padding-bottom: 2px;
   }
 
-  .reader-body .content-view {
-    gap: 6px;
+  .reader-bottombar {
+    min-height: 52px;
+    padding-top: 4px;
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
   }
 
-  html[data-ui="md3"] .reader-body .player-bar {
-    padding: 6px 8px;
+  html[data-ui="md3"] .reader-screen[data-panel-layout="sheet"] .reader-panel {
+    max-height: 85vh;
+    max-height: 85dvh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-chrome,
+  .reader-panel,
+  .reader-selection-menu,
+  .reader-fullscreen-exit,
+  .reader-icon-button,
+  .reader-tab {
+    transition: none;
   }
 
-  .reader-appearance {
-    padding-top: 6px;
+  .reader-panel.is-open {
+    animation: none;
+  }
+
+  .reader-status.is-busy::before {
+    animation: none;
   }
 }
