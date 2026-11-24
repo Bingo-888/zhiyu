@@ -1,6 +1,6 @@
-/* 知屿 0.2.0 — stylesheet entry.
+/* 知屿 0.3.0 — stylesheet entry.
    Order matters: tokens → reset → shared parts → platform flavour →
-   page layout → (temporary) reader port. */
+   page layout → reader shell → reader format layers. */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/components.css";
@@ -8,3 +8,5 @@
 @import "./styles/winui.css";
 @import "./styles/screens.css";
 @import "./styles/reader.css";
+@import "./styles/reader-book.css";
+@import "./styles/reader-pdf.css";

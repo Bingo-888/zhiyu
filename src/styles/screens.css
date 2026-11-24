@@ -182,3 +182,14 @@ main > .surface + .surface {
     padding: var(--sp-4);
   }
 }
+
+/* Reader leftovers still used by the video view and the settings page.
+   The immersed book/PDF shell now lives in styles/reader.css. */
+.content-view video {
+  background: var(--video-bg);
+}
+
+.reader-settings-form {
+  max-width: 720px;
+  margin-top: var(--sp-3);
+}

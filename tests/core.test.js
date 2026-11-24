@@ -96,34 +96,51 @@ test('长章节分段总结后生成去重卡片，并拦截无效模型格式',
   assert.throws(() => parseGeneratedCards('无效数据'), /格式无效/);
 });
 
-test('阅读偏好校验字体、字号和阅读方式，并区分全局与单文件设置', () => {
-  assert.deepEqual(normalizeReaderPreferences({ fontFamily: 'unknown', fontSize: 99, mode: 'flow' }),
-    { ...DEFAULT_READER_PREFERENCES, fontSize: 32 });
-  assert.deepEqual(normalizeReaderPreferences({ fontFamily: 'kai', fontSize: 18.6, mode: 'scroll' }), {
-    fontFamily: 'kai', fontSize: 19, mode: 'scroll',
+test('阅读偏好补齐排版字段、夹取范围并迁移旧的阅读方式', () => {
+  const invalid = normalizeReaderPreferences({ fontFamily: 'unknown', fontSize: 99, mode: 'flow' });
+  assert.equal(invalid.fontFamily, DEFAULT_READER_PREFERENCES.fontFamily);
+  assert.equal(invalid.fontSize, 32);
+  assert.equal(invalid.layout, 'single');
+  assert.equal(invalid.theme, 'auto');
+
+  const scroll = normalizeReaderPreferences({
+    fontFamily: 'kai', fontSize: 18.6, mode: 'scroll',
+    lineHeight: 9, paragraphSpacing: -1, letterSpacing: 0.2,
+    margin: 3, pageWidth: 2000, columnGap: 99, textAlign: 'center',
   });
+  assert.equal(scroll.fontFamily, 'kai');
+  assert.equal(scroll.fontSize, 19);
+  assert.equal(scroll.layout, 'scroll');
+  assert.equal(scroll.lineHeight, 2.4);
+  assert.equal(scroll.paragraphSpacing, 0);
+  assert.equal(scroll.letterSpacing, 0.08);
+  assert.equal(scroll.margin, 16);
+  assert.equal(scroll.pageWidth, 1000);
+  assert.equal(scroll.columnGap, 12);
+  assert.equal(scroll.textAlign, 'justify');
   assert.equal(normalizeReaderPreferences({ fontSize: 3 }).fontSize, 14);
+  assert.equal(normalizeReaderPreferences({ lineHeight: 1.73 }).lineHeight, 1.7);
 
   let store = withGlobalReaderSettings(undefined, {
-    fontFamily: 'sans', fontSize: 20, mode: 'scroll',
+    fontFamily: 'sans', fontSize: 20, layout: 'scroll',
   });
-  assert.deepEqual(readerSettingsFor(store, 'book-a'), store.global);
+  assert.equal(readerSettingsFor(store, 'book-a').layout, 'scroll');
   assert.equal(hasResourceReaderSettings(store, 'book-a'), false);
 
   store = withResourceReaderSettings(store, 'book-a', {
     fontFamily: 'kai', fontSize: 24, mode: 'paginated',
   });
-  assert.deepEqual(readerSettingsFor(store, 'book-a'), {
-    fontFamily: 'kai', fontSize: 24, mode: 'paginated',
-  });
-  assert.deepEqual(readerSettingsFor(store, 'book-b'), {
-    fontFamily: 'sans', fontSize: 20, mode: 'scroll',
-  });
+  assert.equal(readerSettingsFor(store, 'book-a').fontFamily, 'kai');
+  assert.equal(readerSettingsFor(store, 'book-a').fontSize, 24);
+  assert.equal(readerSettingsFor(store, 'book-a').layout, 'single');
+  assert.equal(readerSettingsFor(store, 'book-b').layout, 'scroll');
 
   const normalized = normalizeReaderStore(store);
   assert.equal(normalized.perResource['book-a'].fontSize, 24);
+  assert.deepEqual(store.pdf, { mode: 'continuous', fit: 'width' });
+  assert.equal(store.ui.navTab, 'toc');
   store = withoutResourceReaderSettings(store, 'book-a');
-  assert.deepEqual(readerSettingsFor(store, 'book-a'), store.global);
+  assert.equal(readerSettingsFor(store, 'book-a').layout, 'scroll');
   assert.equal(hasResourceReaderSettings(store, 'book-a'), false);
 });
 

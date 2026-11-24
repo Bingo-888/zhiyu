@@ -4,9 +4,9 @@ Windows 使用 Electron，Android 使用 Capacitor。两端共用 Vite 界面和
 
 | 模块 | 文件 | 验收 |
 | --- | --- | --- |
-| 应用与资料库 | src/main.js、src/store.js、desktop、android | 双端构建，通过文件选择器导入，重启后继续学习 |
-| 界面与外观 | src/styles/*、src/appearance.js、public/appearance-boot.js、scripts/ui-audit.mjs | MD3/WinUI 双主题、浅色/深色/自动即时切换并持久化，阅读器主题与视觉审计 |
-| 阅读与播放 | src/media.js、src/reader-preferences.js、src/reader-fullscreen.js、android/app/src/main/java/org/zhiyu/study、desktop | 视频进度、字幕、倍速、列表管理，PDF 目录与页码，EPUB 和无 DRM Kindle 章节与进度；桌面独立阅读窗口，手机沉浸式阅读，系统全屏 API 不可用时改用原生沉浸式全屏，字体、字号及分页/滚动偏好支持全局和单文件设置 |
+| 应用与资料库 | src/main.js、src/store.js、desktop、android | 双端构建，通过文件选择器导入，重启后继续学习；IndexedDB v2 在 resources/files/cards/settings 之外新增 annotations（resourceId 索引），删除资料时一并清理标注 |
+| 界面与外观 | src/styles/*、src/appearance.js、public/appearance-boot.js、scripts/ui-audit.mjs | MD3/WinUI 双主题、浅色/深色/自动即时切换并持久化，阅读器纸面主题与视觉审计 |
+| 阅读与播放 | src/media.js、src/reader/*、src/reader-preferences.js、src/reader-fullscreen.js、android/app/src/main/java/org/zhiyu/study、desktop | 视频进度、字幕、倍速、列表管理；电子书与 PDF 共用阅读器外壳，工具栏自动隐藏、面板可固定、手机底部面板；电子书目录、全书搜索、书签、高亮、笔记、主题/布局/字体排版与选区菜单（含 AI 入口）；PDF 连续/单页、目录、页码与进度、按页书签、全文搜索、适宽/适页与缩放；桌面独立阅读窗口与手机沉浸式阅读保留，系统全屏 API 不可用时改用原生沉浸式全屏；阅读偏好支持全局和单文件设置 |
 | FSRS 与交换 | src/cards.js、src/anki.js | 四级评分推进到期时间，Anki 基础牌组可双向交换 |
 | AI | src/ai.js | 按章节、字幕或转写生成总结和可编辑卡片，配置多个厂商入口 |
 | 发布 | LICENSE、README.md、.github/workflows | 可复验 Windows 制品、Android APK 和格式测试 |

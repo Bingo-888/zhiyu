@@ -7,15 +7,22 @@ import { requestProvider } from './provider.js';
 import { createCard } from './cards.js';
 import { put, putCards } from './store.js';
 import {
-  READER_FONTS, READER_FONT_SIZE, READER_MODES, normalizeReaderStore, publishReaderSettings,
-  withGlobalReaderSettings,
+  DEFAULT_PDF_SETTINGS, READER_COLUMN_GAP, READER_FONTS, READER_FONT_SIZE,
+  READER_LETTER_SPACING, READER_LAYOUTS, READER_LINE_HEIGHT, READER_MARGIN,
+  READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING, READER_TEXT_ALIGNS, READER_THEMES,
+  normalizeReaderStore, publishReaderSettings, withGlobalReaderSettings, withPdfReaderSettings,
 } from './reader-preferences.js';
 
 export function settingsView(content, state, refresh) {
   const reader = normalizeReaderStore(state.reader);
+  const global = reader.global;
+  const pdf = reader.pdf;
   const sizes = Array.from(
     { length: Math.floor((READER_FONT_SIZE.max - READER_FONT_SIZE.min) / READER_FONT_SIZE.step) + 1 },
     (_, index) => READER_FONT_SIZE.min + index * READER_FONT_SIZE.step);
+  const numberField = (name, label, range, value, step = range.step) => '<label>' + html(label)
+    + '<input type="number" name="' + name + '" min="' + range.min + '" max="' + range.max
+    + '" step="' + step + '" value="' + html(String(value)) + '" inputmode="decimal"></label>';
   content.innerHTML = heading('设置', '设置全局阅读体验，并连接你选择的大模型和语音转写服务。',
     action('添加 API', 'add-profile', 'primary', 'plus'))
     + '<section class="surface padded"><div class="section-title"><h2>外观</h2></div>'
@@ -25,14 +32,38 @@ export function settingsView(content, state, refresh) {
       + html(id) + '" aria-pressed="false">' + html(label) + '</button>').join('')
     + '</div><p class="muted smaller" data-appearance-hint aria-live="polite"></p></section>'
     + '<section class="surface padded section"><div class="section-title"><h2>电子书阅读偏好</h2></div>'
-    + '<p class="muted smaller">这里是所有电子书的全局默认。打开具体书籍后，可单独调整字体、字号和阅读方式。</p>'
-    + '<form class="form reader-settings-form"><div class="form-two">'
+    + '<p class="muted smaller">这里是所有电子书的全局默认排版，PDF 的阅读模式与缩放也在这里设置。'
+    + '打开具体书籍后可在阅读器中单独调整；单本书的独立设置不会被这里的更改覆盖。</p>'
+    + '<form class="form reader-settings-form" novalidate>'
+    + '<div class="form-two">'
     + '<label>字体<select name="fontFamily">'
-    + options(READER_FONTS.map(font => [font.id, font.label]), reader.global.fontFamily) + '</select></label>'
+    + options(READER_FONTS.map(font => [font.id, font.label]), global.fontFamily) + '</select></label>'
     + '<label>字号<select name="fontSize">'
-    + options(sizes.map(size => [size, size + ' 像素']), reader.global.fontSize) + '</select></label></div>'
-    + '<label>阅读方式<select name="mode">'
-    + options(READER_MODES, reader.global.mode) + '</select></label>'
+    + options(sizes.map(size => [size, size + ' 像素']), global.fontSize) + '</select></label></div>'
+    + '<div class="form-two">'
+    + '<label>布局<select name="layout">'
+    + options(READER_LAYOUTS, global.layout) + '</select></label>'
+    + '<label>主题<select name="theme">'
+    + options(READER_THEMES, global.theme) + '</select></label></div>'
+    + '<div class="form-two">'
+    + numberField('lineHeight', '行高（倍）', READER_LINE_HEIGHT, global.lineHeight, 'any')
+    + numberField('paragraphSpacing', '段间距（em）', READER_PARAGRAPH_SPACING, global.paragraphSpacing)
+    + '</div><div class="form-two">'
+    + numberField('letterSpacing', '字间距（em）', READER_LETTER_SPACING, global.letterSpacing)
+    + numberField('margin', '页边距（px）', READER_MARGIN, global.margin)
+    + '</div><div class="form-two">'
+    + numberField('pageWidth', '版心宽度（px）', READER_PAGE_WIDTH, global.pageWidth)
+    + numberField('columnGap', '栏间距（%）', READER_COLUMN_GAP, global.columnGap)
+    + '</div><div class="form-two">'
+    + '<label>对齐<select name="textAlign">'
+    + options(READER_TEXT_ALIGNS, global.textAlign) + '</select></label>'
+    + '<label>PDF 阅读模式<select name="pdfMode">'
+    + options([['continuous', '连续滚动'], ['single', '单页']],
+      pdf.mode || DEFAULT_PDF_SETTINGS.mode) + '</select></label></div>'
+    + '<label>PDF 缩放<select name="pdfFit">'
+    + options([['width', '适宽'], ['page', '适页（仅单页）']],
+      pdf.fit || DEFAULT_PDF_SETTINGS.fit) + '</select></label>'
+    + '<p class="muted smaller">PDF 连续滚动时始终适宽；「适页」仅在单页模式生效。</p>'
     + '<div class="actions"><button class="button primary small" type="submit">保存阅读偏好</button>'
     + '<span class="muted smaller">单本书的独立设置不会被这里的更改覆盖。</span></div>'
     + '<p class="error-text" role="alert" hidden></p></form></section>'
@@ -78,10 +109,28 @@ export function settingsView(content, state, refresh) {
     submit.disabled = true;
     error.hidden = true;
     try {
-      const next = withGlobalReaderSettings(state.reader, {
+      const numeric = (name, fallback) => {
+        const raw = values.get(name);
+        if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) ? parsed : fallback;
+      };
+      const global = withGlobalReaderSettings(state.reader, {
         fontFamily: values.get('fontFamily'),
-        fontSize: Number(values.get('fontSize')),
-        mode: values.get('mode'),
+        fontSize: numeric('fontSize', reader.global.fontSize),
+        layout: values.get('layout'),
+        theme: values.get('theme'),
+        lineHeight: numeric('lineHeight', reader.global.lineHeight),
+        paragraphSpacing: numeric('paragraphSpacing', reader.global.paragraphSpacing),
+        letterSpacing: numeric('letterSpacing', reader.global.letterSpacing),
+        margin: numeric('margin', reader.global.margin),
+        pageWidth: numeric('pageWidth', reader.global.pageWidth),
+        columnGap: numeric('columnGap', reader.global.columnGap),
+        textAlign: values.get('textAlign'),
+      });
+      const next = withPdfReaderSettings(global, {
+        mode: values.get('pdfMode'),
+        fit: values.get('pdfFit'),
       });
       await put('settings', 'reader', next);
       state.reader = next;

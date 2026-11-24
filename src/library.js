@@ -6,10 +6,12 @@ import { dueCards } from './cards.js';
 import { transcribeVideo } from './video-transcribe.js';
 import {
   hasResourceReaderSettings, publishReaderSettings, readerSettingsFor,
-  withGlobalReaderSettings, withResourceReaderSettings, withoutResourceReaderSettings,
+  withGlobalReaderSettings, withPdfReaderSettings, withReaderUi,
+  withResourceReaderSettings, withoutResourceReaderSettings,
 } from './reader-preferences.js';
 import { closeReaderWindow } from './platform.js';
-import { mountReaderFullscreen } from './reader-fullscreen.js';
+import { mountReader } from './reader/index.js';
+import { publishReaderProgress } from './reader/progress.js';
 
 const kinds = { video: '视频', pdf: 'PDF', book: '电子书' };
 const grouping = resource => resource.collection || '未分组';
@@ -158,50 +160,98 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     content.innerHTML = heading('找不到资料', '', link('返回资料库', 'library'));
     return;
   }
-  const immersive = Boolean(readerOptions.immersive) && (resource.kind === 'book' || resource.kind === 'pdf');
-  let screen;
-  if (immersive) {
-    content.innerHTML = '<section class="reader-screen" aria-label="阅读器">'
-      + '<header class="reader-titlebar"><button type="button" class="button ghost small reader-exit"'
-      + ' aria-label="退出阅读（返回）">←<span>返回</span></button>'
-      + '<div class="reader-heading"><h1>' + html(resource.title) + '</h1><p>'
-      + html([kinds[resource.kind], grouping(resource)].join(' · ')) + '</p></div>'
-      + '<button type="button" class="button small reader-fullscreen" aria-pressed="false">全屏</button></header>'
-      + '<button type="button" class="button small reader-fullscreen-exit" hidden>退出全屏</button>'
-      + '<div class="reader-body"><div class="content-view"></div>'
-      + '<p class="reader-status" role="status" id="loading-resource">正在打开…</p></div></section>';
-    screen = content.querySelector('.reader-screen');
-    document.body.classList.add('reader-active');
-    document.title = resource.title + ' · 知屿';
-    screen.querySelector('.reader-exit').onclick = async () => {
-      try {
-        if ((readerOptions.readerWindow || window.opener) && await closeReaderWindow()) return;
-      } catch (error) { report(error); }
-      location.hash = 'library';
-    };
-    mountReaderFullscreen(screen, screen.querySelector('.reader-fullscreen'),
-      screen.querySelector('.reader-fullscreen-exit'), signal);
-    signal.addEventListener('abort', () => {
-      document.body.classList.remove('reader-active');
-      document.title = '知屿';
-    }, { once: true });
-  } else {
-    content.innerHTML = heading(resource.title, [kinds[resource.kind], grouping(resource)].join(' · '),
-      link('资料库', 'library', 'small') + action('管理资料', 'edit-resource', 'small', 'more'))
-      + '<div class="content-view"></div><p class="muted" role="status" id="loading-resource">正在打开…</p>';
-    content.querySelector('[data-command=edit-resource]').onclick = () => editResource(resource, state, refresh);
-  }
-  const view = content.querySelector('.content-view');
-  const status = content.querySelector('#loading-resource');
+
   async function update(changes = {}) {
     Object.assign(resource, changes, { lastOpened: Date.now() });
-    try { await put('resources', resource.id, resource); }
-    catch (error) { report(error); }
+    try {
+      await put('resources', resource.id, resource);
+      if (resource.kind === 'book' || resource.kind === 'pdf') {
+        const entry = { id: resource.id, lastOpened: resource.lastOpened };
+        for (const key of ['position', 'percent', 'chapter', 'pageCount']) {
+          if (key in changes) entry[key] = resource[key];
+        }
+        publishReaderProgress(entry);
+      }
+    } catch (error) { report(error); }
   }
+
   function study(text, title) {
     state.source = { title, text, id: resource.id };
     location.hash = 'studio';
   }
+
+  const reader = {
+    preferences: readerSettingsFor(state.reader, resource.id),
+    customized: hasResourceReaderSettings(state.reader, resource.id),
+    pdf: state.reader.pdf,
+    ui: state.reader.ui,
+    async save(preferences) {
+      state.reader = withResourceReaderSettings(state.reader, resource.id, preferences);
+      await put('settings', 'reader', state.reader);
+      publishReaderSettings(state.reader);
+      return readerSettingsFor(state.reader, resource.id);
+    },
+    async reset() {
+      state.reader = withoutResourceReaderSettings(state.reader, resource.id);
+      await put('settings', 'reader', state.reader);
+      publishReaderSettings(state.reader);
+      return readerSettingsFor(state.reader, resource.id);
+    },
+    async makeGlobal(preferences) {
+      state.reader = withoutResourceReaderSettings(
+        withGlobalReaderSettings(state.reader, preferences), resource.id);
+      await put('settings', 'reader', state.reader);
+      publishReaderSettings(state.reader);
+      return readerSettingsFor(state.reader, resource.id);
+    },
+    async savePdf(settings) {
+      state.reader = withPdfReaderSettings(state.reader, settings);
+      await put('settings', 'reader', state.reader);
+      publishReaderSettings(state.reader);
+      return state.reader.pdf;
+    },
+    async saveUi(ui) {
+      state.reader = withReaderUi(state.reader, ui);
+      await put('settings', 'reader', state.reader);
+      publishReaderSettings(state.reader);
+      return state.reader.ui;
+    },
+  };
+
+  if (resource.kind === 'book' || resource.kind === 'pdf') {
+    content.replaceChildren();
+    document.body.classList.add('reader-active');
+    document.title = resource.title + ' · 知屿';
+    signal.addEventListener('abort', () => {
+      document.body.classList.remove('reader-active');
+      document.title = '知屿';
+    }, { once: true });
+
+    async function close() {
+      try {
+        if (readerOptions.readerWindow || window.opener) {
+          const closed = await closeReaderWindow();
+          if (closed) return true;
+        }
+      } catch (error) { report(error); }
+      location.hash = 'library';
+      return true;
+    }
+
+    try {
+      await mountReader(content, resource, { update, study, reader, close }, signal);
+    } catch (error) {
+      if (!signal.aborted) report(error);
+    }
+    return;
+  }
+
+  content.innerHTML = heading(resource.title, [kinds[resource.kind], grouping(resource)].join(' · '),
+    link('资料库', 'library', 'small') + action('管理资料', 'edit-resource', 'small', 'more'))
+    + '<div class="content-view"></div><p class="muted" role="status" id="loading-resource">正在打开…</p>';
+  content.querySelector('[data-command=edit-resource]').onclick = () => editResource(resource, state, refresh);
+  const view = content.querySelector('.content-view');
+  const status = content.querySelector('#loading-resource');
   function transcriptPicker(video) {
     const configured = state.profiles.filter(profile => profile.speechModel);
     const recording = new AbortController();
@@ -237,29 +287,6 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     dialog.addEventListener('close', abort, { once: true, signal: recording.signal });
     dialog.querySelector('a')?.addEventListener('click', () => dialog.close());
   }
-  const reader = {
-    preferences: readerSettingsFor(state.reader, resource.id),
-    customized: hasResourceReaderSettings(state.reader, resource.id),
-    async save(preferences) {
-      state.reader = withResourceReaderSettings(state.reader, resource.id, preferences);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
-      return readerSettingsFor(state.reader, resource.id);
-    },
-    async reset() {
-      state.reader = withoutResourceReaderSettings(state.reader, resource.id);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
-      return readerSettingsFor(state.reader, resource.id);
-    },
-    async makeGlobal(preferences) {
-      state.reader = withoutResourceReaderSettings(
-        withGlobalReaderSettings(state.reader, preferences), resource.id);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
-      return readerSettingsFor(state.reader, resource.id);
-    },
-  };
   try {
     await mountResource(view, resource, {
       update, study, transcribe: transcriptPicker, reader,
@@ -270,8 +297,7 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     }
   } catch (error) {
     if (signal.aborted) return;
-    status.textContent = error.name === 'PasswordException' ? '此 PDF 需要密码。请导入已解锁的文件。'
-      : '打开失败。' + error.message;
+    status.textContent = '打开失败。' + error.message;
     status.classList.add('error-text');
     status.hidden = false;
   }

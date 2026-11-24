@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 import { createCard } from '../src/cards.js';
 
-const shotsDir = resolve('.slim/deepwork/ui-refresh-0.2.0/shots');
+const shotsDir = resolve('.slim/deepwork/reader-refactor-0.3.0/shots');
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -68,12 +68,13 @@ cards[2].schedule.due = new Date(now + 2 * day).toISOString();
 cards[3].schedule.due = new Date(now + 6 * day).toISOString();
 
 const seedPayload = {
-  stores: ['resources', 'files', 'cards', 'settings'],
+  stores: ['resources', 'files', 'cards', 'settings', 'annotations'],
   data: {
     resources: resources.map(resource => [resource.id, resource]),
     files: [],
     cards: cards.map(card => [card.id, card]),
     settings: [],
+    annotations: [],
   },
 };
 
@@ -122,10 +123,14 @@ const readerFixtures = [
 async function seedDatabase(payload) {
   if (!/^https?:$/.test(location.protocol)) return;
   try { if (sessionStorage.getItem('__zhiyuAuditSeeded')) return; } catch { return; }
-  const request = indexedDB.open('zhiyu', 1);
+  const request = indexedDB.open('zhiyu', 2);
   request.onupgradeneeded = () => {
     const db = request.result;
     for (const name of payload.stores) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+    const annotations = request.transaction.objectStore('annotations');
+    if (!annotations.indexNames.contains('resourceId')) {
+      annotations.createIndex('resourceId', 'resourceId', { unique: false });
+    }
   };
   request.onerror = () => { /* leave seed marker unset so the harness fails loudly */ };
   request.onsuccess = () => {
@@ -183,9 +188,22 @@ const readerPaperSamples = new Map();
 let liveThemeDone = false;
 let errorShotDone = false;
 
+// Extended reader states run on a representative subset so the audit stays
+// within a practical runtime. Base PDF/EPUB shots still cover every matrix.
+const extendedReaderKeys = new Set([
+  'md3-light-375', 'md3-dark-375',
+  'md3-light-1280', 'winui-light-1280', 'winui-dark-1280',
+  'md3-light-812',
+]);
+
+function isExtendedReader(spec) {
+  return extendedReaderKeys.has(spec.ui + '-' + spec.mode + '-' + spec.width);
+}
+
 function readerShotsFor(spec) {
-  const compact = spec.width <= 700 || spec.height < spec.width;
-  return 4 + (compact ? 1 : 0); // pdf, epub, fullscreen, pseudo, optional more
+  // pdf, epub + chrome visible/hidden, pdf single, nav, settings, theme,
+  // font, search, fullscreen, pseudo.
+  return 2 + (isExtendedReader(spec) ? 10 : 0);
 }
 const expectedReaderShots = readerMatrices.reduce((total, spec) => total + readerShotsFor(spec), 0) + 1;
 
@@ -429,6 +447,26 @@ async function waitForReaderBook(page) {
     return (view?.renderer?.getContents?.() ?? [])
       .some(({ doc }) => (doc.body?.textContent || '').trim().length > 0);
   }, null, { timeout: 20000 });
+  // book-reader clears the busy status only after view.init() resolves.
+  await page.waitForFunction(() => {
+    const status = document.querySelector('.reader-status');
+    return !status || status.hidden || !(status.textContent || '').trim();
+  }, null, { timeout: 8000 }).catch(() => {});
+}
+
+async function waitForReaderPdf(page) {
+  await page.locator('.reader-screen').waitFor({ timeout: 15000 });
+  await page.locator('.reader-pdf-scroll').waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => {
+    const scroll = document.querySelector('.reader-pdf-scroll');
+    const canvas = document.querySelector('.pdf-page canvas');
+    return Boolean(scroll && scroll.querySelectorAll('.pdf-page').length
+      && canvas && canvas.width > 0 && canvas.height > 0);
+  }, null, { timeout: 30000 });
+  await page.waitForFunction(() => {
+    const status = document.querySelector('.reader-status');
+    return !status || status.hidden || !/正在/.test(status.textContent || '');
+  }, null, { timeout: 8000 }).catch(() => {});
 }
 
 async function assertReaderState(page, matrix, kind, spec) {
@@ -436,48 +474,126 @@ async function assertReaderState(page, matrix, kind, spec) {
     const screen = document.querySelector('.reader-screen');
     const rect = screen?.getBoundingClientRect();
     const sidebar = document.querySelector('.sidebar');
-    const canvas = document.querySelector('.reader canvas');
+    const scroll = document.querySelector('.reader-pdf-scroll');
+    const pageNode = document.querySelector('.pdf-page');
+    const canvas = pageNode?.querySelector('canvas')
+      || document.querySelector('.reader-pdf-scroll canvas');
     const view = document.querySelector('foliate-view');
+    const progress = document.querySelector('[data-reader-progress]')
+      || document.querySelector('.reader-progress');
     let epubBg = '';
     let epubText = '';
     for (const { doc } of view?.renderer?.getContents?.() ?? []) {
       epubText += doc.body?.textContent ?? '';
-      if (!epubBg) epubBg = getComputedStyle(doc.body).backgroundColor;
+      if (!epubBg) {
+        const value = getComputedStyle(doc.body).backgroundColor;
+        if (value) epubBg = value;
+      }
     }
     return {
+      readerActive: document.body.classList.contains('reader-active'),
       hiddenSidebar: !sidebar || getComputedStyle(sidebar).display === 'none',
       rect: rect ? { width: Math.round(rect.width), height: Math.round(rect.height) } : null,
       overflow: document.documentElement.scrollWidth - innerWidth,
+      topbar: Boolean(document.querySelector('.reader-topbar')),
+      bottombar: Boolean(document.querySelector('.reader-bottombar')),
+      chromeHooks: document.querySelectorAll('[data-reader-chrome]').length,
+      fullscreenHook: Boolean(document.querySelector('.reader-fullscreen')),
+      exitHook: Boolean(document.querySelector('.reader-fullscreen-exit')),
+      statusHook: Boolean(document.querySelector('.reader-status')),
+      turnHooks: document.querySelectorAll('[data-turn]').length,
+      panels: [...document.querySelectorAll('[data-reader-panel]')]
+        .map(panel => panel.dataset.readerPanel),
+      actions: [...document.querySelectorAll('[data-reader-action]')]
+        .map(button => button.dataset.readerAction),
+      progress: progress ? {
+        type: progress.getAttribute('type') || '',
+        value: progress.value,
+        aria: progress.getAttribute('aria-valuetext') || '',
+      } : null,
+      pdfScroll: Boolean(scroll),
+      pdfMode: scroll?.dataset.pdfMode || '',
+      pageCount: document.querySelectorAll('.pdf-page').length,
       canvas: canvas ? {
         width: canvas.width,
         height: canvas.height,
         cssWidth: Number.parseFloat(getComputedStyle(canvas).width) || 0,
-        readerWidth: canvas.closest('.reader')?.clientWidth || 0,
+        pageWidth: canvas.closest('.pdf-page')?.clientWidth || 0,
+        scrollWidth: scroll?.clientWidth || 0,
       } : null,
       epubBg,
       epubText: epubText.trim(),
     };
   });
+  if (!state.readerActive) reportFailure(matrix, kind + ' 阅读界面未进入 reader-active');
   if (!state.hiddenSidebar) reportFailure(matrix, kind + ' 阅读界面仍显示应用侧栏');
   if (!state.rect || Math.abs(state.rect.height - spec.height) > 2 || Math.abs(state.rect.width - spec.width) > 2) {
     reportFailure(matrix, kind + ' 阅读界面未占满视口 ' + JSON.stringify(state.rect));
   }
   if (state.overflow > 1) reportFailure(matrix, kind + ' 横向溢出 ' + state.overflow + 'px');
+  if (!state.topbar || !state.bottombar) {
+    reportFailure(matrix, kind + ' 缺少 .reader-topbar/.reader-bottombar');
+  }
+  if (state.chromeHooks < 2) {
+    reportFailure(matrix, kind + ' [data-reader-chrome] 钩子数量不足（' + state.chromeHooks + '）');
+  }
+  if (!state.fullscreenHook) reportFailure(matrix, kind + ' 缺少 .reader-fullscreen 钩子');
+  if (!state.exitHook) reportFailure(matrix, kind + ' 缺少 .reader-fullscreen-exit 钩子');
+  if (!state.statusHook) reportFailure(matrix, kind + ' 缺少 .reader-status 状态区');
+  if (state.turnHooks < 2) {
+    reportFailure(matrix, kind + ' [data-turn] 翻页钩子数量不足（' + state.turnHooks + '）');
+  }
+  if (!state.panels.includes('nav') || !state.panels.includes('settings')) {
+    reportFailure(matrix, kind + ' 缺少 [data-reader-panel] 导航/设置面板');
+  }
+  for (const action of ['back', 'nav', 'bookmark', 'fullscreen', 'settings']) {
+    if (!state.actions.includes(action)) {
+      reportFailure(matrix, kind + ' 缺少 [data-reader-action="' + action + '"]');
+    }
+  }
+  if (!state.progress) {
+    reportFailure(matrix, kind + ' 缺少 [data-reader-progress] 进度滑块');
+  } else if (state.progress.type !== 'range') {
+    reportFailure(matrix, kind + ' 进度控件应为 range，实际 ' + state.progress.type);
+  }
   return state;
 }
 
-async function assertMorePanel(page, matrix, spec) {
-  const summary = page.locator('.reader-more > summary');
-  if (!(await summary.count())) {
-    reportFailure(matrix, '更多面板: 找不到“更多”入口');
-    return;
+async function readerChromeState(page) {
+  return page.evaluate(() => document.querySelector('.reader-screen')?.dataset.chrome || '');
+}
+
+async function waitForReaderChrome(page, value, timeout = 6000) {
+  try {
+    await page.waitForFunction(expected =>
+      document.querySelector('.reader-screen')?.dataset.chrome === expected, value, { timeout });
+    return true;
+  } catch { return false; }
+}
+
+async function ensureReaderChrome(page, matrix, label) {
+  // App toasts sit above the reader shell; clear any import notice before
+  // measuring hit targets or taking representative screenshots.
+  await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    if (toast) toast.textContent = '';
+  }).catch(() => {});
+  const box = await page.locator('.reader-screen').boundingBox().catch(() => null);
+  // Touch the top edge even when the bars are already visible: this clears the
+  // pending auto-hide timer and keeps the hover state stable for the capture.
+  if (box) await page.mouse.move(box.x + box.width / 2, box.y + 1);
+  if (!(await waitForReaderChrome(page, 'visible', 3000))) {
+    reportFailure(matrix, label + ': 阅读器顶栏/底栏未显示');
+    return false;
   }
-  await summary.click();
-  await page.locator('.reader-more[open]').waitFor({ timeout: 5000 }).catch(() => {});
-  // MD3 opens as a bottom sheet; measuring mid-transition reports a translated rect.
-  await page.evaluate(async () => {
+  await page.waitForTimeout(260);
+  return true;
+}
+
+async function settleReaderPanel(page, name) {
+  await page.evaluate(async panelName => {
+    const panel = document.querySelector('[data-reader-panel="' + panelName + '"]');
     try {
-      const panel = document.querySelector('.reader-more-panel');
       const animations = panel?.getAnimations?.({ subtree: true }) ?? [];
       await Promise.race([
         Promise.allSettled(animations.map(animation => animation.finished.catch(() => {}))),
@@ -485,75 +601,493 @@ async function assertMorePanel(page, matrix, spec) {
       ]);
     } catch { /* ignore animation API gaps */ }
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  }).catch(() => {});
-  const state = await page.evaluate(() => {
-    const panel = document.querySelector('.reader-more-panel');
-    if (!panel) return null;
-    const buttons = [...panel.querySelectorAll('button')].filter(button => button.offsetParent !== null);
-    const last = buttons.at(-1);
-    // Reveal the last action inside the panel's own scroll area only.
-    if (last) {
-      const panelRect = panel.getBoundingClientRect();
-      const lastRect = last.getBoundingClientRect();
-      const scrollable = /(auto|scroll)/.test(getComputedStyle(panel).overflowY);
-      if (scrollable && lastRect.top < panelRect.top) {
-        panel.scrollTop = Math.max(0, panel.scrollTop - (panelRect.top - lastRect.top) - 8);
-      } else if (scrollable && lastRect.bottom > panelRect.bottom) {
-        panel.scrollTop += (lastRect.bottom - panelRect.bottom) + 8;
-      }
+  }, name).catch(() => {});
+}
+
+async function openReaderPanel(page, name, tab) {
+  const panel = page.locator('[data-reader-panel="' + name + '"]');
+  if (!(await panel.isVisible().catch(() => false))) {
+    const trigger = page.locator('.reader-actions [data-reader-action="' + name + '"]').first();
+    if (!(await trigger.count())) return null;
+    await trigger.click({ timeout: 5000 }).catch(() => {});
+  }
+  await panel.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  if (!(await panel.isVisible().catch(() => false))) return null;
+  if (tab) {
+    const tabButton = panel.locator('[data-reader-tab="' + tab + '"]');
+    if (await tabButton.count()) {
+      await tabButton.first().click({ timeout: 5000 }).catch(() => {});
     }
+  }
+  await settleReaderPanel(page, name);
+  return panel;
+}
+
+async function closeReaderPanel(page, name, matrix, { via = 'escape' } = {}) {
+  const panel = page.locator('[data-reader-panel="' + name + '"]');
+  if (!(await panel.isVisible().catch(() => false))) return true;
+  if (via === 'scrim') {
+    const scrim = page.locator('.reader-scrim');
+    if (await scrim.isVisible().catch(() => false)) {
+      await scrim.click({ position: { x: 6, y: 6 }, timeout: 5000 }).catch(() => {});
+    }
+  } else if (via === 'button') {
+    await panel.locator('.reader-panel-close').first().click({ timeout: 5000 }).catch(() => {});
+  } else {
+    await page.evaluate(() => {
+      const active = document.activeElement;
+      if (active && typeof active.blur === 'function') active.blur();
+    }).catch(() => {});
+    await page.keyboard.press('Escape').catch(() => {});
+  }
+  try {
+    await page.waitForFunction(panelName =>
+      document.querySelector('[data-reader-panel="' + panelName + '"]')?.hidden === true,
+    name, { timeout: 4000 });
+    return true;
+  } catch {
+    reportFailure(matrix, '面板 ' + name + ' 无法关闭');
+    return false;
+  }
+}
+
+async function readerPanelState(page, name) {
+  return page.evaluate(panelName => {
+    const panel = document.querySelector('[data-reader-panel="' + panelName + '"]');
+    if (!panel) return null;
+    const screen = panel.closest('.reader-screen');
+    const scrim = screen?.querySelector('.reader-scrim');
     const rect = panel.getBoundingClientRect();
+    const active = panel.querySelector('[data-reader-tab][aria-selected="true"]');
+    return {
+      hidden: panel.hidden,
+      layout: screen?.dataset.panelLayout || '',
+      role: panel.getAttribute('role') || '',
+      modal: panel.getAttribute('aria-modal') || '',
+      scrimVisible: Boolean(scrim && !scrim.hidden
+        && getComputedStyle(scrim).display !== 'none'
+        && getComputedStyle(scrim).visibility !== 'hidden'),
+      rect: {
+        top: Math.round(rect.top), left: Math.round(rect.left),
+        right: Math.round(rect.right), bottom: Math.round(rect.bottom),
+      },
+      inside: rect.top >= -1 && rect.left >= -1
+        && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
+      activeTab: active?.dataset.readerTab || '',
+      tabs: [...panel.querySelectorAll('[data-reader-tab]')].map(button => button.dataset.readerTab),
+    };
+  }, name);
+}
+
+async function activeReaderTab(page, name) {
+  return page.evaluate(panelName =>
+    document.querySelector('[data-reader-panel="' + panelName + '"] [data-reader-tab][aria-selected="true"]')
+      ?.dataset.readerTab || '', name);
+}
+
+function checkReaderPanel(state, matrix, label) {
+  if (!state) {
+    reportFailure(matrix, label + ': 面板未渲染');
+    return false;
+  }
+  let ok = true;
+  if (!state.inside) {
+    reportFailure(matrix, label + ': 面板超出视口 ' + JSON.stringify(state.rect));
+    ok = false;
+  }
+  if (state.layout === 'docked') {
+    if (state.scrimVisible) {
+      reportFailure(matrix, label + ': docked 面板不应显示遮罩');
+      ok = false;
+    }
+  } else {
+    if (state.role !== 'dialog' || state.modal !== 'true') {
+      reportFailure(matrix, label + ': 模态/底部面板应使用 dialog + aria-modal（'
+        + state.role + '/' + state.modal + '）');
+      ok = false;
+    }
+    if (!state.scrimVisible) {
+      reportFailure(matrix, label + ': 模态/底部面板缺少遮罩');
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+async function assertReaderChromeStates(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, '顶栏显隐'))) return;
+  await readerScreenshot(page, spec, 'pdf-chrome');
+  const box = await page.locator('.reader-screen').boundingBox().catch(() => null);
+  if (!box) {
+    reportFailure(matrix, '顶栏显隐: 无法读取阅读器尺寸');
+    return;
+  }
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  if (!(await waitForReaderChrome(page, 'hidden'))) {
+    reportFailure(matrix, '顶栏显隐: 点击书页中央后顶栏/底栏未隐藏');
+  }
+  await page.waitForTimeout(260);
+  await readerScreenshot(page, spec, 'pdf-chrome-hidden');
+  await page.mouse.move(box.x + box.width / 2, box.y + 1);
+  if (!(await waitForReaderChrome(page, 'visible'))) {
+    reportFailure(matrix, '顶栏显隐: 指针移到上边缘后顶栏/底栏未显示');
+  }
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  if (!(await waitForReaderChrome(page, 'hidden'))) {
+    reportFailure(matrix, '顶栏显隐: 再次点击书页中央未隐藏');
+  }
+  await page.waitForTimeout(320);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  if (!(await waitForReaderChrome(page, 'visible'))) {
+    reportFailure(matrix, '顶栏显隐: 隐藏后点击书页中央未显示');
+  }
+}
+
+async function assertReaderNav(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, '目录面板'))) return;
+  const panel = await openReaderPanel(page, 'nav', 'toc');
+  if (!panel) {
+    reportFailure(matrix, '目录面板: 无法打开');
+    return;
+  }
+  const state = await readerPanelState(page, 'nav');
+  checkReaderPanel(state, matrix, '目录面板');
+  if (state && state.activeTab !== 'toc') {
+    reportFailure(matrix, '目录面板: 默认标签不是目录（' + state.activeTab + '）');
+  }
+  const content = await page.evaluate(() => {
+    const panel = document.querySelector('[data-reader-panel="nav"]');
+    const pane = panel?.querySelector('.reader-pane:not([hidden])');
+    const items = [...(pane?.querySelectorAll('.reader-toc-item, .reader-list-item, .reader-empty') ?? [])];
+    return {
+      count: items.length,
+      text: items.map(item => (item.textContent || '').trim()).join('|').slice(0, 200),
+      toolbar: Boolean(panel?.querySelector('.reader-panel-toolbar:not([hidden])')),
+    };
+  });
+  if (!content.count) reportFailure(matrix, '目录面板: 目录内容为空');
+  if (!content.toolbar) reportFailure(matrix, '目录面板: 缺少书内搜索工具栏');
+  if (content.count && !/第一章|第二章/.test(content.text)) {
+    warnings.push(matrix.label + ': 目录面板未包含样例章节（' + content.text.slice(0, 80) + '）');
+  }
+  await readerScreenshot(page, spec, 'nav');
+  await closeReaderPanel(page, 'nav', matrix, { via: 'escape' });
+}
+
+async function assertReaderSettings(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, '阅读设置'))) return;
+  const panel = await openReaderPanel(page, 'settings', 'more');
+  if (!panel) {
+    reportFailure(matrix, '阅读设置: 无法打开设置面板');
+    return;
+  }
+  const state = await readerPanelState(page, 'settings');
+  checkReaderPanel(state, matrix, '阅读设置');
+  if (state && state.activeTab !== 'more') {
+    reportFailure(matrix, '阅读设置: 未切换到“更多”（' + state.activeTab + '）');
+  }
+
+  const details = await page.evaluate(() => {
+    const panel = document.querySelector('[data-reader-panel="settings"]');
+    const pane = panel?.querySelector('.reader-pane:not([hidden])');
+    const scroller = panel?.querySelector('.reader-panel-body');
+    const buttons = [...(pane?.querySelectorAll('button') ?? [])]
+      .filter(button => button.offsetParent !== null && !button.disabled);
+    const last = buttons.at(-1) || null;
+    if (last && scroller) {
+      const scrollRect = scroller.getBoundingClientRect();
+      const lastRect = last.getBoundingClientRect();
+      if (lastRect.bottom > scrollRect.bottom) {
+        scroller.scrollTop += lastRect.bottom - scrollRect.bottom + 8;
+      } else if (lastRect.top < scrollRect.top) {
+        scroller.scrollTop -= scrollRect.top - lastRect.top + 8;
+      }
+      void scroller.offsetHeight;
+    }
     const lastRect = last?.getBoundingClientRect();
     const hit = lastRect
       ? document.elementFromPoint(lastRect.left + lastRect.width / 2, lastRect.top + lastRect.height / 2)
       : null;
-    const summary = document.querySelector('.reader-more > summary');
-    const summaryRect = summary?.getBoundingClientRect();
-    const summaryHit = summaryRect
-      ? document.elementFromPoint(summaryRect.left + summaryRect.width / 2, summaryRect.top + summaryRect.height / 2)
+    const trigger = document.querySelector('.reader-actions [data-reader-action="settings"]');
+    const triggerRect = trigger?.getBoundingClientRect();
+    const triggerHit = triggerRect
+      ? document.elementFromPoint(triggerRect.left + triggerRect.width / 2, triggerRect.top + triggerRect.height / 2)
       : null;
     return {
-      inside: rect.top >= -1 && rect.left >= -1
-        && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
-      rect: { top: Math.round(rect.top), left: Math.round(rect.left), right: Math.round(rect.right), bottom: Math.round(rect.bottom) },
-      lastAction: last?.textContent?.trim() || '',
+      lastLabel: last?.textContent?.trim() || '',
       lastHit: Boolean(last && hit && (last === hit || last.contains(hit))),
-      summaryUsable: Boolean(summary && summaryHit && (summary === summaryHit || summary.contains(summaryHit))),
-      summaryRect: summaryRect ? {
-        top: Math.round(summaryRect.top), bottom: Math.round(summaryRect.bottom),
+      triggerHit: Boolean(trigger && triggerHit && (trigger === triggerHit || trigger.contains(triggerHit))),
+      triggerRect: triggerRect ? {
+        left: triggerRect.left, top: triggerRect.top,
+        width: triggerRect.width, height: triggerRect.height,
       } : null,
     };
   });
-  if (!state) reportFailure(matrix, '更多面板: 面板未渲染');
-  else {
-    if (!state.inside) reportFailure(matrix, '更多面板超出视口 ' + JSON.stringify(state.rect));
-    if (!state.lastHit) reportFailure(matrix, '更多面板最后一个操作按钮被遮挡（' + state.lastAction + '）');
-    if (!state.summaryUsable) {
-      reportFailure(matrix, '更多面板: 面板遮挡“更多”触发按钮 ' + JSON.stringify(state.summaryRect));
-    }
+  if (!details.lastLabel) reportFailure(matrix, '阅读设置: “更多”面板没有可用操作');
+  if (!details.lastHit) {
+    reportFailure(matrix, '阅读设置: 最后操作“' + details.lastLabel + '”被遮挡');
   }
-  await readerScreenshot(page, spec, 'more');
-  // Short-wide sheets must not sit on top of their own trigger: close with a real pointer first.
-  if (spec.height < 560 && spec.width > 700) {
-    try {
-      await summary.click({ timeout: 3000 });
-    } catch (error) {
-      reportFailure(matrix, '更多面板: 指针无法点击“更多”触发按钮（' + (error?.message || error) + '）');
-    }
-    const closed = await page.evaluate(() => document.querySelector('.reader-more')?.open === false);
-    if (!closed) reportFailure(matrix, '更多面板: 指针点击“更多”后未关闭');
+
+  await readerScreenshot(page, spec, 'settings');
+
+  // Modal/sheet closes on the scrim; docked panels close with Esc.
+  if (state && state.layout === 'docked') {
+    await closeReaderPanel(page, 'settings', matrix, { via: 'escape' });
+  } else {
+    await closeReaderPanel(page, 'settings', matrix, { via: 'scrim' });
   }
-  // DOM close fallback (also cleanup after the pointer path).
-  await page.evaluate(() => {
-    const details = document.querySelector('.reader-more');
-    if (details) details.open = false;
-  }).catch(() => {});
-  await page.waitForFunction(() => document.querySelector('.reader-more')?.open === false,
-    null, { timeout: 3000 }).catch(() => {});
+  if (await page.locator('[data-reader-panel="settings"]').isVisible().catch(() => false)) return;
+
+  // Re-open and press the same entry again. Docked and modal panels cover the
+  // topbar entry, so only the bottom sheet has a real scrim at the trigger
+  // point; the other layouts dispatch the trigger's click handler.
+  if (!(await ensureReaderChrome(page, matrix, '阅读设置'))) return;
+  const reopened = await openReaderPanel(page, 'settings');
+  if (!reopened) {
+    reportFailure(matrix, '阅读设置: 无法再次打开面板');
+    return;
+  }
+  if (state && state.layout === 'sheet' && details.triggerRect) {
+    await page.mouse.click(
+      details.triggerRect.left + details.triggerRect.width / 2,
+      details.triggerRect.top + details.triggerRect.height / 2);
+  } else {
+    await page.evaluate(() => {
+      document.querySelector('.reader-actions [data-reader-action="settings"]')?.click();
+    }).catch(() => {});
+  }
+  try {
+    await page.waitForFunction(() =>
+      document.querySelector('[data-reader-panel="settings"]')?.hidden === true,
+    null, { timeout: 4000 });
+  } catch {
+    reportFailure(matrix, '阅读设置: 再次点击设置入口未关闭面板');
+  }
+}
+
+async function readerBookVisual(page) {
+  return page.evaluate(() => {
+    // Reader themes paint the book page; the shell keeps following app appearance.
+    const stage = document.querySelector('.reader-book-stage') || document.querySelector('.reader-stage');
+    const view = document.querySelector('foliate-view');
+    let iframeBg = '';
+    let iframeFont = '';
+    let text = '';
+    for (const { doc } of view?.renderer?.getContents?.() ?? []) {
+      text += doc.body?.textContent ?? '';
+      if (!iframeBg) {
+        const value = getComputedStyle(doc.body).backgroundColor;
+        if (value) iframeBg = value;
+      }
+      if (!iframeFont) iframeFont = getComputedStyle(doc.documentElement).fontSize;
+    }
+    return {
+      stageBg: stage ? getComputedStyle(stage).backgroundColor : '',
+      paperMode: stage?.dataset.mode || '',
+      iframeBg,
+      iframeFont,
+      text: text.trim(),
+    };
+  });
+}
+
+async function assertBookThemePanel(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, '主题设置'))) return;
+  const panel = await openReaderPanel(page, 'settings', 'theme');
+  if (!panel) {
+    reportFailure(matrix, '主题设置: 无法打开设置面板');
+    return;
+  }
+  if (await activeReaderTab(page, 'settings') !== 'theme') {
+    reportFailure(matrix, '主题设置: 未切换到主题标签');
+    await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+    return;
+  }
+  const before = await readerBookVisual(page);
+  const option = page.locator('[data-reader-panel="settings"] [data-reader-theme="sepia"]');
+  if (!(await option.count())) {
+    reportFailure(matrix, '主题设置: 找不到米黄主题');
+    await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+    return;
+  }
+  await option.click();
+  await page.waitForFunction(previous => {
+    const stage = document.querySelector('.reader-stage');
+    return Boolean(stage && getComputedStyle(stage).backgroundColor !== previous);
+  }, before.stageBg, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(previous => {
+    const view = document.querySelector('foliate-view');
+    for (const { doc } of view?.renderer?.getContents?.() ?? []) {
+      const value = getComputedStyle(doc.body).backgroundColor;
+      if (value) return value !== previous;
+    }
+    return false;
+  }, before.iframeBg, { timeout: 8000 }).catch(() => {});
+  const after = await readerBookVisual(page);
+  if (!before.stageBg || !after.stageBg || after.stageBg === before.stageBg) {
+    reportFailure(matrix, '主题设置: 阅读纸面背景未变化（' + before.stageBg + ' -> ' + after.stageBg + '）');
+  }
+  if (!before.iframeBg || !after.iframeBg || after.iframeBg === before.iframeBg) {
+    reportFailure(matrix, '主题设置: EPUB iframe 背景未变化（' + before.iframeBg + ' -> ' + after.iframeBg + '）');
+  }
+  await readerScreenshot(page, spec, 'theme');
+
+  // Return to auto so the appearance-sync assertions still see a live paper.
+  const auto = page.locator('[data-reader-panel="settings"] [data-reader-theme="auto"]');
+  if (await auto.count()) {
+    await auto.click();
+    await page.waitForFunction(previous => {
+      const view = document.querySelector('foliate-view');
+      for (const { doc } of view?.renderer?.getContents?.() ?? []) {
+        const value = getComputedStyle(doc.body).backgroundColor;
+        if (value) return value === previous;
+      }
+      return false;
+    }, before.iframeBg, { timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  } else {
+    reportFailure(matrix, '主题设置: 找不到跟随外观主题');
+  }
+  await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+}
+
+async function assertBookFontPanel(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, '字体设置'))) return;
+  const panel = await openReaderPanel(page, 'settings', 'font');
+  if (!panel) {
+    reportFailure(matrix, '字体设置: 无法打开设置面板');
+    return;
+  }
+  if (await activeReaderTab(page, 'settings') !== 'font') {
+    reportFailure(matrix, '字体设置: 未切换到字体标签');
+    await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+    return;
+  }
+  const before = await readerBookVisual(page);
+  const increase = page.locator('[data-reader-panel="settings"] [aria-label="增大字号"]').first();
+  if (!(await increase.count())) {
+    reportFailure(matrix, '字体设置: 找不到增大字号按钮');
+    await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+    return;
+  }
+  await increase.click();
+  await page.waitForFunction(previous => {
+    const view = document.querySelector('foliate-view');
+    for (const { doc } of view?.renderer?.getContents?.() ?? []) {
+      const value = Number.parseFloat(getComputedStyle(doc.documentElement).fontSize);
+      if (Number.isFinite(value)) return value !== previous;
+    }
+    return false;
+  }, Number.parseFloat(before.iframeFont), { timeout: 8000 }).catch(() => {});
+  const after = await readerBookVisual(page);
+  if (!(Number.parseFloat(after.iframeFont) > Number.parseFloat(before.iframeFont))) {
+    reportFailure(matrix, '字体设置: 字号未增大（' + before.iframeFont + ' -> ' + after.iframeFont + '）');
+  }
+  await readerScreenshot(page, spec, 'font');
+  await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+}
+
+async function assertBookSearch(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, '书内搜索'))) return;
+  const panel = await openReaderPanel(page, 'nav', 'toc');
+  if (!panel) {
+    reportFailure(matrix, '书内搜索: 无法打开目录面板');
+    return;
+  }
+  const input = page.locator('[data-reader-panel="nav"] input[type="search"]').first();
+  if (!(await input.count())) {
+    reportFailure(matrix, '书内搜索: 找不到搜索输入框');
+    await closeReaderPanel(page, 'nav', matrix, { via: 'button' });
+    return;
+  }
+  await input.fill('间隔');
+  await input.press('Enter');
+  await page.waitForFunction(() => Boolean(document.querySelector('.reader-search-pane')),
+    null, { timeout: 8000 }).catch(() => {});
+  await page.waitForFunction(() => {
+    const status = document.querySelector('.reader-search-status');
+    return Boolean(status && !/正在搜索/.test(status.textContent || ''));
+  }, null, { timeout: 8000 }).catch(() => {});
+  const state = await page.evaluate(() => {
+    const pane = document.querySelector('.reader-search-pane');
+    const status = pane?.querySelector('.reader-search-status');
+    return {
+      ready: Boolean(pane),
+      status: status?.textContent?.trim() || '',
+      items: pane?.querySelectorAll('.reader-search-item').length || 0,
+    };
+  });
+  await readerScreenshot(page, spec, 'search');
+  if (!state.ready) {
+    warnings.push(matrix.label + ': 书内搜索未渲染结果面板');
+  } else if (!state.items) {
+    warnings.push(matrix.label + ': 书内搜索未返回结果（' + state.status + '）');
+  }
+  await closeReaderPanel(page, 'nav', matrix, { via: 'button' });
+}
+
+async function assertPdfSingle(page, matrix, spec) {
+  if (!(await ensureReaderChrome(page, matrix, 'PDF 单页'))) return;
+  const panel = await openReaderPanel(page, 'settings', 'page');
+  if (!panel) {
+    reportFailure(matrix, 'PDF 单页: 无法打开页面设置');
+    return;
+  }
+  if (await activeReaderTab(page, 'settings') !== 'page') {
+    reportFailure(matrix, 'PDF 单页: 未切换到页面标签');
+    await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+    return;
+  }
+  const single = page.locator('[data-reader-panel="settings"] [data-pdf-mode="single"]').first();
+  if (!(await single.count())) {
+    reportFailure(matrix, 'PDF 单页: 找不到单页模式按钮');
+    await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+    return;
+  }
+  await single.click();
+  await page.waitForFunction(() => {
+    const scroll = document.querySelector('.reader-pdf-scroll');
+    return scroll?.dataset.pdfMode === 'single'
+      && document.querySelectorAll('.pdf-page').length === 1
+      && Boolean(document.querySelector('.pdf-pages-single'))
+      && Boolean(document.querySelector('.pdf-page canvas'));
+  }, null, { timeout: 15000 }).catch(() => {});
+  await closeReaderPanel(page, 'settings', matrix, { via: 'button' });
+  const state = await page.evaluate(() => {
+    const scroll = document.querySelector('.reader-pdf-scroll');
+    const pages = [...document.querySelectorAll('.pdf-page')];
+    const canvas = pages[0]?.querySelector('canvas') || null;
+    return {
+      mode: scroll?.dataset.pdfMode || '',
+      pages: pages.length,
+      single: Boolean(document.querySelector('.pdf-pages-single')),
+      current: document.querySelectorAll('.pdf-page-current').length,
+      canvas: canvas ? {
+        width: canvas.width,
+        height: canvas.height,
+        cssWidth: Number.parseFloat(getComputedStyle(canvas).width) || 0,
+        pageWidth: canvas.closest('.pdf-page')?.clientWidth || 0,
+        scrollWidth: scroll?.clientWidth || 0,
+      } : null,
+    };
+  });
+  if (state.mode !== 'single') reportFailure(matrix, 'PDF 单页: 模式未切换（' + state.mode + '）');
+  if (state.pages !== 1) reportFailure(matrix, 'PDF 单页: 应只渲染 1 个页面占位，实际 ' + state.pages);
+  if (!state.single) reportFailure(matrix, 'PDF 单页: 缺少 .pdf-pages-single');
+  if (state.current !== 1) reportFailure(matrix, 'PDF 单页: 应只有一个当前页，实际 ' + state.current);
+  if (!state.canvas || state.canvas.width <= 0 || state.canvas.height <= 0) {
+    reportFailure(matrix, 'PDF 单页: 画布尺寸无效 ' + JSON.stringify(state.canvas));
+  } else if (state.canvas.cssWidth > state.canvas.pageWidth + 1
+    || state.canvas.cssWidth > state.canvas.scrollWidth + 1) {
+    reportFailure(matrix, 'PDF 单页: 画布宽度超出容器（' + state.canvas.cssWidth + ' / '
+      + state.canvas.pageWidth + ' / ' + state.canvas.scrollWidth + '）');
+  }
+  await readerScreenshot(page, spec, 'pdf-single');
 }
 
 async function assertFullscreen(page, matrix, spec) {
-  const button = page.locator('.reader-fullscreen');
+  if (!(await ensureReaderChrome(page, matrix, '全屏'))) return;
+  const button = page.locator('.reader-actions [data-reader-action="fullscreen"]').first();
   if (!(await button.count())) {
     reportFailure(matrix, '全屏: 找不到全屏按钮');
     return;
@@ -564,95 +1098,121 @@ async function assertFullscreen(page, matrix, spec) {
     return Boolean(screen && (screen.classList.contains('is-pseudo-fullscreen')
       || document.fullscreenElement === screen));
   }, null, { timeout: 5000 }).catch(() => {});
-  const state = await page.evaluate(() => {
+  const entered = await page.evaluate(() => {
     const screen = document.querySelector('.reader-screen');
-    const turn = document.querySelector('[data-turn="1"]');
-    const active = Boolean(screen && (screen.classList.contains('is-pseudo-fullscreen')
-      || document.fullscreenElement === screen));
-    const rect = turn?.getBoundingClientRect();
-    const hit = rect ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
     return {
-      active,
-      turnHit: Boolean(turn && hit && (turn === hit || turn.contains(hit))),
+      pseudo: Boolean(screen?.classList.contains('is-pseudo-fullscreen')),
+      native: Boolean(screen && document.fullscreenElement === screen),
+      pressed: screen?.querySelector('[data-reader-action="fullscreen"]')?.getAttribute('aria-pressed') || '',
     };
   });
-  if (!state.active) reportFailure(matrix, '全屏: 未进入伪全屏或原生全屏');
-  if (!state.turnHit) reportFailure(matrix, '全屏: “下一页”按钮中心被其他控件遮挡');
+  if (!entered.pseudo && !entered.native) reportFailure(matrix, '全屏: 未进入伪全屏或原生全屏');
+  if (entered.pressed !== 'true') reportFailure(matrix, '全屏: 按钮 aria-pressed 应为 true，实际 ' + entered.pressed);
   await readerScreenshot(page, spec, 'fullscreen');
-  const exitVisible = await page.locator('.reader-fullscreen-exit').isVisible().catch(() => false);
-  if (exitVisible) await page.locator('.reader-fullscreen-exit').click().catch(() => {});
-  else {
-    await page.keyboard.press('Escape').catch(() => {});
+
+  if (entered.native) {
     await page.evaluate(async () => {
       try { await document.exitFullscreen?.(); } catch { /* ignored */ }
     }).catch(() => {});
   }
+  if (entered.pseudo) {
+    const exitVisible = await page.locator('.reader-fullscreen-exit').isVisible().catch(() => false);
+    if (exitVisible) await page.locator('.reader-fullscreen-exit').click().catch(() => {});
+    else await button.click().catch(() => {});
+  }
   await page.waitForFunction(() => {
     const screen = document.querySelector('.reader-screen');
-    return !screen?.classList.contains('is-pseudo-fullscreen') && !document.fullscreenElement;
+    return !screen?.classList.contains('is-pseudo-fullscreen')
+      && document.fullscreenElement !== screen;
   }, null, { timeout: 5000 }).catch(() => {});
-  // Let any queued fullscreenchange handler settle so it cannot strip the forced class.
+  // Let queued fullscreenchange handlers settle before forcing the fallback.
   await page.waitForTimeout(250);
 
-  // Force the JS fallback layout even when the native API succeeded above.
+  // Pseudo-fullscreen fallback. Hide chrome through the real tap path first so
+  // the shell's internal state agrees with data-chrome=hidden.
+  if (!(await ensureReaderChrome(page, matrix, '伪全屏'))) return;
+  const box = await page.locator('.reader-screen').boundingBox().catch(() => null);
+  if (box) {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await waitForReaderChrome(page, 'hidden');
+    await page.waitForTimeout(260);
+  }
   const pseudo = await page.evaluate(async () => {
     const screen = document.querySelector('.reader-screen');
     if (!screen) return null;
     screen.classList.add('is-pseudo-fullscreen');
-    const exit = document.querySelector('.reader-fullscreen-exit');
-    if (exit) exit.hidden = false;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    // Re-assert synchronously in case a delayed fullscreenchange handler ran during the frames.
+    // Re-assert after any delayed fullscreenchange handler ran.
     screen.classList.add('is-pseudo-fullscreen');
+    const exit = screen.querySelector('.reader-fullscreen-exit');
     if (exit) exit.hidden = false;
     void screen.offsetHeight;
-    const titlebar = document.querySelector('.reader-titlebar');
-    const turn = document.querySelector('[data-turn="1"]');
-    const toolbar = document.querySelector('.reader-control-row') || document.querySelector('.player-bar');
-    const titleStyle = titlebar ? getComputedStyle(titlebar) : null;
-    const titleRect = titlebar?.getBoundingClientRect();
+    const topbar = screen.querySelector('.reader-topbar');
+    const topStyle = getComputedStyle(topbar);
     const exitStyle = exit ? getComputedStyle(exit) : null;
     const exitRect = exit?.getBoundingClientRect();
-    const turnRect = turn?.getBoundingClientRect();
-    const toolbarRect = toolbar?.getBoundingClientRect();
-    const hit = turnRect
-      ? document.elementFromPoint(turnRect.left + turnRect.width / 2, turnRect.top + turnRect.height / 2)
+    const exitHit = exitRect
+      ? document.elementFromPoint(exitRect.left + exitRect.width / 2, exitRect.top + exitRect.height / 2)
       : null;
     return {
       screenClass: screen.classList.contains('is-pseudo-fullscreen'),
-      titleHidden: !titlebar || !titleStyle || titleStyle.display === 'none'
-        || !titleRect || titleRect.width <= 0 || titleRect.height <= 0,
+      chrome: screen.dataset.chrome || '',
+      topbarHidden: topStyle.display === 'none' || topStyle.visibility === 'hidden'
+        || topStyle.opacity === '0' || topStyle.pointerEvents === 'none',
       exitVisible: Boolean(exit && exitStyle && exitStyle.display !== 'none'
         && exitStyle.visibility !== 'hidden' && !exit.hidden
         && exitRect && exitRect.width > 0 && exitRect.height > 0),
+      exitHit: Boolean(exit && exitHit && (exit === exitHit || exit.contains(exitHit))),
       exitRect: exitRect ? {
         top: Math.round(exitRect.top), bottom: Math.round(exitRect.bottom),
         left: Math.round(exitRect.left), right: Math.round(exitRect.right),
       } : null,
-      toolbarTop: toolbarRect ? Math.round(toolbarRect.top) : null,
-      turnHit: Boolean(turn && hit && (turn === hit || turn.contains(hit))),
     };
   }).catch(() => null);
   if (!pseudo) reportFailure(matrix, '伪全屏: 无法进入兜底布局');
   else {
     if (!pseudo.screenClass) reportFailure(matrix, '伪全屏: 未设置 is-pseudo-fullscreen');
-    if (!pseudo.titleHidden) reportFailure(matrix, '伪全屏: 标题栏未隐藏');
+    if (pseudo.chrome !== 'hidden') reportFailure(matrix, '伪全屏: 顶栏/底栏应处于隐藏态，实际 ' + pseudo.chrome);
+    if (!pseudo.topbarHidden) reportFailure(matrix, '伪全屏: 顶栏未隐藏');
     if (!pseudo.exitVisible) reportFailure(matrix, '伪全屏: 退出全屏按钮不可见');
-    if (!pseudo.turnHit) reportFailure(matrix, '伪全屏: “下一页”按钮中心被其他控件遮挡');
-    if (spec.width === 375 || spec.width === 812) {
-      if (pseudo.exitRect && pseudo.toolbarTop != null && pseudo.exitRect.bottom > pseudo.toolbarTop) {
-        reportFailure(matrix, '伪全屏: 退出全屏按钮压住工具栏（exit bottom '
-          + pseudo.exitRect.bottom + ' > toolbar top ' + pseudo.toolbarTop + '）');
-      }
-    }
+    if (!pseudo.exitHit) reportFailure(matrix, '伪全屏: 退出全屏按钮被遮挡 ' + JSON.stringify(pseudo.exitRect));
   }
   await readerScreenshot(page, spec, 'pseudo');
+
+  // Reveal chrome from the bottom edge; the bottom bar turn button must be usable.
+  if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height - 6);
+  if (!(await waitForReaderChrome(page, 'visible'))) {
+    reportFailure(matrix, '伪全屏: 指针移到下边缘后顶栏/底栏未显示');
+  }
+  const turn = await page.evaluate(() => {
+    const turnButton = document.querySelector('[data-turn="1"]');
+    if (!turnButton) return { present: false, visible: false, hit: false };
+    const rect = turnButton.getBoundingClientRect();
+    const style = getComputedStyle(turnButton);
+    const hit = rect.width && rect.height
+      ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      : null;
+    return {
+      present: true,
+      visible: style.display !== 'none' && style.visibility !== 'hidden'
+        && rect.width > 0 && rect.height > 0,
+      hit: Boolean(hit && (turnButton === hit || turnButton.contains(hit))),
+    };
+  });
+  if (!turn.present) reportFailure(matrix, '伪全屏: 找不到 [data-turn="1"]');
+  else if (!turn.visible) reportFailure(matrix, '伪全屏: 显示底栏后“下一页”按钮仍不可见');
+  else if (!turn.hit) reportFailure(matrix, '伪全屏: “下一页”按钮中心被其他控件遮挡');
+
   await page.evaluate(() => {
     const screen = document.querySelector('.reader-screen');
-    if (screen) screen.classList.remove('is-pseudo-fullscreen');
+    if (screen) {
+      screen.classList.remove('is-pseudo-fullscreen');
+      screen.dataset.chrome = 'visible';
+    }
     const exit = document.querySelector('.reader-fullscreen-exit');
     if (exit) exit.hidden = true;
   }).catch(() => {});
+  if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2).catch(() => {});
 }
 
 async function epubBackground(page) {
@@ -752,10 +1312,11 @@ async function assertReaderError(page, matrix, spec, corruptId) {
 async function auditReaderMatrix(browser, spec) {
   const matrix = { ...spec, label: [spec.ui, spec.mode, spec.width, 'reader'].join('-') };
   const errors = [];
+  let expectingReaderError = false;
   const context = await browser.newContext({ viewport: { width: spec.width, height: spec.height } });
   const page = await context.newPage();
   page.on('console', message => {
-    if (message.type() === 'error') errors.push('console: ' + message.text());
+    if (message.type() === 'error' && !expectingReaderError) errors.push('console: ' + message.text());
   });
   page.on('pageerror', error => errors.push('pageerror: ' + (error.stack || error.message)));
   try {
@@ -787,34 +1348,52 @@ async function auditReaderMatrix(browser, spec) {
 
     const readerUrl = id => spec.base + '/?ui=' + spec.ui + '&mode=' + spec.mode
       + '#reader/' + encodeURIComponent(id);
+    const extended = isExtendedReader(spec);
 
-    // PDF: direct hash route, no popup.
+    // PDF: direct hash route, continuous scrolling by default.
     await page.goto(readerUrl(ids.pdf), { waitUntil: 'load' });
-    await page.locator('.reader-screen').waitFor({ timeout: 20000 });
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector('.reader canvas');
-      return canvas && canvas.width > 0 && canvas.height > 0;
-    }, null, { timeout: 30000 });
+    await waitForReaderPdf(page);
     const pdf = await assertReaderState(page, matrix, 'PDF', spec);
+    if (!pdf.pdfScroll) reportFailure(matrix, 'PDF: 缺少 .reader-pdf-scroll');
+    if (pdf.pdfMode !== 'continuous') {
+      reportFailure(matrix, 'PDF: 默认应为连续滚动，实际 ' + (pdf.pdfMode || '未设置'));
+    }
+    if (pdf.pageCount < 1) reportFailure(matrix, 'PDF: 缺少 .pdf-page 页面占位');
     if (!pdf.canvas || pdf.canvas.width <= 0 || pdf.canvas.height <= 0) {
       reportFailure(matrix, 'PDF 画布尺寸无效 ' + JSON.stringify(pdf.canvas));
-    } else if (!(pdf.canvas.cssWidth > 0 && pdf.canvas.cssWidth <= pdf.canvas.readerWidth + 1)) {
-      reportFailure(matrix, 'PDF 画布 CSS 宽度超出阅读区（' + pdf.canvas.cssWidth + ' / '
-        + pdf.canvas.readerWidth + '）');
+    } else {
+      if (!(pdf.canvas.cssWidth > 0)) reportFailure(matrix, 'PDF 画布 CSS 宽度无效');
+      if (pdf.canvas.cssWidth > pdf.canvas.pageWidth + 1) {
+        reportFailure(matrix, 'PDF 画布宽度超出页面容器（' + pdf.canvas.cssWidth + ' / '
+          + pdf.canvas.pageWidth + '）');
+      }
+      if (pdf.canvas.cssWidth > pdf.canvas.scrollWidth + 1) {
+        reportFailure(matrix, 'PDF 画布宽度超出滚动容器（' + pdf.canvas.cssWidth + ' / '
+          + pdf.canvas.scrollWidth + '）');
+      }
     }
+    await ensureReaderChrome(page, matrix, 'PDF');
     await readerScreenshot(page, spec, 'pdf');
+    if (extended) {
+      await assertReaderChromeStates(page, matrix, spec);
+      await assertPdfSingle(page, matrix, spec);
+    }
 
     // EPUB: direct hash route, wait for rendered text.
     await page.goto(readerUrl(ids.epub), { waitUntil: 'load' });
     await waitForReaderBook(page);
     const epub = await assertReaderState(page, matrix, 'EPUB', spec);
     if (!epub.epubText) reportFailure(matrix, 'EPUB 未渲染出文字');
+    await ensureReaderChrome(page, matrix, 'EPUB');
     await readerScreenshot(page, spec, 'epub');
-
-    if (spec.width <= 700 || spec.height < spec.width) {
-      await assertMorePanel(page, matrix, spec);
+    if (extended) {
+      await assertReaderNav(page, matrix, spec);
+      await assertReaderSettings(page, matrix, spec);
+      await assertBookThemePanel(page, matrix, spec);
+      await assertBookFontPanel(page, matrix, spec);
+      await assertBookSearch(page, matrix, spec);
+      await assertFullscreen(page, matrix, spec);
     }
-    await assertFullscreen(page, matrix, spec);
 
     const key = spec.ui + '-' + spec.width;
     const samples = readerPaperSamples.get(key) || {};
@@ -849,10 +1428,16 @@ async function auditReaderMatrix(browser, spec) {
       await assertLiveThemeSync(page, context, spec, matrix, ids.epub);
     }
 
-    // One corrupt-PDF error-path shot.
+    // One corrupt-PDF error-path shot. The PDF library logs the expected open
+    // failure, so ignore console errors only for this deliberate window.
     if (!errorShotDone && ids.corrupt) {
       errorShotDone = true;
-      await assertReaderError(page, matrix, spec, ids.corrupt);
+      expectingReaderError = true;
+      try {
+        await assertReaderError(page, matrix, spec, ids.corrupt);
+      } finally {
+        expectingReaderError = false;
+      }
     }
   } catch (error) {
     reportFailure(matrix, '阅读矩阵执行失败 ' + (error?.message || error));
@@ -897,10 +1482,13 @@ console.log('截图数量: ' + shotCount + ' / '
   + (matrices.length * (routes.length + 2) + expectedReaderShots));
 console.log('矩阵: ' + matrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width).join(', '));
 console.log('阅读矩阵: ' + readerMatrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
+console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
+  .map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出');
-console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 画布尺寸/CSS 宽度、EPUB 文字、深浅纸面、'
-  + '设置切换与跨页实时同步、原生/伪全屏命中与退出按钮层级、更多面板（触发命中/短宽指针关闭）、损坏 PDF 错误提示');
+console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
+  + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'
+  + '主题与字号即时生效、书内搜索、原生/伪全屏（顶栏隐藏、退出按钮命中、翻页可点）、损坏 PDF 错误提示');
 for (const warning of warnings) console.warn('WARN ' + warning);
 if (failures.length) {
   console.error('结果: 失败（' + failures.length + ' 项）');

@@ -1,0 +1,91 @@
+/* 知屿 0.3.0 — PDF continuous/single rendering surface. */
+
+.reader-pdf-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-4) var(--sp-3) max(var(--sp-6), env(safe-area-inset-bottom));
+  background: var(--reader-chrome);
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+
+.reader-pdf-scroll .pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-inline: auto;
+  padding: 0;
+}
+
+.reader-pdf-scroll .pdf-pages-single {
+  justify-content: flex-start;
+  min-height: 100%;
+  gap: 0;
+}
+
+.reader-pdf-scroll .pdf-page {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: var(--reader-pdf-paper);
+  box-shadow: var(--shadow-1);
+}
+
+.reader-pdf-scroll .pdf-page canvas {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+  background: var(--reader-pdf-paper);
+}
+
+.reader-pdf-scroll .pdf-page.is-search-hit {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.pdf-search {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pdf-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pdf-page-jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pdf-page-jump input[type="number"] {
+  width: 92px;
+}
+
+.pdf-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pdf-setting-hint {
+  margin: 4px 0;
+  color: var(--text-2);
+  font-size: var(--fs-label-sm);
+  line-height: 1.45;
+}
+
+@media (max-width: 700px) {
+  html[data-ui="md3"] .reader-pdf-scroll {
+    padding: 12px 8px max(16px, env(safe-area-inset-bottom));
+  }
+
+  .reader-pdf-scroll .pdf-pages {
+    gap: 8px;
+  }
+}
