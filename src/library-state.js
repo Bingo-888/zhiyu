@@ -99,10 +99,10 @@ export function sortResources(resources, sort = 'recent') {
 export function filterResources(resources, filters = {}) {
   const query = String(filters.query || '').trim().toLocaleLowerCase();
   const type = filters.type || 'all';
-  const group = filters.group || 'all';
+  const group = typeof filters.group === 'string' ? filters.group : '';
   return (Array.isArray(resources) ? resources : []).filter(resource => {
     if (type !== 'all' && resource.kind !== type) return false;
-    if (group !== 'all' && grouping(resource) !== group) return false;
+    if (group && grouping(resource) !== group) return false;
     if (!query) return true;
     const haystack = (String(resource.title || '') + ' ' + String(resource.filename || '')).toLocaleLowerCase();
     return haystack.includes(query);

@@ -116,9 +116,9 @@ export function libraryView(content, state, refresh) {
   state.filters = {
     query: String(filters.query ?? ''),
     type: ['video', 'pdf', 'book'].includes(filters.type) ? filters.type : 'all',
-    group: typeof filters.group === 'string' && filters.group ? filters.group : 'all',
+    group: typeof filters.group === 'string' ? filters.group : '',
   };
-  if (state.filters.group !== 'all' && !groups.includes(state.filters.group)) state.filters.group = 'all';
+  if (state.filters.group && !groups.includes(state.filters.group)) state.filters.group = '';
   const view = state.libraryView = readLibraryView();
   const viewButton = mode => '<button type="button" class="icon-button" data-view="' + mode
     + '" aria-pressed="' + (view.mode === mode) + '" aria-label="'
@@ -138,8 +138,8 @@ export function libraryView(content, state, refresh) {
         + '</div></div>'
         + (groups.length > 1
           ? '<div class="toolbar-line" role="group" aria-label="资料分组"><div class="chip-row">'
-            + '<button type="button" class="chip" data-group="all" aria-pressed="'
-            + (state.filters.group === 'all') + '">全部分组</button>'
+            + '<button type="button" class="chip" data-group="" aria-pressed="'
+            + (state.filters.group === '') + '">全部分组</button>'
             + groups.map(name => '<button type="button" class="chip" data-group="' + html(name)
               + '" aria-pressed="' + (state.filters.group === name) + '">' + html(name) + '</button>').join('')
             + '</div></div>'
@@ -173,7 +173,7 @@ export function libraryView(content, state, refresh) {
 
   function paint() {
     const items = sortResources(filterResources(state.resources, state.filters), view.sort);
-    const filtered = Boolean(state.filters.query || state.filters.type !== 'all' || state.filters.group !== 'all');
+    const filtered = Boolean(state.filters.query || state.filters.type !== 'all' || state.filters.group);
     count.textContent = filtered
       ? '显示 ' + items.length + ' / ' + state.resources.length + ' 份资料'
       : '共 ' + state.resources.length + ' 份资料';
@@ -187,7 +187,7 @@ export function libraryView(content, state, refresh) {
     output.innerHTML = empty('没有匹配的资料', '试试其他关键词或筛选条件。', 'library',
       '<button type="button" class="button small" data-command="clear-filters">清除筛选</button>');
     output.querySelector('[data-command=clear-filters]').onclick = () => {
-      state.filters = { query: '', type: 'all', group: 'all' };
+      state.filters = { query: '', type: 'all', group: '' };
       query.value = '';
       syncChips();
       paint();

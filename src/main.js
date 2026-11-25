@@ -27,7 +27,7 @@ nav.innerHTML = routes.map(([id, name, glyph]) =>
 
 const state = {
   resources: [], cards: [], profiles: [], notes: [],
-  reader: normalizeReaderStore(), filters: { query: '', type: 'all', group: 'all' },
+  reader: normalizeReaderStore(), filters: { query: '', type: 'all', group: '' },
 };
 let pageScope = new AbortController();
 let progressRenderTimer = 0;

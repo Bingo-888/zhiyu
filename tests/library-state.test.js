@@ -60,6 +60,9 @@ test('筛选组合搜索、类型与分组，空查询返回全部', () => {
   assert.deepEqual(filterResources(items, { group: '阅读' }).map(item => item.id), ['c']);
   assert.deepEqual(filterResources(items, { group: '未分组' }).map(item => item.id), ['b']);
   assert.equal(grouping(items[1]), '未分组');
+  assert.equal(filterResources(items, { group: '' }).length, 3);
+  const namedAll = resource('d', { title: '同名分组', collection: 'all' });
+  assert.deepEqual(filterResources([...items, namedAll], { group: 'all' }).map(item => item.id), ['d']);
 });
 
 test('继续阅读排除当前资料，只保留有打开记录的项', () => {
