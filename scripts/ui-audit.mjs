@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 import { createCard } from '../src/cards.js';
 
-const shotsDir = resolve('.slim/deepwork/reader-refactor-0.3.0/shots');
+const shotsDir = resolve('.slim/deepwork/ui-refresh-0.4.0/shots');
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -209,7 +209,7 @@ const expectedReaderShots = readerMatrices.reduce((total, spec) => total + reade
 
 const routes = [
   ['home', '学习总览'], ['library', '资料库'], ['cards', '抽认卡'],
-  ['studio', 'AI 工作台'], ['settings', '设置'],
+  ['studio', 'AI 工作台'], ['settings', '设置'], ['study', '复习抽认卡'],
 ];
 
 const failures = [];
@@ -224,6 +224,10 @@ function reportFailure(matrix, message) {
 async function settle(page) {
   await page.evaluate(() => new Promise(done =>
     requestAnimationFrame(() => requestAnimationFrame(done))));
+  // Route changes animate .page; screenshots must show the settled frame.
+  await page.evaluate(() => Promise.all(
+    document.getAnimations().map(animation => animation.finished))).catch(() => {});
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
 }
 
 async function capture(page, matrix, route) {
@@ -274,6 +278,113 @@ async function assertLayout(page, spec, matrix) {
   if (state.toast && state.toast.empty && state.toast.display !== 'none' && state.toast.height > 1) {
     reportFailure(matrix, '空 #toast 应隐藏或零高度，实际 display=' + state.toast.display
       + ' height=' + state.toast.height);
+  }
+}
+
+// 0.4.0 visual hierarchy: page title must outrank section titles, cards must
+// sit on their own surface layer, heading actions must stay inside the viewport,
+// and each page's responsive composition must match the breakpoint contract.
+async function assertHierarchy(page, matrix, route) {
+  const state = await page.evaluate(() => {
+    const px = value => parseFloat(value) || 0;
+    const heading = document.querySelector('#content h1');
+    const section = document.querySelector('#content .section-title h2, #content .deck-title h2');
+    const cards = [...document.querySelectorAll('#content .surface')].map(node => {
+      const style = getComputedStyle(node);
+      return { radius: px(style.borderTopLeftRadius), background: style.backgroundColor };
+    });
+    const actions = [...document.querySelectorAll('#content .page-heading .actions .button')].map(node => {
+      const rect = node.getBoundingClientRect();
+      return { width: rect.width, height: rect.height, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    });
+    return {
+      heading: heading ? {
+        size: px(getComputedStyle(heading).fontSize),
+        weight: Number(getComputedStyle(heading).fontWeight),
+      } : null,
+      section: section ? { size: px(getComputedStyle(section).fontSize) } : null,
+      cards,
+      actions,
+      body: getComputedStyle(document.body).backgroundColor,
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  });
+  if (!state.heading) { reportFailure(matrix, route + ' 层级: 找不到页面标题'); return; }
+  if (state.heading.size < 28) {
+    reportFailure(matrix, route + ' 层级: 页面标题仅 ' + state.heading.size + 'px');
+  }
+  if (state.heading.weight < 500) {
+    reportFailure(matrix, route + ' 层级: 页面标题字重仅 ' + state.heading.weight);
+  }
+  if (state.section && state.section.size >= state.heading.size) {
+    reportFailure(matrix, route + ' 层级: 章节标题 ' + state.section.size
+      + 'px 不小于页面标题 ' + state.heading.size + 'px');
+  }
+  for (const card of state.cards) {
+    if (card.radius < 8) {
+      reportFailure(matrix, route + ' 层级: 卡片圆角仅 ' + card.radius + 'px');
+    }
+    if (card.background === state.body) {
+      reportFailure(matrix, route + ' 层级: 卡片背景与画布同色');
+    }
+  }
+  for (const action of state.actions) {
+    if (action.width < 24 || action.height < 26) {
+      reportFailure(matrix, route + ' 页头操作过小 ' + action.width + '×' + action.height);
+    }
+    if (action.left < -1 || action.top < -1
+      || action.right > state.viewport.width + 1 || action.bottom > state.viewport.height + 1) {
+      reportFailure(matrix, route + ' 页头操作超出视口');
+    }
+  }
+  if (route === 'home') {
+    const home = await page.evaluate(() => {
+      const hero = document.querySelector('#content .hero');
+      return {
+        hero: Boolean(hero),
+        review: Boolean(document.querySelector('#content .review-overview')),
+        media: document.querySelectorAll('#content .recent-grid .media-card').length,
+        gradient: hero ? getComputedStyle(hero).backgroundImage : '',
+        progress: document.querySelectorAll('#content .hero .progress, #content .review-overview .progress').length,
+      };
+    });
+    if (!home.hero || !home.review) reportFailure(matrix, '首页缺少继续学习/到期复习卡');
+    if (home.media < 1) reportFailure(matrix, '首页缺少最近资料媒体卡');
+    if (home.gradient === 'none') reportFailure(matrix, '首页继续学习卡缺少渐变背景');
+    if (home.progress < 1) reportFailure(matrix, '首页进度条数量不足');
+  }
+  if (route === 'library') {
+    const hasSearch = await page.locator('#content .search-field input[type=search]').count();
+    if (!hasSearch) reportFailure(matrix, '资料库缺少带图标的搜索框');
+  }
+  if (route === 'study') {
+    const study = await page.evaluate(() => ({
+      progress: Boolean(document.querySelector('#content .study-progress .progress[role="progressbar"]')),
+      card: Boolean(document.querySelector('#content .flashcard')),
+    }));
+    if (!study.progress || !study.card) reportFailure(matrix, '复习页缺少进度条或卡片');
+  }
+  if (route === 'settings') {
+    const columns = await page.evaluate(() => {
+      const grid = document.querySelector('#content .reader-settings-form .form-three');
+      if (!grid) return -1;
+      return getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+    });
+    const expected = matrix.width >= 1024 ? 3 : matrix.width >= 640 ? 2 : 1;
+    if (columns !== expected) {
+      reportFailure(matrix, '设置表单列数应为 ' + expected + '，实际 ' + columns);
+    }
+  }
+  if (route === 'studio') {
+    const columns = await page.evaluate(() => {
+      const grid = document.querySelector('#content .studio-grid');
+      if (!grid) return -1;
+      return getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+    });
+    const expected = matrix.width > 1020 ? 2 : 1;
+    if (columns !== expected) {
+      reportFailure(matrix, '工作台列数应为 ' + expected + '，实际 ' + columns);
+    }
   }
 }
 
@@ -368,6 +479,28 @@ async function closeDialog(page, matrix, name) {
   } catch { reportFailure(matrix, name + ' 对话框无法关闭'); }
 }
 
+async function assertDialogBounds(page, matrix, name) {
+  const state = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    const submit = dialog?.querySelector('[type="submit"]');
+    const box = dialog?.getBoundingClientRect();
+    const submitBox = submit?.getBoundingClientRect();
+    return {
+      dialog: box ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom } : null,
+      submit: submitBox ? { left: submitBox.left, top: submitBox.top, right: submitBox.right, bottom: submitBox.bottom } : null,
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  });
+  if (!state.dialog) { reportFailure(matrix, name + ' 对话框未打开'); return; }
+  if (state.dialog.left < -1 || state.dialog.top < -1
+    || state.dialog.right > state.viewport.width + 1 || state.dialog.bottom > state.viewport.height + 1) {
+    reportFailure(matrix, name + ' 对话框超出视口 ' + JSON.stringify(state.dialog));
+  }
+  if (!state.submit || state.submit.bottom > state.viewport.height + 1 || state.submit.top < 0) {
+    reportFailure(matrix, name + ' 提交按钮不可见');
+  }
+}
+
 async function auditMatrix(browser, spec) {
   const label = [spec.ui, spec.mode, spec.width];
   const matrix = { ...spec, label: label.join('-') };
@@ -389,16 +522,20 @@ async function auditMatrix(browser, spec) {
     await assertLayout(page, spec, matrix);
     for (const [route, heading] of routes) {
       await page.evaluate(hash => { location.hash = hash; }, route);
+      // #home keeps the same heading, so wait for the hash render + page-in.
+      await page.waitForTimeout(60);
       await page.waitForFunction(expected => {
         const title = document.querySelector('#content h1')?.textContent?.trim();
         return title === expected && !document.getElementById('dialog')?.open;
       }, heading, { timeout: 15000 });
       await capture(page, matrix, route);
+      await assertHierarchy(page, matrix, route);
 
       if (route === 'cards') {
         await page.getByRole('button', { name: '新建卡片', exact: true }).click();
         await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
         await settle(page);
+        await assertDialogBounds(page, matrix, '新建抽认卡');
         await page.screenshot({ path: join(shotsDir, matrix.label + '-cards-dialog.png') });
         shotCount += 1;
         await closeDialog(page, matrix, '新建抽认卡');
@@ -410,12 +547,21 @@ async function auditMatrix(browser, spec) {
           await manage.click();
           await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
           await settle(page);
+          await assertDialogBounds(page, matrix, '管理资料');
           await page.screenshot({ path: join(shotsDir, matrix.label + '-library-manage.png') });
           shotCount += 1;
           await closeDialog(page, matrix, '管理资料');
         } else {
           warnings.push(matrix.label + ': 资料行未找到“管理”按钮，已跳过对话框截图');
         }
+      }
+
+      if (route === 'study') {
+        await page.getByRole('button', { name: '显示答案' }).click();
+        await page.waitForSelector('#content .review-actions [data-rating="1"]', { timeout: 5000 });
+        await capture(page, matrix, 'study-answer');
+        const ratings = await page.locator('#content .review-actions [data-rating]').count();
+        if (ratings !== 4) reportFailure(matrix, '复习页评分按钮数量应为 4，实际 ' + ratings);
       }
     }
     await auditAppearance(page, spec, matrix);
@@ -1479,13 +1625,15 @@ try {
 
 console.log('截图目录: ' + shotsDir);
 console.log('截图数量: ' + shotCount + ' / '
-  + (matrices.length * (routes.length + 2) + expectedReaderShots));
+  + (matrices.length * (routes.length + 3) + expectedReaderShots));
 console.log('矩阵: ' + matrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width).join(', '));
 console.log('阅读矩阵: ' + readerMatrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
   .map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
-console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出');
+console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
+  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、首页媒体卡与进度、'
+  + '资料库搜索框、设置表单列数、工作台列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'
   + '主题与字号即时生效、书内搜索、原生/伪全屏（顶栏隐藏、退出按钮命中、翻页可点）、损坏 PDF 错误提示');

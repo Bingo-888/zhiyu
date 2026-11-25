@@ -5,6 +5,7 @@ import { createCard, dueCards, reviewCard, reviewChoices } from '../src/cards.js
 import { exportApkg, importApkg, readAnkiText, writeAnkiText } from '../src/anki.js';
 import { chatRequest, endpoint, generate, parseGeneratedCards, responseText, splitSource } from '../src/ai.js';
 import { readSubtitles, subtitleTranscript } from '../src/subtitles.js';
+import { resourceProgress } from '../src/resource-progress.js';
 import {
   DEFAULT_READER_PREFERENCES, hasResourceReaderSettings, normalizeReaderPreferences,
   normalizeReaderStore, readerSettingsFor, readerStyleText, withGlobalReaderSettings,
@@ -168,4 +169,36 @@ test('阅读样式在提供主题颜色时输出纸张、链接、色板与选�
   assert.match(css, /a \{ color: #d0bcff !important; text-decoration: underline !important; \}/);
   assert.match(css, /::selection \{ background: #4a4458 !important; color: #e6e0e9 !important; \}/);
   assert.doesNotMatch(css, /code|pre/);
+});
+
+test('资料进度按视频时间、PDF 页数和电子书百分比推导', () => {
+  assert.deepEqual(resourceProgress({}), { percent: 0, label: '未开始' });
+  assert.deepEqual(resourceProgress({ kind: 'video' }), { percent: 0, label: '未开始' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'video', lastOpened: 1, position: 1180, duration: 2712 }),
+    { percent: 44, label: '19:40 / 45:12' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'video', lastOpened: 1, position: 10 }),
+    { percent: 0, label: '00:10' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'pdf', lastOpened: 1, position: 12, pageCount: 64 }),
+    { percent: 19, label: '第 12 页 / 64 页' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'pdf', lastOpened: 1, position: 3, pageCount: 10, percent: 30 }),
+    { percent: 30, label: '第 3 页 / 10 页' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'book', lastOpened: 1, percent: 37 }),
+    { percent: 37, label: '37%' });
+});
+
+test('资料进度会夹取异常值，不产生负值或超过 100%', () => {
+  assert.deepEqual(
+    resourceProgress({ kind: 'book', lastOpened: 1, percent: 180 }),
+    { percent: 100, label: '100%' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'pdf', lastOpened: 1, position: -4, pageCount: -9 }),
+    { percent: 0, label: '第 1 页' });
+  assert.deepEqual(
+    resourceProgress({ kind: 'video', lastOpened: 1, position: 500, duration: 100 }),
+    { percent: 100, label: '08:20 / 01:40' });
 });
