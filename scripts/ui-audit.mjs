@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 import { createCard } from '../src/cards.js';
 
-const shotsDir = resolve('.slim/deepwork/ui-refresh-0.4.0/shots');
+const shotsDir = resolve('.slim/deepwork/ui-refresh-0.4.1/shots');
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -41,20 +41,35 @@ const resources = [
     filename: 'linear-algebra-03.mp4', size: 48234496, collection: '学习',
     created: now - 40 * day, lastOpened: now - 2 * hour,
     duration: 2712, position: 1180, rate: 1,
+    meta: { author: '数学公共课教研组', description: '从特征多项式讲到对角化与几何意义。' },
   },
   {
     id: 'audit-pdf', kind: 'pdf', title: '深度学习实践指南',
     filename: 'deep-learning-practice.pdf', size: 15728640, collection: '阅读',
     created: now - 25 * day, lastOpened: now - 1 * day,
     position: 12, percent: 18, pageCount: 64,
+    meta: { author: '实践教研组', description: '从张量运算到训练循环的实践路线。' },
   },
   {
     id: 'audit-book', kind: 'book', title: '人类简史：从动物到上帝',
     filename: 'sapiens.epub', size: 3145728, collection: '阅读',
     created: now - 12 * day, lastOpened: now - 5 * hour,
     percent: 37, position: 'epubcfi(/6/14!/4/2/2)', pageCount: 420,
+    meta: { author: '尤瓦尔·赫拉利', description: '从认知革命、农业革命到科学革命，重述人类共同的历史。' },
+  },
+  {
+    id: 'audit-nocover', kind: 'book', title: '暂无封面的读书笔记',
+    filename: 'notes.epub', size: 81920, collection: '',
+    created: now - 60 * day, thumbState: 'failed', pageCount: 0,
   },
 ];
+
+const coverSvg = (label, from, to) => '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" '
+  + 'viewBox="0 0 480 720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+  + '<stop offset="0" stop-color="' + from + '"/><stop offset="1" stop-color="' + to + '"/>'
+  + '</linearGradient></defs><rect width="480" height="720" fill="url(#g)"/>'
+  + '<text x="240" y="368" fill="#fff" font-size="58" font-family="sans-serif" '
+  + 'text-anchor="middle">' + label + '</text></svg>';
 
 const cards = [
   createCard('什么是特征值？', '使 Av = λv 成立的标量 λ，其中 v 是非零向量。', '线性代数'),
@@ -70,8 +85,16 @@ cards[3].schedule.due = new Date(now + 6 * day).toISOString();
 const seedPayload = {
   stores: ['resources', 'files', 'cards', 'settings', 'annotations'],
   data: {
-    resources: resources.map(resource => [resource.id, resource]),
-    files: [],
+    resources: resources.map(resource => [resource.id, {
+      ...resource,
+      thumb: resource.id !== 'audit-nocover',
+      thumbState: resource.thumbState || 'ready',
+    }]),
+    files: [
+      ['thumb:audit-video', { __cover: coverSvg('线性代数', '#1d4ed8', '#0f172a') }],
+      ['thumb:audit-pdf', { __cover: coverSvg('深度学习', '#b3261e', '#633b48') }],
+      ['thumb:audit-book', { __cover: coverSvg('人类简史', '#7d5260', '#2b2930') }],
+    ],
     cards: cards.map(card => [card.id, card]),
     settings: [],
     annotations: [],
@@ -139,7 +162,12 @@ async function seedDatabase(payload) {
       const transaction = db.transaction(payload.stores, 'readwrite');
       for (const [name, entries] of Object.entries(payload.data)) {
         const store = transaction.objectStore(name);
-        for (const [id, value] of entries) store.put(value, id);
+        for (const [id, value] of entries) {
+          const stored = value?.__cover
+            ? new Blob([value.__cover], { type: 'image/svg+xml' })
+            : value;
+          store.put(stored, id);
+        }
       }
       transaction.oncomplete = () => {
         try { sessionStorage.setItem('__zhiyuAuditSeeded', '1'); } catch { /* ignored */ }
@@ -208,8 +236,10 @@ function readerShotsFor(spec) {
 const expectedReaderShots = readerMatrices.reduce((total, spec) => total + readerShotsFor(spec), 0) + 1;
 
 const routes = [
-  ['home', '学习总览'], ['library', '资料库'], ['cards', '抽认卡'],
-  ['studio', 'AI 工作台'], ['settings', '设置'], ['study', '复习抽认卡'],
+  ['home', '学习总览'], ['library', '资料库'],
+  ['detail/audit-book', '人类简史：从动物到上帝'],
+  ['detail/audit-video', '线性代数第 3 讲：特征值与特征向量'],
+  ['cards', '抽认卡'], ['studio', 'AI 工作台'], ['settings', '设置'], ['study', '复习抽认卡'],
 ];
 
 const failures = [];
@@ -225,8 +255,11 @@ async function settle(page) {
   await page.evaluate(() => new Promise(done =>
     requestAnimationFrame(() => requestAnimationFrame(done))));
   // Route changes animate .page; screenshots must show the settled frame.
+  // Skeleton shimmer loops forever, so only wait for finite animations.
   await page.evaluate(() => Promise.all(
-    document.getAnimations().map(animation => animation.finished))).catch(() => {});
+    document.getAnimations()
+      .filter(animation => animation.effect?.getTiming?.().iterations !== Infinity)
+      .map(animation => animation.finished))).catch(() => {});
   await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
 }
 
@@ -235,7 +268,7 @@ async function capture(page, matrix, route) {
     document.documentElement.scrollWidth - innerWidth);
   if (overflow > 1) reportFailure(matrix, route + ' 横向溢出 ' + overflow + 'px');
   await settle(page);
-  const file = join(shotsDir, matrix.label + '-' + route + '.png');
+  const file = join(shotsDir, matrix.label + '-' + route.replace(/[^\w-]+/g, '-') + '.png');
   await page.screenshot({ path: file });
   shotCount += 1;
 }
@@ -343,19 +376,75 @@ async function assertHierarchy(page, matrix, route) {
       return {
         hero: Boolean(hero),
         review: Boolean(document.querySelector('#content .review-overview')),
-        media: document.querySelectorAll('#content .recent-grid .media-card').length,
+        media: document.querySelectorAll('#content .recent-grid .cover-card').length,
+        continuing: document.querySelectorAll('#content .continue-row .cover-card').length,
+        covers: document.querySelectorAll('#content .cover-card .cover-frame').length,
         gradient: hero ? getComputedStyle(hero).backgroundImage : '',
         progress: document.querySelectorAll('#content .hero .progress, #content .review-overview .progress').length,
       };
     });
     if (!home.hero || !home.review) reportFailure(matrix, '首页缺少继续学习/到期复习卡');
-    if (home.media < 1) reportFailure(matrix, '首页缺少最近资料媒体卡');
+    if (home.media < 1) reportFailure(matrix, '首页缺少最近资料封面卡');
+    if (home.continuing < 1) reportFailure(matrix, '首页缺少继续阅读行');
+    if (home.covers < 2) reportFailure(matrix, '首页封面数量不足');
     if (home.gradient === 'none') reportFailure(matrix, '首页继续学习卡缺少渐变背景');
     if (home.progress < 1) reportFailure(matrix, '首页进度条数量不足');
   }
   if (route === 'library') {
     const hasSearch = await page.locator('#content .search-field input[type=search]').count();
     if (!hasSearch) reportFailure(matrix, '资料库缺少带图标的搜索框');
+    const library = await page.evaluate(() => {
+      const grid = document.querySelector('#content .cover-grid');
+      const cover = document.querySelector('#content .cover-card .cover-frame');
+      const box = cover?.getBoundingClientRect();
+      return {
+        columns: grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+        aspect: box && box.height ? box.width / box.height : 0,
+        covers: document.querySelectorAll('#content .cover-frame').length,
+        fallback: document.querySelectorAll('#content .cover-frame.is-fallback').length,
+      };
+    });
+    const expected = matrix.width < 480 ? 2 : matrix.width < 640 ? 3 : matrix.width < 900 ? 4
+      : matrix.width < 1200 ? 5 : 6;
+    if (library.columns !== expected) {
+      reportFailure(matrix, '资料库封面列数应为 ' + expected + '，实际 ' + library.columns);
+    }
+    if (Math.abs(library.aspect - 2 / 3) > 0.02) {
+      reportFailure(matrix, '资料库封面宽高比不正确 ' + library.aspect.toFixed(3));
+    }
+    if (library.covers < 3) reportFailure(matrix, '资料库封面数量不足');
+    if (library.fallback < 1) reportFailure(matrix, '资料库缺少无封面回退样式');
+  }
+  if (route.startsWith('detail/')) {
+    const detail = await page.evaluate(() => {
+      const media = document.querySelector('#content .detail-cover');
+      const box = media?.getBoundingClientRect();
+      const grid = document.querySelector('#content .detail-grid');
+      const cta = document.querySelector('#content .detail-actions [data-command="open"]')?.getBoundingClientRect();
+      return {
+        page: Boolean(document.querySelector('#content .detail-page')),
+        aspect: box && box.height ? box.width / box.height : 0,
+        columns: grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+        stats: document.querySelectorAll('#content .detail-stat').length,
+        cta: cta ? { top: cta.top, bottom: cta.bottom, width: cta.width, height: cta.height } : null,
+        viewport: { width: innerWidth, height: innerHeight },
+      };
+    });
+    const video = route.includes('video');
+    if (!detail.page) reportFailure(matrix, '详情页缺少 .detail-page');
+    if (Math.abs(detail.aspect - (video ? 16 / 9 : 2 / 3)) > 0.03) {
+      reportFailure(matrix, '详情页媒体比例不正确 ' + detail.aspect.toFixed(3));
+    }
+    const expected = matrix.width >= 900 ? 2 : 1;
+    if (detail.columns !== expected) {
+      reportFailure(matrix, '详情页列数应为 ' + expected + '，实际 ' + detail.columns);
+    }
+    if (detail.stats < 8) reportFailure(matrix, '详情页统计项不足，实际 ' + detail.stats);
+    if (!detail.cta || detail.cta.height < 32 || detail.cta.width < 80) {
+      reportFailure(matrix, '详情页主操作过小或缺失');
+    } else if (detail.cta.top < 0 || detail.cta.bottom > detail.viewport.height) {
+      reportFailure(matrix, '详情页主操作不在首屏内');
+    }
   }
   if (route === 'study') {
     const study = await page.evaluate(() => ({
@@ -504,6 +593,7 @@ async function assertDialogBounds(page, matrix, name) {
 async function auditMatrix(browser, spec) {
   const label = [spec.ui, spec.mode, spec.width];
   const matrix = { ...spec, label: label.join('-') };
+  console.log('审计矩阵: ' + matrix.label);
   const errors = [];
   const context = await browser.newContext({ viewport: { width: spec.width, height: spec.height } });
   const page = await context.newPage();
@@ -542,8 +632,23 @@ async function auditMatrix(browser, spec) {
       }
 
       if (route === 'library') {
+        const listToggle = page.getByRole('button', { name: '列表视图' });
+        if (await listToggle.count()) {
+          await listToggle.click();
+          await page.locator('#resource-list.is-list').waitFor();
+          await settle(page);
+          await page.screenshot({ path: join(shotsDir, matrix.label + '-library-list.png') });
+          shotCount += 1;
+          const view = await page.evaluate(() => {
+            try { return JSON.parse(localStorage.getItem('zhiyu:library-view')); } catch { return null; }
+          });
+          if (view?.mode !== 'list') reportFailure(matrix, '资料库列表模式未持久化');
+          await page.getByRole('button', { name: '网格视图' }).click();
+          await page.locator('#resource-list.cover-grid:not(.is-list)').waitFor();
+        }
         const manage = page.locator('#content button[data-resource]').first();
         if (await manage.count()) {
+          await manage.hover().catch(() => {});
           await manage.click();
           await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
           await settle(page);
@@ -552,7 +657,7 @@ async function auditMatrix(browser, spec) {
           shotCount += 1;
           await closeDialog(page, matrix, '管理资料');
         } else {
-          warnings.push(matrix.label + ': 资料行未找到“管理”按钮，已跳过对话框截图');
+          warnings.push(matrix.label + ': 资料卡未找到“管理”按钮，已跳过对话框截图');
         }
       }
 
@@ -1481,8 +1586,8 @@ async function auditReaderMatrix(browser, spec) {
       null, { timeout: 15000 });
     const ids = await page.evaluate(() => {
       const found = {};
-      for (const anchor of document.querySelectorAll('#content a[href^="#resource/"]')) {
-        const id = decodeURIComponent(anchor.getAttribute('href').slice('#resource/'.length));
+      for (const anchor of document.querySelectorAll('#content a[href^="#detail/"]')) {
+        const id = decodeURIComponent(anchor.getAttribute('href').slice('#detail/'.length));
         const title = anchor.textContent || '';
         if (/阅读测试/.test(title)) found.pdf = id;
         if (/电子书测试/.test(title)) found.epub = id;
@@ -1625,15 +1730,16 @@ try {
 
 console.log('截图目录: ' + shotsDir);
 console.log('截图数量: ' + shotCount + ' / '
-  + (matrices.length * (routes.length + 3) + expectedReaderShots));
+  + (matrices.length * (routes.length + 4) + expectedReaderShots));
 console.log('矩阵: ' + matrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width).join(', '));
 console.log('阅读矩阵: ' + readerMatrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
   .map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
-  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、首页媒体卡与进度、'
-  + '资料库搜索框、设置表单列数、工作台列数、对话框视口边界');
+  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、首页封面卡/继续阅读/进度、'
+  + '资料库封面列数与 2:3 比例、无封面回退、列表模式与持久化、详情页媒体比例/统计/主操作首屏、'
+  + '设置表单列数、工作台列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'
   + '主题与字号即时生效、书内搜索、原生/伪全屏（顶栏隐藏、退出按钮命中、翻页可点）、损坏 PDF 错误提示');

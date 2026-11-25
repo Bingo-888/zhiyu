@@ -96,8 +96,9 @@ function epubFixture() {
   const entries = {
     mimetype: 'application/epub+zip',
     'META-INF/container.xml': '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
-    'book.opf': '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:zhiyu-smoke</dc:identifier><dc:title>学习样本</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+    'book.opf': '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:zhiyu-smoke</dc:identifier><dc:title>学习样本</dc:title><dc:creator>测试作者</dc:creator><dc:language>zh-CN</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="cover" href="cover.svg" media-type="image/svg+xml" properties="cover-image"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
     'nav.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol><li><a href="a.xhtml">第一章</a></li><li><a href="b.xhtml">第二章</a></li></ol></nav></body></html>',
+    'cover.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"><rect width="300" height="450" fill="#6750a4"/><text x="150" y="230" fill="#fff" font-size="28" text-anchor="middle">学习样本</text></svg>',
     'a.xhtml': chapter('第一章正文'),
     'b.xhtml': chapter('第二章正文'),
   };
@@ -151,6 +152,10 @@ async function browse(page, destination) {
     await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
     const link = page.getByRole('link', { name });
     await link.waitFor();
+    await link.click();
+    await page.locator('.detail-page').waitFor();
+    const cta = page.locator('.detail-actions [data-command="open"]');
+    await cta.waitFor();
     const separateWindow = destination !== 'android'
       && await page.evaluate(() => !matchMedia('(max-width: 700px)').matches);
     let readerPage = page;
@@ -158,7 +163,7 @@ async function browse(page, destination) {
       const opened = destination === 'electron'
         ? app.waitForEvent('window')
         : page.waitForEvent('popup');
-      await link.click();
+      await cta.click();
       readerPage = await opened;
       readerPage.on('pageerror', error => {
         errors.push(error.message);
@@ -169,7 +174,7 @@ async function browse(page, destination) {
       });
       await readerPage.waitForLoadState('domcontentloaded');
     } else {
-      await link.click();
+      await cta.click();
     }
     await readerPage.locator('.reader-screen').waitFor();
     if (kind === 'book') await readerPage.locator('foliate-view').waitFor();
@@ -182,7 +187,9 @@ async function browse(page, destination) {
   }
   async function closeReader(readerPage) {
     if (readerPage === page) {
-      await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+      await revealChrome(page);
+      await page.getByRole('button', { name: /退出阅读/ }).click();
+      await page.locator('.detail-page').waitFor();
       return;
     }
     await readerPage.close();
@@ -355,8 +362,46 @@ async function browse(page, destination) {
     { name: '语音转写测试.' + extension, mimeType: 'video/' + extension, buffer: video },
   );
   await upload(page, destination, page.getByRole('button', { name: '导入资料', exact: true }), '#import-file', files);
+  await page.locator('.hero [data-detail]').waitFor();
+  await page.locator('.hero [data-detail]').click();
+  await page.locator('.detail-page').waitFor();
+  await page.locator('.detail-top [data-command="back"]').click();
+  await heading('学习总览').waitFor();
   await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
   await page.getByRole('link', { name: /阅读测试/ }).waitFor();
+  await page.waitForFunction(() => {
+    const image = document.querySelector('.cover-frame[data-kind="pdf"] .cover-img');
+    return image && image.naturalWidth > 0;
+  }, null, { timeout: 30000 });
+  await page.waitForFunction(() => {
+    const image = document.querySelector('.cover-frame[data-kind="book"] .cover-img');
+    return image && image.naturalWidth > 0;
+  }, null, { timeout: 30000 });
+  if (video) {
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.cover-frame[data-kind="video"] .cover-img');
+      return image && image.naturalWidth > 0;
+    }, null, { timeout: 30000 });
+  }
+  await page.getByRole('link', { name: /阅读测试/ }).click();
+  await page.locator('.detail-page').waitFor();
+  assert.match(await page.locator('.detail-info h1').textContent(), /阅读测试/);
+  await page.locator('.detail-top [data-command="back"]').click();
+  await heading('资料库').waitFor();
+  await page.getByRole('button', { name: '列表视图' }).click();
+  await page.locator('#resource-list.is-list').waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('zhiyu:library-view')).mode), 'list');
+  await page.getByRole('button', { name: '网格视图' }).click();
+  await page.locator('#resource-list.cover-grid:not(.is-list)').waitFor();
+  await page.getByLabel('排序方式').selectOption('title');
+  const sortedTitles = await page.locator('.cover-title').allTextContents();
+  assert.deepEqual(sortedTitles, [...sortedTitles].sort((a, b) => a.localeCompare(b, 'zh-CN')));
+  await page.getByLabel('排序方式').selectOption('recent');
+  await page.getByRole('link', { name: /电子书测试/ }).click();
+  await page.locator('.detail-page').waitFor();
+  assert.equal((await page.locator('.detail-author').textContent()).trim(), '测试作者');
+  await page.locator('.detail-top [data-command="back"]').click();
+  await heading('资料库').waitFor();
   let readerPage = await openResourceReader(/阅读测试/, 'pdf');
   await waitReaderReady(readerPage);
   await readerPage.waitForFunction(() => /第 \d+ \/ 2 页/.test(
@@ -592,6 +637,8 @@ async function browse(page, destination) {
     await waitBookText(page, '第二章正文');
     await revealChrome(page);
     await page.getByRole('button', { name: /退出阅读/ }).click();
+    await page.locator('.detail-page').waitFor();
+    await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
     await heading('资料库').waitFor();
     await page.setViewportSize({ width: 1280, height: 800 });
   }
@@ -622,6 +669,8 @@ async function browse(page, destination) {
   if (video) {
     await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
     await page.getByRole('link', { name: /视频测试/ }).click();
+    await page.locator('.detail-page').waitFor();
+    await page.locator('.detail-actions [data-command="open"]').click();
     await page.waitForFunction(() => Number.isFinite(document.querySelector('video')?.duration));
     await page.locator('video').evaluate(video => video.play());
     await page.waitForFunction(() => document.querySelector('video').currentTime > 0.1);
@@ -683,6 +732,8 @@ async function browse(page, destination) {
   if (video) {
     await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
     await page.getByRole('link', { name: /语音转写测试/ }).click();
+    await page.locator('.detail-page').waitFor();
+    await page.locator('.detail-actions [data-command="open"]').click();
     await page.getByRole('button', { name: '用 AI 学习', exact: true }).click();
     await page.getByRole('button', { name: '准备学习材料' }).click();
     await heading('AI 工作台').waitFor();
@@ -733,9 +784,36 @@ async function browse(page, destination) {
     await revealChrome(page);
     await page.screenshot({ path: join(scratch, 'reader-mobile.png') });
     await page.getByRole('button', { name: /退出阅读/ }).click();
+    await page.locator('.detail-page').waitFor();
+    await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
     await heading('资料库').waitFor();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1320, 880));
   }
+  await page.getByRole('navigation').getByRole('link', { name: '资料库' }).click();
+  await heading('资料库').waitFor();
+  await page.getByRole('link', { name: /阅读测试/ }).click();
+  await page.locator('.detail-page').waitFor();
+  const removedId = await page.evaluate(() => decodeURIComponent(location.hash.slice('#detail/'.length)));
+  await page.getByRole('button', { name: '移出资料库', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '移除', exact: true }).click();
+  await heading('资料库').waitFor();
+  const cleared = await page.evaluate(async id => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 2);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const read = (store, key) => new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const thumb = await read('files', 'thumb:' + id);
+    const record = await read('resources', id);
+    db.close();
+    return { thumb: thumb === undefined, record: record === undefined };
+  }, removedId);
+  assert.deepEqual(cleared, { thumb: true, record: true }, '移除资料后应清理缩略图与记录');
   assert.deepEqual(errors, []);
   console.log(destination + ': PDF, EPUB, ' + (video ? 'video/subtitles, video transcription, ' : '')
     + 'AI summary/cards, FSRS persistence and Anki import' + (destination !== 'android' ? '/export' : '') + ' passed');
