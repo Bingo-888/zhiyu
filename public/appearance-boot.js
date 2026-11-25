@@ -31,7 +31,7 @@
     root.style.colorScheme = mode;
 
     var colors = {
-      md3: { light: '#FEF7FF', dark: '#141218' },
+      md3: { light: '#F7F2FA', dark: '#141218' },
       winui: { light: '#F3F3F3', dark: '#202020' },
     };
     var meta = document.querySelector('meta[name="theme-color"]');

@@ -37,6 +37,8 @@ const icons = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
   edit: '<path d="M4 20h4L20 8l-4-4L4 16z"/><path d="m14 6 4 4"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  download: '<path d="M12 4v11m-4-4 4 4 4-4M4 19h16"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
 };
 
 export const icon = name => '<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">'
@@ -60,13 +62,33 @@ export function button(label, variant = '', glyph = '') {
 }
 
 export function action(label, command, variant = '', glyph = '') {
-  return '<button type="button" class="button ' + variant + '" data-command="' + html(command) + '">'
-    + (glyph ? icon(glyph) : '') + html(label) + '</button>';
+  return '<button type="button" class="button ' + variant + (glyph ? ' has-icon' : '')
+    + '" data-command="' + html(command) + '" title="' + html(label) + '">'
+    + (glyph ? icon(glyph) : '') + '<span class="action-label">' + html(label) + '</span></button>';
 }
 
 export function link(label, href, variant = '', glyph = '') {
-  return '<a class="button ' + variant + '" href="#' + html(href) + '">'
-    + (glyph ? icon(glyph) : '') + html(label) + '</a>';
+  return '<a class="button ' + variant + (glyph ? ' has-icon' : '') + '" href="#' + html(href)
+    + '" title="' + html(label) + '">' + (glyph ? icon(glyph) : '')
+    + '<span class="action-label">' + html(label) + '</span></a>';
+}
+
+export function iconButton(label, glyph, attributes = '') {
+  return '<button type="button" class="icon-button" ' + attributes + ' aria-label="' + html(label)
+    + '" title="' + html(label) + '">' + icon(glyph) + '</button>';
+}
+
+export function progressBar(value, label) {
+  const percent = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+  return '<span class="progress" role="progressbar" aria-label="' + html(label)
+    + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + percent
+    + '" aria-valuetext="' + percent + '%"><span style="width: ' + percent + '%"></span></span>';
+}
+
+export function searchField(label, placeholder, value = '') {
+  return '<div class="search-field">' + icon('search')
+    + '<input type="search" aria-label="' + html(label) + '" placeholder="' + html(placeholder)
+    + '" value="' + html(value) + '"></div>';
 }
 
 let noticeTimer;
@@ -98,12 +120,16 @@ export function modal(title, content, submit, handle) {
   const dialog = document.getElementById('dialog');
   if (dialog.open) dialog.close();
   const titleId = 'dialog-title-' + (++modalSequence);
-  dialog.innerHTML = '<form class="form"><h2 id="' + titleId + '">' + html(title) + '</h2>' + content
-    + '<p class="error-text" role="alert" hidden></p><footer class="actions">'
+  dialog.innerHTML = '<form class="form"><header class="dialog-head"><h2 id="' + titleId + '">' + html(title)
+    + '</h2><button type="button" class="icon-button" data-close aria-label="关闭" title="关闭">'
+    + icon('close') + '</button></header><div class="dialog-body">' + content
+    + '<p class="error-text" role="alert" hidden></p></div><footer class="actions">'
     + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button primary">'
     + html(submit) + '</button></footer></form>';
   dialog.setAttribute('aria-labelledby', titleId);
-  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  for (const control of dialog.querySelectorAll('[data-close]')) {
+    control.onclick = () => dialog.close();
+  }
   const form = dialog.querySelector('form');
   form.onsubmit = async event => {
     event.preventDefault();
@@ -121,4 +147,6 @@ export function modal(title, content, submit, handle) {
     } finally { control.disabled = false; }
   };
   dialog.showModal();
+  const first = form.querySelector('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select');
+  first?.focus();
 }

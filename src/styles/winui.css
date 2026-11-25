@@ -1,12 +1,14 @@
 /* ==========================================================================
-   WinUI 3 / Fluent (Windows) — NavigationView pane, Mica-substitute layering,
+   WinUI 3 / Fluent (Windows) — NavigationView pane, layered surfaces,
    compact 32px controls, flat state fills, InfoBar-style toast.
-   Scoped to html[data-ui="winui"].
+   Scoped to html[data-ui="winui"]. Tokens carry the palette and metrics.
    ========================================================================== */
 
 html[data-ui="winui"] .sidebar {
   padding: 8px 4px 12px;
   gap: 4px;
+  background: var(--nav-bg);
+  border-right: 1px solid var(--nav-border);
 }
 
 html[data-ui="winui"] .sidebar nav {
@@ -15,10 +17,15 @@ html[data-ui="winui"] .sidebar nav {
 }
 
 html[data-ui="winui"] .nav-link {
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 8px 0 14px;
   border-radius: 4px;
   color: var(--text);
+}
+
+html[data-ui="winui"] .nav-link .icon {
+  color: var(--text-2);
+  transition: color var(--dur-1) var(--ease-standard);
 }
 
 html[data-ui="winui"] .nav-link::before {
@@ -30,14 +37,25 @@ html[data-ui="winui"] .nav-link::before {
   height: 16px;
   margin-top: -8px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--nav-indicator);
   opacity: 0;
   transform: scaleY(.4);
+  transition: opacity var(--dur-1) var(--ease-standard),
+    transform var(--dur-1) var(--ease-standard);
 }
 
 html[data-ui="winui"] .nav-link[aria-current="page"]::before {
   opacity: 1;
   transform: none;
+}
+
+html[data-ui="winui"] .nav-link[aria-current="page"] {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-fg);
+}
+
+html[data-ui="winui"] .nav-link[aria-current="page"] .icon {
+  color: var(--accent);
 }
 
 html[data-ui="winui"] .brand {
@@ -47,13 +65,42 @@ html[data-ui="winui"] .brand {
   font-weight: 600;
 }
 
-/* Content buttons get a comfortable 36px target; chrome stays 32px. */
-html[data-ui="winui"] .page-heading .button {
-  min-height: 36px;
+html[data-ui="winui"] .icon-button {
+  border-radius: 4px;
 }
 
-html[data-ui="winui"] .appearance-modes .button {
-  min-height: 32px;
+html[data-ui="winui"] .search-field input[type="search"] {
+  padding-left: 36px;
+}
+
+html[data-ui="winui"] .search-field > .icon {
+  left: 10px;
+}
+
+html[data-ui="winui"] .search-field > .icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+html[data-ui="winui"] .segmented {
+  border-radius: 4px;
+  padding: 2px;
+}
+
+html[data-ui="winui"] .segmented .button {
+  --btn-radius: 4px;
+}
+
+html[data-ui="winui"] .segmented .button[aria-pressed="true"] {
+  --btn-bg: var(--accent-soft);
+  --btn-fg: var(--on-accent-soft);
+  --btn-hover-bg: var(--accent-soft);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+html[data-ui="winui"] .surface {
+  border-radius: var(--radius-card);
 }
 
 /* InfoBar-style toast ---------------------------------------------------- */
@@ -74,6 +121,33 @@ html[data-ui="winui"] #toast.error {
   border-left-color: var(--danger);
   background: var(--dialog-bg);
   color: var(--text);
+}
+
+/* Dialog ---------------------------------------------------------------- */
+html[data-ui="winui"] dialog {
+  padding: 0;
+  border-radius: 8px;
+}
+
+html[data-ui="winui"] dialog form.form {
+  padding: 24px;
+}
+
+html[data-ui="winui"] .dialog-head .icon-button {
+  margin-top: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui="winui"] dialog[open] {
+    animation: winui-dialog-in var(--dur-2) var(--ease-decel);
+  }
+
+  @keyframes winui-dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(.98);
+    }
+  }
 }
 
 /* Fluent focus visual: 2px outer + 1px inner (FocusStrokeColor tokens). ---- */
@@ -103,7 +177,7 @@ html[data-ui="winui"] .segmented .button:focus-visible {
   outline-offset: -3px;
 }
 
-/* Compact pane: 48px icon rail (641–1007 and everything narrower) -------- */
+/* Compact pane: 48px icon rail (≤1007) ----------------------------------- */
 @media (max-width: 1007px) {
   html[data-ui="winui"] #shell {
     grid-template-columns: calc(48px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
@@ -144,9 +218,13 @@ html[data-ui="winui"] .segmented .button:focus-visible {
     justify-content: center;
     gap: 0;
     width: 40px;
-    min-height: 36px;
+    min-height: 40px;
     padding: 0;
     margin: 0;
+  }
+
+  html[data-ui="winui"] .nav-link::before {
+    left: -4px;
   }
 
   html[data-ui="winui"] .local {
@@ -158,14 +236,14 @@ html[data-ui="winui"] .segmented .button:focus-visible {
   }
 }
 
-/* Expanded pane: 320px NavigationView ------------------------------------ */
+/* Expanded pane: 280px NavigationView ------------------------------------ */
 @media (min-width: 1008px) {
   html[data-ui="winui"] #shell {
-    grid-template-columns: calc(320px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
+    grid-template-columns: calc(280px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
   }
 
   html[data-ui="winui"] .sidebar {
-    width: calc(320px + env(safe-area-inset-left, 0px));
+    width: calc(280px + env(safe-area-inset-left, 0px));
     padding: 8px 4px 12px env(safe-area-inset-left, 0px);
   }
 }

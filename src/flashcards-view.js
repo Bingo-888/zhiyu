@@ -1,4 +1,7 @@
-import { action, empty, heading, html, icon, link, modal, notice, options, report } from './ui.js';
+import {
+  action, empty, heading, html, icon, iconButton, link, modal, notice, options,
+  progressBar, report, searchField,
+} from './ui.js';
 import { createCard, dueCards, grades, intervalLabel, reviewCard, reviewChoices } from './cards.js';
 import { put, putCards, remove } from './store.js';
 import { exportApkg, importApkg, readAnkiText, writeAnkiText } from './anki.js';
@@ -83,47 +86,60 @@ function deleteCard(card, state, refresh) {
 const deckRoute = deck => 'deck/' + encodeURIComponent(deck);
 const studyRoute = deck => deck ? 'study/' + encodeURIComponent(deck) : 'study';
 
+function deckCard(name, items) {
+  const due = dueCards(items).length;
+  const total = items.length;
+  const share = total ? Math.round((due / total) * 100) : 0;
+  return '<article class="deck surface interactive"><div class="deck-head">'
+    + '<span class="tile">' + icon('cards') + '</span>'
+    + '<div class="deck-title"><h2>' + html(name) + '</h2><p>共 ' + total + ' 张卡片</p></div>'
+    + '<span class="due-ring" style="--due: ' + share + '%" role="img" aria-label="'
+    + html(name + '：' + due + ' 张到期，共 ' + total + ' 张') + '"><span>' + due + '</span></span>'
+    + '</div><p class="deck-caption">' + (due ? due + ' 张到期' : '没有到期的卡片') + '</p>'
+    + '<div class="deck-actions">' + link('查看卡片', deckRoute(name), 'small')
+    + link('开始复习', studyRoute(name), 'small soft') + '</div></article>';
+}
+
 export function cardsView(content, state, refresh, deck) {
   const displayed = deck ? state.cards.filter(card => card.deck === deck) : state.cards;
-  const buttons = action('导入 Anki', 'anki-import', 'small', 'upload')
-    + action('导出', 'anki-export', 'small') + action('新建卡片', 'new-card', 'primary', 'plus');
-  content.innerHTML = heading(deck || '抽认卡', dueCards(displayed).length + ' 张到期 · 共 ' + displayed.length + ' 张卡片',
-    (deck ? link('所有牌组', 'cards', 'small') : '') + buttons);
+  const due = dueCards(displayed).length;
+  const controls = (due ? link('复习到期卡片', studyRoute(deck), 'primary', 'clock') : '')
+    + action('导入 Anki', 'anki-import', 'small', 'upload')
+    + action('导出', 'anki-export', 'small', 'download')
+    + action('新建卡片', 'new-card', due ? '' : 'primary', 'plus');
+  const detail = due + ' 张到期 · 共 ' + displayed.length + ' 张卡片';
+  let body = '';
+  if (!displayed.length) {
+    body = empty('还没有抽认卡', '新建问答卡，或从 Anki 导入牌组。', 'cards');
+  } else if (!deck) {
+    body = '<div class="deck-grid">' + groups(displayed)
+      .map(name => deckCard(name, displayed.filter(card => card.deck === name))).join('') + '</div>';
+  } else {
+    body = '<section class="section">' + searchField('搜索问答卡', '搜索正面或背面') + '</section>'
+      + '<div class="surface list" data-list></div>';
+  }
+  content.innerHTML = '<div class="page">'
+    + heading(deck || '抽认卡', detail, (deck ? link('所有牌组', 'cards', 'small') : '') + controls)
+    + body + '</div>';
   content.querySelector('[data-command=new-card]').onclick = () => cardEditor(state, refresh, null, deck);
   content.querySelector('[data-command=anki-export]').onclick = () => modal('导出抽认卡',
     '<label>文件格式<select name="format"><option value="apkg">Anki 牌组包 (.apkg)</option>'
     + '<option value="tsv">Anki 制表符文本 (.tsv)</option></select></label>'
     + '<p class="muted smaller">将导出当前范围内的 ' + displayed.length + ' 张卡片。</p>',
     '导出', values => exportCards(displayed, values.get('format')));
-  if (!displayed.length) {
-    content.insertAdjacentHTML('beforeend', empty('还没有抽认卡', '新建问答卡，或从 Anki 导入牌组。', 'cards'));
-    return;
-  }
-  content.insertAdjacentHTML('beforeend', '<div class="actions">' + link('复习到期卡片', studyRoute(deck), 'soft', 'arrow') + '</div>');
-  if (!deck) {
-    const list = groups(displayed).map(name => {
-      const items = displayed.filter(card => card.deck === name);
-      return '<article class="surface padded deck"><span class="tile">' + icon('cards') + '</span><h2>'
-        + html(name) + '</h2><p>' + dueCards(items).length + ' 张到期 · 共 ' + items.length + ' 张</p>'
-        + '<div class="actions">' + link('查看卡片', deckRoute(name), 'small')
-        + link('开始复习', studyRoute(name), 'small soft') + '</div></article>';
-    }).join('');
-    content.insertAdjacentHTML('beforeend', '<div class="deck-grid section">' + list + '</div>');
-    return;
-  }
-  content.insertAdjacentHTML('beforeend', '<div class="section"><label class="field">搜索牌组'
-    + '<input type="search" placeholder="搜索问答卡"></label></div><div class="section" data-list></div>');
+  if (!displayed.length) return;
+  if (!deck) return;
   const output = content.querySelector('[data-list]');
   const search = content.querySelector('input[type=search]');
   function renderRows() {
     const searchTerm = search.value.toLocaleLowerCase().trim();
     const selected = displayed.filter(card => (card.front + ' ' + card.back).toLocaleLowerCase().includes(searchTerm));
-    output.innerHTML = selected.length ? '<div class="surface">' + selected.map(card =>
+    output.innerHTML = selected.length ? selected.map(card =>
       '<div class="row"><button class="row-title" type="button" data-edit="' + html(card.id)
       + '"><strong>' + html(card.front) + '</strong><small>' + (card.suspended ? '已暂停'
         : '到期 ' + new Date(card.schedule.due).toLocaleDateString('zh-CN')) + '</small></button>'
-      + '<button type="button" class="button small danger" data-delete="' + html(card.id)
-      + '" aria-label="' + html('删除 ' + card.front) + '">删除</button></div>').join('') + '</div>'
+      + iconButton('删除 ' + card.front, 'trash', 'data-delete="' + html(card.id) + '"')
+      + '</div>').join('')
       : empty('没有匹配的卡片', '试试其他关键词。', 'cards');
   }
   search.addEventListener('input', renderRows);
@@ -143,42 +159,51 @@ export function studyView(content, state, deck, signal) {
   let rating = false;
   function render() {
     const card = snapshot[cursor];
-    content.innerHTML = heading(deck || '复习抽认卡', snapshot.length ? '已完成 ' + cursor + ' / ' + snapshot.length : '',
-      link('返回牌组', deck ? deckRoute(deck) : 'cards', 'small'))
-      + '<div class="study"></div>';
-    const area = content.querySelector('.study');
+    const progress = snapshot.length ? Math.round((cursor / snapshot.length) * 100) : 0;
+    let body;
     if (!card) {
       const upcoming = state.cards.filter(item => !item.suspended && (!deck || item.deck === deck)).filter(item => {
         const due = new Date(item.schedule.due);
         return due > new Date() && due.getTime() - Date.now() < day;
       }).sort((a, b) => new Date(a.schedule.due) - new Date(b.schedule.due))[0];
-      area.innerHTML = empty(snapshot.length ? '本轮复习完成' : '没有到期的卡片',
+      body = empty(snapshot.length ? '本轮复习完成' : '没有到期的卡片',
         upcoming ? '下一张卡预计 ' + intervalLabel(upcoming.schedule.due) + ' 后到期。'
           : '新的到期卡片会在这里出现。', 'cards', link('返回牌组', deck ? deckRoute(deck) : 'cards', 'small'));
-      return;
+    } else {
+      body = '<div class="study-progress"><span>已完成 ' + cursor + ' / ' + snapshot.length + '</span>'
+        + progressBar(progress, '本轮复习进度') + '</div>'
+        + '<article class="surface flashcard"><span class="deck-label">' + html(card.deck) + '</span>'
+        + '<p class="question">' + html(card.front) + '</p>'
+        + (shown ? '<p class="answer">' + html(card.back) + '</p>' : '') + '</article>';
+      if (!shown) {
+        body += action('显示答案', 'flip', 'primary');
+      } else {
+        const now = new Date();
+        const choices = reviewChoices(card, now);
+        body += '<div class="review-actions">' + grades.map(([grade, label]) =>
+          '<button type="button" class="button ' + (grade === 3 ? 'primary' : '') + '" data-rating="' + grade
+          + '">' + html(label) + '<small>' + intervalLabel(choices[grade].card.due, now) + '</small></button>').join('')
+          + '</div>';
+      }
     }
-    area.innerHTML = '<article class="surface flashcard"><span class="muted smaller">' + html(card.deck)
-      + '</span><p>' + html(card.front) + '</p>'
-      + (shown ? '<p class="answer">' + html(card.back) + '</p>' : '') + '</article>';
+    content.innerHTML = '<div class="page study-page">'
+      + heading(deck || '复习抽认卡', snapshot.length ? '本轮共 ' + snapshot.length + ' 张卡片' : '',
+        link('返回牌组', deck ? deckRoute(deck) : 'cards', 'small'))
+      + (card ? '<div class="study">' + body + '</div>' : body) + '</div>';
+    if (!card) return;
     if (!shown) {
-      area.insertAdjacentHTML('beforeend', action('显示答案', 'flip', 'primary'));
-      area.querySelector('button').onclick = () => {
+      content.querySelector('[data-command=flip]').onclick = () => {
         shown = true;
         render();
         areaFocus();
       };
       return;
     }
-    const now = new Date();
-    const choices = reviewChoices(card, now);
-    area.insertAdjacentHTML('beforeend', '<div class="review-actions">' + grades.map(([grade, label]) =>
-      '<button type="button" class="button ' + (grade === 3 ? 'primary' : '') + '" data-rating="' + grade
-      + '">' + html(label) + '<small>' + intervalLabel(choices[grade].card.due, now) + '</small></button>').join('') + '</div>');
-    for (const button of area.querySelectorAll('[data-rating]')) {
+    for (const button of content.querySelectorAll('[data-rating]')) {
       button.onclick = async () => {
         if (rating) return;
         rating = true;
-        for (const control of area.querySelectorAll('button')) control.disabled = true;
+        for (const control of content.querySelectorAll('.study button')) control.disabled = true;
         try {
           const next = reviewCard(card, Number(button.dataset.rating));
           await put('cards', next.id, next);
@@ -191,7 +216,7 @@ export function studyView(content, state, deck, signal) {
           }
         } catch (error) {
           report(error);
-          for (const control of area.querySelectorAll('button')) control.disabled = false;
+          for (const control of content.querySelectorAll('.study button')) control.disabled = false;
         } finally { rating = false; }
       };
     }

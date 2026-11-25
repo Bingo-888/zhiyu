@@ -13,6 +13,10 @@ import {
   normalizeReaderStore, publishReaderSettings, withGlobalReaderSettings, withPdfReaderSettings,
 } from './reader-preferences.js';
 
+function sectionIcon(glyph) {
+  return '<span class="tile sm">' + icon(glyph) + '</span>';
+}
+
 export function settingsView(content, state, refresh) {
   const reader = normalizeReaderStore(state.reader);
   const global = reader.global;
@@ -23,59 +27,60 @@ export function settingsView(content, state, refresh) {
   const numberField = (name, label, range, value, step = range.step) => '<label>' + html(label)
     + '<input type="number" name="' + name + '" min="' + range.min + '" max="' + range.max
     + '" step="' + step + '" value="' + html(String(value)) + '" inputmode="decimal"></label>';
-  content.innerHTML = heading('设置', '设置全局阅读体验，并连接你选择的大模型和语音转写服务。',
-    action('添加 API', 'add-profile', 'primary', 'plus'))
-    + '<section class="surface padded"><div class="section-title"><h2>外观</h2></div>'
-    + '<p class="muted smaller">选择浅色、深色，或跟随系统设置。切换后立即生效。</p>'
+  content.innerHTML = '<div class="page">'
+    + heading('设置', '设置全局阅读体验，并连接你选择的大模型和语音转写服务。',
+      action('添加 API', 'add-profile', 'primary', 'plus'))
+    + '<section class="surface padded settings-card">'
+    + '<div class="section-title"><div class="section-heading">' + sectionIcon('settings')
+    + '<div><h2>外观</h2><p>选择浅色、深色，或跟随系统设置；切换后立即生效。</p></div></div></div>'
     + '<div class="segmented appearance-modes" role="group" aria-label="外观模式">'
     + APPEARANCE_MODES.map(([id, label]) => '<button type="button" class="button small" data-appearance="'
       + html(id) + '" aria-pressed="false">' + html(label) + '</button>').join('')
     + '</div><p class="muted smaller" data-appearance-hint aria-live="polite"></p></section>'
-    + '<section class="surface padded section"><div class="section-title"><h2>电子书阅读偏好</h2></div>'
-    + '<p class="muted smaller">这里是所有电子书的全局默认排版，PDF 的阅读模式与缩放也在这里设置。'
-    + '打开具体书籍后可在阅读器中单独调整；单本书的独立设置不会被这里的更改覆盖。</p>'
+    + '<section class="surface padded settings-card">'
+    + '<div class="section-title"><div class="section-heading">' + sectionIcon('book')
+    + '<div><h2>电子书阅读偏好</h2><p>这里是所有电子书的全局默认排版，PDF 的阅读模式与缩放也在这里设置。'
+    + '打开具体书籍后可在阅读器中单独调整；单本书的独立设置不会被这里的更改覆盖。</p></div></div></div>'
     + '<form class="form reader-settings-form" novalidate>'
-    + '<div class="form-two">'
+    + '<fieldset class="form-group"><legend>字体与字号</legend><div class="form-two">'
     + '<label>字体<select name="fontFamily">'
     + options(READER_FONTS.map(font => [font.id, font.label]), global.fontFamily) + '</select></label>'
     + '<label>字号<select name="fontSize">'
-    + options(sizes.map(size => [size, size + ' 像素']), global.fontSize) + '</select></label></div>'
-    + '<div class="form-two">'
-    + '<label>布局<select name="layout">'
-    + options(READER_LAYOUTS, global.layout) + '</select></label>'
-    + '<label>主题<select name="theme">'
-    + options(READER_THEMES, global.theme) + '</select></label></div>'
-    + '<div class="form-two">'
+    + options(sizes.map(size => [size, size + ' 像素']), global.fontSize) + '</select></label></div></fieldset>'
+    + '<fieldset class="form-group"><legend>版面与间距</legend><div class="form-three">'
+    + '<label>布局<select name="layout">' + options(READER_LAYOUTS, global.layout) + '</select></label>'
+    + '<label>主题<select name="theme">' + options(READER_THEMES, global.theme) + '</select></label>'
     + numberField('lineHeight', '行高（倍）', READER_LINE_HEIGHT, global.lineHeight, 'any')
     + numberField('paragraphSpacing', '段间距（em）', READER_PARAGRAPH_SPACING, global.paragraphSpacing)
-    + '</div><div class="form-two">'
     + numberField('letterSpacing', '字间距（em）', READER_LETTER_SPACING, global.letterSpacing)
     + numberField('margin', '页边距（px）', READER_MARGIN, global.margin)
-    + '</div><div class="form-two">'
+    + '</div></fieldset>'
+    + '<fieldset class="form-group"><legend>页面与对齐</legend><div class="form-three">'
     + numberField('pageWidth', '版心宽度（px）', READER_PAGE_WIDTH, global.pageWidth)
     + numberField('columnGap', '栏间距（%）', READER_COLUMN_GAP, global.columnGap)
-    + '</div><div class="form-two">'
-    + '<label>对齐<select name="textAlign">'
-    + options(READER_TEXT_ALIGNS, global.textAlign) + '</select></label>'
-    + '<label>PDF 阅读模式<select name="pdfMode">'
-    + options([['continuous', '连续滚动'], ['single', '单页']],
-      pdf.mode || DEFAULT_PDF_SETTINGS.mode) + '</select></label></div>'
-    + '<label>PDF 缩放<select name="pdfFit">'
-    + options([['width', '适宽'], ['page', '适页（仅单页）']],
-      pdf.fit || DEFAULT_PDF_SETTINGS.fit) + '</select></label>'
-    + '<p class="muted smaller">PDF 连续滚动时始终适宽；「适页」仅在单页模式生效。</p>'
-    + '<div class="actions"><button class="button primary small" type="submit">保存阅读偏好</button>'
+    + '<label>对齐<select name="textAlign">' + options(READER_TEXT_ALIGNS, global.textAlign) + '</select></label>'
+    + '</div></fieldset>'
+    + '<fieldset class="form-group"><legend>PDF 阅读</legend><div class="form-two">'
+    + '<label>阅读模式<select name="pdfMode">'
+    + options([['continuous', '连续滚动'], ['single', '单页']], pdf.mode || DEFAULT_PDF_SETTINGS.mode)
+    + '</select></label><label>缩放<select name="pdfFit">'
+    + options([['width', '适宽'], ['page', '适页（仅单页）']], pdf.fit || DEFAULT_PDF_SETTINGS.fit)
+    + '</select></label></div><p class="muted smaller">PDF 连续滚动时始终适宽；「适页」仅在单页模式生效。</p>'
+    + '</fieldset>'
+    + '<div class="form-actions"><button class="button primary small" type="submit">保存阅读偏好</button>'
     + '<span class="muted smaller">单本书的独立设置不会被这里的更改覆盖。</span></div>'
     + '<p class="error-text" role="alert" hidden></p></form></section>'
-    + '<section class="surface padded"><div class="section-title"><h2>模型接口</h2></div>'
-    + '<p class="muted smaller">模型和转写接口由你选择。保存密钥时，密钥会写入本机应用数据。</p>'
+    + '<section class="surface padded settings-card api-list">'
+    + '<div class="section-title"><div class="section-heading">' + sectionIcon('ai')
+    + '<div><h2>模型接口</h2><p>模型和转写接口由你选择。保存密钥时，密钥会写入本机应用数据。</p></div></div></div>'
     + (state.profiles.length ? state.profiles.map(profile => '<div class="row"><span class="tile">' + icon('ai')
       + '</span><button class="row-title" type="button" data-edit="' + html(profile.id) + '"><strong>'
       + html(profile.name) + '</strong><small>' + html(presets[profile.kind].label + ' · ' + profile.model)
       + '</small></button><button class="button danger small" type="button" data-remove="' + html(profile.id)
       + '">移除</button></div>').join('')
-      : '<p>还没有配置 API。添加接口后，即可用 AI 总结资料或生成卡片。</p>') + '</section>'
-    + '<p class="section smaller"><a href="./OPEN-SOURCE-LICENSES.txt" download>开源许可证</a></p>';
+      : '<p class="muted">还没有配置 API。添加接口后，即可用 AI 总结资料或生成卡片。</p>') + '</section>'
+    + '<p class="settings-footer smaller"><a href="./OPEN-SOURCE-LICENSES.txt" download>开源许可证</a></p>'
+    + '</div>';
   const appearanceModes = content.querySelector('.appearance-modes');
   const appearanceHint = content.querySelector('[data-appearance-hint]');
   function syncAppearance() {
@@ -207,9 +212,13 @@ function profileEditor(state, refresh, profile) {
 export function studioView(content, state, signal) {
   const source = state.source;
   const configured = state.profiles.length > 0;
-  content.innerHTML = heading('AI 工作台', '总结章节和视频逐字稿，或生成待审核的抽认卡。',
-    link('API 设置', 'settings', 'small', 'settings'))
-    + '<div class="studio-grid"><section class="surface padded"><h2>学习资料</h2><form class="form">'
+  content.innerHTML = '<div class="page">'
+    + heading('AI 工作台', '总结章节和视频逐字稿，或生成待审核的抽认卡。',
+      link('API 设置', 'settings', 'small', 'settings'))
+    + '<div class="studio-grid">'
+    + '<section class="surface padded studio-panel"><div class="section-title"><div class="section-heading">'
+    + sectionIcon('book') + '<div><h2>学习资料</h2><p>选择模型，或从资料库送入正文。</p></div></div></div>'
+    + '<form class="form">'
     + '<label>模型<select name="profile" ' + (configured ? '' : 'disabled') + '>'
     + options(configured ? state.profiles.map(item => [item.id, item.name + ' · ' + item.model])
       : [['', '请先添加 API']], state.lastProfile) + '</select></label>'
@@ -220,15 +229,18 @@ export function studioView(content, state, signal) {
     + '<div class="actions"><button class="button primary" name="mode" value="summary" ' + (configured ? '' : 'disabled')
     + '>生成总结</button><button class="button" name="mode" value="cards" ' + (configured ? '' : 'disabled')
     + '>生成卡片</button></div><p class="error-text" role="alert" hidden></p></form></section>'
-    + '<section class="surface padded studio-output"><h2>生成结果</h2><p class="muted smaller" role="status"></p>'
-    + '<div class="ai-result"><p class="muted">生成结果会显示在这里。</p></div></section></div>'
-    + '<section class="section"><div class="section-title"><h2>已保存的总结</h2></div><div data-notes></div></section>';
+    + '<section class="surface padded studio-panel studio-output"><div class="section-title"><div class="section-heading">'
+    + sectionIcon('ai') + '<div><h2>生成结果</h2><p class="muted smaller" role="status"></p></div></div></div>'
+    + '<div class="ai-result"><div class="output-empty"><span class="tile">' + icon('note')
+    + '</span><p>生成结果会显示在这里。选择左侧模型后，可以生成总结或可编辑的抽认卡。</p></div></div></section></div>'
+    + '<section class="section"><div class="section-title"><h2>已保存的总结</h2></div><div data-notes></div></section>'
+    + '</div>';
   const form = content.querySelector('form');
   const status = content.querySelector('[role=status]');
   const output = content.querySelector('.ai-result');
   const notes = content.querySelector('[data-notes]');
   function renderNotes() {
-    notes.innerHTML = state.notes.length ? '<div class="surface">' + [...state.notes].reverse().map(note =>
+    notes.innerHTML = state.notes.length ? '<div class="surface list">' + [...state.notes].reverse().map(note =>
       '<div class="row"><button class="row-title" type="button" data-note="' + html(note.id)
       + '"><strong>' + html(note.title) + '</strong><small>' + new Date(note.created).toLocaleDateString('zh-CN')
       + '</small></button><button type="button" class="button danger small" data-delete-note="' + html(note.id)
@@ -269,7 +281,7 @@ export function studioView(content, state, signal) {
   }
   function renderCards(cards, title) {
     output.innerHTML = '<form class="form"><label>保存到牌组<input name="deck" required value="' + html(title)
-      + '"></label>' + cards.map((card, index) => '<div class="form card-draft"><label class="check">'
+      + '"></label>' + cards.map((card, index) => '<div class="card-draft"><label class="check">'
       + '<input type="checkbox" name="include' + index + '" checked> 保留此卡</label><label>正面<textarea name="front'
       + index + '">' + html(card.front) + '</textarea></label><label>背面<textarea name="back'
       + index + '">' + html(card.back) + '</textarea></label></div>').join('')
