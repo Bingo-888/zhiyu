@@ -39,6 +39,9 @@ const icons = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   download: '<path d="M12 4v11m-4-4 4 4 4-4M4 19h16"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  listView: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
 };
 
 export const icon = name => '<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">'
@@ -67,14 +70,15 @@ export function action(label, command, variant = '', glyph = '') {
     + (glyph ? icon(glyph) : '') + '<span class="action-label">' + html(label) + '</span></button>';
 }
 
-export function link(label, href, variant = '', glyph = '') {
+export function link(label, href, variant = '', glyph = '', attributes = '') {
   return '<a class="button ' + variant + (glyph ? ' has-icon' : '') + '" href="#' + html(href)
-    + '" title="' + html(label) + '">' + (glyph ? icon(glyph) : '')
+    + '" ' + attributes + ' title="' + html(label) + '">' + (glyph ? icon(glyph) : '')
     + '<span class="action-label">' + html(label) + '</span></a>';
 }
 
-export function iconButton(label, glyph, attributes = '') {
-  return '<button type="button" class="icon-button" ' + attributes + ' aria-label="' + html(label)
+export function iconButton(label, glyph, attributes = '', className = '') {
+  return '<button type="button" class="icon-button' + (className ? ' ' + className : '') + '" ' + attributes
+    + ' aria-label="' + html(label)
     + '" title="' + html(label) + '">' + icon(glyph) + '</button>';
 }
 

@@ -8,6 +8,9 @@ import { normalizeReaderStore, watchReaderSettings } from './reader-preferences.
 import { watchReaderProgress } from './reader/progress.js';
 import { canOpenReaderWindow, openReaderWindow } from './platform.js';
 import { initAppearance } from './appearance.js';
+import { detailView } from './detail-view.js';
+import { consumeScrollRestore, rememberDetailOrigin } from './navigation.js';
+import { rememberCoverFrame } from './cover-transition.js';
 
 const content = document.getElementById('content');
 const nav = document.getElementById('navigation');
@@ -24,7 +27,7 @@ nav.innerHTML = routes.map(([id, name, glyph]) =>
 
 const state = {
   resources: [], cards: [], profiles: [], notes: [],
-  reader: normalizeReaderStore(), filters: { query: '', type: '', group: '' },
+  reader: normalizeReaderStore(), filters: { query: '', type: 'all', group: '' },
 };
 let pageScope = new AbortController();
 let progressRenderTimer = 0;
@@ -44,14 +47,19 @@ function render() {
   const readingResource = resource?.kind === 'book' || resource?.kind === 'pdf';
   const immersive = route === 'reader' || (route === 'resource' && readingResource);
   document.body.classList.toggle('reader-active', immersive);
-  document.title = route === 'reader' ? '阅读 · 知屿' : '知屿';
-  const parent = route === 'resource' ? 'library' : (route === 'deck' || route === 'study') ? 'cards' : route;
+  document.title = route === 'reader'
+    ? '阅读 · 知屿'
+    : route === 'detail' ? (resource?.title ? resource.title + ' · 知屿' : '资料 · 知屿') : '知屿';
+  const parent = route === 'resource' || route === 'detail'
+    ? 'library' : (route === 'deck' || route === 'study') ? 'cards' : route;
   for (const link of nav.querySelectorAll('a')) {
     if (link.hash === '#' + parent) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   switch (route) {
+    case 'home': homeView(content, state); break;
     case 'library': libraryView(content, state, render); break;
+    case 'detail': detailView(content, state, id, signal, render); break;
     case 'resource':
       resourceView(content, state, id, signal, render, { immersive: readingResource }).catch(report);
       break;
@@ -68,6 +76,11 @@ function render() {
 }
 
 content.addEventListener('click', event => {
+  const detailLink = event.target.closest('a[data-detail]');
+  if (detailLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+    rememberDetailOrigin(location.hash || '#home', scrollY, detailLink.dataset.detail);
+    rememberCoverFrame(detailLink.dataset.detail, detailLink.querySelector('.cover-frame'));
+  }
   const resourceLink = event.target.closest('a[href^="#resource/"]');
   if (resourceLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey
       && canOpenReaderWindow()) {
@@ -150,15 +163,18 @@ try {
       progressRenderTimer = 0;
       if (document.body.classList.contains('reader-active')) return;
       const [route] = currentRoute();
-      if (route === 'home' || route === 'library') render();
+      if (route === 'home' || route === 'library' || route === 'detail') render();
     }, 300);
   });
   render();
   addEventListener('hashchange', () => {
     const dialog = document.getElementById('dialog');
     if (dialog.open) dialog.close();
-    scrollTo(0, 0);
+    const target = location.hash || '#home';
+    const restore = consumeScrollRestore(target);
+    if (restore === null) scrollTo(0, 0);
     render();
+    if (restore !== null) requestAnimationFrame(() => scrollTo(0, restore));
     if (!document.body.classList.contains('reader-active')) content.focus({ preventScroll: true });
   });
 } catch (error) {
