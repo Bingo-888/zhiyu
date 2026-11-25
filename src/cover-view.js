@@ -63,7 +63,7 @@ export function applyCover(frame, url) {
   frame.dataset.coverApplied = url;
   const images = [...frame.querySelectorAll('img[data-cover-src]')];
   if (!images.length) return;
-  const primary = images[0];
+  const primary = frame.querySelector('.cover-img[data-cover-src]') || images[0];
   const ready = () => {
     frame.classList.remove('is-loading');
     frame.classList.remove('is-fallback');

@@ -64,11 +64,11 @@ const resources = [
   },
 ];
 
-const coverSvg = (label, from, to) => '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" '
-  + 'viewBox="0 0 480 720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+const coverSvg = (label, from, to, width = 480, height = 720) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" '
+  + 'viewBox="0 0 ' + width + ' ' + height + '"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
   + '<stop offset="0" stop-color="' + from + '"/><stop offset="1" stop-color="' + to + '"/>'
-  + '</linearGradient></defs><rect width="480" height="720" fill="url(#g)"/>'
-  + '<text x="240" y="368" fill="#fff" font-size="58" font-family="sans-serif" '
+  + '</linearGradient></defs><rect width="' + width + '" height="' + height + '" fill="url(#g)"/>'
+  + '<text x="' + width / 2 + '" y="' + (height / 2 + 20) + '" fill="#fff" font-size="58" font-family="sans-serif" '
   + 'text-anchor="middle">' + label + '</text></svg>';
 
 const cards = [
@@ -91,7 +91,7 @@ const seedPayload = {
       thumbState: resource.thumbState || 'ready',
     }]),
     files: [
-      ['thumb:audit-video', { __cover: coverSvg('线性代数', '#1d4ed8', '#0f172a') }],
+      ['thumb:audit-video', { __cover: coverSvg('线性代数', '#1d4ed8', '#0f172a', 640, 360) }],
       ['thumb:audit-pdf', { __cover: coverSvg('深度学习', '#b3261e', '#633b48') }],
       ['thumb:audit-book', { __cover: coverSvg('人类简史', '#7d5260', '#2b2930') }],
     ],
@@ -402,6 +402,17 @@ async function assertHierarchy(page, matrix, route) {
         aspect: box && box.height ? box.width / box.height : 0,
         covers: document.querySelectorAll('#content .cover-frame').length,
         fallback: document.querySelectorAll('#content .cover-frame.is-fallback').length,
+        backdrop: (() => {
+          const frame = document.querySelector('#content .cover-frame[data-kind="video"]');
+          const backdrop = frame?.querySelector('.cover-backdrop');
+          if (!frame || !backdrop) return null;
+          const outer = frame.getBoundingClientRect();
+          return outer.width ? backdrop.getBoundingClientRect().width / outer.width : 0;
+        })(),
+        manageRadius: (() => {
+          const manage = document.querySelector('#content .cover-card .cover-more');
+          return manage ? getComputedStyle(manage).borderTopLeftRadius : null;
+        })(),
       };
     });
     const expected = matrix.width < 480 ? 2 : matrix.width < 640 ? 3 : matrix.width < 900 ? 4
@@ -414,6 +425,13 @@ async function assertHierarchy(page, matrix, route) {
     }
     if (library.covers < 3) reportFailure(matrix, '资料库封面数量不足');
     if (library.fallback < 1) reportFailure(matrix, '资料库缺少无封面回退样式');
+    if (library.backdrop !== null && library.backdrop < 1.2) {
+      reportFailure(matrix, '视频封面底层未覆盖整个封面 ' + library.backdrop.toFixed(2));
+    }
+    if (library.manageRadius !== null && !library.manageRadius.includes('%')
+      && parseFloat(library.manageRadius) < 15) {
+      reportFailure(matrix, '资料卡管理按钮不是圆形 ' + library.manageRadius);
+    }
   }
   if (route.startsWith('detail/')) {
     const detail = await page.evaluate(() => {
@@ -1738,7 +1756,7 @@ console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
   + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、首页封面卡/继续阅读/进度、'
-  + '资料库封面列数与 2:3 比例、无封面回退、列表模式与持久化、详情页媒体比例/统计/主操作首屏、'
+  + '资料库封面列数与 2:3 比例、视频封面底层覆盖、管理按钮圆形、无封面回退、列表模式与持久化、详情页媒体比例/统计/主操作首屏、'
   + '设置表单列数、工作台列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'

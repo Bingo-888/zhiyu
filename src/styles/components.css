@@ -601,6 +601,7 @@ main {
   inset: -12%;
   width: 124%;
   height: 124%;
+  max-width: none;
   object-fit: cover;
   filter: blur(18px) brightness(.62) saturate(1.15);
 }

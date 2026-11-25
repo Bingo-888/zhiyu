@@ -158,8 +158,9 @@ async function pdfCover(file) {
     standardFontDataUrl: base + 'standard_fonts/',
     wasmUrl: base + 'wasm/',
   });
-  const pdf = await withTimeout(loading.promise, IMAGE_TIMEOUT);
+  let pdf = null;
   try {
+    pdf = await withTimeout(loading.promise, IMAGE_TIMEOUT);
     const info = await pdf.getMetadata().catch(() => null);
     const meta = {
       pages: pdf.numPages,
@@ -184,7 +185,7 @@ async function pdfCover(file) {
     const blob = await canvasBlob(canvas);
     return { blob, meta };
   } finally {
-    try { await pdf.destroy?.(); } catch { /* ignore */ }
+    try { await (pdf || loading).destroy?.(); } catch { /* ignore */ }
   }
 }
 
