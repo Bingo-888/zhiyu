@@ -1,4 +1,4 @@
-/* 知屿 0.4.0 — stylesheet entry.
+/* 知屿 0.4.1 — stylesheet entry.
    Order matters: tokens → reset → shared parts → platform flavour →
    page layout → reader shell → reader format layers. */
 @import "./styles/tokens.css";

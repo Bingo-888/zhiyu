@@ -1,5 +1,5 @@
 /* ==========================================================================
-   知屿 0.4.0 — design tokens
+   知屿 0.4.1 — design tokens
    1. shared primitives
    2. raw palettes: WinUI 3 (light default) → MD3 baseline (light / dark)
    3. platform metrics + semantic aliases (the only names components use)
@@ -42,6 +42,12 @@
   --paper: #ffffff;
   --paper-ink: #141c17;
   --video-bg: #000000;
+
+  --cover-aspect: 2 / 3;
+  --cover-badge-bg: rgba(17, 17, 17, .62);
+  --cover-badge-fg: #ffffff;
+  --cover-progress-fg: #ffffff;
+  --skeleton-shine: rgba(255, 255, 255, .62);
 }
 
 /* --------------------------------------------------------------------------
@@ -466,6 +472,15 @@ html[data-ui="winui"] {
 
   --scroll-thumb: var(--win-scroll-thumb);
   --scroll-thumb-hover: var(--win-scroll-thumb-hover);
+
+  --cover-radius: var(--radius-card);
+  --cover-shadow: 0 2px 6px rgba(0, 0, 0, .10);
+  --cover-shadow-hover: 0 8px 18px rgba(0, 0, 0, .16);
+  --chip-h: var(--control-h);
+  --chip-pad: 11px;
+  --chip-radius: var(--radius-sm);
+  --detail-media-w: 288px;
+  --skeleton-base: rgba(0, 0, 0, .06);
 }
 
 /* WinUI dark overrides for the 0.4.0 surface tokens. Raw brushes are above;
@@ -484,6 +499,11 @@ html[data-ui="winui"][data-mode="dark"] {
   --cover-video-bg: linear-gradient(135deg, rgba(96, 205, 255, .20), rgba(96, 205, 255, .06));
   --cover-pdf-bg: linear-gradient(135deg, rgba(255, 153, 164, .20), rgba(255, 153, 164, .06));
   --cover-book-bg: linear-gradient(135deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03));
+
+  --cover-shadow: 0 2px 6px rgba(0, 0, 0, .34);
+  --cover-shadow-hover: 0 10px 22px rgba(0, 0, 0, .46);
+  --skeleton-base: rgba(255, 255, 255, .08);
+  --skeleton-shine: rgba(255, 255, 255, .16);
 }
 
 /* --------------------------------------------------------------------------
@@ -661,6 +681,15 @@ html[data-ui="md3"] {
 
   --scroll-thumb: var(--md-outline-variant);
   --scroll-thumb-hover: var(--md-outline);
+
+  --cover-radius: var(--radius-card);
+  --cover-shadow: 0 4px 12px rgba(0, 0, 0, .14);
+  --cover-shadow-hover: 0 10px 24px rgba(0, 0, 0, .20);
+  --chip-h: var(--control-h);
+  --chip-pad: 14px;
+  --chip-radius: var(--radius-pill);
+  --detail-media-w: 300px;
+  --skeleton-base: rgba(29, 27, 32, .07);
 }
 
 /* MD3 dark overrides for hardcoded 0.4.0 surface values. */
@@ -677,4 +706,9 @@ html[data-ui="md3"][data-mode="dark"] {
   --cover-video-bg: linear-gradient(135deg, #4f378b, #4a4458);
   --cover-pdf-bg: linear-gradient(135deg, #8c1d18, #633b48);
   --cover-book-bg: linear-gradient(135deg, #633b48, #2b2930);
+
+  --cover-shadow: 0 4px 14px rgba(0, 0, 0, .48);
+  --cover-shadow-hover: 0 12px 28px rgba(0, 0, 0, .58);
+  --skeleton-base: rgba(255, 255, 255, .07);
+  --skeleton-shine: rgba(255, 255, 255, .15);
 }
