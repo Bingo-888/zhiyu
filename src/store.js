@@ -48,6 +48,13 @@ export function storeResource(resource, file) {
   });
 }
 
+export function storeCover(resource, blob) {
+  return transact(['files', 'resources'], 'readwrite', stores => {
+    stores.files.put(blob, 'thumb:' + resource.id);
+    stores.resources.put(resource, resource.id);
+  });
+}
+
 function deleteAnnotationsIn(stores, resourceId) {
   const request = stores.annotations.index('resourceId').openCursor(IDBKeyRange.only(resourceId));
   request.onsuccess = () => {
@@ -61,6 +68,7 @@ function deleteAnnotationsIn(stores, resourceId) {
 export function removeResource(id) {
   return transact(['files', 'resources', 'annotations'], 'readwrite', stores => {
     stores.files.delete(id);
+    stores.files.delete('thumb:' + id);
     stores.resources.delete(id);
     deleteAnnotationsIn(stores, id);
   });
