@@ -5,7 +5,7 @@ export const APPEARANCE_MODES = [['auto', '跟随系统'], ['light', '浅色'], 
 
 const STORAGE_KEY = 'zhiyu:appearance-mode';
 const THEME_COLORS = {
-  md3: { light: '#FEF7FF', dark: '#141218' },
+  md3: { light: '#F7F2FA', dark: '#141218' },
   winui: { light: '#F3F3F3', dark: '#202020' },
 };
 const query = new URLSearchParams(location.search);

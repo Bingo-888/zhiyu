@@ -1,9 +1,10 @@
 /* ==========================================================================
-   知屿 0.2.0 — design tokens
+   知屿 0.4.0 — design tokens
    1. shared primitives
    2. raw palettes: WinUI 3 (light default) → MD3 baseline (light / dark)
    3. platform metrics + semantic aliases (the only names components use)
-   Values come from .slim/deepwork/ui-refresh-0.2.0/design-tokens.md.
+   Layering model: canvas → navigation → card → inset. Components read only
+   the semantic aliases in section 3; raw palettes stay platform-local.
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
@@ -16,6 +17,10 @@
   --sp-4: 16px;
   --sp-5: 20px;
   --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+  --sp-9: 48px;
+  --sp-10: 64px;
 
   --dur-1: 120ms;
   --dur-2: 200ms;
@@ -28,6 +33,11 @@
   --focus-offset: 2px;
   --tracking: 0px;
   --lh-prose: 1.6;
+
+  --page-gap: clamp(20px, 2.4vw, 32px);
+  --section-gap: clamp(20px, 2.6vw, 32px);
+  --card-pad: clamp(16px, 2vw, 24px);
+  --card-pad-sm: 16px;
 
   --paper: #ffffff;
   --paper-ink: #141c17;
@@ -51,13 +61,13 @@
   --win-text-3: rgba(0, 0, 0, .446);
 
   --win-base: #f3f3f3;
-  --win-layer: rgba(255, 255, 255, .5);
-  --win-card: rgba(255, 255, 255, .7);
-  --win-card-secondary: rgba(246, 246, 246, .5);
+  --win-layer: #fcfcfc;
+  --win-card: #ffffff;
+  --win-card-secondary: #f7f7f7;
   --win-card-stroke: rgba(0, 0, 0, .06);
-  --win-control: rgba(255, 255, 255, .7);
-  --win-control-hover: rgba(249, 249, 249, .5);
-  --win-control-pressed: rgba(249, 249, 249, .3);
+  --win-control: #ffffff;
+  --win-control-hover: #f7f7f7;
+  --win-control-pressed: #f0f0f0;
   --win-control-stroke-strong: rgba(0, 0, 0, .16);
   --win-divider: rgba(0, 0, 0, .08);
   --win-subtle-secondary: rgba(0, 0, 0, .037);
@@ -98,13 +108,13 @@ html[data-ui="winui"][data-mode="dark"] {
   --win-text-3: rgba(255, 255, 255, .53);
 
   --win-base: #202020;
-  --win-layer: rgba(58, 58, 58, .3);
-  --win-card: rgba(255, 255, 255, .05);
-  --win-card-secondary: rgba(255, 255, 255, .03);
+  --win-layer: #262626;
+  --win-card: #2b2b2b;
+  --win-card-secondary: #323232;
   --win-card-stroke: rgba(255, 255, 255, .09);
-  --win-control: rgba(255, 255, 255, .06);
-  --win-control-hover: rgba(255, 255, 255, .08);
-  --win-control-pressed: rgba(255, 255, 255, .03);
+  --win-control: #2d2d2d;
+  --win-control-hover: #353535;
+  --win-control-pressed: #292929;
   --win-control-stroke-strong: rgba(255, 255, 255, .16);
   --win-divider: rgba(255, 255, 255, .09);
   --win-subtle-secondary: rgba(255, 255, 255, .06);
@@ -166,6 +176,10 @@ html[data-ui="md3"] {
   --md-inverse-on-surface: #f5eff7;
 
   --md-card: #ffffff;
+  --md-canvas: #f7f2fa;
+  --md-card-hover: #fbf8fd;
+  --md-inset: #f3edf7;
+  --md-divider-weak: rgba(121, 116, 126, .16);
   --md-accent-hover: #725ca9;
   --md-accent-active: #7865b2;
   --md-accent-soft-hover: #ded3ed;
@@ -208,7 +222,11 @@ html[data-ui="md3"][data-mode="dark"] {
   --md-inverse-surface: #e6e0e9;
   --md-inverse-on-surface: #322f35;
 
-  --md-card: #1d1b20;
+  --md-card: #211f26;
+  --md-canvas: #141218;
+  --md-card-hover: #2b2930;
+  --md-inset: #2b2930;
+  --md-divider-weak: rgba(202, 196, 208, .14);
   --md-accent-hover: #c6b2f8;
   --md-accent-active: #c0abf4;
   --md-accent-soft-hover: #514b60;
@@ -281,20 +299,20 @@ html[data-ui="winui"] {
   --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 
-  --fs-display: 28px;
-  --lh-display: 36px;
+  --fs-display: 30px;
+  --lh-display: 38px;
   --fw-display: 600;
-  --fs-headline: 20px;
-  --lh-headline: 28px;
+  --fs-headline: 24px;
+  --lh-headline: 32px;
   --fw-headline: 600;
   --fs-title-lg: 20px;
   --lh-title-lg: 28px;
   --fw-title-lg: 600;
-  --fs-title: 14px;
-  --lh-title: 20px;
+  --fs-title: 16px;
+  --lh-title: 24px;
   --fw-title: 600;
   --fs-body-lg: 18px;
-  --lh-body-lg: 24px;
+  --lh-body-lg: 26px;
   --fs-body: 14px;
   --lh-body: 20px;
   --fs-body-sm: 12px;
@@ -306,16 +324,27 @@ html[data-ui="winui"] {
   --lh-label-sm: 16px;
   --fs-caption: 12px;
   --lh-caption: 16px;
-  --fs-hero: 24px;
-  --lh-hero: 32px;
+  --fs-hero: 26px;
+  --lh-hero: 34px;
   --fw-hero: 600;
   --fs-count: 40px;
   --lh-count: 48px;
+  --fs-section: 18px;
+  --lh-section: 24px;
+  --fw-section: 600;
+  --fs-overline: 12px;
+  --lh-overline: 16px;
+  --fw-overline: 600;
+  --fs-metric: 40px;
+  --lh-metric: 48px;
+  --fw-metric: 600;
   --fw-body: 400;
   --fw-strong: 600;
 
   --radius-sm: 4px;
   --radius-md: 4px;
+  --radius-card: 8px;
+  --radius-inset: 6px;
   --radius-overlay: 8px;
 
   --control-h: 32px;
@@ -329,7 +358,7 @@ html[data-ui="winui"] {
   --icon-size: 18px;
   --nav-icon-size: 16px;
   --tile-size: 40px;
-  --tile-radius: 4px;
+  --tile-radius: 6px;
   --row-h: 56px;
   --brand-size: 32px;
   --dialog-w: 548px;
@@ -340,13 +369,24 @@ html[data-ui="winui"] {
   --content-max: 1120px;
   --page-pad-x: 24px;
   --page-pad-y: 24px;
-  --nav-w: 320px;
+  --nav-w: 280px;
   --nav-radius: 4px;
+  --progress-h: 2px;
 
   --bg: var(--win-base);
-  --layer: var(--win-layer);
+  --layer: var(--win-base);
+  --canvas: var(--win-base);
   --surface: var(--win-card);
   --surface-2: var(--win-card-secondary);
+  --surface-hover: var(--win-card-secondary);
+  --card-bg: var(--win-card);
+  --card-bg-hover: var(--win-card-secondary);
+  --card-border: var(--win-card-stroke);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  --card-shadow-hover: 0 8px 16px rgba(0, 0, 0, .12);
+  --inset-bg: var(--win-card-secondary);
+  --progress-track: rgba(0, 0, 0, .10);
+  --progress-fill: var(--win-accent);
   --text: var(--win-text-1);
   --text-2: var(--win-text-2);
   --text-3: var(--win-text-3);
@@ -371,12 +411,14 @@ html[data-ui="winui"] {
   --control-bg: var(--win-control);
   --control-bg-hover: var(--win-control-hover);
   --control-bg-pressed: var(--win-control-pressed);
-  --field-bg: var(--win-control);
+  --field-bg: #fbfbfb;
   --field-border: var(--win-control-stroke-strong);
 
   --nav-bg: var(--win-layer);
   --nav-border: var(--win-divider);
   --nav-selected-bg: var(--win-subtle-secondary);
+  --nav-selected-fg: var(--win-text-1);
+  --nav-indicator: var(--win-accent);
   --focus-color: var(--win-focus);
   --focus-inner: var(--win-focus-inner);
   --scrim: var(--win-smoke);
@@ -394,17 +436,22 @@ html[data-ui="winui"] {
   --shadow-2: var(--win-shadow-2);
   --shadow-3: var(--win-shadow-3);
 
-  --hero-bg: linear-gradient(140deg, var(--win-accent-soft), transparent 62%), var(--win-card);
+  --hero-bg: linear-gradient(135deg, var(--win-accent-soft), rgba(255, 255, 255, 0) 68%), var(--win-card);
   --hero-fg: var(--win-text-1);
   --hero-muted: var(--win-text-2);
   --hero-muted-opacity: 1;
   --hero-border: var(--win-card-stroke);
+  --hero-art: rgba(0, 95, 184, .10);
+  --hero-track: rgba(0, 95, 184, .16);
+  --hero-fill: var(--win-accent);
   --review-bg: var(--win-card);
   --review-fg: var(--win-text-1);
   --review-muted: var(--win-text-2);
   --review-muted-opacity: 1;
   --review-count-fg: var(--win-accent);
   --review-border: var(--win-card-stroke);
+  --review-track: rgba(0, 95, 184, .14);
+  --review-fill: var(--win-accent);
 
   --tile-video-bg: var(--win-accent-soft);
   --tile-video-fg: var(--win-accent);
@@ -413,8 +460,30 @@ html[data-ui="winui"] {
   --tile-book-bg: var(--win-subtle-secondary);
   --tile-book-fg: var(--win-text-1);
 
+  --cover-video-bg: linear-gradient(135deg, rgba(0, 95, 184, .16), rgba(0, 95, 184, .05));
+  --cover-pdf-bg: linear-gradient(135deg, rgba(196, 43, 28, .14), rgba(196, 43, 28, .04));
+  --cover-book-bg: linear-gradient(135deg, rgba(0, 0, 0, .07), rgba(0, 0, 0, .02));
+
   --scroll-thumb: var(--win-scroll-thumb);
   --scroll-thumb-hover: var(--win-scroll-thumb-hover);
+}
+
+/* WinUI dark overrides for the 0.4.0 surface tokens. Raw brushes are above;
+   these cover the few values written directly in the light alias block. */
+html[data-ui="winui"][data-mode="dark"] {
+  --field-bg: #2d2d2d;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, .32);
+  --card-shadow-hover: 0 8px 16px rgba(0, 0, 0, .48);
+  --progress-track: rgba(255, 255, 255, .12);
+  --hero-bg: linear-gradient(135deg, var(--win-accent-soft), rgba(32, 32, 32, 0) 68%), var(--win-card);
+  --hero-art: rgba(96, 205, 255, .14);
+  --hero-track: rgba(96, 205, 255, .20);
+  --hero-fill: var(--win-accent);
+  --review-track: rgba(96, 205, 255, .18);
+  --review-fill: var(--win-accent);
+  --cover-video-bg: linear-gradient(135deg, rgba(96, 205, 255, .20), rgba(96, 205, 255, .06));
+  --cover-pdf-bg: linear-gradient(135deg, rgba(255, 153, 164, .20), rgba(255, 153, 164, .06));
+  --cover-book-bg: linear-gradient(135deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03));
 }
 
 /* --------------------------------------------------------------------------
@@ -426,13 +495,13 @@ html[data-ui="md3"] {
 
   --fs-display: 32px;
   --lh-display: 40px;
-  --fw-display: 400;
+  --fw-display: 500;
   --fs-headline: 28px;
   --lh-headline: 36px;
-  --fw-headline: 400;
+  --fw-headline: 500;
   --fs-title-lg: 22px;
   --lh-title-lg: 28px;
-  --fw-title-lg: 400;
+  --fw-title-lg: 500;
   --fs-title: 16px;
   --lh-title: 24px;
   --fw-title: 500;
@@ -451,14 +520,25 @@ html[data-ui="md3"] {
   --lh-caption: 16px;
   --fs-hero: 28px;
   --lh-hero: 36px;
-  --fw-hero: 400;
+  --fw-hero: 500;
   --fs-count: 44px;
   --lh-count: 52px;
+  --fs-section: 20px;
+  --lh-section: 28px;
+  --fw-section: 500;
+  --fs-overline: 12px;
+  --lh-overline: 16px;
+  --fw-overline: 500;
+  --fs-metric: 44px;
+  --lh-metric: 52px;
+  --fw-metric: 500;
   --fw-body: 400;
   --fw-strong: 500;
 
   --radius-sm: 8px;
   --radius-md: 12px;
+  --radius-card: 16px;
+  --radius-inset: 12px;
   --radius-overlay: 28px;
 
   --control-h: 40px;
@@ -468,10 +548,10 @@ html[data-ui="md3"] {
   --btn-icon-size: 18px;
   --field-h: 56px;
   --field-pad: 16px;
-  --field-radius: 4px;
+  --field-radius: 12px;
   --icon-size: 20px;
   --nav-icon-size: 24px;
-  --tile-size: 40px;
+  --tile-size: 44px;
   --tile-radius: 12px;
   --row-h: 72px;
   --brand-size: 40px;
@@ -486,17 +566,28 @@ html[data-ui="md3"] {
   --nav-w: 80px;
   --nav-radius: var(--radius-pill);
   --focus-width: 3px;
+  --progress-h: 4px;
 
-  --bg: var(--md-surface);
-  --layer: var(--md-surface);
+  --bg: var(--md-canvas);
+  --layer: var(--md-canvas);
+  --canvas: var(--md-canvas);
   --surface: var(--md-card);
-  --surface-2: var(--md-surface-container);
+  --surface-2: var(--md-inset);
+  --surface-hover: var(--md-card-hover);
+  --card-bg: var(--md-card);
+  --card-bg-hover: var(--md-card-hover);
+  --card-border: transparent;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 1px 3px 1px rgba(0, 0, 0, .04);
+  --card-shadow-hover: 0 2px 6px rgba(0, 0, 0, .12);
+  --inset-bg: var(--md-inset);
+  --progress-track: var(--md-surface-container-highest);
+  --progress-fill: var(--md-primary);
   --text: var(--md-on-surface);
   --text-2: var(--md-on-surface-variant);
   --text-3: var(--md-outline);
-  --border: var(--md-outline-variant);
+  --border: transparent;
   --border-strong: var(--md-outline);
-  --divider: var(--md-outline-variant);
+  --divider: var(--md-divider-weak);
 
   --accent: var(--md-primary);
   --on-accent: var(--md-on-primary);
@@ -515,18 +606,20 @@ html[data-ui="md3"] {
   --control-bg: transparent;
   --control-bg-hover: var(--md-state-hover);
   --control-bg-pressed: var(--md-state-pressed);
-  --field-bg: transparent;
-  --field-border: var(--md-outline);
+  --field-bg: var(--md-surface-container-high);
+  --field-border: transparent;
 
   --nav-bg: var(--md-surface);
   --nav-border: transparent;
   --nav-selected-bg: var(--md-secondary-container);
+  --nav-selected-fg: var(--md-on-secondary-container);
+  --nav-indicator: var(--md-primary);
   --focus-color: var(--md-primary);
   --scrim: var(--md-scrim);
   --selection-bg: var(--md-selection);
   --selection-fg: inherit;
 
-  --dialog-bg: var(--md-surface-container-high);
+  --dialog-bg: var(--md-surface-container-low);
   --dialog-border: transparent;
   --toast-bg: var(--md-inverse-surface);
   --toast-fg: var(--md-inverse-on-surface);
@@ -538,17 +631,22 @@ html[data-ui="md3"] {
   --shadow-3: 0 1px 3px rgba(0, 0, 0, .3), 0 4px 8px 3px rgba(0, 0, 0, .15);
   --nav-shadow: 0 -1px 3px rgba(0, 0, 0, .12);
 
-  --hero-bg: var(--md-primary-container);
+  --hero-bg: linear-gradient(135deg, var(--md-primary-container), var(--md-secondary-container));
   --hero-fg: var(--md-on-primary-container);
   --hero-muted: var(--md-on-primary-container);
   --hero-muted-opacity: .86;
   --hero-border: transparent;
+  --hero-art: rgba(33, 0, 93, .14);
+  --hero-track: rgba(33, 0, 93, .18);
+  --hero-fill: var(--md-primary);
   --review-bg: var(--md-tertiary-container);
   --review-fg: var(--md-on-tertiary-container);
   --review-muted: var(--md-on-tertiary-container);
   --review-muted-opacity: .82;
   --review-count-fg: var(--md-on-tertiary-container);
   --review-border: transparent;
+  --review-track: rgba(49, 17, 29, .18);
+  --review-fill: var(--md-tertiary);
 
   --tile-video-bg: var(--md-primary-container);
   --tile-video-fg: var(--md-on-primary-container);
@@ -557,6 +655,25 @@ html[data-ui="md3"] {
   --tile-book-bg: var(--md-tertiary-container);
   --tile-book-fg: var(--md-on-tertiary-container);
 
+  --cover-video-bg: linear-gradient(135deg, var(--md-primary-container), var(--md-secondary-container));
+  --cover-pdf-bg: linear-gradient(135deg, var(--md-error-container), var(--md-tertiary-container));
+  --cover-book-bg: linear-gradient(135deg, var(--md-tertiary-container), var(--md-surface-container));
+
   --scroll-thumb: var(--md-outline-variant);
   --scroll-thumb-hover: var(--md-outline);
+}
+
+/* MD3 dark overrides for hardcoded 0.4.0 surface values. */
+html[data-ui="md3"][data-mode="dark"] {
+  --field-bg: var(--md-surface-container-highest);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, .40);
+  --card-shadow-hover: 0 2px 8px rgba(0, 0, 0, .52);
+  --hero-art: rgba(234, 221, 255, .15);
+  --hero-track: rgba(234, 221, 255, .22);
+  --hero-fill: #d0bcff;
+  --review-track: rgba(255, 216, 228, .22);
+  --review-fill: var(--md-tertiary);
+  --cover-video-bg: linear-gradient(135deg, #4f378b, #4a4458);
+  --cover-pdf-bg: linear-gradient(135deg, #8c1d18, #633b48);
+  --cover-book-bg: linear-gradient(135deg, #633b48, #2b2930);
 }

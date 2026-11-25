@@ -1,7 +1,7 @@
 /* ==========================================================================
    Material 3 (Android) — phone-first bottom navigation, navigation rail,
    tonal surfaces, full-radius controls, CSS-only ripple.
-   Scoped to html[data-ui="md3"]. Tokens carry the palette.
+   Scoped to html[data-ui="md3"]. Tokens carry the palette and metrics.
    ========================================================================== */
 
 html[data-ui="md3"] {
@@ -23,6 +23,25 @@ html[data-ui="md3"] .button.small {
 html[data-ui="md3"] .segmented .button {
   --btn-h: var(--control-h);
   font-size: var(--fs-label);
+}
+
+html[data-ui="md3"] .icon-button {
+  border-radius: var(--radius-pill);
+}
+
+html[data-ui="md3"][data-mode="dark"] .segmented .button[aria-pressed="true"] {
+  --btn-bg: var(--md-secondary-container);
+  --btn-fg: var(--md-on-secondary-container);
+  --btn-hover-bg: var(--md-secondary-container);
+}
+
+html[data-ui="md3"] .search-field input[type="search"] {
+  border-radius: var(--radius-pill);
+  padding-left: 52px;
+}
+
+html[data-ui="md3"] .search-field > .icon {
+  left: 18px;
 }
 
 /* CSS-only ripple: a soft circular state layer on press. */
@@ -57,16 +76,52 @@ html[data-ui="md3"] .button:active::after {
   }
 }
 
-html[data-ui="md3"] dialog {
-  padding: 24px;
-}
-
 html[data-ui="md3"] #toast:not(:empty) {
   display: flex;
   align-items: center;
   min-height: 48px;
   padding: 14px 16px;
+  border-radius: 8px;
   box-shadow: var(--shadow-3);
+}
+
+/* Dialog: centered on tablets/desktop, bottom sheet on phones. */
+html[data-ui="md3"] dialog {
+  padding: 0;
+}
+
+html[data-ui="md3"] dialog form.form {
+  padding: 24px;
+}
+
+html[data-ui="md3"] .dialog-head .icon-button {
+  background: var(--surface-2);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui="md3"] dialog[open] {
+    animation: md3-dialog-in var(--dur-2) var(--ease-decel);
+  }
+
+  @keyframes md3-dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(.98);
+    }
+  }
+
+  @media (max-width: 599px) {
+    html[data-ui="md3"] dialog[open] {
+      animation: md3-sheet-in var(--dur-3) var(--ease-decel);
+    }
+
+    @keyframes md3-sheet-in {
+      from {
+        opacity: .6;
+        transform: translateY(18px);
+      }
+    }
+  }
 }
 
 /* Compact layout: bottom navigation bar (<600) ------------------------- */
@@ -110,7 +165,7 @@ html[data-ui="md3"] #toast:not(:empty) {
     justify-content: center;
     gap: 4px;
     min-height: 80px;
-    padding: 12px 2px 16px;
+    padding: 10px 2px 14px;
     border-radius: 0;
     background: transparent;
     color: var(--md-on-surface-variant);
@@ -128,11 +183,13 @@ html[data-ui="md3"] #toast:not(:empty) {
     width: 64px;
     height: 32px;
     border-radius: var(--radius-pill);
+    transition: background-color var(--dur-1) var(--ease-standard);
   }
 
   html[data-ui="md3"] .nav-link[aria-current="page"] {
     background: transparent;
     color: var(--md-on-surface);
+    font-weight: 600;
   }
 
   html[data-ui="md3"] .nav-link[aria-current="page"] .icon {
@@ -153,6 +210,23 @@ html[data-ui="md3"] #toast:not(:empty) {
     bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     max-width: none;
   }
+
+  html[data-ui="md3"] dialog {
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    margin: auto 0 0;
+    border: 0;
+    border-radius: 28px 28px 0 0;
+  }
+
+  html[data-ui="md3"] dialog form.form {
+    padding: 10px 20px max(20px, env(safe-area-inset-bottom));
+  }
+
+  html[data-ui="md3"] dialog footer .button {
+    flex: 1 1 0;
+  }
 }
 
 /* Navigation rail (>=600): compact and medium windows ------------------ */
@@ -166,7 +240,7 @@ html[data-ui="md3"] #toast:not(:empty) {
     padding: 12px 0 12px env(safe-area-inset-left, 0px);
     gap: 12px;
     border-right: 0;
-    background: var(--md-surface);
+    background: var(--nav-bg);
   }
 
   html[data-ui="md3"] .brand {
@@ -213,11 +287,13 @@ html[data-ui="md3"] #toast:not(:empty) {
     width: 56px;
     height: 32px;
     border-radius: var(--radius-pill);
+    transition: background-color var(--dur-1) var(--ease-standard);
   }
 
   html[data-ui="md3"] .nav-link[aria-current="page"] {
     background: transparent;
     color: var(--md-on-surface);
+    font-weight: 600;
   }
 
   html[data-ui="md3"] .nav-link[aria-current="page"] .icon {

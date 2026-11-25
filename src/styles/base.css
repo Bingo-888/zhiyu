@@ -1,5 +1,5 @@
 /* ==========================================================================
-   知屿 0.2.0 — reset, document, typography, focus, scrollbars, utilities
+   知屿 0.4.0 — reset, document, typography, focus, scrollbars, utilities
    Everything visual below this layer uses semantic tokens only.
    ========================================================================== */
 
@@ -123,6 +123,17 @@ textarea {
 
 summary {
   cursor: pointer;
+}
+
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+legend {
+  padding: 0;
 }
 
 ::selection {
