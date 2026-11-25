@@ -1,7 +1,10 @@
-import { action, empty, heading, html, icon, link, modal, notice, options, report } from './ui.js';
+import {
+  action, empty, heading, html, icon, iconButton, link, modal, notice, options,
+  progressBar, report, searchField,
+} from './ui.js';
 import { storeResource, removeResource, put } from './store.js';
 import { kindOf, mountResource } from './media.js';
-import { timeLabel } from './subtitles.js';
+import { resourceProgress } from './resource-progress.js';
 import { dueCards } from './cards.js';
 import { transcribeVideo } from './video-transcribe.js';
 import {
@@ -24,59 +27,105 @@ function formatSize(bytes) {
   return Math.max(1, Math.round(bytes / 1024)) + ' KB';
 }
 
-function progress(resource) {
-  if (!resource.lastOpened) return '未开始';
-  if (resource.kind === 'video') {
-    return timeLabel(resource.position) + (resource.duration ? ' / ' + timeLabel(resource.duration) : '');
-  }
-  if (resource.kind === 'pdf') return '第 ' + (resource.position || 1) + ' 页';
-  return (resource.percent ?? 0) + '%';
+function metaLine(resource) {
+  const info = resourceProgress(resource);
+  return [kinds[resource.kind], grouping(resource), info.label].join(' · ');
+}
+
+function rowProgress(resource) {
+  if (!resource.lastOpened) return '';
+  const info = resourceProgress(resource);
+  return '<span class="row-progress">'
+    + progressBar(info.percent, resource.title + ' 学习进度')
+    + '<small>' + html(info.percent + '%') + '</small></span>';
 }
 
 function rows(resources, edit = false) {
-  return '<div class="surface">' + resources.map(resource => {
+  return '<div class="surface list">' + resources.map(resource => {
     const glyph = resource.kind === 'book' ? 'book' : resource.kind;
-    return '<div class="row"><span class="tile ' + glyph + '">' + icon(glyph) + '</span>'
+    return '<div class="row resource-row"><span class="tile ' + glyph + '">' + icon(glyph) + '</span>'
       + '<a class="row-title" href="#resource/' + html(resource.id) + '"><strong>' + html(resource.title)
-      + '</strong><small>' + html([kinds[resource.kind], grouping(resource), progress(resource)].join(' · ')) + '</small></a>'
-      + (edit ? '<button type="button" class="button ghost small" data-resource="' + html(resource.id)
-        + '" aria-label="' + html('管理 ' + resource.title) + '">' + icon('more') + '</button>' : '')
+      + '</strong><small>' + html(metaLine(resource)) + '</small>'
+      + rowProgress(resource) + '</a>'
+      + (edit ? iconButton('管理 ' + resource.title, 'more',
+        'data-resource="' + html(resource.id) + '"') : '')
       + '</div>';
   }).join('') + '</div>';
 }
 
+function mediaCard(resource) {
+  const glyph = resource.kind === 'book' ? 'book' : resource.kind;
+  const info = resourceProgress(resource);
+  return '<a class="media-card" href="#resource/' + html(resource.id) + '">'
+    + '<span class="media-cover" data-kind="' + html(resource.kind) + '" aria-hidden="true">'
+    + icon(glyph) + '</span><span class="media-body"><strong>' + html(resource.title) + '</strong>'
+    + '<small>' + html(kinds[resource.kind] + ' · ' + grouping(resource)) + '</small>'
+    + (resource.lastOpened
+      ? '<span class="media-progress">' + progressBar(info.percent, resource.title + ' 学习进度')
+        + '<small>' + html(info.label) + '</small></span>'
+      : '<small>未开始</small>')
+    + '</span></a>';
+}
+
 export function homeView(content, state) {
-  const latest = recent(state.resources).slice(0, 5);
+  const latest = recent(state.resources);
   const resume = latest.find(resource => resource.lastOpened) ?? latest[0];
+  const recentItems = latest.slice(0, 5);
   const due = dueCards(state.cards).length;
-  content.innerHTML = heading('学习总览', '管理本地资料，继续阅读和复习。',
-    action('导入资料', 'import', 'primary', 'plus'), '<p class="date">' + dateLabel() + '</p>')
-    + '<div class="overview-grid"><section class="hero"><span class="hero-label">继续学习</span>'
+  const totalCards = state.cards.length;
+  const duePercent = totalCards ? Math.round((due / totalCards) * 100) : 0;
+  const resumeInfo = resume ? resourceProgress(resume) : null;
+  const heroGlyph = resume ? (resume.kind === 'book' ? 'book' : resume.kind) : 'library';
+  content.innerHTML = '<div class="page">'
+    + heading('学习总览', '管理本地资料，继续阅读和复习。',
+      action('导入资料', 'import', 'primary', 'plus'), '<p class="date">' + dateLabel() + '</p>')
+    + '<div class="overview-grid">'
+    + '<section class="hero"><span class="hero-art" aria-hidden="true">' + icon(heroGlyph) + '</span>'
     + (resume
-      ? '<h2>' + html(resume.title) + '</h2><p>' + html(kinds[resume.kind] + ' · ' + progress(resume)) + '</p>'
-        + link(resume.lastOpened ? '继续学习' : '打开资料', 'resource/' + resume.id, '', 'arrow')
-      : '<h2>从一份学习资料开始</h2><p>导入本地视频、PDF 或电子书。</p>'
-        + action('选择本地文件', 'import', '', 'arrow'))
-    + '</section><section class="review-overview"><h2>到期复习</h2><div class="count">' + due
-    + '</div><p>张抽认卡待复习</p>'
+      ? '<span class="eyebrow">继续学习</span><h2 class="hero-title">' + html(resume.title) + '</h2>'
+        + '<p class="hero-meta">' + html(kinds[resume.kind] + ' · ' + grouping(resume)
+          + (resumeInfo.label ? ' · ' + resumeInfo.label : '')) + '</p>'
+        + (resume.lastOpened
+          ? '<div class="hero-progress">' + progressBar(resumeInfo.percent, resume.title + ' 学习进度')
+            + '<span>' + resumeInfo.percent + '%</span></div>'
+          : '')
+        + link(resume.lastOpened ? '继续学习' : '打开资料', 'resource/' + resume.id, 'primary', 'arrow')
+      : '<span class="eyebrow">继续学习</span><h2 class="hero-title">从一份学习资料开始</h2>'
+        + '<p class="hero-meta">导入本地视频、PDF 或电子书。</p>'
+        + '<div class="actions">' + action('选择本地文件', 'import', 'primary', 'arrow') + '</div>')
+    + '</section>'
+    + '<section class="review-overview"><h2 class="eyebrow">到期复习</h2>'
+    + '<p class="metric review-count">' + due + '</p><p class="review-caption">张抽认卡待复习</p>'
+    + '<div class="review-progress">' + progressBar(duePercent, '到期卡片占比')
+    + '<span>' + due + ' / ' + totalCards + '</span></div>'
     + link(due ? '开始复习' : '查看牌组', due ? 'study' : 'cards', 'small', 'arrow')
-    + '</section></div><section class="section"><div class="section-title"><h2>最近资料</h2>'
+    + '</section></div>'
+    + '<section class="section"><div class="section-title"><h2>最近资料</h2>'
     + link('查看资料库', 'library', 'ghost small', 'arrow') + '</div>'
-    + (latest.length ? rows(latest) : empty('资料库是空的', '导入文件后，可在这里继续学习。', 'library'))
-    + '</section>';
+    + (recentItems.length
+      ? '<div class="recent-grid">' + recentItems.map(mediaCard).join('') + '</div>'
+      : empty('资料库是空的', '导入文件后，可在这里继续学习。', 'library'))
+    + '</section></div>';
 }
 
 export function libraryView(content, state, refresh) {
   const groups = [...new Set(state.resources.map(grouping))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  content.innerHTML = heading('资料库', '共 ' + state.resources.length + ' 份资料',
-    action('导入资料', 'import', 'primary', 'plus'))
-    + '<div class="filterbar"><input type="search" aria-label="搜索资料" placeholder="搜索标题或文件名">'
-    + '<select aria-label="资料类型">' + options([['', '全部类型'], ...Object.entries(kinds)]) + '</select>'
-    + '<select aria-label="资料分组">' + options([['', '全部分组'], ...groups.map(name => [name, name])])
-    + '</select></div><div id="resource-list"></div>';
+  content.innerHTML = '<div class="page">'
+    + heading('资料库', '共 ' + state.resources.length + ' 份资料',
+      action('导入资料', 'import', 'primary', 'plus'))
+    + (state.resources.length
+      ? '<div class="library-toolbar"><div class="filterbar">'
+        + searchField('搜索资料', '搜索标题或文件名', state.filters.query)
+        + '<select aria-label="资料类型">' + options([['', '全部类型'], ...Object.entries(kinds)]) + '</select>'
+        + '<select aria-label="资料分组">' + options([['', '全部分组'], ...groups.map(name => [name, name])])
+        + '</select></div><p class="list-status" role="status" data-count></p></div><div id="resource-list"></div>'
+      : empty('资料库是空的', '可一次选择多个视频、PDF 或电子书。', 'library', action('导入资料', 'import')))
+    + '</div>';
+  if (!state.resources.length) return;
   const query = content.querySelector('input[type=search]');
   const [type, group] = content.querySelectorAll('select');
   const output = content.querySelector('#resource-list');
+  const count = content.querySelector('[data-count]');
   query.value = state.filters.query;
   type.value = state.filters.type;
   group.value = groups.includes(state.filters.group) ? state.filters.group : '';
@@ -87,6 +136,9 @@ export function libraryView(content, state, refresh) {
       (!type.value || resource.kind === type.value) &&
       (!group.value || grouping(resource) === group.value) &&
       (resource.title + ' ' + resource.filename).toLocaleLowerCase().includes(search));
+    count.textContent = selected.length === state.resources.length
+      ? '共 ' + state.resources.length + ' 份资料'
+      : '显示 ' + selected.length + ' / ' + state.resources.length + ' 份资料';
     output.innerHTML = selected.length ? rows(selected, true)
       : state.resources.length ? empty('没有匹配的资料', '试试其他关键词或筛选条件。', 'library')
         : empty('资料库是空的', '可一次选择多个视频、PDF 或电子书。', 'library', action('导入资料', 'import'));
@@ -246,9 +298,10 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     return;
   }
 
-  content.innerHTML = heading(resource.title, [kinds[resource.kind], grouping(resource)].join(' · '),
-    link('资料库', 'library', 'small') + action('管理资料', 'edit-resource', 'small', 'more'))
-    + '<div class="content-view"></div><p class="muted" role="status" id="loading-resource">正在打开…</p>';
+  content.innerHTML = '<div class="page">'
+    + heading(resource.title, [kinds[resource.kind], grouping(resource)].join(' · '),
+      link('资料库', 'library', 'small') + action('管理资料', 'edit-resource', 'small', 'more'))
+    + '<div class="content-view"></div><p class="muted" role="status" id="loading-resource">正在打开…</p></div>';
   content.querySelector('[data-command=edit-resource]').onclick = () => editResource(resource, state, refresh);
   const view = content.querySelector('.content-view');
   const status = content.querySelector('#loading-resource');
