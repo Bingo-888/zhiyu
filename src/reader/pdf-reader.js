@@ -502,6 +502,7 @@ export async function mountPdfReader(shell, options = {}) {
 
   async function goToPage(page, { smooth = false } = {}) {
     if (!ready || !numPages) return;
+    finishWheelZoom();
     const target = clamp(Math.round(page), 1, numPages);
     currentPage = target;
     if (mode === 'single') {
@@ -520,7 +521,10 @@ export async function mountPdfReader(shell, options = {}) {
   function turn(direction) {
     if (!ready) return;
     if (mode === 'single') goToPage(currentPage + direction);
-    else scroll?.scrollBy({ top: (scroll.clientHeight * 0.85) * direction, behavior: 'smooth' });
+    else {
+      finishWheelZoom();
+      scroll?.scrollBy({ top: (scroll.clientHeight * 0.85) * direction, behavior: 'smooth' });
+    }
   }
 
   function jumpChapter(direction) {

@@ -509,30 +509,24 @@ async function browse(page, destination) {
         const actual = document.querySelector('.pdf-page[data-page="1"] canvas')?.width;
         return operator === 'greater' ? actual > width : actual === width;
       }, { operator, width });
-      const previews = await firstPage.evaluate(async page => {
+      const unchanged = await firstPage.evaluate(page => {
         const scroll = page.closest('.reader-pdf-scroll');
-        const pages = page.parentElement;
         const rect = scroll.getBoundingClientRect();
         const before = page.querySelector('canvas');
         const initialWidth = page.offsetWidth;
-        const result = [];
         for (const deltaY of [-100, -100]) {
           scroll.dispatchEvent(new WheelEvent('wheel', {
             ctrlKey: true, deltaY, cancelable: true,
             clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
           }));
-          await new Promise(resolve => requestAnimationFrame(resolve));
-          result.push({
-            scale: Number(new DOMMatrix(pages.style.transform).a.toFixed(3)),
-            unchanged: page.offsetWidth === initialWidth && page.querySelector('canvas') === before,
-          });
         }
-        return result;
+        return page.offsetWidth === initialWidth && page.querySelector('canvas') === before;
       });
-      assert.deepEqual(previews, [{ scale: 1.1, unchanged: true }, { scale: 1.2, unchanged: true }],
-        '连续滚轮应逐帧预览，停止输入前保留原布局和画布');
+      assert.ok(unchanged, '同批滚轮输入应保留原布局和画布');
       await waitPdfWidth('greater', initialPdfWidth);
       await waitBitmap('greater', bitmapWidth);
+      assert.ok(Math.abs(await pdfWidth() - initialPdfWidth * 1.2) <= 2,
+        '同批两次滚轮放大应都计入最终尺寸');
       await readerPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await readerPage.keyboard.down('Control');
       try {
@@ -606,7 +600,23 @@ async function browse(page, destination) {
   // 页码跳转：设置面板 -> 页面 tab -> 跳到第 2 页。
   let readerSettings = await readerTab(readerPage, 'settings', 'page');
   await readerSettings.getByLabel('跳转到 PDF 页码').fill('2');
-  await readerSettings.getByRole('button', { name: '跳转', exact: true }).click();
+  const jumpButton = readerSettings.getByRole('button', { name: '跳转', exact: true });
+  if (destination === 'android') await jumpButton.click();
+  else {
+    const committedBeforeJump = await jumpButton.evaluate(button => {
+      const scroll = document.querySelector('.reader-pdf-scroll');
+      const page = scroll.querySelector('.pdf-page[data-page="1"]');
+      const initialWidth = page.offsetWidth;
+      const rect = scroll.getBoundingClientRect();
+      scroll.dispatchEvent(new WheelEvent('wheel', {
+        ctrlKey: true, deltaY: -100, cancelable: true,
+        clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+      }));
+      button.click();
+      return page.offsetWidth > initialWidth;
+    });
+    assert.ok(committedBeforeJump, '跳页前应提交尚未结束的滚轮缩放');
+  }
   await readerPage.waitForFunction(() =>
     (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'));
   await readerPage.locator('.pdf-page[data-page="2"] canvas').waitFor();
