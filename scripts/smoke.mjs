@@ -487,16 +487,42 @@ async function browse(page, destination) {
       }
     } else {
       const box = await readerPage.locator('.reader-pdf-scroll').boundingBox();
+      const firstPage = readerPage.locator('.pdf-page[data-page="1"]');
+      const canvas = firstPage.locator('canvas');
+      await canvas.waitFor();
+      const bitmapWidth = await canvas.evaluate(node => node.width);
+      await readerPage.evaluate(() => {
+        const pages = document.querySelector('.pdf-pages');
+        window.pdfZoomBlankFrames = 0;
+        const check = () => {
+          const canvas = pages.querySelector('.pdf-page[data-page="1"] canvas');
+          if (!canvas?.width || !canvas.height) window.pdfZoomBlankFrames++;
+        };
+        const observer = new MutationObserver(check);
+        observer.observe(pages, { childList: true, subtree: true });
+        window.stopPdfZoomCheck = () => {
+          observer.disconnect();
+          return window.pdfZoomBlankFrames;
+        };
+      });
+      const waitBitmap = (operator, width) => readerPage.waitForFunction(({ operator, width }) => {
+        const actual = document.querySelector('.pdf-page[data-page="1"] canvas')?.width;
+        return operator === 'greater' ? actual > width : actual === width;
+      }, { operator, width });
       await readerPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await readerPage.keyboard.down('Control');
       try {
         await readerPage.mouse.wheel(0, -100);
         await waitPdfWidth('greater', initialPdfWidth);
+        await waitBitmap('greater', bitmapWidth);
         await readerPage.mouse.wheel(0, 100);
         await waitPdfWidth('equal', initialPdfWidth);
+        await waitBitmap('equal', bitmapWidth);
       } finally {
         await readerPage.keyboard.up('Control');
       }
+      assert.equal(await readerPage.evaluate(() => window.stopPdfZoomCheck()), 0,
+        'PDF 放大和缩小期间应持续显示页面画布');
     }
   }
   await checkPdfZoom();

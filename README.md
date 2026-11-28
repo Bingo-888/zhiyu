@@ -39,6 +39,11 @@ Windows ZIP 输出到 `release/`。Android 使用 `ANDROID_HOME` 或 `android/lo
 
 使用 `npm run build` 生成前端资源。安装 Edge 和 FFmpeg 后可运行 `npm run test:ui`，它会在本机生成测试资料，启动模拟模型服务，并验证导入、阅读、视频进度、AI 和复习。使用 `npm run test:ui:electron` 可对 `release/win-unpacked` 执行同一组交互检查；若安装目录受系统策略限制，可用 `ZHIYU_ELECTRON_PATH` 指向解压后的可执行文件。
 
+## 0.4.2
+
+- Android 电子书支持轻点阅读区中央显示或隐藏工具栏。
+- PDF 在 Windows 支持 Ctrl + 鼠标滚轮缩放，在 Android 支持双指捏合。缩放重绘期间保留当前页面画面。
+
 ## 0.4.1
 
 - 封面书架：导入 EPUB/MOBI/AZW3、PDF、视频时在后台生成封面与元数据（作者、简介、页数、时长），旧资料在进入资料库时自动回填；生成失败或缺失时显示排版化占位，可手动重新生成。

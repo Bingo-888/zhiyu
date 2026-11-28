@@ -92,6 +92,8 @@ export async function mountPdfReader(shell, options = {}) {
   let searchTabAdded = false;
   const renderTasks = new Map();
   const pageNodes = new Map();
+  const pageScales = new WeakMap();
+  const canvasScales = new WeakMap();
 
   const alive = () => !closed && !signal.aborted;
 
@@ -147,11 +149,10 @@ export async function mountPdfReader(shell, options = {}) {
   }
 
   function cancelRender(page) {
-    const task = renderTasks.get(page);
-    if (task) {
-      try { task.cancel(); } catch { /* ignore */ }
-      renderTasks.delete(page);
-    }
+    const render = renderTasks.get(page);
+    if (!render) return;
+    renderTasks.delete(page);
+    render.task?.cancel();
   }
 
   function releasePage(page) {
@@ -168,38 +169,48 @@ export async function mountPdfReader(shell, options = {}) {
   async function renderPage(page) {
     if (!alive() || !pdf || !ready) return;
     const node = pageNodes.get(page);
-    if (!node || node.querySelector('canvas')) return;
-    const scale = scaleFor(page);
-    const pdfPage = await pdf.getPage(page);
-    if (!alive() || !node.isConnected) return;
-    const ratio = Math.min(devicePixelRatio || 1, 2);
-    const viewport = pdfPage.getViewport({ scale: scale * ratio });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
-    canvas.style.width = Math.floor(viewport.width / ratio) + 'px';
-    canvas.style.height = Math.floor(viewport.height / ratio) + 'px';
-    canvas.setAttribute('aria-label', '第 ' + page + ' 页');
-    const task = pdfPage.render({ canvas, viewport });
-    renderTasks.set(page, task);
-    try { await task.promise; } catch (error) {
+    if (!node || renderTasks.has(page)) return;
+    const scale = pageScales.get(node);
+    const previous = node.querySelector('canvas');
+    if (previous && canvasScales.get(previous) === scale) return;
+    const render = { task: null };
+    renderTasks.set(page, render);
+    const isCurrent = () => alive() && node.isConnected && renderTasks.get(page) === render;
+    try {
+      const pdfPage = await pdf.getPage(page);
+      if (!isCurrent()) return;
+      const ratio = Math.min(devicePixelRatio || 1, 2);
+      const viewport = pdfPage.getViewport({ scale: scale * ratio });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      canvas.setAttribute('aria-label', '第 ' + page + ' 页');
+      render.task = pdfPage.render({ canvas, viewport });
+      await render.task.promise;
+      if (!isCurrent()) return;
+      canvasScales.set(canvas, scale);
+      if (previous) previous.replaceWith(canvas);
+      else node.append(canvas);
+      node.classList.add('is-rendered');
+    } catch (error) {
       if (error?.name !== 'RenderingCancelledException' && alive()) console.warn('渲染 PDF 页面失败', error);
     } finally {
-      if (renderTasks.get(page) === task) renderTasks.delete(page);
+      if (renderTasks.get(page) === render) renderTasks.delete(page);
     }
-    if (!alive() || !node.isConnected || node.querySelector('canvas')) return;
-    node.append(canvas);
-    node.classList.add('is-rendered');
-    node.style.height = '';
+  }
+
+  function sizePageNode(node, page) {
+    const size = pageSize(page);
+    const scale = scaleFor(page);
+    pageScales.set(node, scale);
+    node.style.width = Math.floor(size.width * scale) + 'px';
+    node.style.height = Math.floor(size.height * scale) + 'px';
   }
 
   function makePageNode(page, current = false) {
-    const size = pageSize(page);
     const node = el('div', 'pdf-page' + (current ? ' pdf-page-current' : ''));
     node.dataset.page = String(page);
-    const scale = scaleFor(page);
-    node.style.width = Math.floor(size.width * scale) + 'px';
-    node.style.height = Math.floor(size.height * scale) + 'px';
+    sizePageNode(node, page);
     pageNodes.set(page, node);
     return node;
   }
@@ -294,7 +305,14 @@ export async function mountPdfReader(shell, options = {}) {
       anchor = zoomAnchor(rect.left + scroll.clientWidth / 2, rect.top + scroll.clientHeight / 2);
     }
     zoom = next;
-    buildPages({ anchor });
+    const redraw = new Set([currentPage, ...renderTasks.keys()]);
+    cancelAllRenders();
+    for (const [page, node] of pageNodes) {
+      sizePageNode(node, page);
+      if (node.querySelector('canvas')) redraw.add(page);
+    }
+    restoreZoomAnchor(anchor);
+    for (const page of redraw) renderPage(page);
     syncSettings();
   }
 
@@ -410,6 +428,7 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const page = Number(entry.target.dataset.page);
+        if (pageNodes.get(page) !== entry.target) continue;
         if (entry.isIntersecting) renderPage(page);
         else if (!entry.target.classList.contains('pdf-page-current')) releasePage(page);
       }
