@@ -9,6 +9,7 @@ import {
   createAnnotation, findBookmark, normalizeAnnotation, sortAnnotations,
 } from './annotations.js';
 import { DEFAULT_PDF_SETTINGS } from '../reader-preferences.js';
+import { android } from '../platform.js';
 import { icon, notice, report } from '../ui.js';
 
 const PROGRESS_DELAY = 500;
@@ -63,6 +64,8 @@ export async function mountPdfReader(shell, options = {}) {
   let mode = initial.mode === 'single' ? 'single' : 'continuous';
   let fit = initial.fit === 'page' ? 'page' : 'width';
   let zoom = 1;
+  let wheelFrame = 0;
+  let pinch = null;
   let pdf = null;
   let loadingTask = null;
   let scroll = null;
@@ -219,11 +222,11 @@ export async function mountPdfReader(shell, options = {}) {
   }
 
   function onScroll() {
-    if (!alive() || mode === 'single') return;
+    if (!alive() || mode === 'single' || pinch) return;
     if (scrollFrame) return;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = 0;
-      if (!alive()) return;
+      if (!alive() || pinch) return;
       const page = currentPageFromScroll();
       if (page !== currentPage) {
         currentPage = page;
@@ -232,7 +235,7 @@ export async function mountPdfReader(shell, options = {}) {
     });
   }
 
-  function buildPages({ preservePage = true } = {}) {
+  function buildPages({ preservePage = true, anchor = null } = {}) {
     if (!scroll) return;
     const targetPage = preservePage ? currentPage : 1;
     cancelAllRenders();
@@ -243,17 +246,154 @@ export async function mountPdfReader(shell, options = {}) {
       currentPage = clamp(targetPage, 1, numPages);
       const node = makePageNode(currentPage, true);
       pagesElement.append(node);
+      restoreZoomAnchor(anchor);
       renderPage(currentPage);
       return;
     }
     for (let page = 1; page <= numPages; page++) pagesElement.append(makePageNode(page, page === currentPage));
     const first = pageNodes.get(currentPage) || pageNodes.get(1);
-    if (first) first.scrollIntoView({ block: 'start' });
+    if (anchor) restoreZoomAnchor(anchor);
+    else if (first) first.scrollIntoView({ block: 'start' });
     observePages();
     renderPage(1);
     for (const page of [currentPage - 1, currentPage, currentPage + 1]) {
       if (page >= 1 && page <= numPages) renderPage(page);
     }
+  }
+
+  function zoomAnchor(x, y) {
+    let nearest = null;
+    let distance = Infinity;
+    for (const [page, node] of pageNodes) {
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const pointX = clamp(x, rect.left, rect.right);
+      const pointY = clamp(y, rect.top, rect.bottom);
+      const next = Math.hypot(x - pointX, y - pointY);
+      if (next >= distance) continue;
+      distance = next;
+      nearest = { page, u: (pointX - rect.left) / rect.width, v: (pointY - rect.top) / rect.height, x, y };
+      if (next === 0) break;
+    }
+    return nearest;
+  }
+
+  function restoreZoomAnchor(anchor) {
+    const rect = anchor && pageNodes.get(anchor.page)?.getBoundingClientRect();
+    if (!rect) return;
+    scroll.scrollLeft += rect.left + rect.width * anchor.u - anchor.x;
+    scroll.scrollTop += rect.top + rect.height * anchor.v - anchor.y;
+  }
+
+  function changeZoom(value, anchor) {
+    if (!alive() || !ready) return;
+    const next = clamp(value, ZOOM_MIN, ZOOM_MAX);
+    if (Math.abs(next - zoom) < 0.0001) return;
+    if (!anchor) {
+      const rect = scroll.getBoundingClientRect();
+      anchor = zoomAnchor(rect.left + scroll.clientWidth / 2, rect.top + scroll.clientHeight / 2);
+    }
+    zoom = next;
+    buildPages({ anchor });
+    syncSettings();
+  }
+
+  function bindZoomGestures() {
+    if (!android) {
+      let wheelZoom = 1;
+      let x, y;
+      scroll.addEventListener('wheel', event => {
+        if (!event.ctrlKey || !event.deltaY) return;
+        event.preventDefault();
+        if (!wheelFrame) {
+          wheelZoom = zoom;
+          wheelFrame = requestAnimationFrame(() => {
+            wheelFrame = 0;
+            changeZoom(wheelZoom, zoomAnchor(x, y));
+          });
+        }
+        wheelZoom = clamp(wheelZoom - Math.sign(event.deltaY) * 0.1, ZOOM_MIN, ZOOM_MAX);
+        x = event.clientX;
+        y = event.clientY;
+      }, { passive: false, signal });
+      return;
+    }
+
+    scroll.classList.add('reader-pdf-touch');
+    let consumed = false;
+    let suppressClickUntil = -Infinity;
+    const measure = ([a, b]) => ({
+      x: (a.clientX + b.clientX) / 2,
+      y: (a.clientY + b.clientY) / 2,
+      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+    });
+    const finish = commit => {
+      const active = pinch;
+      clearPinchPreview();
+      if (commit && active) changeZoom(active.next, active.anchor);
+    };
+    const options = { passive: false, signal };
+    scroll.addEventListener('touchstart', event => {
+      if (event.touches.length === 1) {
+        // 重排会移除最初的触摸目标，剩余手指的 touchend 可能无法冒泡到滚动区。
+        finish(false);
+        consumed = false;
+        suppressClickUntil = -Infinity;
+        return;
+      }
+      if (event.touches.length >= 2 && (pinch || event.touches.length > 2)) {
+        consumed = true;
+        finish(false);
+      }
+      if (event.touches.length === 2 && !consumed) {
+        const point = measure(event.touches);
+        const anchor = zoomAnchor(point.x, point.y);
+        if (anchor && point.distance > 0) {
+          const pageRect = pageNodes.get(anchor.page).getBoundingClientRect();
+          const rect = pagesElement.getBoundingClientRect();
+          const x = pageRect.left + pageRect.width * anchor.u;
+          const y = pageRect.top + pageRect.height * anchor.v;
+          pagesElement.style.transformOrigin = (x - rect.left) + 'px ' + (y - rect.top) + 'px';
+          pinch = { distance: point.distance, anchor, x: point.x, y: point.y, next: zoom };
+        }
+        consumed = true;
+      }
+      if (consumed && event.cancelable) event.preventDefault();
+    }, options);
+    scroll.addEventListener('touchmove', event => {
+      if (consumed && event.cancelable) event.preventDefault();
+      if (event.touches.length > 2) finish(false);
+      if (!pinch || event.touches.length !== 2) return;
+      const point = measure(event.touches);
+      pinch.next = clamp(zoom * point.distance / pinch.distance, ZOOM_MIN, ZOOM_MAX);
+      Object.assign(pinch.anchor, { x: point.x, y: point.y });
+      pagesElement.style.transform = `translate(${point.x - pinch.x}px, ${point.y - pinch.y}px) scale(${pinch.next / zoom})`;
+    }, options);
+    scroll.addEventListener('touchend', event => {
+      if (consumed) {
+        if (event.cancelable) event.preventDefault();
+        suppressClickUntil = event.timeStamp + 500;
+      }
+      if (pinch) finish(true);
+      if (!event.touches.length) consumed = false;
+    }, options);
+    scroll.addEventListener('touchcancel', event => {
+      finish(false);
+      if (consumed) suppressClickUntil = event.timeStamp + 500;
+      if (!event.touches.length) consumed = false;
+    }, options);
+    scroll.addEventListener('click', event => {
+      if (event.timeStamp <= suppressClickUntil && event.sourceCapabilities?.firesTouchEvents !== false) {
+        event.stopPropagation();
+      }
+    }, { capture: true, signal });
+  }
+
+  function clearPinchPreview() {
+    if (!pinch) return;
+    pinch = null;
+    pagesElement.style.removeProperty('transform');
+    pagesElement.style.removeProperty('transform-origin');
   }
 
   function cancelAllRenders() {
@@ -281,9 +421,11 @@ export async function mountPdfReader(shell, options = {}) {
     pagesElement = el('div', 'pdf-pages' + (mode === 'single' ? ' pdf-pages-single' : ''));
     scroll.append(pagesElement);
     shell.stage.append(scroll);
+    bindZoomGestures();
     scroll.addEventListener('scroll', onScroll, { passive: true, signal });
     resizeObserver = new ResizeObserver(() => {
       if (!alive() || !ready) return;
+      clearPinchPreview();
       const page = currentPage;
       buildPages({ preservePage: false });
       currentPage = clamp(page, 1, numPages);
@@ -291,7 +433,8 @@ export async function mountPdfReader(shell, options = {}) {
       if (node) node.scrollIntoView({ block: 'start' });
       updateProgress(currentPage, { save: false });
     });
-    resizeObserver.observe(scroll);
+    // 缩放预览产生的滚动条会改变内容盒尺寸，但不应触发页面重建。
+    resizeObserver.observe(scroll, { box: 'border-box' });
     buildPages({ preservePage: false });
   }
 
@@ -593,8 +736,8 @@ export async function mountPdfReader(shell, options = {}) {
     const zoomOutput = el('output', 'reader-setting-value', '100%');
     const into = button('', 'reader-icon-button', 'zoomIn');
     into.setAttribute('aria-label', '放大');
-    out.addEventListener('click', () => { zoom = clamp(zoom - 0.1, ZOOM_MIN, ZOOM_MAX); buildPages({ preservePage: true }); syncSettings(); });
-    into.addEventListener('click', () => { zoom = clamp(zoom + 0.1, ZOOM_MIN, ZOOM_MAX); buildPages({ preservePage: true }); syncSettings(); });
+    out.addEventListener('click', () => changeZoom(zoom - 0.1));
+    into.addEventListener('click', () => changeZoom(zoom + 0.1));
     zoomRow.append(out, zoomOutput, into);
     zoomBlock.append(zoomRow);
     root.append(zoomBlock);
@@ -719,6 +862,8 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     resizeObserver?.disconnect();
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    if (wheelFrame) cancelAnimationFrame(wheelFrame);
+    clearPinchPreview();
     flushProgress();
     try { loadingTask?.destroy?.(); } catch { /* ignore */ }
     try {

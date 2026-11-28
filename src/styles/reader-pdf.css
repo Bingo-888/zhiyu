@@ -18,6 +18,12 @@
   gap: 12px;
   margin-inline: auto;
   padding: 0;
+  width: max-content;
+  min-width: 100%;
+}
+
+.reader-pdf-touch {
+  touch-action: pan-x pan-y;
 }
 
 .reader-pdf-scroll .pdf-pages-single {
@@ -39,6 +45,10 @@
   max-width: none;
   margin: 0 auto;
   background: var(--reader-pdf-paper);
+}
+
+.reader-pdf-touch .pdf-page canvas {
+  pointer-events: none;
 }
 
 .reader-pdf-scroll .pdf-page.is-search-hit {
