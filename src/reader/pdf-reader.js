@@ -313,6 +313,8 @@ export async function mountPdfReader(shell, options = {}) {
     }
     restoreZoomAnchor(anchor);
     for (const page of redraw) renderPage(page);
+    // 缩放后重新检查可见范围，重试因渲染失败而没有画布的页面。
+    observePages();
     syncSettings();
   }
 

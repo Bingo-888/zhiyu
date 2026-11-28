@@ -533,7 +533,40 @@ async function browse(page, destination) {
   assert.equal(await readerPage.locator('.pdf-page').count(), 1);
   await checkPdfZoom();
   await readerTab(readerPage, 'settings', 'page');
+  if (destination === 'browser') {
+    await readerPage.evaluate(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (...args) {
+        const page = document.querySelector('.pdf-page[data-page="2"]');
+        if (this.getAttribute('aria-label') === '第 2 页'
+          && page?.offsetWidth === (window.pdfPageFailureWidth ??= page?.offsetWidth)) {
+          window.pdfPageRenderFailed = true;
+          throw new Error('PDF 第二页渲染失败测试');
+        }
+        return getContext.apply(this, args);
+      };
+      window.restorePdfCanvasContext = () => { HTMLCanvasElement.prototype.getContext = getContext; };
+    });
+  }
   await layoutSettings.getByRole('button', { name: '连续滚动', exact: true }).click();
+  if (destination === 'browser') {
+    await readerPage.waitForFunction(() => window.pdfPageRenderFailed);
+    const secondPage = readerPage.locator('.pdf-page[data-page="2"]');
+    assert.equal(await secondPage.locator('canvas').count(), 0);
+    const initialWidth = await secondPage.evaluate(node => node.offsetWidth);
+    const wheel = deltaY => readerPage.locator('.reader-pdf-scroll').dispatchEvent('wheel', {
+      bubbles: true, cancelable: true, ctrlKey: true, deltaY,
+    });
+    try {
+      await wheel(-100);
+      await secondPage.locator('canvas').waitFor({ timeout: 5000 });
+    } finally {
+      await readerPage.evaluate(() => window.restorePdfCanvasContext());
+    }
+    await wheel(100);
+    await readerPage.waitForFunction(width =>
+      document.querySelector('.pdf-page[data-page="2"]')?.offsetWidth === width, initialWidth);
+  }
   await closeReaderPanel(readerPage, 'settings');
   assert.ok(await readerPage.evaluate(() => {
     const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
