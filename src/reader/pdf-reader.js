@@ -65,6 +65,8 @@ export async function mountPdfReader(shell, options = {}) {
   let fit = initial.fit === 'page' ? 'page' : 'width';
   let zoom = 1;
   let wheelFrame = 0;
+  let wheelTimer = 0;
+  let wheelGesture = null;
   let pinch = null;
   let pdf = null;
   let loadingTask = null;
@@ -233,11 +235,11 @@ export async function mountPdfReader(shell, options = {}) {
   }
 
   function onScroll() {
-    if (!alive() || mode === 'single' || pinch) return;
+    if (!alive() || mode === 'single' || pinch || wheelGesture) return;
     if (scrollFrame) return;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = 0;
-      if (!alive() || pinch) return;
+      if (!alive() || pinch || wheelGesture) return;
       const page = currentPageFromScroll();
       if (page !== currentPage) {
         currentPage = page;
@@ -248,6 +250,7 @@ export async function mountPdfReader(shell, options = {}) {
 
   function buildPages({ preservePage = true, anchor = null } = {}) {
     if (!scroll) return;
+    finishWheelZoom();
     const targetPage = preservePage ? currentPage : 1;
     cancelAllRenders();
     pageNodes.clear();
@@ -318,23 +321,56 @@ export async function mountPdfReader(shell, options = {}) {
     syncSettings();
   }
 
+  function finishWheelZoom({ commit = true } = {}) {
+    if (!wheelGesture) return;
+    const { value, anchor } = wheelGesture;
+    wheelGesture = null;
+    cancelAnimationFrame(wheelFrame);
+    clearTimeout(wheelTimer);
+    wheelFrame = 0;
+    wheelTimer = 0;
+    pagesElement.classList.remove('pdf-wheel-zoom');
+    pagesElement.style.removeProperty('transform');
+    pagesElement.style.removeProperty('transform-origin');
+    if (commit) {
+      if (Math.abs(value - zoom) < 0.0001) observePages();
+      else changeZoom(value, anchor);
+    }
+  }
+
   function bindZoomGestures() {
     if (!android) {
-      let wheelZoom = 1;
-      let x, y;
       scroll.addEventListener('wheel', event => {
-        if (!event.ctrlKey || !event.deltaY) return;
+        if (!event.ctrlKey) {
+          finishWheelZoom();
+          return;
+        }
+        if (!event.deltaY) return;
         event.preventDefault();
+        if (!ready) return;
+        const value = clamp((wheelGesture?.value ?? zoom) - Math.sign(event.deltaY) * 0.1, ZOOM_MIN, ZOOM_MAX);
+        if (!wheelGesture) {
+          if (Math.abs(value - zoom) < 0.0001) return;
+          const anchor = zoomAnchor(event.clientX, event.clientY);
+          if (!anchor) return;
+          const page = pageNodes.get(anchor.page).getBoundingClientRect();
+          const pages = pagesElement.getBoundingClientRect();
+          anchor.x = page.left + page.width * anchor.u;
+          anchor.y = page.top + page.height * anchor.v;
+          pagesElement.classList.add('pdf-wheel-zoom');
+          pagesElement.style.transformOrigin = `${anchor.x - pages.left}px ${anchor.y - pages.top}px`;
+          wheelGesture = { value, anchor };
+        }
+        wheelGesture.value = value;
         if (!wheelFrame) {
-          wheelZoom = zoom;
           wheelFrame = requestAnimationFrame(() => {
             wheelFrame = 0;
-            changeZoom(wheelZoom, zoomAnchor(x, y));
+            pagesElement.style.transform = `scale(${wheelGesture.value / zoom})`;
           });
         }
-        wheelZoom = clamp(wheelZoom - Math.sign(event.deltaY) * 0.1, ZOOM_MIN, ZOOM_MAX);
-        x = event.clientX;
-        y = event.clientY;
+        // 连续滚轮只缩放现有位图，输入停下后再重排并请求清晰画布。
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(finishWheelZoom, 120);
       }, { passive: false, signal });
       return;
     }
@@ -428,6 +464,7 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     if (mode !== 'continuous' || typeof IntersectionObserver !== 'function') return;
     pageObserver = new IntersectionObserver(entries => {
+      if (wheelGesture) return;
       for (const entry of entries) {
         const page = Number(entry.target.dataset.page);
         if (pageNodes.get(page) !== entry.target) continue;
@@ -761,8 +798,8 @@ export async function mountPdfReader(shell, options = {}) {
     const zoomOutput = el('output', 'reader-setting-value', '100%');
     const into = button('', 'reader-icon-button', 'zoomIn');
     into.setAttribute('aria-label', '放大');
-    out.addEventListener('click', () => changeZoom(zoom - 0.1));
-    into.addEventListener('click', () => changeZoom(zoom + 0.1));
+    out.addEventListener('click', () => { finishWheelZoom(); changeZoom(zoom - 0.1); });
+    into.addEventListener('click', () => { finishWheelZoom(); changeZoom(zoom + 0.1); });
     zoomRow.append(out, zoomOutput, into);
     zoomBlock.append(zoomRow);
     root.append(zoomBlock);
@@ -887,7 +924,7 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     resizeObserver?.disconnect();
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
-    if (wheelFrame) cancelAnimationFrame(wheelFrame);
+    finishWheelZoom({ commit: false });
     clearPinchPreview();
     flushProgress();
     try { loadingTask?.destroy?.(); } catch { /* ignore */ }

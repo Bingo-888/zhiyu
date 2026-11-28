@@ -509,12 +509,34 @@ async function browse(page, destination) {
         const actual = document.querySelector('.pdf-page[data-page="1"] canvas')?.width;
         return operator === 'greater' ? actual > width : actual === width;
       }, { operator, width });
+      const previews = await firstPage.evaluate(async page => {
+        const scroll = page.closest('.reader-pdf-scroll');
+        const pages = page.parentElement;
+        const rect = scroll.getBoundingClientRect();
+        const before = page.querySelector('canvas');
+        const initialWidth = page.offsetWidth;
+        const result = [];
+        for (const deltaY of [-100, -100]) {
+          scroll.dispatchEvent(new WheelEvent('wheel', {
+            ctrlKey: true, deltaY, cancelable: true,
+            clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+          }));
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          result.push({
+            scale: Number(new DOMMatrix(pages.style.transform).a.toFixed(3)),
+            unchanged: page.offsetWidth === initialWidth && page.querySelector('canvas') === before,
+          });
+        }
+        return result;
+      });
+      assert.deepEqual(previews, [{ scale: 1.1, unchanged: true }, { scale: 1.2, unchanged: true }],
+        '连续滚轮应逐帧预览，停止输入前保留原布局和画布');
+      await waitPdfWidth('greater', initialPdfWidth);
+      await waitBitmap('greater', bitmapWidth);
       await readerPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await readerPage.keyboard.down('Control');
       try {
-        await readerPage.mouse.wheel(0, -100);
-        await waitPdfWidth('greater', initialPdfWidth);
-        await waitBitmap('greater', bitmapWidth);
+        await readerPage.mouse.wheel(0, 100);
         await readerPage.mouse.wheel(0, 100);
         await waitPdfWidth('equal', initialPdfWidth);
         await waitBitmap('equal', bitmapWidth);
