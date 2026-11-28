@@ -9,6 +9,7 @@ import {
   createAnnotation, findBookmark, normalizeAnnotation, sortAnnotations,
 } from './annotations.js';
 import { DEFAULT_PDF_SETTINGS } from '../reader-preferences.js';
+import { android } from '../platform.js';
 import { icon, notice, report } from '../ui.js';
 
 const PROGRESS_DELAY = 500;
@@ -63,6 +64,10 @@ export async function mountPdfReader(shell, options = {}) {
   let mode = initial.mode === 'single' ? 'single' : 'continuous';
   let fit = initial.fit === 'page' ? 'page' : 'width';
   let zoom = 1;
+  let wheelFrame = 0;
+  let wheelTimer = 0;
+  let wheelGesture = null;
+  let pinch = null;
   let pdf = null;
   let loadingTask = null;
   let scroll = null;
@@ -89,6 +94,8 @@ export async function mountPdfReader(shell, options = {}) {
   let searchTabAdded = false;
   const renderTasks = new Map();
   const pageNodes = new Map();
+  const pageScales = new WeakMap();
+  const canvasScales = new WeakMap();
 
   const alive = () => !closed && !signal.aborted;
 
@@ -144,11 +151,10 @@ export async function mountPdfReader(shell, options = {}) {
   }
 
   function cancelRender(page) {
-    const task = renderTasks.get(page);
-    if (task) {
-      try { task.cancel(); } catch { /* ignore */ }
-      renderTasks.delete(page);
-    }
+    const render = renderTasks.get(page);
+    if (!render) return;
+    renderTasks.delete(page);
+    render.task?.cancel();
   }
 
   function releasePage(page) {
@@ -165,38 +171,48 @@ export async function mountPdfReader(shell, options = {}) {
   async function renderPage(page) {
     if (!alive() || !pdf || !ready) return;
     const node = pageNodes.get(page);
-    if (!node || node.querySelector('canvas')) return;
-    const scale = scaleFor(page);
-    const pdfPage = await pdf.getPage(page);
-    if (!alive() || !node.isConnected) return;
-    const ratio = Math.min(devicePixelRatio || 1, 2);
-    const viewport = pdfPage.getViewport({ scale: scale * ratio });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
-    canvas.style.width = Math.floor(viewport.width / ratio) + 'px';
-    canvas.style.height = Math.floor(viewport.height / ratio) + 'px';
-    canvas.setAttribute('aria-label', '第 ' + page + ' 页');
-    const task = pdfPage.render({ canvas, viewport });
-    renderTasks.set(page, task);
-    try { await task.promise; } catch (error) {
+    if (!node || renderTasks.has(page)) return;
+    const scale = pageScales.get(node);
+    const previous = node.querySelector('canvas');
+    if (previous && canvasScales.get(previous) === scale) return;
+    const render = { task: null };
+    renderTasks.set(page, render);
+    const isCurrent = () => alive() && node.isConnected && renderTasks.get(page) === render;
+    try {
+      const pdfPage = await pdf.getPage(page);
+      if (!isCurrent()) return;
+      const ratio = Math.min(devicePixelRatio || 1, 2);
+      const viewport = pdfPage.getViewport({ scale: scale * ratio });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      canvas.setAttribute('aria-label', '第 ' + page + ' 页');
+      render.task = pdfPage.render({ canvas, viewport });
+      await render.task.promise;
+      if (!isCurrent()) return;
+      canvasScales.set(canvas, scale);
+      if (previous) previous.replaceWith(canvas);
+      else node.append(canvas);
+      node.classList.add('is-rendered');
+    } catch (error) {
       if (error?.name !== 'RenderingCancelledException' && alive()) console.warn('渲染 PDF 页面失败', error);
     } finally {
-      if (renderTasks.get(page) === task) renderTasks.delete(page);
+      if (renderTasks.get(page) === render) renderTasks.delete(page);
     }
-    if (!alive() || !node.isConnected || node.querySelector('canvas')) return;
-    node.append(canvas);
-    node.classList.add('is-rendered');
-    node.style.height = '';
+  }
+
+  function sizePageNode(node, page) {
+    const size = pageSize(page);
+    const scale = scaleFor(page);
+    pageScales.set(node, scale);
+    node.style.width = Math.floor(size.width * scale) + 'px';
+    node.style.height = Math.floor(size.height * scale) + 'px';
   }
 
   function makePageNode(page, current = false) {
-    const size = pageSize(page);
     const node = el('div', 'pdf-page' + (current ? ' pdf-page-current' : ''));
     node.dataset.page = String(page);
-    const scale = scaleFor(page);
-    node.style.width = Math.floor(size.width * scale) + 'px';
-    node.style.height = Math.floor(size.height * scale) + 'px';
+    sizePageNode(node, page);
     pageNodes.set(page, node);
     return node;
   }
@@ -219,11 +235,11 @@ export async function mountPdfReader(shell, options = {}) {
   }
 
   function onScroll() {
-    if (!alive() || mode === 'single') return;
+    if (!alive() || mode === 'single' || pinch || wheelGesture) return;
     if (scrollFrame) return;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = 0;
-      if (!alive()) return;
+      if (!alive() || pinch || wheelGesture) return;
       const page = currentPageFromScroll();
       if (page !== currentPage) {
         currentPage = page;
@@ -232,8 +248,9 @@ export async function mountPdfReader(shell, options = {}) {
     });
   }
 
-  function buildPages({ preservePage = true } = {}) {
+  function buildPages({ preservePage = true, anchor = null } = {}) {
     if (!scroll) return;
+    finishWheelZoom();
     const targetPage = preservePage ? currentPage : 1;
     cancelAllRenders();
     pageNodes.clear();
@@ -243,17 +260,200 @@ export async function mountPdfReader(shell, options = {}) {
       currentPage = clamp(targetPage, 1, numPages);
       const node = makePageNode(currentPage, true);
       pagesElement.append(node);
+      restoreZoomAnchor(anchor);
       renderPage(currentPage);
       return;
     }
     for (let page = 1; page <= numPages; page++) pagesElement.append(makePageNode(page, page === currentPage));
     const first = pageNodes.get(currentPage) || pageNodes.get(1);
-    if (first) first.scrollIntoView({ block: 'start' });
+    if (anchor) restoreZoomAnchor(anchor);
+    else if (first) first.scrollIntoView({ block: 'start' });
     observePages();
     renderPage(1);
     for (const page of [currentPage - 1, currentPage, currentPage + 1]) {
       if (page >= 1 && page <= numPages) renderPage(page);
     }
+  }
+
+  function zoomAnchor(x, y) {
+    let nearest = null;
+    let distance = Infinity;
+    for (const [page, node] of pageNodes) {
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const pointX = clamp(x, rect.left, rect.right);
+      const pointY = clamp(y, rect.top, rect.bottom);
+      const next = Math.hypot(x - pointX, y - pointY);
+      if (next >= distance) continue;
+      distance = next;
+      nearest = { page, u: (pointX - rect.left) / rect.width, v: (pointY - rect.top) / rect.height, x, y };
+      if (next === 0) break;
+    }
+    return nearest;
+  }
+
+  function restoreZoomAnchor(anchor) {
+    const rect = anchor && pageNodes.get(anchor.page)?.getBoundingClientRect();
+    if (!rect) return;
+    scroll.scrollLeft += rect.left + rect.width * anchor.u - anchor.x;
+    scroll.scrollTop += rect.top + rect.height * anchor.v - anchor.y;
+  }
+
+  function changeZoom(value, anchor) {
+    if (!alive() || !ready) return;
+    const next = clamp(value, ZOOM_MIN, ZOOM_MAX);
+    if (Math.abs(next - zoom) < 0.0001) return;
+    if (!anchor) {
+      const rect = scroll.getBoundingClientRect();
+      anchor = zoomAnchor(rect.left + scroll.clientWidth / 2, rect.top + scroll.clientHeight / 2);
+    }
+    zoom = next;
+    const redraw = new Set([currentPage, ...renderTasks.keys()]);
+    cancelAllRenders();
+    for (const [page, node] of pageNodes) {
+      sizePageNode(node, page);
+      if (node.querySelector('canvas')) redraw.add(page);
+    }
+    restoreZoomAnchor(anchor);
+    for (const page of redraw) renderPage(page);
+    // 缩放后重新检查可见范围，重试因渲染失败而没有画布的页面。
+    observePages();
+    syncSettings();
+  }
+
+  function finishWheelZoom({ commit = true } = {}) {
+    if (!wheelGesture) return;
+    const { value, anchor } = wheelGesture;
+    wheelGesture = null;
+    cancelAnimationFrame(wheelFrame);
+    clearTimeout(wheelTimer);
+    wheelFrame = 0;
+    wheelTimer = 0;
+    pagesElement.classList.remove('pdf-wheel-zoom');
+    pagesElement.style.removeProperty('transform');
+    pagesElement.style.removeProperty('transform-origin');
+    if (commit) {
+      if (Math.abs(value - zoom) < 0.0001) observePages();
+      else changeZoom(value, anchor);
+    }
+  }
+
+  function bindZoomGestures() {
+    if (!android) {
+      scroll.addEventListener('wheel', event => {
+        if (!event.ctrlKey) {
+          finishWheelZoom();
+          return;
+        }
+        if (!event.deltaY) return;
+        event.preventDefault();
+        if (!ready) return;
+        const value = clamp((wheelGesture?.value ?? zoom) - Math.sign(event.deltaY) * 0.1, ZOOM_MIN, ZOOM_MAX);
+        if (!wheelGesture) {
+          if (Math.abs(value - zoom) < 0.0001) return;
+          const anchor = zoomAnchor(event.clientX, event.clientY);
+          if (!anchor) return;
+          const page = pageNodes.get(anchor.page).getBoundingClientRect();
+          const pages = pagesElement.getBoundingClientRect();
+          anchor.x = page.left + page.width * anchor.u;
+          anchor.y = page.top + page.height * anchor.v;
+          pagesElement.classList.add('pdf-wheel-zoom');
+          pagesElement.style.transformOrigin = `${anchor.x - pages.left}px ${anchor.y - pages.top}px`;
+          wheelGesture = { value, anchor };
+        }
+        wheelGesture.value = value;
+        if (!wheelFrame) {
+          wheelFrame = requestAnimationFrame(() => {
+            wheelFrame = 0;
+            pagesElement.style.transform = `scale(${wheelGesture.value / zoom})`;
+          });
+        }
+        // 连续滚轮只缩放现有位图，输入停下后再重排并请求清晰画布。
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(finishWheelZoom, 120);
+      }, { passive: false, signal });
+      return;
+    }
+
+    scroll.classList.add('reader-pdf-touch');
+    let consumed = false;
+    let suppressClickUntil = -Infinity;
+    const measure = ([a, b]) => ({
+      x: (a.clientX + b.clientX) / 2,
+      y: (a.clientY + b.clientY) / 2,
+      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+    });
+    const finish = commit => {
+      const active = pinch;
+      clearPinchPreview();
+      if (commit && active) changeZoom(active.next, active.anchor);
+    };
+    const options = { passive: false, signal };
+    scroll.addEventListener('touchstart', event => {
+      if (event.touches.length === 1) {
+        // 重排会移除最初的触摸目标，剩余手指的 touchend 可能无法冒泡到滚动区。
+        finish(false);
+        consumed = false;
+        suppressClickUntil = -Infinity;
+        return;
+      }
+      if (event.touches.length >= 2 && (pinch || event.touches.length > 2)) {
+        consumed = true;
+        finish(false);
+      }
+      if (event.touches.length === 2 && !consumed) {
+        const point = measure(event.touches);
+        const anchor = zoomAnchor(point.x, point.y);
+        if (anchor && point.distance > 0) {
+          const pageRect = pageNodes.get(anchor.page).getBoundingClientRect();
+          const rect = pagesElement.getBoundingClientRect();
+          const x = pageRect.left + pageRect.width * anchor.u;
+          const y = pageRect.top + pageRect.height * anchor.v;
+          pagesElement.style.transformOrigin = (x - rect.left) + 'px ' + (y - rect.top) + 'px';
+          pinch = { start: point, origin: { x, y }, anchor, next: zoom };
+        }
+        consumed = true;
+      }
+      if (consumed && event.cancelable) event.preventDefault();
+    }, options);
+    scroll.addEventListener('touchmove', event => {
+      if (consumed && event.cancelable) event.preventDefault();
+      if (event.touches.length > 2) finish(false);
+      if (!pinch || event.touches.length !== 2) return;
+      const point = measure(event.touches);
+      const dx = point.x - pinch.start.x;
+      const dy = point.y - pinch.start.y;
+      pinch.next = clamp(zoom * point.distance / pinch.start.distance, ZOOM_MIN, ZOOM_MAX);
+      Object.assign(pinch.anchor, { x: pinch.origin.x + dx, y: pinch.origin.y + dy });
+      pagesElement.style.transform = `translate(${dx}px, ${dy}px) scale(${pinch.next / zoom})`;
+    }, options);
+    scroll.addEventListener('touchend', event => {
+      if (consumed) {
+        if (event.cancelable) event.preventDefault();
+        suppressClickUntil = event.timeStamp + 500;
+      }
+      if (event.touches.length < 2) {
+        consumed = false;
+        if (pinch) finish(true);
+      }
+    }, options);
+    scroll.addEventListener('touchcancel', event => {
+      finish(false);
+      if (consumed) suppressClickUntil = event.timeStamp + 500;
+      if (event.touches.length < 2) consumed = false;
+    }, options);
+    scroll.addEventListener('click', event => {
+      if (event.timeStamp <= suppressClickUntil && event.sourceCapabilities?.firesTouchEvents !== false) {
+        event.stopPropagation();
+      }
+    }, { capture: true, signal });
+  }
+
+  function clearPinchPreview() {
+    if (!pinch) return;
+    pinch = null;
+    pagesElement.style.removeProperty('transform');
+    pagesElement.style.removeProperty('transform-origin');
   }
 
   function cancelAllRenders() {
@@ -264,8 +464,10 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     if (mode !== 'continuous' || typeof IntersectionObserver !== 'function') return;
     pageObserver = new IntersectionObserver(entries => {
+      if (wheelGesture) return;
       for (const entry of entries) {
         const page = Number(entry.target.dataset.page);
+        if (pageNodes.get(page) !== entry.target) continue;
         if (entry.isIntersecting) renderPage(page);
         else if (!entry.target.classList.contains('pdf-page-current')) releasePage(page);
       }
@@ -281,9 +483,11 @@ export async function mountPdfReader(shell, options = {}) {
     pagesElement = el('div', 'pdf-pages' + (mode === 'single' ? ' pdf-pages-single' : ''));
     scroll.append(pagesElement);
     shell.stage.append(scroll);
+    bindZoomGestures();
     scroll.addEventListener('scroll', onScroll, { passive: true, signal });
     resizeObserver = new ResizeObserver(() => {
       if (!alive() || !ready) return;
+      clearPinchPreview();
       const page = currentPage;
       buildPages({ preservePage: false });
       currentPage = clamp(page, 1, numPages);
@@ -291,12 +495,14 @@ export async function mountPdfReader(shell, options = {}) {
       if (node) node.scrollIntoView({ block: 'start' });
       updateProgress(currentPage, { save: false });
     });
-    resizeObserver.observe(scroll);
+    // 缩放预览产生的滚动条会改变内容盒尺寸，但不应触发页面重建。
+    resizeObserver.observe(scroll, { box: 'border-box' });
     buildPages({ preservePage: false });
   }
 
   async function goToPage(page, { smooth = false } = {}) {
     if (!ready || !numPages) return;
+    finishWheelZoom();
     const target = clamp(Math.round(page), 1, numPages);
     currentPage = target;
     if (mode === 'single') {
@@ -315,7 +521,10 @@ export async function mountPdfReader(shell, options = {}) {
   function turn(direction) {
     if (!ready) return;
     if (mode === 'single') goToPage(currentPage + direction);
-    else scroll?.scrollBy({ top: (scroll.clientHeight * 0.85) * direction, behavior: 'smooth' });
+    else {
+      finishWheelZoom();
+      scroll?.scrollBy({ top: (scroll.clientHeight * 0.85) * direction, behavior: 'smooth' });
+    }
   }
 
   function jumpChapter(direction) {
@@ -593,8 +802,8 @@ export async function mountPdfReader(shell, options = {}) {
     const zoomOutput = el('output', 'reader-setting-value', '100%');
     const into = button('', 'reader-icon-button', 'zoomIn');
     into.setAttribute('aria-label', '放大');
-    out.addEventListener('click', () => { zoom = clamp(zoom - 0.1, ZOOM_MIN, ZOOM_MAX); buildPages({ preservePage: true }); syncSettings(); });
-    into.addEventListener('click', () => { zoom = clamp(zoom + 0.1, ZOOM_MIN, ZOOM_MAX); buildPages({ preservePage: true }); syncSettings(); });
+    out.addEventListener('click', () => { finishWheelZoom(); changeZoom(zoom - 0.1); });
+    into.addEventListener('click', () => { finishWheelZoom(); changeZoom(zoom + 0.1); });
     zoomRow.append(out, zoomOutput, into);
     zoomBlock.append(zoomRow);
     root.append(zoomBlock);
@@ -719,6 +928,8 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     resizeObserver?.disconnect();
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    finishWheelZoom({ commit: false });
+    clearPinchPreview();
     flushProgress();
     try { loadingTask?.destroy?.(); } catch { /* ignore */ }
     try {

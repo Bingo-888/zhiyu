@@ -138,6 +138,7 @@ async function upload(page, destination, trigger, input, files) {
 
 async function browse(page, destination) {
   console.log('Verifying ' + destination);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on('pageerror', error => {
     errors.push(error.message);
@@ -186,13 +187,7 @@ async function browse(page, destination) {
     return readerPage;
   }
   async function closeReader(readerPage) {
-    if (readerPage === page) {
-      await revealChrome(page);
-      await page.getByRole('button', { name: /退出阅读/ }).click();
-      await page.locator('.detail-page').waitFor();
-      return;
-    }
-    await readerPage.close();
+    if (readerPage !== page) await readerPage.close();
   }
   // 阅读器外壳默认自动隐藏上下栏；鼠标移到上边缘（或手机点书页中央）唤出。
   async function revealChrome(target, { tap = false } = {}) {
@@ -247,6 +242,36 @@ async function browse(page, destination) {
   async function waitBookText(target, text) {
     await target.waitForFunction(needle => document.querySelector('foliate-view')?.renderer?.getContents()
       .some(({ doc }) => doc.body?.textContent?.includes(needle)), text);
+  }
+  async function checkAndroidBookTap(target) {
+    const states = await target.evaluate(() => {
+      const { doc } = document.querySelector('foliate-view').renderer.getContents()[0];
+      const screen = document.querySelector('.reader-screen');
+      const frame = doc.defaultView.frameElement;
+      const x = Math.round(frame.clientWidth / 2);
+      const y = Math.round(frame.clientHeight / 2);
+      const states = [screen.dataset.chrome === 'visible'];
+      for (let index = 0; index < 2; index++) {
+        const touch = new Touch({ identifier: index, target: doc.body, clientX: x, clientY: y });
+        doc.body.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch], changedTouches: [touch] }));
+        doc.body.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [touch] }));
+        states.push(screen.dataset.chrome === 'visible');
+        doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 }));
+        states.push(screen.dataset.chrome === 'visible');
+      }
+      const start = new Touch({ identifier: 2, target: doc.body, clientX: 1, clientY: y });
+      const end = new Touch({ identifier: 2, target: doc.body, clientX: x, clientY: y });
+      doc.body.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [start], changedTouches: [start] }));
+      doc.body.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [end] }));
+      states.push(screen.dataset.chrome === 'visible');
+      doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 }));
+      states.push(screen.dataset.chrome === 'visible');
+      doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 }));
+      return states;
+    });
+    const [initial] = states;
+    assert.deepEqual(states, [initial, !initial, !initial, initial, initial, initial, !initial],
+      '电子书应为已处理的轻点去重，并保留未处理触摸的点击回退');
   }
   async function waitBookChapter(target, chapter) {
     await target.waitForFunction(label =>
@@ -408,6 +433,157 @@ async function browse(page, destination) {
     document.querySelector('[data-reader-page]')?.textContent || ''));
   assert.equal(await readerPage.locator('.pdf-page').count(), 2, 'PDF 连续模式应有两页占位');
   await readerPage.locator('.pdf-page[data-page="1"] canvas').waitFor();
+  async function checkPdfZoom() {
+    const pdfWidth = () => readerPage.locator('.pdf-page[data-page="1"]').evaluate(node => node.offsetWidth);
+    const initialPdfWidth = await pdfWidth();
+    const waitPdfWidth = (operator, width) => readerPage.waitForFunction(({ operator, width }) => {
+      const actual = document.querySelector('.pdf-page[data-page="1"]')?.offsetWidth;
+      return operator === 'greater' ? actual > width : actual === width;
+    }, { operator, width });
+    if (destination === 'android') {
+      const continuation = await readerPage.locator('.reader-pdf-scroll').evaluate(scroll => {
+        const rect = scroll.getBoundingClientRect();
+        const touch = (identifier, dx) => new Touch({
+          identifier, target: scroll, clientX: rect.left + rect.width / 2 + dx,
+          clientY: rect.top + rect.height / 2,
+        });
+        const dispatch = (type, touches) => scroll.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches }));
+        const first = touch(0, -40);
+        dispatch('touchstart', [first, touch(1, 40)]);
+        dispatch('touchend', [first]);
+        const singleFingerAllowed = dispatch('touchmove', [first]);
+        dispatch('touchstart', [first, touch(2, 40)]);
+        dispatch('touchmove', [first, touch(2, 60)]);
+        const pinchRestarted = Boolean(scroll.querySelector('.pdf-pages').style.transform);
+        dispatch('touchcancel', []);
+        return { singleFingerAllowed, pinchRestarted };
+      });
+      assert.deepEqual(continuation, { singleFingerAllowed: true, pinchRestarted: true });
+      const cdp = await readerPage.context().newCDPSession(readerPage);
+      const box = await readerPage.locator('.reader-pdf-scroll').boundingBox();
+      const points = distance => [-1, 1].map((direction, id) => ({
+        id, x: Math.round(box.x + box.width / 2),
+        y: Math.round(box.y + box.height / 2) + direction * distance / 2,
+      }));
+      const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      try {
+        for (const [from, to] of [[80, 120], [120, 80]]) {
+          await touch('touchStart', points(from));
+          for (const distance of [(from + to) / 2, to]) {
+            await touch('touchMove', points(distance));
+            await readerPage.waitForFunction(scale => {
+              const transform = document.querySelector('.pdf-pages')?.style.transform;
+              return Boolean(transform) && Math.abs(new DOMMatrix(transform).a - scale) < 0.001;
+            }, distance / from);
+          }
+          const beforeCommit = await pdfWidth();
+          await touch('touchEnd', []);
+          await waitPdfWidth(to > from ? 'greater' : 'equal', initialPdfWidth);
+          await readerPage.waitForFunction(() => !document.querySelector('.pdf-pages')?.style.transform);
+          if (to > from) assert.equal(beforeCommit, initialPdfWidth, '预览期间不应重排页面');
+        }
+      } finally {
+        await cdp.detach();
+      }
+    } else {
+      const box = await readerPage.locator('.reader-pdf-scroll').boundingBox();
+      const firstPage = readerPage.locator('.pdf-page[data-page="1"]');
+      const canvas = firstPage.locator('canvas');
+      await canvas.waitFor();
+      const bitmapWidth = await canvas.evaluate(node => node.width);
+      await readerPage.evaluate(() => {
+        const pages = document.querySelector('.pdf-pages');
+        window.pdfZoomBlankFrames = 0;
+        const check = () => {
+          const canvas = pages.querySelector('.pdf-page[data-page="1"] canvas');
+          if (!canvas?.width || !canvas.height) window.pdfZoomBlankFrames++;
+        };
+        const observer = new MutationObserver(check);
+        observer.observe(pages, { childList: true, subtree: true });
+        window.stopPdfZoomCheck = () => {
+          observer.disconnect();
+          return window.pdfZoomBlankFrames;
+        };
+      });
+      const waitBitmap = (operator, width) => readerPage.waitForFunction(({ operator, width }) => {
+        const actual = document.querySelector('.pdf-page[data-page="1"] canvas')?.width;
+        return operator === 'greater' ? actual > width : actual === width;
+      }, { operator, width });
+      const unchanged = await firstPage.evaluate(page => {
+        const scroll = page.closest('.reader-pdf-scroll');
+        const rect = scroll.getBoundingClientRect();
+        const before = page.querySelector('canvas');
+        const initialWidth = page.offsetWidth;
+        for (const deltaY of [-100, -100]) {
+          scroll.dispatchEvent(new WheelEvent('wheel', {
+            ctrlKey: true, deltaY, cancelable: true,
+            clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+          }));
+        }
+        return page.offsetWidth === initialWidth && page.querySelector('canvas') === before;
+      });
+      assert.ok(unchanged, '同批滚轮输入应保留原布局和画布');
+      await waitPdfWidth('greater', initialPdfWidth);
+      await waitBitmap('greater', bitmapWidth);
+      assert.ok(Math.abs(await pdfWidth() - initialPdfWidth * 1.2) <= 2,
+        '同批两次滚轮放大应都计入最终尺寸');
+      await readerPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await readerPage.keyboard.down('Control');
+      try {
+        await readerPage.mouse.wheel(0, 100);
+        await readerPage.mouse.wheel(0, 100);
+        await waitPdfWidth('equal', initialPdfWidth);
+        await waitBitmap('equal', bitmapWidth);
+      } finally {
+        await readerPage.keyboard.up('Control');
+      }
+      assert.equal(await readerPage.evaluate(() => window.stopPdfZoomCheck()), 0,
+        'PDF 放大和缩小期间应持续显示页面画布');
+    }
+  }
+  await checkPdfZoom();
+  const layoutSettings = await readerTab(readerPage, 'settings', 'page');
+  await layoutSettings.getByRole('button', { name: '单页', exact: true }).click();
+  await closeReaderPanel(readerPage, 'settings');
+  await readerPage.locator('.reader-pdf-scroll[data-pdf-mode="single"] .pdf-page canvas').waitFor();
+  assert.equal(await readerPage.locator('.pdf-page').count(), 1);
+  await checkPdfZoom();
+  await readerTab(readerPage, 'settings', 'page');
+  if (destination === 'browser') {
+    await readerPage.evaluate(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (...args) {
+        const page = document.querySelector('.pdf-page[data-page="2"]');
+        if (this.getAttribute('aria-label') === '第 2 页'
+          && page?.offsetWidth === (window.pdfPageFailureWidth ??= page?.offsetWidth)) {
+          window.pdfPageRenderFailed = true;
+          throw new Error('PDF 第二页渲染失败测试');
+        }
+        return getContext.apply(this, args);
+      };
+      window.restorePdfCanvasContext = () => { HTMLCanvasElement.prototype.getContext = getContext; };
+    });
+  }
+  await layoutSettings.getByRole('button', { name: '连续滚动', exact: true }).click();
+  if (destination === 'browser') {
+    await readerPage.waitForFunction(() => window.pdfPageRenderFailed);
+    const secondPage = readerPage.locator('.pdf-page[data-page="2"]');
+    assert.equal(await secondPage.locator('canvas').count(), 0);
+    const initialWidth = await secondPage.evaluate(node => node.offsetWidth);
+    const wheel = deltaY => readerPage.locator('.reader-pdf-scroll').dispatchEvent('wheel', {
+      bubbles: true, cancelable: true, ctrlKey: true, deltaY,
+    });
+    try {
+      await wheel(-100);
+      await secondPage.locator('canvas').waitFor({ timeout: 5000 });
+    } finally {
+      await readerPage.evaluate(() => window.restorePdfCanvasContext());
+    }
+    await wheel(100);
+    await readerPage.waitForFunction(width =>
+      document.querySelector('.pdf-page[data-page="2"]')?.offsetWidth === width, initialWidth);
+  }
+  await closeReaderPanel(readerPage, 'settings');
   assert.ok(await readerPage.evaluate(() => {
     const screen = document.querySelector('.reader-screen')?.getBoundingClientRect();
     return screen && Math.abs(screen.width - innerWidth) < 2 && Math.abs(screen.height - innerHeight) < 2
@@ -424,7 +600,23 @@ async function browse(page, destination) {
   // 页码跳转：设置面板 -> 页面 tab -> 跳到第 2 页。
   let readerSettings = await readerTab(readerPage, 'settings', 'page');
   await readerSettings.getByLabel('跳转到 PDF 页码').fill('2');
-  await readerSettings.getByRole('button', { name: '跳转', exact: true }).click();
+  const jumpButton = readerSettings.getByRole('button', { name: '跳转', exact: true });
+  if (destination === 'android') await jumpButton.click();
+  else {
+    const committedBeforeJump = await jumpButton.evaluate(button => {
+      const scroll = document.querySelector('.reader-pdf-scroll');
+      const page = scroll.querySelector('.pdf-page[data-page="1"]');
+      const initialWidth = page.offsetWidth;
+      const rect = scroll.getBoundingClientRect();
+      scroll.dispatchEvent(new WheelEvent('wheel', {
+        ctrlKey: true, deltaY: -100, cancelable: true,
+        clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+      }));
+      button.click();
+      return page.offsetWidth > initialWidth;
+    });
+    assert.ok(committedBeforeJump, '跳页前应提交尚未结束的滚轮缩放');
+  }
   await readerPage.waitForFunction(() =>
     (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'));
   await readerPage.locator('.pdf-page[data-page="2"] canvas').waitFor();
@@ -471,6 +663,10 @@ async function browse(page, destination) {
   readerPage = await openResourceReader(/电子书测试/, 'book');
   await waitReaderReady(readerPage);
   await waitBookText(readerPage, '第一章正文');
+  if (destination === 'android') {
+    await readerPage.waitForFunction(() => document.querySelector('.reader-screen')?.dataset.chrome !== 'visible');
+    await checkAndroidBookTap(readerPage);
+  }
   // 翻页：底栏下一页进入第二章。
   await revealChrome(readerPage);
   await readerPage.locator('.reader-bottombar [data-turn="1"]').click();
@@ -556,6 +752,10 @@ async function browse(page, destination) {
     .getByRole('button', { name: '滚动', exact: true }).click();
   await readerPage.waitForFunction(() =>
     document.querySelector('foliate-view')?.renderer?.getAttribute('flow') === 'scrolled');
+  if (destination === 'android') {
+    await closeReaderPanel(readerPage, 'settings');
+    await checkAndroidBookTap(readerPage);
+  }
   await readerPage.screenshot({ path: join(scratch, 'reader-desktop.png') });
   await waitForIdb(readerPage, ({ id, size }) => new Promise(resolve => {
     const open = indexedDB.open('zhiyu');

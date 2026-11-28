@@ -51,6 +51,7 @@
  */
 
 import { icon } from '../ui.js';
+import { android } from '../platform.js';
 import { createReaderFullscreen } from '../reader-fullscreen.js';
 import { createReaderPanel } from './panel.js';
 
@@ -851,32 +852,71 @@ export function createReaderShell(container, options = {}) {
       }
     };
 
-    const onClick = event => {
-      if (event.defaultPrevented || event.button > 0 || event.detail > 1) return;
-      const target = event.target;
+    const contentRatio = (target, x) => {
       const elementTarget = target && target.nodeType === 1 ? target : target?.parentElement;
-      if (!elementTarget || !elementTarget.closest) return;
-      if (elementTarget.closest('a, button, input, textarea, select, label, summary, svg, [contenteditable="true"]')) return;
+      if (!elementTarget?.closest || elementTarget.closest('a, button, input, textarea, select, label, summary, svg, [contenteditable="true"]')) return null;
+      const frame = doc.defaultView?.frameElement;
+      const width = frame?.getBoundingClientRect().width || doc.documentElement?.clientWidth || 0;
+      return width ? x / width : null;
+    };
+    const isCenter = ratio => ratio !== null && ratio >= 0.18 && ratio <= 0.82;
+    const activateContent = ratio => {
       const selection = doc.getSelection?.();
-      if (selection && !selection.isCollapsed) return;
+      if (selection && !selection.isCollapsed) return false;
       if (!selectionMenu.hidden) {
         hideSelectionMenu();
-        return;
+        return true;
       }
       if (openName) {
         if (!panelLocked(openName)) closePanels();
-        return;
+        return true;
       }
-      const frame = doc.defaultView?.frameElement;
-      const width = frame?.getBoundingClientRect().width || doc.documentElement?.clientWidth || 0;
-      if (!width) return;
-      const ratio = event.clientX / width;
-      if (ratio >= 0.18 && ratio <= 0.82) {
+      if (isCenter(ratio)) {
         toggleChrome();
-        return;
+        return true;
       }
       if (!chromeVisible) turnTo(ratio < 0.18 ? -1 : 1);
     };
+    let tap = null;
+    let lastTouch = null;
+    const onTouchStart = event => {
+      lastTouch = null;
+      const touch = event.touches[0];
+      tap = event.touches.length === 1 && isCenter(contentRatio(event.target, touch.clientX))
+        ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, time: event.timeStamp } : null;
+    };
+    const stayedStill = touch => tap && touch?.identifier === tap.id
+      && Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) <= 10;
+    const onTouchMove = event => {
+      if (event.touches.length !== 1 || !stayedStill(event.touches[0])) tap = null;
+    };
+    const onTouchEnd = event => {
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      const ratio = contentRatio(event.target, touch.clientX);
+      if (isCenter(ratio) && !event.touches.length && stayedStill(touch)
+        && event.timeStamp - tap.time <= 300 && activateContent(ratio)) {
+        lastTouch = { x: touch.clientX, y: touch.clientY, time: event.timeStamp };
+      }
+      tap = null;
+    };
+    const onTouchCancel = () => { tap = null; };
+    const onClick = event => {
+      if (event.defaultPrevented || event.button > 0 || event.detail > 1) return;
+      const ratio = contentRatio(event.target, event.clientX);
+      if (ratio === null) return;
+      if (isCenter(ratio) && lastTouch && event.sourceCapabilities?.firesTouchEvents !== false
+        && event.timeStamp - lastTouch.time < 500
+        && Math.hypot(event.clientX - lastTouch.x, event.clientY - lastTouch.y) <= 10) return;
+      activateContent(ratio);
+    };
+
+    const touchListeners = { touchstart: onTouchStart, touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchCancel };
+    if (android) {
+      for (const [type, handler] of Object.entries(touchListeners)) {
+        doc.addEventListener(type, handler, { capture: true, passive: true });
+      }
+    }
 
     doc.addEventListener('keydown', onKeydown);
     doc.addEventListener('pointermove', onPointermove, { passive: true });
@@ -884,6 +924,9 @@ export function createReaderShell(container, options = {}) {
     docBindings.push({
       doc,
       cleanup() {
+        if (android) {
+          for (const [type, handler] of Object.entries(touchListeners)) doc.removeEventListener(type, handler, true);
+        }
         doc.removeEventListener('keydown', onKeydown);
         doc.removeEventListener('pointermove', onPointermove);
         doc.removeEventListener('click', onClick);
