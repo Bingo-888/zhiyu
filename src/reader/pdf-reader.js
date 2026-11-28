@@ -354,7 +354,7 @@ export async function mountPdfReader(shell, options = {}) {
           const x = pageRect.left + pageRect.width * anchor.u;
           const y = pageRect.top + pageRect.height * anchor.v;
           pagesElement.style.transformOrigin = (x - rect.left) + 'px ' + (y - rect.top) + 'px';
-          pinch = { distance: point.distance, anchor, x: point.x, y: point.y, next: zoom };
+          pinch = { start: point, origin: { x, y }, anchor, next: zoom };
         }
         consumed = true;
       }
@@ -365,22 +365,26 @@ export async function mountPdfReader(shell, options = {}) {
       if (event.touches.length > 2) finish(false);
       if (!pinch || event.touches.length !== 2) return;
       const point = measure(event.touches);
-      pinch.next = clamp(zoom * point.distance / pinch.distance, ZOOM_MIN, ZOOM_MAX);
-      Object.assign(pinch.anchor, { x: point.x, y: point.y });
-      pagesElement.style.transform = `translate(${point.x - pinch.x}px, ${point.y - pinch.y}px) scale(${pinch.next / zoom})`;
+      const dx = point.x - pinch.start.x;
+      const dy = point.y - pinch.start.y;
+      pinch.next = clamp(zoom * point.distance / pinch.start.distance, ZOOM_MIN, ZOOM_MAX);
+      Object.assign(pinch.anchor, { x: pinch.origin.x + dx, y: pinch.origin.y + dy });
+      pagesElement.style.transform = `translate(${dx}px, ${dy}px) scale(${pinch.next / zoom})`;
     }, options);
     scroll.addEventListener('touchend', event => {
       if (consumed) {
         if (event.cancelable) event.preventDefault();
         suppressClickUntil = event.timeStamp + 500;
       }
-      if (pinch) finish(true);
-      if (!event.touches.length) consumed = false;
+      if (event.touches.length < 2) {
+        consumed = false;
+        if (pinch) finish(true);
+      }
     }, options);
     scroll.addEventListener('touchcancel', event => {
       finish(false);
       if (consumed) suppressClickUntil = event.timeStamp + 500;
-      if (!event.touches.length) consumed = false;
+      if (event.touches.length < 2) consumed = false;
     }, options);
     scroll.addEventListener('click', event => {
       if (event.timeStamp <= suppressClickUntil && event.sourceCapabilities?.firesTouchEvents !== false) {

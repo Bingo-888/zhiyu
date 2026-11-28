@@ -259,10 +259,19 @@ async function browse(page, destination) {
         doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 }));
         states.push(screen.dataset.chrome === 'visible');
       }
+      const start = new Touch({ identifier: 2, target: doc.body, clientX: 1, clientY: y });
+      const end = new Touch({ identifier: 2, target: doc.body, clientX: x, clientY: y });
+      doc.body.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [start], changedTouches: [start] }));
+      doc.body.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [end] }));
+      states.push(screen.dataset.chrome === 'visible');
+      doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 }));
+      states.push(screen.dataset.chrome === 'visible');
+      doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 }));
       return states;
     });
     const [initial] = states;
-    assert.deepEqual(states, [initial, !initial, !initial, initial, initial], '电子书中央触摸每次只应切换一次工具栏');
+    assert.deepEqual(states, [initial, !initial, !initial, initial, initial, initial, !initial],
+      '电子书应为已处理的轻点去重，并保留未处理触摸的点击回退');
   }
   async function waitBookChapter(target, chapter) {
     await target.waitForFunction(label =>
@@ -432,6 +441,24 @@ async function browse(page, destination) {
       return operator === 'greater' ? actual > width : actual === width;
     }, { operator, width });
     if (destination === 'android') {
+      const continuation = await readerPage.locator('.reader-pdf-scroll').evaluate(scroll => {
+        const rect = scroll.getBoundingClientRect();
+        const touch = (identifier, dx) => new Touch({
+          identifier, target: scroll, clientX: rect.left + rect.width / 2 + dx,
+          clientY: rect.top + rect.height / 2,
+        });
+        const dispatch = (type, touches) => scroll.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches }));
+        const first = touch(0, -40);
+        dispatch('touchstart', [first, touch(1, 40)]);
+        dispatch('touchend', [first]);
+        const singleFingerAllowed = dispatch('touchmove', [first]);
+        dispatch('touchstart', [first, touch(2, 40)]);
+        dispatch('touchmove', [first, touch(2, 60)]);
+        const pinchRestarted = Boolean(scroll.querySelector('.pdf-pages').style.transform);
+        dispatch('touchcancel', []);
+        return { singleFingerAllowed, pinchRestarted };
+      });
+      assert.deepEqual(continuation, { singleFingerAllowed: true, pinchRestarted: true });
       const cdp = await readerPage.context().newCDPSession(readerPage);
       const box = await readerPage.locator('.reader-pdf-scroll').boundingBox();
       const points = distance => [-1, 1].map((direction, id) => ({

@@ -862,24 +862,25 @@ export function createReaderShell(container, options = {}) {
     const isCenter = ratio => ratio !== null && ratio >= 0.18 && ratio <= 0.82;
     const activateContent = ratio => {
       const selection = doc.getSelection?.();
-      if (selection && !selection.isCollapsed) return;
+      if (selection && !selection.isCollapsed) return false;
       if (!selectionMenu.hidden) {
         hideSelectionMenu();
-        return;
+        return true;
       }
       if (openName) {
         if (!panelLocked(openName)) closePanels();
-        return;
+        return true;
       }
       if (isCenter(ratio)) {
         toggleChrome();
-        return;
+        return true;
       }
       if (!chromeVisible) turnTo(ratio < 0.18 ? -1 : 1);
     };
     let tap = null;
     let lastTouch = null;
     const onTouchStart = event => {
+      lastTouch = null;
       const touch = event.touches[0];
       tap = event.touches.length === 1 && isCenter(contentRatio(event.target, touch.clientX))
         ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, time: event.timeStamp } : null;
@@ -893,11 +894,9 @@ export function createReaderShell(container, options = {}) {
       const touch = event.changedTouches[0];
       if (!touch) return;
       const ratio = contentRatio(event.target, touch.clientX);
-      if (isCenter(ratio)) {
+      if (isCenter(ratio) && !event.touches.length && stayedStill(touch)
+        && event.timeStamp - tap.time <= 300 && activateContent(ratio)) {
         lastTouch = { x: touch.clientX, y: touch.clientY, time: event.timeStamp };
-        if (!event.touches.length && stayedStill(touch) && event.timeStamp - tap.time <= 300) {
-          activateContent(ratio);
-        }
       }
       tap = null;
     };
