@@ -30,3 +30,17 @@
 - 0.4.0/0.4.1 layout contract: every app view wraps its content in `<div class="page">`; page rhythm comes from `.page`'s `--page-gap`, not per-view margins. Surfaces are canvas → navigation → card (`--surface`, `--radius-card`, `--card-shadow`) → inset (`--surface-2`); components read only semantic tokens in `src/styles/tokens.css`. `src/styles/components.css` holds shared primitives (including cover frames, chips, skeletons), `screens.css` holds page composition and breakpoints, and `md3.css`/`winui.css` only add platform flavour. Detail pages are the one exception to the header-primary-action rule: their CTA sits in the media info column. See `docs/ui.md` for the type ramp, spacing, cover grid, action-placement and audit rules.
 - `scripts/smoke.mjs` locates UI by Chinese accessible name/role; renaming a reader label, toolbar button, panel tab or aria-label requires updating smoke (and `scripts/ui-audit.mjs` where it asserts text or structure). `tests/reader.test.js` covers `src/reader/annotations.js` and `src/reader-preferences.js`, and `tests/library-state.test.js` covers the DOM-free library helpers, so keep those modules DOM-free.
 - `dist-debug/` is a tracked debug build snapshot, not source; don't edit or regenerate it in normal work. `dist/` and `release/` are ignored.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs for this repo live as GitHub issues in `Bingo-888/zhiyu`, driven by the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles map to same-named labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
