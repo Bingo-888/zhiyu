@@ -310,7 +310,7 @@ async function browse(page, destination) {
   const readerResourceId = target =>
     target.evaluate(() => decodeURIComponent(location.hash.split('/').at(-1)));
   // 在 foliate-view 当前 iframe 内用 Range 选中一段正文并触发 selectionchange，
-  // 让 book-selection.js 生成 CFI 并显示选区菜单。
+  // 让 book-reader.js 生成 CFI 并显示选区菜单。
   async function selectBookParagraph(target, sectionText, paragraphText) {
     await target.evaluate(({ section, paragraph }) => {
       const view = document.querySelector('foliate-view');

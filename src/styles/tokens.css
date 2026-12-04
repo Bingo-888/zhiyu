@@ -245,8 +245,8 @@ html[data-ui="md3"][data-mode="dark"] {
 /* --------------------------------------------------------------------------
    2e. Reader surfaces — platform × mode
    --reader-paper / --reader-paper-ink / --reader-link / --reader-selection-bg
-   / --reader-selection-ink are read by media.js and injected into the EPUB
-   iframe. Keep those names stable. PDF paper stays white inside dark chrome.
+   / --reader-selection-ink are read by book-reader.js and injected into the
+   EPUB iframe. Keep those names stable. PDF paper stays white inside dark chrome.
    -------------------------------------------------------------------------- */
 
 /* WinUI light is also the default first paint. */

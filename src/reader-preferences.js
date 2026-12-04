@@ -21,13 +21,6 @@ export const READER_FONTS = Object.freeze([
   },
 ]);
 
-// Legacy 0.2.0 vocabulary kept for the settings page and media reader while
-// they migrate to READER_LAYOUTS. New code should read `layout`.
-export const READER_MODES = Object.freeze([
-  ['paginated', '分页阅读'],
-  ['scroll', '滚动阅读'],
-]);
-
 export const READER_LAYOUTS = Object.freeze([
   ['single', '单栏'],
   ['double', '双栏'],
@@ -163,6 +156,7 @@ function choiceField(value, fallback, ids, defaultValue) {
   return defaultValue;
 }
 
+// 0.2.0 persisted `mode`; map it to the current layout vocabulary.
 function legacyLayout(value) {
   if (layoutIds.has(value)) return value;
   if (value === 'scroll') return 'scroll';
@@ -195,13 +189,6 @@ export function normalizeReaderPreferences(input, fallback = DEFAULT_READER_PREF
     columnGap: numericField(value.columnGap, base.columnGap, READER_COLUMN_GAP),
     textAlign: choiceField(value.textAlign, base.textAlign, alignIds, DEFAULT_READER_PREFERENCES.textAlign),
   };
-  // Transitional alias for studio.js/media.js. It stays non-enumerable so the
-  // persisted/new schema remains exactly the 0.3.0 layout fields.
-  Object.defineProperty(normalized, 'mode', {
-    get: () => normalized.layout === 'scroll' ? 'scroll' : 'paginated',
-    enumerable: false,
-    configurable: true,
-  });
   return normalized;
 }
 

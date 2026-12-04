@@ -275,7 +275,6 @@ export function createReaderShell(container, options = {}) {
     button: fullscreenButton,
     exitButton: fullscreenExitButton,
     signal,
-    bindButton: false,
     onChange(active) {
       fullscreenButton.innerHTML = icon(active ? 'fullscreenExit' : 'fullscreen');
       fullscreenButton.classList.toggle('is-active', active);

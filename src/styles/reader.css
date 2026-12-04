@@ -1101,7 +1101,7 @@ input.reader-range[type="range"]::-moz-range-thumb {
 }
 
 /* --------------------------------------------------------------------------
-   5. Selection menu (book-selection host)
+   5. Selection menu
    -------------------------------------------------------------------------- */
 .reader-selection-menu {
   position: fixed;
@@ -1320,145 +1320,7 @@ body.reader-active #toast {
 }
 
 /* --------------------------------------------------------------------------
-   8. Embedded/legacy reader surfaces (video + old media.js paths)
-   -------------------------------------------------------------------------- */
-.reader {
-  overflow: auto;
-  min-width: 0;
-  min-height: 300px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  text-align: center;
-}
-
-.pdf-reader {
-  max-height: 74vh;
-  padding: 12px;
-}
-
-.reader canvas {
-  display: block;
-  max-width: none;
-  margin: 0 auto;
-  background: var(--reader-pdf-paper);
-}
-
-.reader foliate-view {
-  display: block;
-  width: 100%;
-  height: 68vh;
-  height: 68dvh;
-  min-height: 280px;
-  color: var(--reader-paper-ink);
-  background: var(--reader-paper);
-}
-
-/* 0.2.0 immersive markup — temporary until the integration task replaces
-   library.js/media.js. Keeps the old title bar readable in the meantime. */
-.reader-screen:not([data-kind]) {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100vh;
-  height: 100dvh;
-  background: var(--bg);
-}
-
-.reader-screen:not([data-kind]) .reader-titlebar {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--sp-2);
-  min-height: 64px;
-  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
-    8px max(16px, env(safe-area-inset-left));
-  background: var(--reader-chrome);
-}
-
-html[data-ui="winui"] .reader-screen:not([data-kind]) .reader-titlebar {
-  min-height: 52px;
-  padding: max(5px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-    5px max(12px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--reader-chrome-border);
-}
-
-.reader-screen:not([data-kind]) .reader-heading {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.reader-screen:not([data-kind]) .reader-heading h1,
-.reader-screen:not([data-kind]) .reader-heading p {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reader-screen:not([data-kind]) .reader-heading h1 {
-  font-size: 18px;
-  line-height: 24px;
-}
-
-.reader-screen:not([data-kind]) .reader-heading p {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.reader-screen:not([data-kind]) .reader-body {
-  position: relative;
-  min-height: 0;
-  padding: 12px max(12px, env(safe-area-inset-right))
-    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  overflow: hidden;
-}
-
-.reader-screen:not([data-kind]) .reader-body .content-view {
-  width: 100%;
-  max-width: 1440px;
-  height: 100%;
-  min-height: 0;
-  margin-inline: auto;
-}
-
-.reader-screen:not([data-kind]) .reader-body .reader,
-.reader-screen:not([data-kind]) .reader-body .pdf-reader {
-  height: 100%;
-}
-
-.reader-screen:not([data-kind]) .reader-body .pdf-reader {
-  max-height: none;
-}
-
-.reader-screen:not([data-kind]).is-pseudo-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  grid-template-rows: minmax(0, 1fr);
-  height: 100vh;
-  height: 100dvh;
-  background: var(--bg);
-}
-
-.reader-screen:not([data-kind]).is-pseudo-fullscreen .reader-titlebar {
-  display: none;
-}
-
-.reader-screen:not([data-kind]) .reader-fullscreen-exit {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0 16px;
-  border: 1px solid var(--reader-chrome-border);
-  border-radius: var(--radius-pill);
-  background: var(--reader-chrome-raised);
-  color: var(--text);
-  box-shadow: var(--shadow-2);
-}
-
-/* --------------------------------------------------------------------------
-   9. PDF page primitives (reader-pdf.css adds mode/zoom specifics)
+   8. PDF page primitives (reader-pdf.css adds mode/zoom specifics)
    -------------------------------------------------------------------------- */
 .pdf-pages {
   display: flex;
@@ -1485,7 +1347,7 @@ html[data-ui="winui"] .reader-screen:not([data-kind]) .reader-titlebar {
 }
 
 /* --------------------------------------------------------------------------
-   10. Responsive / safe area / motion
+   9. Responsive / safe area / motion
    -------------------------------------------------------------------------- */
 @media (max-width: 699px) {
   html[data-ui="md3"] .reader-topbar {

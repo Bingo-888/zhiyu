@@ -6,11 +6,6 @@ import { exportApkg, importApkg, readAnkiText, writeAnkiText } from '../src/anki
 import { chatRequest, endpoint, generate, parseGeneratedCards, responseText, splitSource } from '../src/ai.js';
 import { readSubtitles, subtitleTranscript } from '../src/subtitles.js';
 import { resourceProgress } from '../src/resource-progress.js';
-import {
-  DEFAULT_READER_PREFERENCES, hasResourceReaderSettings, normalizeReaderPreferences,
-  normalizeReaderStore, readerSettingsFor, readerStyleText, withGlobalReaderSettings,
-  withResourceReaderSettings, withoutResourceReaderSettings,
-} from '../src/reader-preferences.js';
 
 test('FSRS 的四种评分均安排下次复习，结果按记忆难度变化', () => {
   const now = new Date();
@@ -95,80 +90,6 @@ test('长章节分段总结后生成去重卡片，并拦截无效模型格式',
   assert.deepEqual(cards, [{ front: '定义？', back: '答案' }]);
   assert.equal(splitSource('a😀bc', 2).join(''), 'a😀bc');
   assert.throws(() => parseGeneratedCards('无效数据'), /格式无效/);
-});
-
-test('阅读偏好补齐排版字段、夹取范围并迁移旧的阅读方式', () => {
-  const invalid = normalizeReaderPreferences({ fontFamily: 'unknown', fontSize: 99, mode: 'flow' });
-  assert.equal(invalid.fontFamily, DEFAULT_READER_PREFERENCES.fontFamily);
-  assert.equal(invalid.fontSize, 32);
-  assert.equal(invalid.layout, 'single');
-  assert.equal(invalid.theme, 'auto');
-
-  const scroll = normalizeReaderPreferences({
-    fontFamily: 'kai', fontSize: 18.6, mode: 'scroll',
-    lineHeight: 9, paragraphSpacing: -1, letterSpacing: 0.2,
-    margin: 3, pageWidth: 2000, columnGap: 99, textAlign: 'center',
-  });
-  assert.equal(scroll.fontFamily, 'kai');
-  assert.equal(scroll.fontSize, 19);
-  assert.equal(scroll.layout, 'scroll');
-  assert.equal(scroll.lineHeight, 2.4);
-  assert.equal(scroll.paragraphSpacing, 0);
-  assert.equal(scroll.letterSpacing, 0.08);
-  assert.equal(scroll.margin, 16);
-  assert.equal(scroll.pageWidth, 1000);
-  assert.equal(scroll.columnGap, 12);
-  assert.equal(scroll.textAlign, 'justify');
-  assert.equal(normalizeReaderPreferences({ fontSize: 3 }).fontSize, 14);
-  assert.equal(normalizeReaderPreferences({ lineHeight: 1.73 }).lineHeight, 1.7);
-
-  let store = withGlobalReaderSettings(undefined, {
-    fontFamily: 'sans', fontSize: 20, layout: 'scroll',
-  });
-  assert.equal(readerSettingsFor(store, 'book-a').layout, 'scroll');
-  assert.equal(hasResourceReaderSettings(store, 'book-a'), false);
-
-  store = withResourceReaderSettings(store, 'book-a', {
-    fontFamily: 'kai', fontSize: 24, mode: 'paginated',
-  });
-  assert.equal(readerSettingsFor(store, 'book-a').fontFamily, 'kai');
-  assert.equal(readerSettingsFor(store, 'book-a').fontSize, 24);
-  assert.equal(readerSettingsFor(store, 'book-a').layout, 'single');
-  assert.equal(readerSettingsFor(store, 'book-b').layout, 'scroll');
-
-  const normalized = normalizeReaderStore(store);
-  assert.equal(normalized.perResource['book-a'].fontSize, 24);
-  assert.deepEqual(store.pdf, { mode: 'continuous', fit: 'width' });
-  assert.equal(store.ui.navTab, 'toc');
-  store = withoutResourceReaderSettings(store, 'book-a');
-  assert.equal(readerSettingsFor(store, 'book-a').layout, 'scroll');
-  assert.equal(hasResourceReaderSettings(store, 'book-a'), false);
-});
-
-test('阅读样式会应用所选字体和像素字号，且不覆盖代码排版', () => {
-  const css = readerStyleText({ fontFamily: 'kai', fontSize: 22, mode: 'scroll' });
-  assert.match(css, /html \{ font-size: 22px !important; \}/);
-  assert.match(css, /Kaiti/);
-  assert.match(css, /h1/);
-  assert.doesNotMatch(css, /code|pre/);
-  assert.doesNotMatch(css, /background|::selection|color-scheme/);
-});
-
-test('阅读样式在提供主题颜色时输出纸张、链接、色板与选区样式', () => {
-  const css = readerStyleText({ fontFamily: 'sans', fontSize: 18 }, {
-    paper: '#141218',
-    ink: '#e6e0e9',
-    link: '#d0bcff',
-    selectionBg: '#4a4458',
-    selectionInk: '#e6e0e9',
-    colorScheme: 'dark',
-  });
-  assert.match(css, /html \{ font-size: 18px !important; color-scheme: dark !important; \}/);
-  assert.match(css, /font-family: "Microsoft YaHei UI"/);
-  assert.match(css, /html, body \{ background: #141218 !important; color: #e6e0e9 !important; \}/);
-  assert.match(css, /a \{ color: #d0bcff !important; text-decoration: underline !important; \}/);
-  assert.match(css, /::selection \{ background: #4a4458 !important; color: #e6e0e9 !important; \}/);
-  assert.doesNotMatch(css, /code|pre/);
 });
 
 test('资料进度按视频时间、PDF 页数和电子书百分比推导', () => {

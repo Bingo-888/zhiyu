@@ -1,14 +1,13 @@
 /**
  * 阅读器全屏控制器。
  *
- * createReaderFullscreen({ screen, button, exitButton, signal, onChange, bindButton })
+ * createReaderFullscreen({ screen, button, exitButton, signal, onChange })
  *   -> { toggle(), exit(), active(), onChange(fn), dispose() }
  *
  * - 保留 Android Immersive 插件、原生 Fullscreen API 与伪全屏三级降级。
  * - 只更新按钮的 aria-pressed / aria-label / title（以及 .is-active 类），
  *   不覆盖 innerHTML / textContent，图标由调用方（shell）维护。
- * - bindButton=false 时不绑定按钮 click（shell 通过 data-reader-action 统一分发，
- *   避免一次点击触发两次 toggle）；旧调用点默认 true。
+ * - 按钮点击由调用方分发（shell 使用 data-reader-action），本控制器不绑定。
  * - 伪全屏通过 .is-pseudo-fullscreen 与 .reader-fullscreen-exit 呈现；
  *   Android 沉浸式不显示退出按钮，再次点击全屏按钮退出。
  * - signal abort 时自动退出全屏并还原按钮。
@@ -27,7 +26,6 @@ export function createReaderFullscreen(options = {}) {
   const signal = options.signal;
   const labelOn = options.labelOn ?? '退出全屏';
   const labelOff = options.labelOff ?? '全屏';
-  const bindButton = options.bindButton !== false;
   const listeners = new Set();
   let pseudo = false;
   let immersive = false;
@@ -47,8 +45,6 @@ export function createReaderFullscreen(options = {}) {
       button.setAttribute('aria-label', on ? labelOn : labelOff);
       button.setAttribute('title', on ? labelOn : labelOff);
       button.classList.toggle('is-active', on);
-      // 0.2.0 的按钮只有文字；0.3.0 shell 的按钮内部有图标，绝不覆盖。
-      if (!button.querySelector('.icon')) button.textContent = on ? labelOn : labelOff;
     }
     if (exitButton) exitButton.hidden = !pseudo;
     if (screen) screen.classList.toggle('is-pseudo-fullscreen', pseudo);
@@ -147,11 +143,6 @@ export function createReaderFullscreen(options = {}) {
 
   if (typeof options.onChange === 'function') listeners.add(options.onChange);
 
-  if (bindButton) {
-    button?.addEventListener('click', () => {
-      Promise.resolve(toggle()).catch(() => {});
-    }, { signal });
-  }
   exitButton?.addEventListener('click', () => {
     Promise.resolve(exit()).catch(() => {});
   }, { signal });
@@ -164,9 +155,4 @@ export function createReaderFullscreen(options = {}) {
   notify();
 
   return { toggle, exit, active, onChange, dispose };
-}
-
-/** 0.2.0 调用点兼容包装；新代码应使用 createReaderFullscreen 并传入 screen/button。 */
-export function mountReaderFullscreen(screen, button, exitButton, signal) {
-  return createReaderFullscreen({ screen, button, exitButton, signal });
 }

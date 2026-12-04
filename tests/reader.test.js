@@ -5,11 +5,10 @@ import {
   groupAnnotations, normalizeAnnotation, sortAnnotations,
 } from '../src/reader/annotations.js';
 import {
-  READER_COLUMN_GAP, READER_LETTER_SPACING, READER_LINE_HEIGHT, READER_MARGIN,
-  READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING, READER_TEXT_ALIGNS, READER_THEMES,
-  READER_THEME_PALETTES, normalizeReaderPreferences, normalizeReaderStore, readerSettingsFor,
-  readerStyleText, readerThemePalette, withGlobalReaderSettings, withPdfReaderSettings,
-  withReaderUi, withResourceReaderSettings, withoutResourceReaderSettings,
+  READER_THEME_PALETTES, hasResourceReaderSettings, normalizeReaderPreferences,
+  normalizeReaderStore, readerSettingsFor, readerStyleText, readerThemePalette,
+  withGlobalReaderSettings, withPdfReaderSettings, withReaderUi,
+  withResourceReaderSettings, withoutResourceReaderSettings,
 } from '../src/reader-preferences.js';
 
 test('标注归一化校验类型、位置、颜色、长度与未知字段', () => {
@@ -117,7 +116,7 @@ test('高亮颜色提供中文标签与明暗两套 CSS 色，并可由辅助函
   assert.ok(createAnnotation({ resourceId: 'r', type: 'bookmark', cfi: 'x' }).id);
 });
 
-test('阅读偏好默认值与新版范围常量一致', () => {
+test('阅读偏好默认值稳定，数值字段按范围夹取并步进取整', () => {
   const defaults = normalizeReaderPreferences();
   assert.equal(defaults.fontFamily, 'serif');
   assert.equal(defaults.fontSize, 18);
@@ -130,18 +129,26 @@ test('阅读偏好默认值与新版范围常量一致', () => {
   assert.equal(defaults.pageWidth, 720);
   assert.equal(defaults.columnGap, 6);
   assert.equal(defaults.textAlign, 'justify');
-  assert.deepEqual(
-    [READER_LINE_HEIGHT.min, READER_LINE_HEIGHT.max, READER_LINE_HEIGHT.step],
-    [1.2, 2.4, 0.1]);
-  assert.deepEqual(
-    [READER_PARAGRAPH_SPACING.min, READER_PARAGRAPH_SPACING.max, READER_PARAGRAPH_SPACING.step],
-    [0, 2, 0.1]);
-  assert.deepEqual(
-    [READER_LETTER_SPACING.min, READER_LETTER_SPACING.max, READER_LETTER_SPACING.step],
-    [0, 0.08, 0.005]);
-  assert.deepEqual([READER_MARGIN.min, READER_MARGIN.max, READER_MARGIN.step], [16, 96, 4]);
-  assert.deepEqual([READER_PAGE_WIDTH.min, READER_PAGE_WIDTH.max, READER_PAGE_WIDTH.step], [480, 1000, 20]);
-  assert.deepEqual([READER_COLUMN_GAP.min, READER_COLUMN_GAP.max, READER_COLUMN_GAP.step], [2, 12, 1]);
+
+  const clamped = normalizeReaderPreferences({
+    fontFamily: 'unknown', theme: 'unknown', mode: 'flow',
+    fontSize: 99, lineHeight: 9, paragraphSpacing: -1, letterSpacing: 0.2,
+    margin: 3, pageWidth: 2000, columnGap: 99, textAlign: 'center',
+  });
+  assert.equal(clamped.fontFamily, 'serif');
+  assert.equal(clamped.theme, 'auto');
+  assert.equal(clamped.layout, 'single');
+  assert.equal(clamped.fontSize, 32);
+  assert.equal(clamped.lineHeight, 2.4);
+  assert.equal(clamped.paragraphSpacing, 0);
+  assert.equal(clamped.letterSpacing, 0.08);
+  assert.equal(clamped.margin, 16);
+  assert.equal(clamped.pageWidth, 1000);
+  assert.equal(clamped.columnGap, 12);
+  assert.equal(clamped.textAlign, 'justify');
+  assert.equal(normalizeReaderPreferences({ fontSize: 3 }).fontSize, 14);
+  assert.equal(normalizeReaderPreferences({ fontSize: 18.6 }).fontSize, 19);
+  assert.equal(normalizeReaderPreferences({ lineHeight: 1.73 }).lineHeight, 1.7);
 });
 
 test('旧 mode 映射到新 layout，且 with* 保留 pdf/ui', () => {
@@ -151,7 +158,6 @@ test('旧 mode 映射到新 layout，且 with* 保留 pdf/ui', () => {
   });
   assert.equal(old.global.layout, 'scroll');
   assert.equal(old.perResource.a.layout, 'single');
-  assert.equal(old.perResource.a.mode, 'paginated');
   assert.equal(old.pdf.mode, 'continuous');
   assert.equal(old.ui.settingsTab, 'theme');
 
@@ -162,20 +168,25 @@ test('旧 mode 映射到新 layout，且 with* 保留 pdf/ui', () => {
   assert.equal(store.ui.settingsPinned, true);
   assert.equal(store.pdf.fit, 'page');
   assert.equal(readerSettingsFor(store, 'a').layout, 'single');
+  assert.equal(hasResourceReaderSettings(store, 'a'), true);
   assert.equal(readerSettingsFor(store, 'b').layout, 'double');
   assert.equal(readerSettingsFor(store, 'b').pdf, undefined);
 
   store = withResourceReaderSettings(store, 'a', { layout: 'scroll' });
-  assert.equal(readerSettingsFor(store, 'a').mode, 'scroll');
+  assert.equal(readerSettingsFor(store, 'a').layout, 'scroll');
   assert.equal(store.pdf.mode, 'single');
   assert.equal(store.ui.settingsTab, 'layout');
   store = withoutResourceReaderSettings(store, 'a');
+  assert.equal(hasResourceReaderSettings(store, 'a'), false);
   assert.equal(readerSettingsFor(store, 'a').layout, 'double');
   assert.equal(store.pdf.fit, 'page');
   assert.equal(store.ui.settingsPinned, true);
 });
 
 test('readerStyleText 输出新版排版字段与主题色板', () => {
+  const plain = readerStyleText({ fontFamily: 'serif', fontSize: 18 });
+  assert.doesNotMatch(plain, /background|::selection|color-scheme/);
+
   const css = readerStyleText({
     fontFamily: 'serif', fontSize: 20, lineHeight: 1.9,
     paragraphSpacing: 0.3, letterSpacing: 0.01, textAlign: 'justify',
@@ -188,8 +199,9 @@ test('readerStyleText 输出新版排版字段与主题色板', () => {
   assert.match(css, /background: #f4ecd8 !important/);
   assert.match(css, /color: #4a3b2a !important/);
   assert.match(css, /color-scheme: light !important/);
-  assert.equal(READER_THEMES.length, 5);
-  assert.deepEqual(READER_TEXT_ALIGNS.map(([id]) => id), ['justify', 'start']);
+  assert.match(css, /font-family: "Songti SC"/);
+  assert.match(css, /a \{ color: #8a5a2b !important; text-decoration: underline !important; \}/);
+  assert.match(css, /::selection \{ background: rgba\(138, 90, 43, \.24\) !important; color: #4a3b2a !important; \}/);
   assert.equal(readerThemePalette('auto'), null);
   assert.equal(readerThemePalette('dark'), READER_THEME_PALETTES.dark);
 });
