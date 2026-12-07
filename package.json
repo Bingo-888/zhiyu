@@ -1,6 +1,6 @@
 {
   "name": "zhiyu",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "知屿 · 本地学习平台",
   "author": "知屿贡献者",
   "private": true,
@@ -30,7 +30,7 @@
     "@zip.js/zip.js": "^2.8.0",
     "fflate": "^0.8.2",
     "fzstd": "^0.1.1",
-    "pdfjs-dist": "^5.4.149",
+    "pdfjs-dist": "^6.5.438",
     "sql.js": "^1.13.0",
     "ts-fsrs": "^5.2.3"
   },
