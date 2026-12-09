@@ -271,7 +271,7 @@ export function projectOutlineSection(project, state) {
         'toc',
         '<div class="actions">'
         + action('创建第一个章节', 'create-chapter', 'soft', 'plus')
-        + link('先导入资料', 'project/' + encodedId + '/more/sources', 'soft', 'library')
+        + link('先导入资料', 'project/' + encodedId + '/sources', 'soft', 'library')
         + '</div>',
       )
       + '</section>';

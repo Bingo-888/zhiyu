@@ -207,6 +207,64 @@ test('校验操作：同一批创建的章节也不能超过三级', () => {
     { type: 'chapter.create', id: 'n1', title: '新章节', parentId: 'ch1' },
     { type: 'chapter.update', chapterId: 'ch1', parentId: 'n1' },
   ]), /子章节/);
+
+  // 两次移动合起来成环，也要在写入前拒绝，不能只写入一半。
+  const withSibling = baseState();
+  withSibling.chapters.push({
+    id: 'ch3', projectId: 'p1', parentId: null, title: '第三章', order: 1, createdAt: 1, updatedAt: 1,
+  });
+  assert.throws(() => validate([
+    { type: 'chapter.update', chapterId: 'ch1', parentId: 'ch3' },
+    { type: 'chapter.update', chapterId: 'ch3', parentId: 'ch1' },
+  ], withSibling), /子章节/);
+
+  // 先移动父章节再新建子章节：深度要以同批移动后的结构计算。
+  const moved = baseState();
+  moved.chapters.push(
+    { id: 'ch3', projectId: 'p1', parentId: null, title: '第三章', order: 1, createdAt: 1, updatedAt: 1 },
+    { id: 'ch4', projectId: 'p1', parentId: 'ch3', title: '第一节', order: 0, createdAt: 1, updatedAt: 1 },
+  );
+  assert.throws(() => validate([
+    { type: 'chapter.update', chapterId: 'ch2', parentId: 'ch4' },
+    { type: 'chapter.create', id: 'n1', title: '第四级', parentId: 'ch2' },
+  ], moved), /三级/);
+});
+
+test('校验操作：按资料生成目录时，读取和任务点只能使用选中的资料', () => {
+  const state = baseState();
+  state.sources.push({
+    id: 'pdf3', projectId: 'p1', kind: 'pdf', title: '另一份讲义', filename: 'c.pdf',
+    size: 10, pageCount: 20, created: 1, updatedAt: 1,
+  });
+  const scoped = operations => validateAssistantOperations(operations, {
+    state, projectId: 'p1', sourceIds: ['pdf1'],
+  });
+  assert.equal(scoped([{
+    type: 'taskPoint.create', chapterId: 'ch1', title: '读选中的资料', material: {
+      sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+    },
+  }]).length, 1);
+
+  const rejected = [
+    [{ type: 'source.read', sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 1 } }],
+    [{
+      type: 'taskPoint.create', chapterId: 'ch1', title: '读未选中的资料', material: {
+        sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 2 },
+      },
+    }],
+    [{
+      type: 'taskPoint.update', taskPointId: 'tp1', material: {
+        sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 2 },
+      },
+    }],
+  ];
+  for (const operations of rejected) {
+    assert.throws(() => scoped(operations), /选中的资料/, JSON.stringify(operations));
+  }
+  // 不传范围时，普通对话仍可使用项目内的任意资料。
+  assert.doesNotThrow(() => validateAssistantOperations([
+    { type: 'source.read', sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 1 } },
+  ], { state, projectId: 'p1' }));
 });
 
 test('项目上下文包含资料、章节和任务点的 id，且不泄露其他项目', () => {
@@ -315,7 +373,7 @@ test('生成目录提示：只列出选中资料，并写明生成规则和补�
   assert.doesNotMatch(prompt, /pdf2/);
 
   const regenerate = outlineGenerationPrompt([pdf], { regenerate: true });
-  assert.match(regenerate, /重新整理/);
+  assert.match(regenerate, /重新生成/);
   assert.match(regenerate, /删除/);
 });
 
@@ -505,6 +563,48 @@ test('对话循环：参数错误在写入前被拒绝并回填', async () => {
   assert.ok(!fixture.state.taskPoints.some(item => item.title === '读太多'));
   const repair = fixture.requests[1].body.messages.at(-1);
   assert.match(repair.content, /页数/);
+});
+
+test('对话循环：按资料生成目录时，未选中的资料不能用于任务点', async () => {
+  const state = baseState();
+  state.sources.push({
+    id: 'pdf3', projectId: 'p1', kind: 'pdf', title: '另一份讲义', filename: 'c.pdf',
+    size: 10, pageCount: 20, created: 1, updatedAt: 1,
+  });
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('先建一个未选中资料的任务点', [{
+        type: 'taskPoint.create', chapterId: 'ch1', title: '未选中资料任务', material: {
+          sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 2 },
+        },
+      }]),
+      assistantReply('改成选中的资料', [{
+        type: 'taskPoint.create', chapterId: 'ch1', title: '选中资料任务', material: {
+          sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+        },
+      }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn({ ...fixture.options, sourceIds: ['pdf1'] });
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3);
+  assert.ok(!state.taskPoints.some(item => item.title === '未选中资料任务'));
+  assert.ok(state.taskPoints.some(item => item.title === '选中资料任务'));
+  assert.match(fixture.requests[1].body.messages.at(-1).content, /选中的资料/);
+});
+
+test('对话循环：待确认消息保留本次请求的资料范围', async () => {
+  const fixture = loopFixture({
+    replies: [assistantReply('先建章再删除', [
+      { type: 'chapter.create', id: 'scoped-ch', title: '先建的章节' },
+      { type: 'chapter.delete', chapterId: 'ch2' },
+    ])],
+  });
+  const first = await runAssistantTurn({ ...fixture.options, sourceIds: ['pdf1'] });
+  assert.equal(first.status, 'pending');
+  assert.deepEqual(fixture.recorded[0].sourceIds, ['pdf1']);
 });
 
 test('对话循环：执行期失败作为结果回填，模型可以继续修正', async () => {

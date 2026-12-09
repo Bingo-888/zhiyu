@@ -32,6 +32,13 @@ export const MAX_BATCH_ATTEMPTS = 1;
 export const MAX_CONTEXT_LENGTH = 6000;
 export const MAX_HISTORY_MESSAGES = 24;
 
+// 生成目录的系统提示和快捷请求共用同一组规则，避免两处模型指令逐渐偏离。
+const OUTLINE_READ_RULE = '先用 source.read 读取选中的资料，再创建章节和任务点；'
+  + '不要只根据标题或文件名猜测内容。';
+const OUTLINE_SKIP_RULE = '没有可读文本（没有文字层、没有字幕或逐字稿）的资料请跳过，'
+  + '不要为它创建任务点，并在回复里说明跳过了哪份资料和原因。';
+const OUTLINE_SUMMARY_RULE = '完成后在回复里概括创建了哪些章节和任务点，方便核对。';
+
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export class AssistantReplyError extends Error {
@@ -270,7 +277,7 @@ function readField(index, type, field, kind, value) {
  * 参数范围、目标任务归属和同批 id。执行期的业务失败（例如重复创建）由操作层
  * 作为执行结果回填，不会抛到这里。
  */
-export function validateAssistantOperations(rawOperations, { state, projectId } = {}) {
+export function validateAssistantOperations(rawOperations, { state, projectId, sourceIds } = {}) {
   if (!Array.isArray(rawOperations)) {
     throw new AssistantReplyError('模型返回的操作不是数组', 'INVALID_OPERATIONS');
   }
@@ -284,24 +291,31 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
     );
   }
 
-  // 同一批里新建的章节在写入前只存在于这里：记下深度和父章节，用来提前发现
-  // 第四级章节、成环移动和超深移动，避免执行到一半才失败。
+  // 同一批里新建或移动的章节在写入前只存在于这里：把待写结构叠加到当前章节上，
+  // 用虚拟树提前发现第四级章节、成环移动和超深移动，避免执行到一半才失败。
   const createdChapters = new Map();
+  const pendingParents = new Map();
   const createdIds = new Set();
   const operations = [];
-
-  const pendingChainHas = (startId, predicate) => {
-    const seen = new Set();
-    let cursor = startId;
-    while (cursor && !seen.has(cursor)) {
-      seen.add(cursor);
-      if (predicate(cursor)) return true;
-      const pending = createdChapters.get(cursor);
-      // 走到已有章节时交给调用方的后代检查，不再继续向上。
-      if (!pending) break;
-      cursor = pending.parentId;
+  // 「按资料生成目录」只允许使用用户勾选的资料；普通对话不传这个范围。
+  const allowedSourceIds = Array.isArray(sourceIds) && sourceIds.length
+    ? new Set(sourceIds.filter(id => typeof id === 'string' && id))
+    : null;
+  const requireSourceScope = (index, type, sourceId) => {
+    if (allowedSourceIds && !allowedSourceIds.has(sourceId)) {
+      throw invalidOperation(index, type,
+        '这次只按选中的资料生成目录，不能使用未选中的资料「' + sourceId + '」');
     }
-    return false;
+  };
+
+  const virtualChapters = () => {
+    const rows = asArray(state?.chapters).map(chapter => pendingParents.has(chapter?.id)
+      ? { ...chapter, parentId: pendingParents.get(chapter.id) }
+      : chapter);
+    for (const [id, parentId] of createdChapters) {
+      rows.push({ id, projectId, parentId, order: 0, createdAt: 0, updatedAt: 0 });
+    }
+    return rows;
   };
 
   const requireChapter = (index, type, id) => {
@@ -352,20 +366,15 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
     } else if (type === 'chapter.create') {
       op.projectId = projectId;
       claimCreateId(index, type, op.id);
-      let depth = 1;
       if (op.parentId !== undefined && op.parentId !== null) {
-        const parent = chapterInProject(state, projectId, op.parentId);
-        if (!parent && !createdChapters.has(op.parentId)) {
+        if (!chapterInProject(state, projectId, op.parentId) && !createdChapters.has(op.parentId)) {
           throw invalidOperation(index, type, '找不到父章节「' + op.parentId + '」');
         }
-        depth = (parent
-          ? chapterDepth(state.chapters, parent.id)
-          : createdChapters.get(op.parentId).depth) + 1;
-        if (depth > MAX_CHAPTER_DEPTH) {
+        if (chapterDepth(virtualChapters(), op.parentId) + 1 > MAX_CHAPTER_DEPTH) {
           throw invalidOperation(index, type, '学习目录最多三级章节');
         }
       }
-      if (op.id) createdChapters.set(op.id, { depth, parentId: op.parentId ?? null });
+      if (op.id) createdChapters.set(op.id, op.parentId ?? null);
     } else if (type === 'chapter.update') {
       const chapter = requireChapter(index, type, op.chapterId);
       if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'parentId')) {
@@ -375,25 +384,20 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
       // 否则同一批里前面已执行的操作会在后面失败时留下半截结果。
       if (op.parentId !== undefined && op.parentId !== null) {
         if (op.parentId === chapter.id) throw invalidOperation(index, type, '不能把章节移动到自身下');
-        const parent = chapterInProject(state, projectId, op.parentId);
-        if (!parent && !createdChapters.has(op.parentId)) {
-          throw invalidOperation(index, type, '找不到父章节「' + op.parentId + '」');
-        }
-        const descendants = new Set(chapterDescendantIds(state.chapters, chapter.id));
-        if (parent && descendants.has(parent.id)) {
+        const virtual = virtualChapters();
+        const parent = virtual.find(item => item?.id === op.parentId && item?.projectId === projectId);
+        if (!parent) throw invalidOperation(index, type, '找不到父章节「' + op.parentId + '」');
+        // 父章节也可能是这一批刚建的：虚拟树已经包含同批的移动和新建，成环会在这里暴露。
+        if (chapterDescendantIds(virtual, chapter.id).includes(parent.id)) {
           throw invalidOperation(index, type, '不能把章节移动到自己的子章节下');
         }
-        // 父章节也可能是这一批刚建的：沿新建链向上走，能走到自己或自己的后代就是成环。
-        if (!parent && pendingChainHas(op.parentId,
-          id => id === chapter.id || descendants.has(id))) {
-          throw invalidOperation(index, type, '不能把章节移动到自己的子章节下');
-        }
-        const parentDepth = parent
-          ? chapterDepth(state.chapters, parent.id)
-          : createdChapters.get(op.parentId).depth;
-        if (parentDepth + chapterSubtreeHeight(state.chapters, chapter.id) > MAX_CHAPTER_DEPTH) {
+        if (chapterDepth(virtual, parent.id)
+          + chapterSubtreeHeight(virtual, chapter.id) > MAX_CHAPTER_DEPTH) {
           throw invalidOperation(index, type, '移动后章节将超过三级');
         }
+        pendingParents.set(chapter.id, parent.id);
+      } else if (op.parentId === null) {
+        pendingParents.set(chapter.id, null);
       }
     } else if (type === 'chapter.move' || type === 'chapter.delete') {
       requireChapter(index, type, op.chapterId);
@@ -407,6 +411,7 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
       if (!sourceId) throw invalidOperation(index, type, 'material 缺少 sourceId');
       const source = sourceInProject(state, projectId, sourceId);
       if (!source) throw invalidOperation(index, type, '找不到任务点引用的资料「' + sourceId + '」');
+      requireSourceScope(index, type, sourceId);
       const normalized = normalizeMaterial(source, { ...op.material, sourceId });
       if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
       op.material = normalized.material;
@@ -425,6 +430,7 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
         if (!sourceId) throw invalidOperation(index, type, 'material 缺少 sourceId');
         const source = sourceInProject(state, projectId, sourceId);
         if (!source) throw invalidOperation(index, type, '找不到任务点引用的资料「' + sourceId + '」');
+        requireSourceScope(index, type, sourceId);
         const normalized = normalizeMaterial(source, { ...op.material, sourceId });
         if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
         op.material = normalized.material;
@@ -435,6 +441,7 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
       op.projectId = projectId;
       const source = sourceInProject(state, projectId, op.sourceId);
       if (!source) throw invalidOperation(index, type, '找不到要读取的资料「' + op.sourceId + '」');
+      requireSourceScope(index, type, op.sourceId);
       const normalized = normalizeReadRequest(source, { locator: op.locator, offset: op.offset });
       if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
       op.locator = normalized.request.locator;
@@ -531,20 +538,20 @@ export function outlineGenerationPrompt(sources, { instruction = '', regenerate 
   const chosen = asArray(sources).filter(source => source && typeof source.id === 'string' && source.id);
   const lines = [
     regenerate
-      ? '请根据下面的资料重新整理当前项目的学习目录：'
+      ? '请根据下面的资料重新生成当前项目的学习目录：'
       : '请根据下面的资料生成学习目录：',
     ...chosen.map(source => '- ' + describeSource(source)),
     '',
     '要求：',
-    '1. 先用 source.read 读取这些资料的必要内容，再创建章节和任务点；不要只根据标题或文件名猜测内容。',
+    '1. ' + OUTLINE_READ_RULE,
     '2. 学习目录最多三级章节；每个任务点都必须是 material 类型，'
       + '引用上面选中的资料，并写明页码范围、电子书章节或视频时间/百分比，以及完成标准。',
-    '3. 没有可读文本（没有文字层、没有字幕或逐字稿）的资料请跳过，不要为它创建任务点，'
-      + '并在回复里说明跳过了哪份资料和原因。',
-    '4. 完成后在回复里用一两句话概括创建了哪些章节和任务点，方便我检查。',
+    '3. ' + OUTLINE_SKIP_RULE,
+    '4. ' + OUTLINE_SUMMARY_RULE,
   ];
   if (regenerate) {
-    lines.push('5. 当前目录已有内容：优先用改名、移动或新建来调整；需要删除章节或任务点时先说明原因，我会确认。');
+    lines.push('5. 当前目录已有内容：请重新生成一套完整目录。先用 chapter.delete/taskPoint.delete '
+      + '移除不再适用的章节和任务点（删除会请我确认），再创建新的章节和任务点；仍然合适的部分可以保留。');
   }
   const extra = textOf(instruction).trim();
   if (extra) lines.push('补充要求：' + extra);
@@ -573,11 +580,9 @@ export function assistantSystemPrompt(context) {
     + '- 删除、跨父章节移动等危险操作会先请用户确认，不要重复发送已执行的操作。\n'
     + '- 学习目录最多三级章节；任务点必须引用项目内的资料，'
     + '并写明资料范围和完成标准（视频默认 90%，PDF/电子书默认 100%）。\n'
-    + '- 用户要求生成或重新整理学习目录时，先按需用 source.read 读取选定的资料，再创建章节和任务点；'
-    + '不要只根据标题或文件名猜测内容。\n'
-    + '- 没有可读文本的资料（没有文字层、没有字幕或逐字稿）不要为它创建任务点；'
-    + '请在 reply 里说明跳过了哪份资料和原因。\n'
-    + '- 生成或调整完成后，在 reply 里概括创建了哪些章节和任务点，方便用户核对。\n'
+    + '- 用户要求生成或重新整理学习目录时，' + OUTLINE_READ_RULE + '\n'
+    + '- ' + OUTLINE_SKIP_RULE + '\n'
+    + '- ' + OUTLINE_SUMMARY_RULE + '\n'
     + '- 需要引用资料原文时，先用 source.read 读取对应的页、章节或时间段，再基于返回的文字回答；'
     + '回复里要写明页码、章节或时间点（例如「第 2 页」「第一章」「00:04」）。\n'
     + '- 长资料会分块返回；需要更多内容时用上一轮结果里的 nextOffset 作为 offset 继续读取。\n'
@@ -810,6 +815,7 @@ export async function runAssistantTurn({
   execute,
   read,
   record,
+  sourceIds = null,
   trustDanger = false,
   now = Date.now,
 }) {
@@ -826,7 +832,7 @@ export async function runAssistantTurn({
 
   const persist = async fields => {
     const message = newMessage({
-      projectId, conversationId, seq: seq++, createdAt: now(), ...fields,
+      projectId, conversationId, seq: seq++, createdAt: now(), sourceIds, ...fields,
     });
     await record(message);
     created.push(message);
@@ -846,7 +852,7 @@ export async function runAssistantTurn({
     try {
       const text = responseText(profile.kind, await transport(request));
       ({ reply, operations } = parseAssistantReply(text));
-      operations = validateAssistantOperations(operations, { state, projectId });
+      operations = validateAssistantOperations(operations, { state, projectId, sourceIds });
     } catch (error) {
       if (!(error instanceof AssistantReplyError)) throw error;
       // 超量操作要求分批，与「格式/参数修复」各用一次机会，互不挤占。
@@ -903,6 +909,7 @@ export async function resumeAssistantTurn({
   execute,
   read,
   record,
+  sourceIds = null,
   trustDanger = false,
   now = Date.now,
 }) {
@@ -922,9 +929,11 @@ export async function resumeAssistantTurn({
   await record(updated);
   const thread = asArray(history).map(item => (item?.id === updated.id ? updated : item));
   if (!thread.some(item => item?.id === updated.id)) thread.push(updated);
+  // 待确认消息记下了本次请求的资料范围；确认后继续的轮次仍只能用这些资料。
+  const scope = asArray(message.sourceIds).length ? message.sourceIds : sourceIds;
   return runAssistantTurn({
     profile, transport, state, projectId, conversationId, history: thread,
-    execute, read, record, trustDanger, now,
+    execute, read, record, sourceIds: scope, trustDanger, now,
   });
 }
 

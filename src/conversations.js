@@ -29,6 +29,12 @@ function records(value) {
   return Array.isArray(value) ? value.filter(item => item && typeof item === 'object' && !Array.isArray(item)) : [];
 }
 
+function sourceIdList(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim()))]
+    .slice(0, 50);
+}
+
 export function normalizeConversation(raw, now = Date.now()) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
   const title = text(raw.title).trim();
@@ -58,6 +64,7 @@ export function normalizeMessage(raw, now = Date.now()) {
     text: text(raw.text),
     operations: records(raw.operations),
     results: records(raw.results),
+    sourceIds: sourceIdList(raw.sourceIds),
     error: text(raw.error).trim() || null,
     status,
     seq: Math.max(0, Math.round(Number(raw.seq) || 0)),
@@ -93,6 +100,7 @@ export function newMessage({
   text: body = '',
   operations = [],
   results = [],
+  sourceIds = [],
   error = null,
   status = 'done',
   seq = 0,
@@ -108,6 +116,7 @@ export function newMessage({
     text: body,
     operations,
     results,
+    sourceIds,
     error,
     status,
     seq,

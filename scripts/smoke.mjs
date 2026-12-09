@@ -1226,6 +1226,8 @@ async function browse(page, destination) {
   const assistant = page.locator('[data-assistant-panel]');
   await assistant.waitFor({ state: 'visible' });
   const assistantThread = assistant.getByRole('log', { name: '对话消息' });
+  assert.equal(await assistant.getByRole('button', { name: '按资料生成目录' }).count(), 1,
+    '空对话只显示一个按资料生成目录入口');
   const viewportWidth = await page.evaluate(() => innerWidth);
   const panelBox = await assistant.boundingBox();
   assert.ok(panelBox && panelBox.x + panelBox.width <= viewportWidth + 1, '桌面 AI 面板应停靠在右侧');
@@ -1362,7 +1364,7 @@ async function browse(page, destination) {
   await assistantThread.getByText('目录生成完成。').waitFor();
   const outlineRequests = mockAi.requests.slice(beforeOutline);
   const outlinePrompt = outlineRequests[0].messages.filter(message => message.role === 'user').at(-1).content;
-  assert.match(outlinePrompt, /根据下面的资料(生成|重新整理)/,
+  assert.match(outlinePrompt, /根据下面的资料/,
     '快捷入口应把选中的资料转成目录请求');
   assert.match(outlinePrompt, /阅读测试/, '目录请求应包含勾选的讲义');
   assert.match(outlinePrompt, /扫描讲义/, '目录请求应包含勾选的扫描版');

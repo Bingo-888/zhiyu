@@ -14,7 +14,7 @@ function sourcesOf(state, projectId) {
     .filter(source => source?.projectId === projectId);
 }
 
-function orderedSources(state, projectId) {
+export function projectSources(state, projectId) {
   return sourcesOf(state, projectId).sort((a, b) =>
     (Number(a?.created) || 0) - (Number(b?.created) || 0)
     || String(a?.title || '').localeCompare(String(b?.title || ''), 'zh-CN'));
@@ -41,7 +41,7 @@ function sourceRow(source) {
 }
 
 export function projectSourcesSection(project, state) {
-  const sources = orderedSources(state, project.id);
+  const sources = projectSources(state, project.id);
   return '<section class="section project-sources">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('library') + '</span>'
@@ -62,7 +62,7 @@ export function projectSourcesSection(project, state) {
 
 export function bindProjectSources(root, project, state, refresh) {
   if (!root) return;
-  const sources = orderedSources(state, project.id);
+  const sources = projectSources(state, project.id);
   hydrateCovers(root, sources, { store: 'sources' });
   for (const button of root.querySelectorAll('[data-remove-source]')) {
     button.onclick = () => {
