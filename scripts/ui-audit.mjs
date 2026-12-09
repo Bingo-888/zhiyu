@@ -104,7 +104,7 @@ cards[2].schedule.due = new Date(now + 2 * day).toISOString();
 cards[3].schedule.due = new Date(now + 6 * day).toISOString();
 
 const seedPayload = {
-  version: 3,
+  version: 4,
   stores: {
     projects: [],
     chapters: [['projectId', 'projectId', { unique: false }]],
@@ -113,6 +113,8 @@ const seedPayload = {
     decks: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]],
     cards: [['projectId', 'projectId', { unique: false }], ['deckId', 'deckId', { unique: false }]],
     quizzes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]],
+    conversations: [['projectId', 'projectId', { unique: false }]],
+    messages: [['projectId', 'projectId', { unique: false }], ['conversationId', 'conversationId', { unique: false }]],
     resources: [],
     files: [],
     settings: [],
@@ -191,7 +193,39 @@ const seedPayload = {
       ['thumb:audit-source-video', { __cover: coverSvg('特征值', '#1d4ed8', '#0f172a', 640, 360) }],
     ],
     cards: cards.map(card => [card.id, card]),
-    settings: [],
+    conversations: [
+      ['audit-conv-1', {
+        id: 'audit-conv-1', projectId: 'audit-project', title: '按讲义整理目录',
+        createdAt: now - 2 * hour, updatedAt: now - hour,
+      }],
+    ],
+    messages: [
+      ['audit-msg-1', {
+        id: 'audit-msg-1', projectId: 'audit-project', conversationId: 'audit-conv-1', role: 'user',
+        text: '把第一章拆成两节，并加一个阅读任务点。', operations: [], results: [],
+        seq: 1, status: 'done', createdAt: now - 2 * hour,
+      }],
+      ['audit-msg-2', {
+        id: 'audit-msg-2', projectId: 'audit-project', conversationId: 'audit-conv-1', role: 'assistant',
+        text: '已经拆成两节，并创建了引用讲义的阅读任务点。',
+        operations: [
+          { type: 'chapter.create', id: 'audit-ch-new', title: '第一节 行列式的性质' },
+          { type: 'taskPoint.create', chapterId: 'audit-ch-new', title: '阅读讲义第 1–2 页' },
+        ],
+        results: [
+          { ok: true, type: 'chapter.create', label: '创建章节', message: '创建章节成功：章节「第一节 行列式的性质」' },
+          { ok: true, type: 'taskPoint.create', label: '创建任务点', message: '创建任务点成功：任务点「阅读讲义第 1–2 页」' },
+        ],
+        seq: 2, status: 'done', createdAt: now - hour,
+      }],
+    ],
+    settings: [
+      ['profiles', [{
+        id: 'audit-profile', name: '示例模型', kind: 'compatible',
+        endpoint: 'https://api.example.com/v1', model: 'mock-model', key: '', remember: false,
+        speechEndpoint: '', speechModel: '', speechKey: '',
+      }]],
+    ],
     annotations: [],
   },
 };
@@ -693,6 +727,42 @@ async function assertDialogBounds(page, matrix, name) {
   }
 }
 
+async function assertAssistantPanel(page, matrix, spec) {
+  const state = await page.evaluate(() => {
+    const panel = document.querySelector('[data-assistant-panel]');
+    if (!panel) return null;
+    const rect = panel.getBoundingClientRect();
+    const composer = panel.querySelector('.assistant-composer');
+    const input = panel.querySelector('.assistant-composer textarea');
+    return {
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      viewport: { width: innerWidth, height: innerHeight },
+      thread: Boolean(panel.querySelector('[data-assistant-thread]')),
+      messageCount: panel.querySelectorAll('.assistant-message').length,
+      input: Boolean(input) && input.getBoundingClientRect().height > 0,
+      composerBottom: composer ? composer.getBoundingClientRect().bottom : 0,
+    };
+  });
+  if (!state) { reportFailure(matrix, 'AI 助手: 面板没有打开'); return; }
+  if (state.messageCount < 2) reportFailure(matrix, 'AI 助手: 应显示已保存的对话消息');
+  if (!state.thread) reportFailure(matrix, 'AI 助手: 缺少消息列表');
+  if (!state.input) reportFailure(matrix, 'AI 助手: 缺少消息输入框');
+  if (Math.abs(state.rect.height - state.viewport.height) > 1 || state.rect.y > 1) {
+    reportFailure(matrix, 'AI 助手: 面板应占满视口高度');
+  }
+  if (spec.width < 720) {
+    if (Math.abs(state.rect.x) > 1 || Math.abs(state.rect.width - state.viewport.width) > 1) {
+      reportFailure(matrix, 'AI 助手: 窄屏应全屏显示');
+    }
+  } else if (state.rect.x + state.rect.width > state.viewport.width + 1
+    || state.rect.x < state.viewport.width - 460) {
+    reportFailure(matrix, 'AI 助手: 桌面应停靠在右侧侧栏');
+  }
+  if (state.composerBottom > state.viewport.height + 1) {
+    reportFailure(matrix, 'AI 助手: 输入区超出视口');
+  }
+}
+
 async function auditMatrix(browser, spec) {
   const label = [spec.ui, spec.mode, spec.width];
   const matrix = { ...spec, label: label.join('-') };
@@ -734,6 +804,18 @@ async function auditMatrix(browser, spec) {
         await closeDialog(page, matrix, '新建项目');
       }
     }
+    // AI 学习助手面板：桌面为右侧侧栏，窄屏为全屏，内容与输入区都在视口内。
+    await page.evaluate(() => { location.hash = 'project/audit-project/outline'; });
+    await page.waitForTimeout(60);
+    await page.waitForFunction(() =>
+      document.querySelector('#content h1')?.textContent?.trim() === '线性代数学习项目',
+    null, { timeout: 15000 });
+    await page.locator('[data-command="toggle-assistant"]').click();
+    await page.locator('[data-assistant-panel]').waitFor({ state: 'visible' });
+    await capture(page, matrix, 'project-assistant');
+    await assertAssistantPanel(page, matrix, spec);
+    await page.locator('[data-assistant-panel] [data-assistant-close]').click();
+    await page.locator('[data-assistant-panel]').waitFor({ state: 'hidden' });
     await auditAppearance(page, spec, matrix);
   } catch (error) {
     reportFailure(matrix, '执行失败 ' + (error?.message || error));
@@ -1647,7 +1729,7 @@ async function auditReaderMatrix(browser, spec) {
     await page.waitForFunction(() => /已导入/.test(document.getElementById('toast')?.textContent || ''),
       null, { timeout: 20000 });
     const ids = await page.evaluate(() => new Promise((resolveIds, rejectIds) => {
-      const req = indexedDB.open('zhiyu', 3);
+      const req = indexedDB.open('zhiyu', 4);
       req.onsuccess = () => {
         const db = req.result;
         const tx = db.transaction('resources', 'readonly');
@@ -1802,7 +1884,7 @@ try {
 
 console.log('截图目录: ' + shotsDir);
 console.log('截图数量: ' + shotCount + ' / '
-  + (matrices.length * (routes.length + 1) + expectedReaderShots));
+  + (matrices.length * (routes.length + 2) + expectedReaderShots));
 console.log('矩阵: ' + matrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width).join(', '));
 console.log('阅读矩阵: ' + readerMatrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)

@@ -16,6 +16,8 @@ const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.wasm': 'application/wasm', '.pdf': 'application/pdf',
 };
+// 冒烟用的假模型：每次请求弹出一条脚本回复，脚本用完后返回空操作结束循环。
+const mockAi = { replies: [], requests: [] };
 const server = createServer(async (request, response) => {
   if (request.url === '/favicon.ico') { response.writeHead(204).end(); return; }
   if (request.method === 'OPTIONS') {
@@ -27,6 +29,16 @@ const server = createServer(async (request, response) => {
   }
   try {
     const path = new URL(request.url, 'http://127.0.0.1').pathname;
+    if (request.method === 'POST' && path === '/v1/chat/completions') {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      mockAi.requests.push(JSON.parse(body || '{}'));
+      const content = mockAi.replies.shift()
+        ?? JSON.stringify({ reply: '没有更多要调整的内容。', operations: [] });
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      return;
+    }
     const root = resolve('dist');
     const target = resolve(root, '.' + (path === '/' ? '/index.html' : path));
     if (!target.startsWith(root) || !path.startsWith('/')) throw new Error('Invalid path');
@@ -464,7 +476,7 @@ async function browse(page, destination) {
 
   const readOutline = () => page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 3);
+      const request = indexedDB.open('zhiyu', 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1098,7 +1110,7 @@ async function browse(page, destination) {
 
   const copies = await page.evaluate(async names => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 3);
+      const request = indexedDB.open('zhiyu', 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1123,7 +1135,7 @@ async function browse(page, destination) {
 
   const annotations = await page.evaluate(async ({ firstId, secondId }) => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 3);
+      const request = indexedDB.open('zhiyu', 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1147,7 +1159,7 @@ async function browse(page, destination) {
   await page.getByText('项目内还没有资料').waitFor();
   const cleared = await page.evaluate(async sourceId => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 3);
+      const request = indexedDB.open('zhiyu', 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1179,9 +1191,92 @@ async function browse(page, destination) {
   await openProjectSources(projectName);
   await page.locator('.source-row', { hasText: '阅读测试' }).waitFor();
   assert.equal(await page.locator('.source-row').count(), files.length, '第一个项目的资料不应受第二个项目移除影响');
+
+  // 项目 AI 助手：配置假模型 → 对话创建章节 → 刷新后对话与目录仍在 → 新建/改名/切换/删除对话。
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
+  await heading('设置').waitFor();
+  await page.getByRole('button', { name: '添加 API', exact: true }).click();
+  const apiDialog = page.getByRole('dialog');
+  await apiDialog.getByLabel('名称', { exact: true }).fill('冒烟模型');
+  await apiDialog.getByLabel('API 基础地址', { exact: true }).fill(base + '/v1');
+  await apiDialog.getByLabel('模型名称', { exact: true }).fill('mock-model');
+  await apiDialog.getByRole('button', { name: '保存接口', exact: true }).click();
+  await apiDialog.waitFor({ state: 'hidden' });
+  await page.getByText('冒烟模型').waitFor();
+
+  await page.getByRole('navigation').getByRole('link', { name: '项目' }).click();
+  await heading('项目').waitFor();
+  await page.getByRole('link', { name: new RegExp(projectName) }).first().click();
+  await heading(projectName).waitFor();
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  const assistant = page.locator('[data-assistant-panel]');
+  await assistant.waitFor({ state: 'visible' });
+  const assistantThread = assistant.getByRole('log', { name: '对话消息' });
+  const viewportWidth = await page.evaluate(() => innerWidth);
+  const panelBox = await assistant.boundingBox();
+  assert.ok(panelBox && panelBox.x + panelBox.width <= viewportWidth + 1, '桌面 AI 面板应停靠在右侧');
+  mockAi.replies.push(JSON.stringify({
+    reply: '先把目录拆成两章。',
+    operations: [
+      { type: 'chapter.create', id: 'ai-ch-1', title: '第三章 向量空间' },
+      { type: 'chapter.create', id: 'ai-ch-2', title: '第一节 线性相关', parentId: 'ai-ch-1' },
+    ],
+  }));
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('按讲义把目录拆成两章');
+  await assistant.getByRole('button', { name: '发送', exact: true }).click();
+  await assistant.locator('.assistant-operation.is-ok').nth(1).waitFor();
+  assert.equal(await assistant.locator('.assistant-operation.is-ok').count(), 2,
+    '假模型返回的两个创建章节操作都应执行');
+  assert.equal(mockAi.requests.length, 2, '执行完操作后应把结果回填给模型继续一轮');
+  assert.match(JSON.stringify(mockAi.requests[1].messages), /创建章节成功/, '模型应看到执行结果');
+  await assistantThread.getByText('先把目录拆成两章。').waitFor();
+  await assistant.getByRole('button', { name: '关闭 AI 学习助手' }).click();
+  await assistant.waitFor({ state: 'hidden' });
+
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await page.locator('.outline-title', { hasText: '第三章 向量空间' }).waitFor();
+  await page.locator('.outline-children .outline-title', { hasText: '第一节 线性相关' }).waitFor();
+
+  // 刷新后对话、消息和 AI 创建的目录都还在。
+  await page.reload();
+  await heading(projectName).waitFor();
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await assistant.waitFor({ state: 'visible' });
+  await assistantThread.getByText('按讲义把目录拆成两章').waitFor();
+  await assistantThread.getByText('先把目录拆成两章。').waitFor();
+  if (destination === 'browser') {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const narrow = await assistant.boundingBox();
+    assert.ok(narrow && narrow.x <= 1 && narrow.width >= 374, '窄屏 AI 面板应占满宽度');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      'AI 面板不应造成横向溢出');
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+
+  // 多条对话：新建、改名、切换、删除。
+  await assistant.getByRole('button', { name: '新建对话' }).click();
+  await assistant.getByRole('button', { name: '重命名对话' }).click();
+  const renameDialog = page.getByRole('dialog');
+  await renameDialog.getByLabel('对话名称').fill('向量空间讨论');
+  await renameDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await renameDialog.waitFor({ state: 'hidden' });
+  assert.equal(await assistant.getByLabel('当前对话').locator('option:checked').textContent(),
+    '向量空间讨论', '改名后应选中新的对话名称');
+  await assistant.getByLabel('当前对话').selectOption({ label: '按讲义把目录拆成两章' });
+  await assistantThread.getByText('先把目录拆成两章。').waitFor();
+  await assistant.getByLabel('当前对话').selectOption({ label: '向量空间讨论' });
+  await assistant.getByRole('button', { name: '删除对话' }).click();
+  const deleteDialog = page.getByRole('dialog');
+  await deleteDialog.getByRole('button', { name: '删除', exact: true }).click();
+  await deleteDialog.waitFor({ state: 'hidden' });
+  const conversationLabels = await assistant.getByLabel('当前对话').locator('option').allTextContents();
+  assert.ok(!conversationLabels.includes('向量空间讨论'), '删除的对话不应再出现在列表里');
+  assert.ok(conversationLabels.includes('按讲义把目录拆成两章'), '删除后应切回剩余对话');
+
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
+    + 'AI conversation creating chapters and conversation management, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }
 

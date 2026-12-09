@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import initSqlJs from 'sql.js';
 import { createCard, dueCards, reviewCard, reviewChoices } from '../src/cards.js';
 import { exportApkg, importApkg, readAnkiText, writeAnkiText } from '../src/anki.js';
-import { chatRequest, endpoint, generate, parseGeneratedCards, responseText, splitSource } from '../src/ai.js';
+import {
+  chatMessagesRequest, chatRequest, endpoint, generate, parseGeneratedCards, responseText, splitSource,
+} from '../src/ai.js';
 import { readSubtitles, subtitleTranscript } from '../src/subtitles.js';
 import { resourceProgress } from '../src/resource-progress.js';
 
@@ -74,6 +76,29 @@ test('不同模型协议生成正确请求与文本，HTTP 仅允许本机接口
   assert.equal(endpoint('http://localhost:8000/v1/'), 'http://localhost:8000/v1');
   assert.throws(() => endpoint('http://example.com/v1'));
   assert.throws(() => endpoint('https://user@example.com/v1'));
+});
+
+test('多轮对话请求按三种协议转换角色，并把系统提示放在协议要求的位置', () => {
+  const profile = { model: 'test-model', key: 'test-token', endpoint: 'https://example.com/v1/' };
+  const messages = [
+    { role: 'user', content: '你好' },
+    { role: 'assistant', content: '我是助手' },
+    { role: 'user', content: '继续' },
+  ];
+  const compatible = chatMessagesRequest({ ...profile, kind: 'compatible' }, '系统提示', messages);
+  assert.equal(compatible.url, 'https://example.com/v1/chat/completions');
+  assert.deepEqual(compatible.body.messages[0], { role: 'system', content: '系统提示' });
+  assert.deepEqual(compatible.body.messages.slice(1), messages);
+
+  const anthropic = chatMessagesRequest({ ...profile, kind: 'anthropic' }, '系统提示', messages);
+  assert.equal(anthropic.body.system, '系统提示');
+  assert.deepEqual(anthropic.body.messages, messages);
+  assert.equal(anthropic.headers['x-api-key'], 'test-token');
+
+  const google = chatMessagesRequest({ ...profile, kind: 'google' }, '系统提示', messages);
+  assert.equal(google.body.systemInstruction.parts[0].text, '系统提示');
+  assert.deepEqual(google.body.contents.map(part => part.role), ['user', 'model', 'user']);
+  assert.equal(google.body.contents[0].parts[0].text, '你好');
 });
 
 test('长章节分段总结后生成去重卡片，并拦截无效模型格式', async () => {

@@ -1,5 +1,5 @@
 const DATABASE_NAME = 'zhiyu';
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 4;
 const STORE_SCHEMA = {
   projects: {},
   chapters: { indexes: [['projectId', 'projectId', { unique: false }]] },
@@ -8,6 +8,13 @@ const STORE_SCHEMA = {
   decks: { indexes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]] },
   cards: { indexes: [['projectId', 'projectId', { unique: false }], ['deckId', 'deckId', { unique: false }]] },
   quizzes: { indexes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]] },
+  conversations: { indexes: [['projectId', 'projectId', { unique: false }]] },
+  messages: {
+    indexes: [
+      ['projectId', 'projectId', { unique: false }],
+      ['conversationId', 'conversationId', { unique: false }],
+    ],
+  },
   resources: {},
   files: {},
   settings: {},

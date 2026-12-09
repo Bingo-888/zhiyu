@@ -1330,6 +1330,236 @@ html[data-ui="winui"] .view-toggle {
   gap: var(--sp-3);
 }
 
+/* AI 学习助手 ------------------------------------------------------------- */
+.assistant-panel {
+  position: fixed;
+  z-index: 40;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  min-width: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+}
+
+.assistant-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--divider);
+}
+
+.assistant-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.assistant-heading h2 {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-title);
+}
+
+.assistant-heading p {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.assistant-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--divider);
+}
+
+.assistant-toolbar select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.assistant-thread {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+  padding: var(--sp-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.assistant-message {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--sp-3);
+  border-radius: var(--radius-inset);
+  font-size: var(--fs-body);
+  line-height: var(--lh-prose);
+}
+
+.assistant-message.is-user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.assistant-message.is-assistant {
+  background: var(--surface-2);
+}
+
+.assistant-message.is-error {
+  border: 1px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+
+.assistant-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant-error {
+  margin: 0;
+  color: var(--on-danger-soft);
+  overflow-wrap: anywhere;
+}
+
+.assistant-operations {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+}
+
+.assistant-operation {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.assistant-operation-icon {
+  display: inline-flex;
+  flex: none;
+  padding-top: 2px;
+}
+
+.assistant-operation-icon .icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.assistant-operation.is-ok {
+  color: var(--on-accent-soft);
+}
+
+.assistant-operation.is-failed {
+  color: var(--danger);
+}
+
+.assistant-operation.is-skipped {
+  color: var(--text-3);
+}
+
+.assistant-confirm {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inset);
+  background: var(--surface);
+}
+
+.assistant-confirm-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-strong);
+}
+
+.assistant-empty {
+  margin: auto;
+  max-width: 40ch;
+  padding: var(--sp-4);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.assistant-empty h3 {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+}
+
+.assistant-empty p {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+}
+
+.assistant-composer {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4) max(var(--sp-4), env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+}
+
+.assistant-composer textarea {
+  min-height: 64px;
+  max-height: 160px;
+}
+
+.assistant-composer-empty {
+  justify-items: start;
+}
+
+.assistant-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.assistant-composer-actions select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.assistant-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.assistant-status:empty {
+  display: none;
+}
+
+@media (max-width: 719px) {
+  .assistant-panel {
+    width: 100%;
+    border-left: 0;
+    box-shadow: none;
+  }
+}
+
 /* Responsive ------------------------------------------------------------- */
 @media (max-width: 1120px) {
   .overview-grid {

@@ -4,6 +4,7 @@ import {
   createProjectExecutor,
   normalizeProject,
 } from './project-ops.js';
+import { normalizeConversation, normalizeMessage } from './conversations.js';
 
 export const executeProjectOperation = createProjectExecutor(commitChanges);
 
@@ -26,6 +27,12 @@ export async function loadProjectWorkspace() {
   const workspace = Object.fromEntries(entries);
   workspace.projects = (workspace.projects || [])
     .map(item => normalizeProject(item))
+    .filter(Boolean);
+  workspace.conversations = (workspace.conversations || [])
+    .map(item => normalizeConversation(item))
+    .filter(Boolean);
+  workspace.messages = (workspace.messages || [])
+    .map(item => normalizeMessage(item))
     .filter(Boolean);
   return workspace;
 }

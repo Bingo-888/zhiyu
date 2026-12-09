@@ -1,0 +1,523 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ASSISTANT_OPERATIONS,
+  MAX_ASSISTANT_ROUNDS,
+  MAX_OPERATIONS_PER_ROUND,
+  MAX_REPAIR_ATTEMPTS,
+  buildChatMessages,
+  cancelPendingTurn,
+  parseAssistantReply,
+  projectContext,
+  resumeAssistantTurn,
+  runAssistantTurn,
+  validateAssistantOperations,
+} from '../src/project-ai.js';
+import { createProjectExecutor } from '../src/project-ops.js';
+
+function baseState() {
+  return {
+    projects: [
+      { id: 'p1', title: '线性代数', createdAt: 1, updatedAt: 1 },
+      { id: 'p2', title: '另一个项目', createdAt: 1, updatedAt: 1 },
+    ],
+    chapters: [
+      { id: 'ch1', projectId: 'p1', parentId: null, title: '第一章 行列式', order: 0, createdAt: 1, updatedAt: 1 },
+      { id: 'ch2', projectId: 'p1', parentId: 'ch1', title: '第一节 定义', order: 0, createdAt: 1, updatedAt: 1 },
+      { id: 'other', projectId: 'p2', parentId: null, title: '别的章节', order: 0, createdAt: 1, updatedAt: 1 },
+    ],
+    taskPoints: [
+      {
+        id: 'tp1', projectId: 'p1', chapterId: 'ch1', title: '阅读讲义', order: 0, type: 'material',
+        material: {
+          sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 }, target: { percent: 100 },
+        },
+        completedAt: null, createdAt: 1, updatedAt: 1,
+      },
+      {
+        id: 'tp-other', projectId: 'p2', chapterId: 'other', title: '别的任务点', order: 0, type: 'material',
+        material: {
+          sourceId: 'pdf2', locator: { kind: 'pages', start: 1, end: 2 }, target: { percent: 100 },
+        },
+        completedAt: null, createdAt: 1, updatedAt: 1,
+      },
+    ],
+    sources: [
+      {
+        id: 'pdf1', projectId: 'p1', kind: 'pdf', title: '讲义', filename: 'a.pdf',
+        size: 10, pageCount: 20, created: 1, updatedAt: 1,
+      },
+      {
+        id: 'pdf2', projectId: 'p2', kind: 'pdf', title: '别的讲义', filename: 'b.pdf',
+        size: 10, pageCount: 20, created: 1, updatedAt: 1,
+      },
+    ],
+    conversations: [],
+    messages: [],
+  };
+}
+
+function validate(operations, state = baseState(), projectId = 'p1') {
+  return validateAssistantOperations(operations, { state, projectId });
+}
+
+test('解析模型回复：纯 JSON、代码块和夹在说明文字中的 JSON 都能读出回复与操作', () => {
+  assert.deepEqual(parseAssistantReply('{"reply":"你好","operations":[]}'), { reply: '你好', operations: [] });
+  assert.deepEqual(
+    parseAssistantReply('```json\n{"reply":"建好了","operations":[{"type":"chapter.create","title":"第一章"}]}\n```'),
+    { reply: '建好了', operations: [{ type: 'chapter.create', title: '第一章' }] },
+  );
+  assert.deepEqual(
+    parseAssistantReply('好的，结果如下：\n{"reply":"完成","operations":[]}\n希望有帮助。'),
+    { reply: '完成', operations: [] },
+  );
+  // 没有回复文字时允许只有操作。
+  assert.deepEqual(parseAssistantReply('{"operations":[]}'), { reply: '', operations: [] });
+});
+
+test('解析模型回复：非法 JSON 和错误结构给出可读中文错误', () => {
+  assert.throws(() => parseAssistantReply('我建议先建两章，然后……'), error => {
+    assert.equal(error.code, 'INVALID_JSON');
+    assert.match(error.message, /JSON/);
+    return true;
+  });
+  assert.throws(() => parseAssistantReply(''), /没有返回内容/);
+  assert.throws(() => parseAssistantReply('["不是对象"]'), error => {
+    assert.equal(error.code, 'INVALID_JSON');
+    return true;
+  });
+  assert.throws(() => parseAssistantReply('{"reply":42,"operations":[]}'), error => {
+    assert.equal(error.code, 'INVALID_REPLY');
+    assert.match(error.message, /reply/);
+    return true;
+  });
+  assert.throws(() => parseAssistantReply('{"reply":"x","operations":{}}'), error => {
+    assert.equal(error.code, 'INVALID_REPLY');
+    assert.match(error.message, /operations/);
+    return true;
+  });
+});
+
+test('校验操作：未知操作、缺少参数、多余字段和跨项目目标都被拒绝', () => {
+  const rejects = [
+    [[{ type: 'project.delete', projectId: 'p1' }], /不支持的项目操作/],
+    [[{ type: 'chapter.create', title: '   ' }], /第 1 个操作/],
+    [[{ type: 'chapter.create', title: '第一章', projectId: 'p2' }], /不支持的字段/],
+    [[{ type: 'chapter.update', chapterId: 'ch1' }], /至少需要/],
+    [[{ type: 'chapter.move', chapterId: 'ch1', direction: 'left' }], /up|down/],
+    [[{ type: 'chapter.delete', chapterId: 'other' }], /当前项目/],
+    [[{ type: 'taskPoint.delete', taskPointId: 'tp-other' }], /当前项目/],
+    [[{ type: 'chapter.create', title: '第一章', parentId: 'missing' }], /父章节/],
+    [[{ type: 'taskPoint.create', chapterId: 'ch1', title: '任务', material: { sourceId: 'pdf2', locator: { kind: 'pages', start: 1, end: 1 } } }], /资料/],
+    [[{ type: 'chapter.update', chapterId: 'ch1', title: '改名', parentId: 'ch1' }], /自身/],
+  ];
+  for (const [operations, pattern] of rejects) {
+    assert.throws(() => validate(operations), error => {
+      assert.equal(error.name, 'AssistantReplyError');
+      assert.match(error.message, pattern);
+      return true;
+    }, JSON.stringify(operations));
+  }
+});
+
+test('校验操作：合法参数被规范化并绑定到当前项目', () => {
+  const [create] = validate([{ type: 'chapter.create', id: 'ch-new', title: '  第二章 矩阵  ', parentId: null }]);
+  assert.deepEqual(create, {
+    type: 'chapter.create', id: 'ch-new', title: '第二章 矩阵', parentId: null, projectId: 'p1',
+  });
+
+  const [rename] = validate([{ type: 'project.rename', title: '新名字' }]);
+  assert.deepEqual(rename, { type: 'project.rename', projectId: 'p1', title: '新名字' });
+
+  const [taskPoint] = validate([{
+    type: 'taskPoint.create', chapterId: 'ch2', title: '读讲义', material: {
+      sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 20 }, target: { percent: 100 },
+    },
+  }]);
+  assert.equal(taskPoint.material.sourceId, 'pdf1');
+  assert.equal(taskPoint.projectId, 'p1');
+  assert.equal(taskPoint.chapterId, 'ch2');
+
+  // 同一批操作里可以先建章节，再在它下面建任务点。
+  const batch = validate([
+    { type: 'chapter.create', id: 'ch-fresh', title: '第三章' },
+    { type: 'chapter.create', title: '第三节', parentId: 'ch-fresh' },
+  ]);
+  assert.equal(batch[1].parentId, 'ch-fresh');
+});
+
+test('校验操作：材料范围沿用操作层的规则，超出页数会在写入前被拒绝', () => {
+  assert.throws(() => validate([{
+    type: 'taskPoint.create', chapterId: 'ch1', title: '读太多', material: {
+      sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 30 },
+    },
+  }]), /页数/);
+  assert.throws(() => validate([{
+    type: 'taskPoint.update', taskPointId: 'tp1', material: { locator: { kind: 'pages', start: 2, end: 1 } },
+  }]), /页码范围/);
+  // 修改材料时可以省略 sourceId，沿用任务点原来的资料。
+  const [updated] = validate([{
+    type: 'taskPoint.update', taskPointId: 'tp1', material: { locator: { kind: 'pages', start: 1, end: 5 } },
+  }]);
+  assert.equal(updated.material.sourceId, 'pdf1');
+  assert.equal(updated.material.locator.end, 5);
+});
+
+test('校验操作：一批操作的数量有上限，并要求分批', () => {
+  const many = Array.from({ length: MAX_OPERATIONS_PER_ROUND + 1 }, (_, index) => ({
+    type: 'chapter.create', title: '章节 ' + (index + 1),
+  }));
+  assert.throws(() => validate(many), error => {
+    assert.equal(error.code, 'OPERATION_LIMIT');
+    assert.match(error.message, new RegExp(String(MAX_OPERATIONS_PER_ROUND)));
+    assert.match(error.message, /分批/);
+    return true;
+  });
+  assert.equal(validate(many.slice(0, MAX_OPERATIONS_PER_ROUND)).length, MAX_OPERATIONS_PER_ROUND);
+});
+
+test('项目上下文包含资料、章节和任务点的 id，且不泄露其他项目', () => {
+  const context = projectContext(baseState(), 'p1');
+  assert.match(context, /线性代数/);
+  assert.match(context, /讲义/);
+  assert.match(context, /第一章 行列式/);
+  assert.match(context, /ch1/);
+  assert.match(context, /tp1/);
+  assert.doesNotMatch(context, /别的章节/);
+  assert.doesNotMatch(context, /别的讲义/);
+  assert.doesNotMatch(context, /tp-other/);
+});
+
+test('上下文过长时截断，模型历史保留操作结果并跳过无效回复', () => {
+  const state = baseState();
+  state.chapters = Array.from({ length: 300 }, (_, index) => ({
+    id: 'c' + index, projectId: 'p1', parentId: null, title: '章节' + index, order: index,
+    createdAt: 1, updatedAt: 1,
+  }));
+  const context = projectContext(state, 'p1', { maxLength: 500 });
+  assert.ok(context.length <= 520, '上下文应被截断');
+  assert.match(context, /截断/);
+
+  const messages = buildChatMessages([
+    { id: 'm1', role: 'user', text: '建两章', createdAt: 1 },
+    {
+      id: 'm2', role: 'assistant', text: '好的', createdAt: 2,
+      operations: [{ type: 'chapter.create', title: '第一章' }],
+      results: [{ ok: true, message: '创建章节成功：章节「第一章」' }],
+    },
+    { id: 'm3', role: 'assistant', text: '', error: '格式无效', createdAt: 3 },
+  ]);
+  assert.equal(messages[0].role, 'user');
+  assert.match(messages[1].content, /好的/);
+  assert.match(messages[1].content, /chapter\.create/);
+  assert.equal(messages[2].role, 'user');
+  assert.match(messages[2].content, /创建章节成功/);
+  assert.equal(messages.length, 3, '无效回复不进入模型上下文');
+});
+
+test('操作目录覆盖章节与任务点的创建和修改', () => {
+  for (const type of [
+    'project.rename',
+    'chapter.create', 'chapter.update', 'chapter.move', 'chapter.delete',
+    'taskPoint.create', 'taskPoint.update', 'taskPoint.move', 'taskPoint.delete',
+  ]) {
+    assert.ok(ASSISTANT_OPERATIONS[type], type);
+    assert.ok(ASSISTANT_OPERATIONS[type].label);
+  }
+});
+
+// --- 对话循环 -------------------------------------------------------------
+
+const PROFILE = { kind: 'compatible', model: 'mock-model', endpoint: 'https://example.com/v1', name: '测试模型' };
+const CONVERSATION_ID = 'conv-1';
+
+function assistantReply(reply, operations) {
+  return JSON.stringify({ reply, operations });
+}
+
+function scriptedTransport(replies) {
+  const requests = [];
+  const transport = async request => {
+    requests.push(request);
+    const index = Math.min(requests.length - 1, replies.length - 1);
+    const reply = replies[index];
+    const content = typeof reply === 'function' ? reply(requests.length, request) : reply;
+    return { choices: [{ message: { content } }] };
+  };
+  return { requests, transport };
+}
+
+function loopFixture({ replies, state = baseState(), history } = {}) {
+  const { requests, transport } = scriptedTransport(replies);
+  const recorded = [];
+  const executed = [];
+  const executor = createProjectExecutor();
+  const execute = async (target, op, options) => {
+    executed.push(op);
+    return executor(target, op, options);
+  };
+  const record = async message => {
+    const existing = recorded.findIndex(item => item.id === message.id);
+    if (existing === -1) recorded.push(message);
+    else recorded[existing] = message;
+    const index = state.messages.findIndex(item => item.id === message.id);
+    if (index === -1) state.messages.push(message);
+    else state.messages[index] = message;
+  };
+  const userMessage = {
+    id: 'm-user', projectId: 'p1', conversationId: CONVERSATION_ID, role: 'user',
+    text: '帮我按讲义整理目录', seq: 1, createdAt: 10, status: 'done', operations: [], results: [],
+  };
+  const thread = history || [userMessage];
+  const options = {
+    profile: PROFILE,
+    transport,
+    state,
+    projectId: 'p1',
+    conversationId: CONVERSATION_ID,
+    history: thread,
+    execute,
+    record,
+    now: () => 5000,
+  };
+  return { state, requests, recorded, executed, options, thread };
+}
+
+test('对话循环：按顺序执行操作、回填结果，直到模型不再返回操作', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('先建两章', [
+        { type: 'chapter.create', id: 'ch-a', title: '第一章 行列式' },
+        { type: 'chapter.create', id: 'ch-b', title: '第二章 矩阵' },
+      ]),
+      assistantReply('再建任务点', [{
+        type: 'taskPoint.create', chapterId: 'ch-a', title: '读讲义前两页',
+        material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+      }]),
+      assistantReply('目录建好了', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3, '模型每一轮都要看到上一轮结果');
+  assert.equal(fixture.recorded.length, 3);
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch-a' && chapter.title === '第一章 行列式'));
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch-b'));
+  assert.deepEqual(
+    fixture.state.taskPoints.filter(item => item.title === '读讲义前两页').map(item => item.chapterId),
+    ['ch-a'],
+  );
+  assert.equal(fixture.recorded[0].status, 'done');
+  assert.equal(fixture.recorded[0].operations.length, 2);
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.ok), [true, true]);
+  assert.match(fixture.recorded[0].results[0].message, /创建章节成功/);
+  assert.match(fixture.recorded[0].results[0].message, /ch-a/);
+  assert.match(fixture.recorded.at(-1).text, /目录建好了/);
+
+  // 第二轮请求：模型看到自己发起的操作和回填的执行结果。
+  const second = fixture.requests[1].body.messages;
+  assert.ok(second.some(message => message.role === 'assistant' && /chapter\.create/.test(message.content)));
+  assert.ok(second.some(message => message.role === 'user' && /创建章节成功/.test(message.content)));
+  // 第三轮请求的系统上下文已经包含新建的章节。
+  assert.match(fixture.requests[2].body.messages[0].content, /目录建好了|第一章 行列式/);
+  assert.equal(fixture.recorded[1].seq > fixture.recorded[0].seq, true, '同一毫秒内的消息按 seq 排序');
+});
+
+test('对话循环：非法 JSON 先要求修复一次，修复成功就不报错', async () => {
+  const fixture = loopFixture({
+    replies: [
+      '抱歉，我直接说了结论，没有按格式返回。',
+      assistantReply('好的，现在按格式返回', [{ type: 'chapter.create', title: '第一章' }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3, '应先要求模型修复一次，执行后再让模型收尾');
+  assert.equal(fixture.recorded.length, 2);
+  assert.equal(fixture.recorded[0].error, null);
+  assert.equal(fixture.state.chapters.filter(chapter => chapter.title === '第一章').length, 1);
+  const repair = fixture.requests[1].body.messages.at(-1);
+  assert.equal(repair.role, 'user');
+  assert.match(repair.content, /JSON/);
+});
+
+test('对话循环：修复后仍非法时显示可读错误且不写入项目', async () => {
+  const fixture = loopFixture({ replies: ['这不是 JSON，只是普通文字。'] });
+  const before = JSON.stringify(fixture.state.chapters);
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'failed');
+  assert.equal(fixture.requests.length, 1 + MAX_REPAIR_ATTEMPTS);
+  assert.equal(fixture.executed.length, 0, '解析失败不应执行任何操作');
+  assert.equal(JSON.stringify(fixture.state.chapters), before);
+  assert.equal(fixture.recorded.length, 1);
+  assert.match(fixture.recorded[0].error, /JSON/);
+  assert.equal(fixture.recorded[0].status, 'failed');
+  assert.equal(result.message.id, fixture.recorded[0].id);
+});
+
+test('对话循环：未知操作在修复后改对才执行，始终未知则报可读错误', async () => {
+  const recovered = loopFixture({
+    replies: [
+      assistantReply('删除项目', [{ type: 'project.delete', projectId: 'p1' }]),
+      assistantReply('改为建章节', [{ type: 'chapter.create', title: '合法章节' }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(recovered.options);
+  assert.equal(result.status, 'done');
+  assert.ok(recovered.state.chapters.some(chapter => chapter.title === '合法章节'));
+  assert.ok(recovered.state.projects.some(project => project.id === 'p1'), '项目没有被删除');
+  assert.equal(recovered.recorded.length, 2);
+
+  const blocked = loopFixture({ replies: [assistantReply('未知操作', [{ type: 'project.delete', projectId: 'p1' }])] });
+  const failed = await runAssistantTurn(blocked.options);
+  assert.equal(failed.status, 'failed');
+  assert.equal(blocked.executed.length, 0);
+  assert.match(blocked.recorded[0].error, /不支持的项目操作/);
+});
+
+test('对话循环：参数错误在写入前被拒绝并回填', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('建任务点', [{
+        type: 'taskPoint.create', chapterId: 'ch1', title: '读太多', material: {
+          sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 99 },
+        },
+      }]),
+      assistantReply('修正为两页', [{
+        type: 'taskPoint.create', chapterId: 'ch1', title: '读两页', material: {
+          sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+        },
+      }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3);
+  assert.equal(fixture.executed.length, 1, '第一次参数错误不应执行');
+  assert.ok(fixture.state.taskPoints.some(item => item.title === '读两页'));
+  assert.ok(!fixture.state.taskPoints.some(item => item.title === '读太多'));
+  const repair = fixture.requests[1].body.messages.at(-1);
+  assert.match(repair.content, /页数/);
+});
+
+test('对话循环：执行期失败作为结果回填，模型可以继续修正', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('重复创建', [{ type: 'chapter.create', id: 'ch1', title: '重复的章节' }]),
+      assistantReply('不再重复', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(result.messages.length, 2);
+  assert.equal(fixture.recorded[0].results[0].ok, false);
+  assert.match(fixture.recorded[0].results[0].message, /章节标识已存在/);
+  assert.equal(fixture.state.chapters.filter(chapter => chapter.id === 'ch1').length, 1);
+  assert.match(fixture.requests[1].body.messages.at(-1).content, /章节标识已存在/);
+});
+
+test('对话循环：超过每轮操作上限时要求模型分批，且不写入', async () => {
+  const many = Array.from({ length: MAX_OPERATIONS_PER_ROUND + 1 }, (_, index) => ({
+    type: 'chapter.create', title: '章节 ' + (index + 1),
+  }));
+  const fixture = loopFixture({ replies: [assistantReply('一次全建', many)] });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'failed');
+  assert.equal(fixture.executed.length, 0);
+  assert.equal(fixture.requests.length, 1 + MAX_REPAIR_ATTEMPTS);
+  assert.match(fixture.recorded[0].error, /分批/);
+  assert.match(fixture.recorded[0].error, new RegExp(String(MAX_OPERATIONS_PER_ROUND)));
+  for (const request of fixture.requests.slice(1)) {
+    assert.match(request.body.messages.at(-1).content, /分批/);
+  }
+});
+
+test('对话循环：危险操作先出确认卡，确认后才执行并继续', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('要删除「第一节 定义」', [{ type: 'chapter.delete', chapterId: 'ch2' }]),
+      assistantReply('已删除', []),
+    ],
+  });
+  const first = await runAssistantTurn(fixture.options);
+  assert.equal(first.status, 'pending');
+  assert.equal(fixture.executed.length, 0, '确认前不应执行');
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
+  const pending = fixture.recorded[0];
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.operations.length, 1);
+
+  const resumed = await resumeAssistantTurn({ ...fixture.options, message: pending });
+  assert.equal(resumed.status, 'done');
+  assert.ok(!fixture.state.chapters.some(chapter => chapter.id === 'ch2'), '确认后应执行删除');
+  assert.equal(fixture.recorded[0].status, 'done');
+  assert.equal(fixture.recorded[0].results[0].ok, true);
+  assert.equal(fixture.recorded.length, 2);
+  assert.equal(fixture.requests.length, 2);
+  assert.match(fixture.requests[1].body.messages.at(-1).content, /删除章节成功/);
+});
+
+test('对话循环：取消确认卡不执行任何操作', async () => {
+  const fixture = loopFixture({
+    replies: [assistantReply('要删除', [{ type: 'chapter.delete', chapterId: 'ch2' }])],
+  });
+  const first = await runAssistantTurn(fixture.options);
+  assert.equal(first.status, 'pending');
+
+  const cancelled = await cancelPendingTurn({ message: fixture.recorded[0], record: fixture.options.record });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.results[0].skipped, true);
+  assert.equal(fixture.executed.length, 0);
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
+  assert.equal(fixture.requests.length, 1, '取消后不再调用模型');
+});
+
+test('对话循环：安全操作直接执行，不弹确认', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('改个名', [{ type: 'chapter.update', chapterId: 'ch2', title: '第一节 定义（改）' }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.recorded[0].results[0].ok, true);
+  assert.ok(fixture.state.chapters.some(chapter => chapter.title === '第一节 定义（改）'));
+});
+
+test('对话循环：不同项目之间不共享上下文，也不能跨项目写入', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('跨项目删除', [{ type: 'chapter.delete', chapterId: 'other' }]),
+      assistantReply('还是跨项目', [{ type: 'chapter.delete', chapterId: 'other' }]),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'failed');
+  assert.match(fixture.recorded[0].error, /当前项目/);
+  assert.equal(fixture.executed.length, 0);
+  assert.ok(fixture.state.chapters.some(chapter => chapter.projectId === 'p2' && chapter.id === 'other'));
+  const system = fixture.requests[0].body.messages[0].content;
+  assert.doesNotMatch(system, /别的章节/);
+  assert.doesNotMatch(system, /别的讲义/);
+});
+
+test('对话循环：轮次上限避免模型无限返回操作', async () => {
+  const fixture = loopFixture({
+    replies: [index => assistantReply('继续', [{
+      type: 'chapter.create', id: 'round-' + index, title: '第 ' + index + ' 轮',
+    }])],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'limit');
+  assert.equal(fixture.requests.length, MAX_ASSISTANT_ROUNDS);
+  assert.equal(fixture.recorded.length, MAX_ASSISTANT_ROUNDS);
+});

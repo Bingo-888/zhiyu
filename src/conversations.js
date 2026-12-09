@@ -1,0 +1,146 @@
+/**
+ * 项目内 AI 对话的消息模型（DOM-free，可在 Node 中单测）。
+ *
+ * 对话属于项目；消息按 seq 排序，同一毫秒内创建的多条消息也能保持顺序。
+ * 这里只处理记录形状、排序和标题，不碰 IndexedDB。
+ */
+
+export const DEFAULT_CONVERSATION_TITLE = '新对话';
+export const MAX_CONVERSATION_TITLE_LENGTH = 60;
+export const MAX_AUTO_TITLE_LENGTH = 18;
+export const MESSAGE_ROLES = Object.freeze(['user', 'assistant']);
+export const MESSAGE_STATUSES = Object.freeze(['done', 'pending', 'cancelled', 'failed']);
+
+function randomId() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  return 'msg-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function timestamp(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
+}
+
+function text(value) {
+  return typeof value === 'string' ? value : '';
+}
+
+function records(value) {
+  return Array.isArray(value) ? value.filter(item => item && typeof item === 'object' && !Array.isArray(item)) : [];
+}
+
+export function normalizeConversation(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+  const title = text(raw.title).trim();
+  const createdAt = timestamp(raw.createdAt, now);
+  return {
+    id: raw.id.trim(),
+    projectId: text(raw.projectId).trim(),
+    title: title ? title.slice(0, MAX_CONVERSATION_TITLE_LENGTH) : DEFAULT_CONVERSATION_TITLE,
+    createdAt,
+    updatedAt: Math.max(createdAt, timestamp(raw.updatedAt, createdAt)),
+  };
+}
+
+export function normalizeMessage(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = text(raw.id).trim();
+  const conversationId = text(raw.conversationId).trim();
+  if (!id || !conversationId) return null;
+  const role = MESSAGE_ROLES.includes(raw.role) ? raw.role : '';
+  if (!role) return null;
+  const status = MESSAGE_STATUSES.includes(raw.status) ? raw.status : 'done';
+  return {
+    id,
+    projectId: text(raw.projectId).trim(),
+    conversationId,
+    role,
+    text: text(raw.text),
+    operations: records(raw.operations),
+    results: records(raw.results),
+    error: text(raw.error).trim() || null,
+    status,
+    seq: Math.max(0, Math.round(Number(raw.seq) || 0)),
+    createdAt: timestamp(raw.createdAt, now),
+  };
+}
+
+/** 用第一条用户消息生成对话标题；超出长度时截断并加省略号。 */
+export function conversationTitleFromText(raw) {
+  const squashed = text(raw).replace(/\s+/g, ' ').trim();
+  if (!squashed) return DEFAULT_CONVERSATION_TITLE;
+  const characters = Array.from(squashed);
+  return characters.length > MAX_AUTO_TITLE_LENGTH
+    ? characters.slice(0, MAX_AUTO_TITLE_LENGTH).join('') + '…'
+    : squashed;
+}
+
+export function newConversation({ projectId, title = DEFAULT_CONVERSATION_TITLE, now = Date.now(), id } = {}) {
+  return normalizeConversation({
+    id: id || randomId(),
+    projectId,
+    title,
+    createdAt: now,
+    updatedAt: now,
+  }, now);
+}
+
+export function newMessage({
+  projectId,
+  conversationId,
+  role,
+  text: body = '',
+  operations = [],
+  results = [],
+  error = null,
+  status = 'done',
+  seq = 0,
+  createdAt = Date.now(),
+  id,
+} = {}) {
+  return normalizeMessage({
+    id: id || randomId(),
+    projectId,
+    conversationId,
+    role,
+    text: body,
+    operations,
+    results,
+    error,
+    status,
+    seq,
+    createdAt,
+  }, createdAt);
+}
+
+/** 项目内对话按最近更新时间倒序。 */
+export function conversationsOf(state, projectId) {
+  return (Array.isArray(state?.conversations) ? state.conversations : [])
+    .filter(conversation => conversation?.projectId === projectId)
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
+      || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+      || String(a.id).localeCompare(String(b.id)));
+}
+
+/** 对话内消息按 seq 升序；seq 相同再按创建时间。 */
+export function messagesOf(state, conversationId) {
+  return (Array.isArray(state?.messages) ? state.messages : [])
+    .filter(message => message?.conversationId === conversationId)
+    .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0)
+      || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0)
+      || String(a.id).localeCompare(String(b.id)));
+}
+
+export function nextMessageSeq(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .reduce((max, message) => Math.max(max, Number(message?.seq) || 0), 0) + 1;
+}
+
+/** 首条用户消息写入后，把默认标题换成消息摘要并刷新更新时间。 */
+export function touchConversation(conversation, messageText, now = Date.now()) {
+  if (!conversation) return null;
+  const title = conversation.title && conversation.title !== DEFAULT_CONVERSATION_TITLE
+    ? conversation.title
+    : conversationTitleFromText(messageText);
+  return { ...conversation, title, updatedAt: Math.max(Number(conversation.updatedAt) || 0, now) };
+}

@@ -25,6 +25,8 @@ export const PROJECT_COLLECTIONS = [
   'decks',
   'cards',
   'quizzes',
+  'conversations',
+  'messages',
 ];
 
 export const OPERATION_SPECS = {

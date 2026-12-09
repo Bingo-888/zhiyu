@@ -32,7 +32,7 @@ nav.innerHTML = routes.map(([id, name, glyph]) =>
 
 const state = {
   projects: [], chapters: [], taskPoints: [], sources: [], decks: [],
-  cards: [], quizzes: [],
+  cards: [], quizzes: [], conversations: [], messages: [],
   resources: [], profiles: [], notes: [],
   reader: normalizeReaderStore(), filters: { query: '', type: 'all', group: '' },
 };
