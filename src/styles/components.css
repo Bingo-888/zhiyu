@@ -1250,7 +1250,7 @@ details[open] > summary {
   white-space: nowrap;
 }
 
-.segmented .button[aria-pressed="true"] {
+.segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
   --btn-bg: var(--surface);
   --btn-fg: var(--text);
   --btn-hover-bg: var(--surface);

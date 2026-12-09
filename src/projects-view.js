@@ -47,7 +47,7 @@ export function openDeleteProjectModal(project, state, onDeleted) {
   modal(
     '删除项目',
     '<p>确定删除项目 <strong>' + html(project.title) + '</strong> 吗？</p>'
-      + '<p class="muted smaller">删除后将一并清除该项目下的资料、学习目录、抽认卡、测验和对话记录，且无法恢复。</p>',
+      + '<p class="muted smaller">删除后将一并清除该项目下的资料、学习目录、抽认卡与测验等全部数据，且无法恢复。</p>',
     '确认删除',
     async () => {
       await executeProjectOperation(state, {

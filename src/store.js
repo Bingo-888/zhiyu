@@ -129,11 +129,7 @@ export function commitChanges(changes) {
   return transact(storeNames, 'readwrite', stores => {
     for (const [name, items] of putEntries) {
       for (const item of items) {
-        if (item && typeof item === 'object' && 'key' in item && 'value' in item) {
-          stores[name].put(item.value, item.key);
-        } else {
-          stores[name].put(item, item.id);
-        }
+        stores[name].put(item, item.id);
       }
     }
     for (const [name, ids] of removeEntries) {

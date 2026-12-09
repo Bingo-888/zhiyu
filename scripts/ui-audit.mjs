@@ -256,10 +256,16 @@ function readerShotsFor(spec) {
 const expectedReaderShots = readerMatrices.reduce((total, spec) => total + readerShotsFor(spec), 0) + 1;
 
 const routes = [
-  ['home', '学习总览'], ['library', '资料库'],
+  ['projects', '项目'],
+  ['project/audit-project/home', '线性代数学习项目'],
+  ['project/audit-project/outline', '线性代数学习项目'],
+  ['project/audit-project/more', '线性代数学习项目'],
+  ['project/audit-project/sources', '线性代数学习项目'],
+  ['project/audit-project/cards', '线性代数学习项目'],
+  ['project/audit-project/quizzes', '线性代数学习项目'],
   ['detail/audit-book', '人类简史：从动物到上帝'],
   ['detail/audit-video', '线性代数第 3 讲：特征值与特征向量'],
-  ['cards', '抽认卡'], ['studio', 'AI 工作台'], ['settings', '设置'], ['study', '复习抽认卡'],
+  ['settings', '设置'],
 ];
 
 const failures = [];
@@ -390,68 +396,32 @@ async function assertHierarchy(page, matrix, route) {
       reportFailure(matrix, route + ' 页头操作超出视口');
     }
   }
-  if (route === 'home') {
-    const home = await page.evaluate(() => {
-      const hero = document.querySelector('#content .hero');
-      return {
-        hero: Boolean(hero),
-        review: Boolean(document.querySelector('#content .review-overview')),
-        media: document.querySelectorAll('#content .recent-grid .cover-card').length,
-        continuing: document.querySelectorAll('#content .continue-row .cover-card').length,
-        covers: document.querySelectorAll('#content .cover-card .cover-frame').length,
-        gradient: hero ? getComputedStyle(hero).backgroundImage : '',
-        progress: document.querySelectorAll('#content .hero .progress, #content .review-overview .progress').length,
-      };
-    });
-    if (!home.hero || !home.review) reportFailure(matrix, '首页缺少继续学习/到期复习卡');
-    if (home.media < 1) reportFailure(matrix, '首页缺少最近资料封面卡');
-    if (home.continuing < 1) reportFailure(matrix, '首页缺少继续阅读行');
-    if (home.covers < 2) reportFailure(matrix, '首页封面数量不足');
-    if (home.gradient === 'none') reportFailure(matrix, '首页继续学习卡缺少渐变背景');
-    if (home.progress < 1) reportFailure(matrix, '首页进度条数量不足');
+  if (route === 'projects') {
+    const projectStats = await page.evaluate(() => ({
+      cards: document.querySelectorAll('#content .project-card').length,
+      progress: document.querySelectorAll('#content .project-card .progress').length,
+    }));
+    if (projectStats.cards < 1 || projectStats.progress < 1) {
+      reportFailure(matrix, '项目列表缺少项目卡或进度条');
+    }
   }
-  if (route === 'library') {
-    const hasSearch = await page.locator('#content .search-field input[type=search]').count();
-    if (!hasSearch) reportFailure(matrix, '资料库缺少带图标的搜索框');
-    const library = await page.evaluate(() => {
-      const grid = document.querySelector('#content .cover-grid');
-      const cover = document.querySelector('#content .cover-card .cover-frame');
-      const box = cover?.getBoundingClientRect();
+  if (route === 'project/audit-project/home') {
+    const hasProgress = await page.locator('#content .project-summary-card .progress').count();
+    if (!hasProgress) reportFailure(matrix, '项目首页缺少总体进度条');
+  }
+  if (route === 'project/audit-project/more') {
+    const more = await page.evaluate(() => {
+      const grid = document.querySelector('#content .more-grid');
       return {
         columns: grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
-        aspect: box && box.height ? box.width / box.height : 0,
-        covers: document.querySelectorAll('#content .cover-frame').length,
-        fallback: document.querySelectorAll('#content .cover-frame.is-fallback').length,
-        backdrop: (() => {
-          const frame = document.querySelector('#content .cover-frame[data-kind="video"]');
-          const backdrop = frame?.querySelector('.cover-backdrop');
-          if (!frame || !backdrop) return null;
-          const outer = frame.getBoundingClientRect();
-          return outer.width ? backdrop.getBoundingClientRect().width / outer.width : 0;
-        })(),
-        manageRadius: (() => {
-          const manage = document.querySelector('#content .cover-card .cover-more');
-          return manage ? getComputedStyle(manage).borderTopLeftRadius : null;
-        })(),
+        cards: document.querySelectorAll('#content .more-card').length,
       };
     });
-    const expected = matrix.width < 480 ? 2 : matrix.width < 640 ? 3 : matrix.width < 900 ? 4
-      : matrix.width < 1200 ? 5 : 6;
-    if (library.columns !== expected) {
-      reportFailure(matrix, '资料库封面列数应为 ' + expected + '，实际 ' + library.columns);
+    const expected = matrix.width <= 719 ? 1 : 3;
+    if (more.columns !== expected) {
+      reportFailure(matrix, '项目更多页列数应为 ' + expected + '，实际 ' + more.columns);
     }
-    if (Math.abs(library.aspect - 2 / 3) > 0.02) {
-      reportFailure(matrix, '资料库封面宽高比不正确 ' + library.aspect.toFixed(3));
-    }
-    if (library.covers < 3) reportFailure(matrix, '资料库封面数量不足');
-    if (library.fallback < 1) reportFailure(matrix, '资料库缺少无封面回退样式');
-    if (library.backdrop !== null && library.backdrop < 1.2) {
-      reportFailure(matrix, '视频封面底层未覆盖整个封面 ' + library.backdrop.toFixed(2));
-    }
-    if (library.manageRadius !== null && !library.manageRadius.includes('%')
-      && parseFloat(library.manageRadius) < 15) {
-      reportFailure(matrix, '资料卡管理按钮不是圆形 ' + library.manageRadius);
-    }
+    if (more.cards !== 3) reportFailure(matrix, '项目更多页入口卡数量应为 3，实际 ' + more.cards);
   }
   if (route.startsWith('detail/')) {
     const detail = await page.evaluate(() => {
@@ -484,13 +454,6 @@ async function assertHierarchy(page, matrix, route) {
       reportFailure(matrix, '详情页主操作不在首屏内');
     }
   }
-  if (route === 'study') {
-    const study = await page.evaluate(() => ({
-      progress: Boolean(document.querySelector('#content .study-progress .progress[role="progressbar"]')),
-      card: Boolean(document.querySelector('#content .flashcard')),
-    }));
-    if (!study.progress || !study.card) reportFailure(matrix, '复习页缺少进度条或卡片');
-  }
   if (route === 'settings') {
     const columns = await page.evaluate(() => {
       const grid = document.querySelector('#content .reader-settings-form .form-three');
@@ -500,17 +463,6 @@ async function assertHierarchy(page, matrix, route) {
     const expected = matrix.width >= 1024 ? 3 : matrix.width >= 640 ? 2 : 1;
     if (columns !== expected) {
       reportFailure(matrix, '设置表单列数应为 ' + expected + '，实际 ' + columns);
-    }
-  }
-  if (route === 'studio') {
-    const columns = await page.evaluate(() => {
-      const grid = document.querySelector('#content .studio-grid');
-      if (!grid) return -1;
-      return getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
-    });
-    const expected = matrix.width > 1020 ? 2 : 1;
-    if (columns !== expected) {
-      reportFailure(matrix, '工作台列数应为 ' + expected + '，实际 ' + columns);
     }
   }
 }
@@ -659,52 +611,14 @@ async function auditMatrix(browser, spec) {
       await capture(page, matrix, route);
       await assertHierarchy(page, matrix, route);
 
-      if (route === 'cards') {
-        await page.getByRole('button', { name: '新建卡片', exact: true }).click();
+      if (route === 'projects') {
+        await page.locator('#content .page-heading [data-command="create-project"]').click();
         await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
         await settle(page);
-        await assertDialogBounds(page, matrix, '新建抽认卡');
-        await page.screenshot({ path: join(shotsDir, matrix.label + '-cards-dialog.png') });
+        await assertDialogBounds(page, matrix, '新建项目');
+        await page.screenshot({ path: join(shotsDir, matrix.label + '-projects-dialog.png') });
         shotCount += 1;
-        await closeDialog(page, matrix, '新建抽认卡');
-      }
-
-      if (route === 'library') {
-        const listToggle = page.getByRole('button', { name: '列表视图' });
-        if (await listToggle.count()) {
-          await listToggle.click();
-          await page.locator('#resource-list.is-list').waitFor();
-          await settle(page);
-          await page.screenshot({ path: join(shotsDir, matrix.label + '-library-list.png') });
-          shotCount += 1;
-          const view = await page.evaluate(() => {
-            try { return JSON.parse(localStorage.getItem('zhiyu:library-view')); } catch { return null; }
-          });
-          if (view?.mode !== 'list') reportFailure(matrix, '资料库列表模式未持久化');
-          await page.getByRole('button', { name: '网格视图' }).click();
-          await page.locator('#resource-list.cover-grid:not(.is-list)').waitFor();
-        }
-        const manage = page.locator('#content button[data-resource]').first();
-        if (await manage.count()) {
-          await manage.hover().catch(() => {});
-          await manage.click();
-          await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
-          await settle(page);
-          await assertDialogBounds(page, matrix, '管理资料');
-          await page.screenshot({ path: join(shotsDir, matrix.label + '-library-manage.png') });
-          shotCount += 1;
-          await closeDialog(page, matrix, '管理资料');
-        } else {
-          warnings.push(matrix.label + ': 资料卡未找到“管理”按钮，已跳过对话框截图');
-        }
-      }
-
-      if (route === 'study') {
-        await page.getByRole('button', { name: '显示答案' }).click();
-        await page.waitForSelector('#content .review-actions [data-rating="1"]', { timeout: 5000 });
-        await capture(page, matrix, 'study-answer');
-        const ratings = await page.locator('#content .review-actions [data-rating]').count();
-        if (ratings !== 4) reportFailure(matrix, '复习页评分按钮数量应为 4，实际 ' + ratings);
+        await closeDialog(page, matrix, '新建项目');
       }
     }
     await auditAppearance(page, spec, matrix);
@@ -1619,20 +1533,27 @@ async function auditReaderMatrix(browser, spec) {
     await page.setInputFiles('#import-file', readerFixtures);
     await page.waitForFunction(() => /已导入/.test(document.getElementById('toast')?.textContent || ''),
       null, { timeout: 20000 });
-    await page.evaluate(() => { location.hash = 'library'; });
-    await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '资料库',
-      null, { timeout: 15000 });
-    const ids = await page.evaluate(() => {
-      const found = {};
-      for (const anchor of document.querySelectorAll('#content a[href^="#detail/"]')) {
-        const id = decodeURIComponent(anchor.getAttribute('href').slice('#detail/'.length));
-        const title = anchor.textContent || '';
-        if (/阅读测试/.test(title)) found.pdf = id;
-        if (/电子书测试/.test(title)) found.epub = id;
-        if (/损坏测试/.test(title)) found.corrupt = id;
-      }
-      return found;
-    });
+    const ids = await page.evaluate(() => new Promise((resolveIds, rejectIds) => {
+      const req = indexedDB.open('zhiyu', 3);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('resources', 'readonly');
+        const getAll = tx.objectStore('resources').getAll();
+        getAll.onsuccess = () => {
+          const found = {};
+          for (const item of getAll.result || []) {
+            const title = item?.title || '';
+            if (/阅读测试/.test(title)) found.pdf = item.id;
+            if (/电子书测试/.test(title)) found.epub = item.id;
+            if (/损坏测试/.test(title)) found.corrupt = item.id;
+          }
+          db.close();
+          resolveIds(found);
+        };
+        getAll.onerror = () => { db.close(); rejectIds(getAll.error); };
+      };
+      req.onerror = () => rejectIds(req.error);
+    }));
     if (!ids.pdf || !ids.epub) throw new Error('未找到导入的 PDF 或 EPUB 资料');
 
     const readerUrl = id => spec.base + '/?ui=' + spec.ui + '&mode=' + spec.mode
@@ -1768,16 +1689,15 @@ try {
 
 console.log('截图目录: ' + shotsDir);
 console.log('截图数量: ' + shotCount + ' / '
-  + (matrices.length * (routes.length + 4) + expectedReaderShots));
+  + (matrices.length * (routes.length + 1) + expectedReaderShots));
 console.log('矩阵: ' + matrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width).join(', '));
 console.log('阅读矩阵: ' + readerMatrices.map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
   .map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
-  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、首页封面卡/继续阅读/进度、'
-  + '资料库封面列数与 2:3 比例、视频封面底层覆盖、管理按钮圆形、无封面回退、列表模式与持久化、详情页媒体比例/统计/主操作首屏、'
-  + '设置表单列数、工作台列数、对话框视口边界');
+  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、项目列表与项目壳页签/进度/更多网格、'
+  + '详情页媒体比例/统计/主操作首屏、设置表单列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'
   + '主题与字号即时生效、书内搜索、原生/伪全屏（顶栏隐藏、退出按钮命中、翻页可点）、损坏 PDF 错误提示');

@@ -28,6 +28,8 @@ function emptyState(overrides = {}) {
 }
 
 test('project.create 创建项目并校验标题与重复标识', () => {
+  assert.equal(normalizeProject(null), null);
+  assert.equal(normalizeProject({ title: '缺少 ID' }), null);
   const initial = emptyState();
   const created = applyProjectOperation(
     initial,

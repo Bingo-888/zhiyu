@@ -29,7 +29,7 @@ html[data-ui="md3"] .icon-button {
   border-radius: var(--radius-pill);
 }
 
-html[data-ui="md3"][data-mode="dark"] .segmented .button[aria-pressed="true"] {
+html[data-ui="md3"][data-mode="dark"] .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
   --btn-bg: var(--md-secondary-container);
   --btn-fg: var(--md-on-secondary-container);
   --btn-hover-bg: var(--md-secondary-container);

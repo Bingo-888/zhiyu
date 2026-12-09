@@ -16,11 +16,11 @@ export const OPERATION_SPECS = {
   'project.delete': { danger: true, label: '删除项目' },
 };
 
-function generateId(prefix = 'proj') {
+function generateId() {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
-  return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  return 'proj-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 
 export function validateProjectTitle(rawTitle) {
@@ -38,8 +38,8 @@ export function validateProjectTitle(rawTitle) {
 }
 
 export function normalizeProject(raw, now = Date.now()) {
-  if (!raw || typeof raw !== 'object') return null;
-  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId();
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+  const id = raw.id.trim();
   const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : '未命名项目';
   const createdAt = Number.isFinite(Number(raw.createdAt)) && Number(raw.createdAt) > 0
     ? Number(raw.createdAt) : now;
@@ -76,7 +76,6 @@ function fail(op, code, error) {
     op,
     danger: isDangerousOperation(op),
     project: null,
-    result: { ok: false, code, error },
     nextState: null,
     changes: emptyChanges(),
     code,
@@ -84,13 +83,12 @@ function fail(op, code, error) {
   };
 }
 
-function succeed(op, { danger = false, project, result, nextState, changes }) {
+function succeed(op, { danger = false, project, nextState, changes }) {
   return {
     ok: true,
     op,
     danger,
     project,
-    result: { ok: true, type: op.type, ...result },
     nextState,
     changes,
     error: null,
@@ -127,7 +125,6 @@ function handleCreateProject(state, op, now) {
   changes.put.projects = [project];
   return succeed(op, {
     project,
-    result: { projectId: project.id, title: project.title },
     nextState,
     changes,
   });
@@ -151,7 +148,6 @@ function handleRenameProject(state, op, now) {
   changes.put.projects = [updated];
   return succeed(op, {
     project: updated,
-    result: { projectId: updated.id, title: updated.title, previousTitle: found.project.title },
     nextState,
     changes,
   });
@@ -192,7 +188,6 @@ function handleDeleteProject(state, op) {
   return succeed(op, {
     danger: true,
     project: found.project,
-    result: { projectId: found.project.id, title: found.project.title },
     nextState,
     changes,
   });

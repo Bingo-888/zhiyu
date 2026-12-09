@@ -46,8 +46,8 @@ function normalizeTab(rawTab) {
 function segmentedNav(label, items, activeKey, encodedId, className = '') {
   return '<nav class="' + (className ? className + ' ' : '') + 'segmented" aria-label="' + html(label) + '">'
     + items.map(([key, text, itemClass = '']) => '<a class="button' + (itemClass ? ' ' + itemClass : '')
-      + '" href="#project/' + encodedId + '/' + key + '" '
-      + (activeKey === key ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"')
+      + '" href="#project/' + encodedId + '/' + key + '"'
+      + (activeKey === key ? ' aria-current="page"' : '')
       + '>' + html(text) + '</a>').join('')
     + '</nav>';
 }

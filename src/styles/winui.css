@@ -95,7 +95,7 @@ html[data-ui="winui"] .segmented .button {
   --btn-radius: 4px;
 }
 
-html[data-ui="winui"] .segmented .button[aria-pressed="true"] {
+html[data-ui="winui"] .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
   --btn-bg: var(--accent-soft);
   --btn-fg: var(--on-accent-soft);
   --btn-hover-bg: var(--accent-soft);
