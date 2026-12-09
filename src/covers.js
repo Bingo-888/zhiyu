@@ -23,14 +23,14 @@ export function forgetCover(id) {
   cancelled.add(id);
 }
 
-export function ensureCover(resource, file, { priority = false } = {}) {
+export function ensureCover(resource, file, { priority = false, store = 'resources' } = {}) {
   if (!resource || typeof resource.id !== 'string' || !resource.id) return Promise.resolve('');
   if (cancelled.has(resource.id)) return Promise.resolve('');
   if (urls.has(resource.id)) return Promise.resolve(urls.get(resource.id));
   if (pending.has(resource.id)) return pending.get(resource.id);
   if (resource.thumbState === 'failed') return Promise.resolve('');
   const promise = new Promise(resolve => {
-    const job = { resource, file, resolve };
+    const job = { resource, file, store, resolve };
     if (priority) queue.unshift(job);
     else queue.push(job);
     pump();
@@ -39,7 +39,7 @@ export function ensureCover(resource, file, { priority = false } = {}) {
   return promise;
 }
 
-export function retryCover(resource) {
+export function retryCover(resource, store = 'resources') {
   if (!resource) return Promise.resolve('');
   if (pending.has(resource.id)) return pending.get(resource.id);
   cancelled.delete(resource.id);
@@ -47,9 +47,9 @@ export function retryCover(resource) {
   cancelled.delete(resource.id);
   resource.thumb = false;
   resource.thumbState = '';
-  return patchRecord(resource, { thumb: false, thumbState: '' })
+  return patchRecord(resource, { thumb: false, thumbState: '' }, store)
     .catch(() => {})
-    .then(() => ensureCover(resource, null, { priority: true }));
+    .then(() => ensureCover(resource, null, { priority: true, store }));
 }
 
 async function pump() {
@@ -64,7 +64,7 @@ async function pump() {
         url = await runJob(job);
       } catch (error) {
         console.warn('封面生成失败', job.resource?.title, error);
-        if (!cancelled.has(job.resource.id)) await markFailed(job.resource);
+        if (!cancelled.has(job.resource.id)) await markFailed(job.resource, job.store);
       }
       pending.delete(job.resource.id);
       job.resolve(url);
@@ -81,7 +81,7 @@ function nextIdle() {
   });
 }
 
-async function runJob({ resource, file }) {
+async function runJob({ resource, file, store }) {
   if (cancelled.has(resource.id)) return '';
   if (resource.thumb) {
     const existing = await get('files', 'thumb:' + resource.id).catch(() => null);
@@ -93,29 +93,29 @@ async function runJob({ resource, file }) {
   }
   const source = file || await get('files', resource.id).catch(() => null);
   if (!source) {
-    if (!cancelled.has(resource.id)) await markFailed(resource);
+    if (!cancelled.has(resource.id)) await markFailed(resource, store);
     return '';
   }
   const result = await createCover(resource, source);
   if (cancelled.has(resource.id)) return '';
   if (result?.meta) resource.meta = { ...(resource.meta || {}), ...result.meta };
   if (!result?.blob) {
-    await markFailed(resource);
+    await markFailed(resource, store);
     return '';
   }
   resource.thumb = true;
   resource.thumbState = 'ready';
-  await storeCover(resource, result.blob);
+  await storeCover(resource, result.blob, store);
   const url = URL.createObjectURL(result.blob);
   urls.set(resource.id, url);
   return url;
 }
 
-async function markFailed(resource) {
+async function markFailed(resource, store) {
   if (!resource?.id) return;
   resource.thumb = false;
   resource.thumbState = 'failed';
-  await patchRecord(resource, { thumb: false, thumbState: 'failed' }).catch(() => {});
+  await patchRecord(resource, { thumb: false, thumbState: 'failed' }, store).catch(() => {});
 }
 
 async function createCover(resource, file) {

@@ -63,8 +63,8 @@ export function storeResource(resource, file) {
   });
 }
 
-export function storeCover(record, blob) {
-  const name = recordStoreOf(record);
+export function storeCover(record, blob, storeName = 'resources') {
+  const name = storeName === 'sources' ? 'sources' : 'resources';
   return transact(['files', name], 'readwrite', stores => {
     stores.files.put(blob, 'thumb:' + record.id);
     // Covers are generated asynchronously; merge into the latest stored record so
@@ -85,18 +85,11 @@ export function storeCover(record, blob) {
   });
 }
 
-// Project materials live in `sources`; the legacy global library in `resources`.
-// Records carry their owner store by shape so derived metadata (covers) can be
-// persisted without threading the collection name through every caller.
-function recordStoreOf(record) {
-  return record?.projectId ? 'sources' : 'resources';
-}
-
-export function patchRecord(record, patch) {
+export function patchRecord(record, patch, storeName = 'resources') {
   if (!record || typeof record.id !== 'string' || !record.id) {
     return Promise.reject(new Error('资料缺少 id'));
   }
-  const name = recordStoreOf(record);
+  const name = storeName === 'sources' ? 'sources' : 'resources';
   return transact([name], 'readwrite', stores => {
     const request = stores[name].get(record.id);
     request.onsuccess = () => {

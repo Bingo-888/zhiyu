@@ -59,6 +59,20 @@ export function kindLabel(kind) {
   return KIND_LABELS[kind] || '资料';
 }
 
+export const isReaderKind = kind => kind === 'book' || kind === 'pdf';
+
+/**
+ * Resolve a reading record by id. Project materials live in `sources`; the
+ * legacy global library still lives in `resources` until the 0.5.0 cleanup.
+ */
+export function findReadingRecord(state, id) {
+  const sources = Array.isArray(state?.sources) ? state.sources : [];
+  const source = sources.find(item => item?.id === id);
+  if (source) return source;
+  const resources = Array.isArray(state?.resources) ? state.resources : [];
+  return resources.find(item => item?.id === id) || null;
+}
+
 export function grouping(resource) {
   return String(resource?.collection || '').trim() || UNGROUPED;
 }

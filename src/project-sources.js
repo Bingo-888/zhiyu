@@ -20,7 +20,7 @@ function orderedSources(state, projectId) {
     || String(a?.title || '').localeCompare(String(b?.title || ''), 'zh-CN'));
 }
 
-function uploadAction(project, variant = 'soft small') {
+function uploadAction(project, variant = 'soft') {
   return action('上传资料', 'import', variant, 'upload', 'data-project="' + html(project.id) + '"');
 }
 
@@ -48,14 +48,14 @@ export function projectSourcesSection(project, state) {
     + '<div><h2>项目资料</h2><p>' + html(sources.length
       ? '共 ' + sources.length + ' 份资料，均独立保存在当前项目内。'
       : '导入视频、PDF 或电子书，作为当前项目的独立拷贝。') + '</p></div>'
-    + '</div>' + uploadAction(project) + '</div>'
+    + '</div></div>'
     + (sources.length
       ? '<div class="source-list">' + sources.map(sourceRow).join('') + '</div>'
       : empty(
         '项目内还没有资料',
         '可一次选择多个视频、PDF 或电子书；同一文件导入不同项目会各自保存独立拷贝。',
         'library',
-        uploadAction(project, 'primary'),
+        uploadAction(project),
       ))
     + '</section>';
 }
@@ -63,7 +63,7 @@ export function projectSourcesSection(project, state) {
 export function bindProjectSources(root, project, state, refresh) {
   if (!root) return;
   const sources = orderedSources(state, project.id);
-  hydrateCovers(root, sources);
+  hydrateCovers(root, sources, { store: 'sources' });
   for (const button of root.querySelectorAll('[data-remove-source]')) {
     button.onclick = () => {
       const source = sources.find(item => item.id === button.dataset.removeSource);
@@ -97,7 +97,7 @@ export async function importProjectSources(files, state, projectId) {
       }, { file });
       existing.push(outcome.source);
       added += 1;
-      ensureCover(outcome.source, file).catch(() => {});
+      ensureCover(outcome.source, file, { store: 'sources' }).catch(() => {});
     } catch (error) {
       failed += 1;
       lastError = error;

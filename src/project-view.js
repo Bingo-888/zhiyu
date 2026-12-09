@@ -165,12 +165,18 @@ export function projectView(content, state, projectId, rawTab, refresh) {
   else if (tab === 'more') body = renderMoreTab(summary, encodedId);
   else body = renderMoreSubSection(tab, project, state, encodedId);
 
+  // 资料页的主操作是上传；其余页签的主操作仍是项目级管理。
+  const headerActions = (tab === 'sources'
+    ? action('上传资料', 'import', 'primary', 'upload', 'data-project="' + html(project.id) + '"')
+    : '')
+    + action('重命名', 'rename-project', '', 'edit')
+    + action('删除项目', 'delete-project', 'danger', 'trash');
+
   content.innerHTML = '<div class="page project-page">'
     + heading(
       project.title,
       subtitle,
-      action('重命名', 'rename-project', '', 'edit')
-        + action('删除项目', 'delete-project', 'danger', 'trash'),
+      headerActions,
       backLink,
     )
     + segmentedNav('项目页签', PROJECT_TABS, topTab, encodedId, 'project-tabs')

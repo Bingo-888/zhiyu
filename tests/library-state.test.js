@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LIBRARY_VIEW_KEY, annotationCounts, continueItems, detailStatItems, filterResources,
-  formatSize, grouping, normalizeLibraryView, readLibraryView, sortResources, writeLibraryView,
+  findReadingRecord, formatSize, grouping, isReaderKind, normalizeLibraryView, readLibraryView,
+  sortResources, writeLibraryView,
 } from '../src/library-state.js';
 
 const resource = (id, overrides = {}) => ({
@@ -110,4 +111,18 @@ test('文件大小格式化为中文常用单位', () => {
   assert.equal(formatSize(2048), '2 KB');
   assert.equal(formatSize(15728640), '15 MB');
   assert.equal(formatSize(3221225472), '3 GB');
+});
+
+test('阅读记录优先从项目资料解析，找不到时回退旧资料库', () => {
+  const state = {
+    sources: [{ id: 's1', projectId: 'p1', kind: 'pdf' }],
+    resources: [{ id: 's1', kind: 'book' }, { id: 'r1', kind: 'video' }],
+  };
+  assert.equal(findReadingRecord(state, 's1').kind, 'pdf', '项目资料优先于同名旧资料');
+  assert.equal(findReadingRecord(state, 'r1').kind, 'video');
+  assert.equal(findReadingRecord(state, 'missing'), null);
+  assert.equal(findReadingRecord(null, 's1'), null);
+  assert.equal(isReaderKind('pdf'), true);
+  assert.equal(isReaderKind('book'), true);
+  assert.equal(isReaderKind('video'), false);
 });

@@ -16,14 +16,14 @@ import { closeReaderWindow } from './platform.js';
 import { mountReader } from './reader/index.js';
 import { publishReaderProgress } from './reader/progress.js';
 import {
-  LIBRARY_SORTS, continueItems, filterResources, grouping, kindLabel, readLibraryView,
-  sortResources, writeLibraryView,
+  LIBRARY_SORTS, continueItems, filterResources, findReadingRecord, formatSize, grouping,
+  isReaderKind, kindLabel, readLibraryView, sortResources, writeLibraryView,
 } from './library-state.js';
 import { coverMarkup, hydrateCovers } from './cover-view.js';
 import { ensureCover } from './covers.js';
 import { editResource } from './resource-actions.js';
 import { readerReturnHash } from './navigation.js';
-import { executeProjectOperation } from './project-store.js';
+import { updateSourceProgress } from './project-store.js';
 
 const TYPES = [['all', '全部'], ['video', '视频'], ['pdf', 'PDF'], ['book', '电子书']];
 const dateLabel = () => new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date());
@@ -261,8 +261,7 @@ export async function importResources(files, state) {
 }
 
 export async function resourceView(content, state, id, signal, refresh, readerOptions = {}) {
-  const resource = state.sources.find(item => item.id === id)
-    || state.resources.find(item => item.id === id);
+  const resource = findReadingRecord(state, id);
   if (!resource) {
     content.innerHTML = heading('找不到资料', '', link('返回项目', 'projects'));
     return;
@@ -276,18 +275,12 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     try {
       if (isSource) {
         const patch = Object.keys(changes).length ? changes : { lastOpened: Date.now() };
-        const outcome = await executeProjectOperation(state, {
-          type: 'source.progress',
-          projectId: resource.projectId,
-          sourceId: resource.id,
-          changes: patch,
-        });
-        Object.assign(resource, outcome.source);
+        await updateSourceProgress(state, resource, patch);
       } else {
         Object.assign(resource, changes, { lastOpened: Date.now() });
         await put('resources', resource.id, resource);
       }
-      if (resource.kind === 'book' || resource.kind === 'pdf') {
+      if (isReaderKind(resource.kind)) {
         const entry = { id: resource.id, lastOpened: resource.lastOpened };
         for (const key of ['position', 'percent', 'chapter', 'pageCount']) {
           if (key in resource) entry[key] = resource[key];
@@ -340,7 +333,7 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     },
   };
 
-  if (resource.kind === 'book' || resource.kind === 'pdf') {
+  if (isReaderKind(resource.kind)) {
     content.replaceChildren();
     document.body.classList.add('reader-active');
     document.title = resource.title + ' · 知屿';
@@ -371,8 +364,11 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
   }
 
   const back = readerReturnHash(resource.id) || sourcesHash;
+  const subtitle = isSource
+    ? [kindLabel(resource.kind), formatSize(resource.size)].join(' · ')
+    : [kindLabel(resource.kind), grouping(resource)].join(' · ');
   content.innerHTML = '<div class="page">'
-    + heading(resource.title, [kindLabel(resource.kind), grouping(resource)].join(' · '),
+    + heading(resource.title, subtitle,
       link(back ? (isSource ? '返回项目资料' : '返回详情') : '资料库', back ? back.slice(1) : 'library', 'small')
       + (isSource ? '' : action('管理资料', 'edit-resource', 'small', 'more')))
     + '<div class="content-view"></div><p class="muted" role="status" id="loading-resource">正在打开…</p></div>';

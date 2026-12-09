@@ -14,6 +14,7 @@ import { initAppearance } from './appearance.js';
 import { detailView } from './detail-view.js';
 import { consumeScrollRestore, rememberDetailOrigin, setReaderReturn } from './navigation.js';
 import { rememberCoverFrame } from './cover-transition.js';
+import { findReadingRecord, isReaderKind } from './library-state.js';
 
 const content = document.getElementById('content');
 const nav = document.getElementById('navigation');
@@ -51,10 +52,11 @@ function render() {
   pageScope = new AbortController();
   const { signal } = pageScope;
   const [route, id, subroute] = currentRoute();
-  const resource = state.sources.find(item => item.id === id)
-    || state.resources.find(item => item.id === id);
+  const resource = route === 'detail'
+    ? state.resources.find(item => item.id === id)
+    : findReadingRecord(state, id);
   const project = state.projects.find(item => item.id === id);
-  const readingResource = resource?.kind === 'book' || resource?.kind === 'pdf';
+  const readingResource = isReaderKind(resource?.kind);
   const immersive = route === 'reader' || (route === 'resource' && readingResource);
   document.body.classList.toggle('reader-active', immersive);
   document.title = route === 'reader'
@@ -99,9 +101,8 @@ content.addEventListener('click', event => {
   if (resourceLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
     const id = decodeURIComponent(resourceLink.hash.slice('#resource/'.length));
     if (resourceLink.dataset.readerReturn) setReaderReturn(resourceLink.dataset.readerReturn, id);
-    const resource = state.sources.find(item => item.id === id)
-      || state.resources.find(item => item.id === id);
-    if ((resource?.kind === 'book' || resource?.kind === 'pdf') && canOpenReaderWindow()) {
+    const resource = findReadingRecord(state, id);
+    if (isReaderKind(resource?.kind) && canOpenReaderWindow()) {
       event.preventDefault();
       Promise.resolve().then(() => openReaderWindow(id))
         .then(opened => { if (!opened) location.hash = 'reader/' + encodeURIComponent(id); })
@@ -167,8 +168,7 @@ try {
     if (currentRoute()[0] === 'settings') render();
   });
   watchReaderProgress(entry => {
-    const resource = state.sources.find(item => item.id === entry.id)
-      || state.resources.find(item => item.id === entry.id);
+    const resource = findReadingRecord(state, entry.id);
     if (!resource) return;
     for (const key of ['position', 'percent', 'chapter', 'pageCount', 'lastOpened']) {
       if (entry[key] !== undefined) resource[key] = entry[key];

@@ -24,9 +24,9 @@ export function coverMarkup(resource, { progress = false, thumb = false, classNa
     + '</span>';
 }
 
-export function hydrateCovers(root, resources, { priority = false } = {}) {
+export function hydrateCovers(root, records, { priority = false, store = 'resources' } = {}) {
   if (!root) return;
-  const byId = new Map((Array.isArray(resources) ? resources : []).map(resource => [resource.id, resource]));
+  const byId = new Map((Array.isArray(records) ? records : []).map(record => [record.id, record]));
   const frames = [...root.querySelectorAll('[data-cover-id]:not([data-cover-ambient])')];
   const ambients = [...root.querySelectorAll('[data-cover-ambient][data-cover-id]')];
   const ids = new Set([...frames, ...ambients].map(node => node.dataset.coverId));
@@ -50,7 +50,7 @@ export function hydrateCovers(root, resources, { priority = false } = {}) {
       apply(url);
       continue;
     }
-    ensureCover(resource, null, { priority }).then(ready => {
+    ensureCover(resource, null, { priority, store }).then(ready => {
       if (!ready) { failed(); return; }
       apply(ready);
     }).catch(failed);
