@@ -134,7 +134,8 @@ export function flatChapters(state, projectId) {
   return rows;
 }
 
-export function nodeTaskCount(node) {  let total = asArray(node?.taskPoints).length;
+export function nodeTaskCount(node) {
+  let total = asArray(node?.taskPoints).length;
   let completed = asArray(node?.taskPoints).filter(taskPoint => Boolean(taskPoint?.completedAt)).length;
   for (const child of asArray(node?.children)) {
     const childCount = nodeTaskCount(child);
@@ -201,7 +202,7 @@ function percentText(value) {
   return (Number.isInteger(number) ? String(number) : String(roundOne(number))) + '%';
 }
 
-export function formatMaterialLocator(source, material) {
+export function formatMaterialLocator(material) {
   const locator = material?.locator;
   if (!locator || typeof locator !== 'object') return '';
   if (locator.kind === 'time') {
@@ -224,12 +225,12 @@ export function formatMaterialTarget(source, material) {
   if (!Number.isFinite(percent)) return '';
   const video = source?.kind === 'video'
     || (!source && (material?.locator?.kind === 'time' || material?.locator?.kind === 'percent'));
-  if (video) return '完成标准 ' + (Number.isInteger(percent) ? percent : roundOne(percent)) + '%';
-  return percent >= 100 ? '读到范围末尾' : '完成标准 ' + (Number.isInteger(percent) ? percent : roundOne(percent)) + '%';
+  if (video) return '完成标准 ' + percentText(percent);
+  return percent >= 100 ? '读到范围末尾' : '完成标准 ' + percentText(percent);
 }
 
 export function formatMaterialGoal(source, material) {
-  const locator = formatMaterialLocator(source, material);
+  const locator = formatMaterialLocator(material);
   if (!locator) return '未设置资料范围';
   const target = formatMaterialTarget(source, material);
   return locator + (target ? '（' + target + '）' : '');

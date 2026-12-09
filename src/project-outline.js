@@ -3,7 +3,10 @@ import {
 } from './ui.js';
 import { kindLabel } from './library-state.js';
 import {
+  MAX_BOOK_CHAPTER_LENGTH,
   MAX_CHAPTER_DEPTH,
+  MAX_CHAPTER_TITLE_LENGTH,
+  MAX_TASK_POINT_TITLE_LENGTH,
   buildOutline,
   chapterDepth,
   chapterDescendantIds,
@@ -45,6 +48,15 @@ function chapterOptionsMarkup(rows, selectedId, { includeRoot = false } = {}) {
   return root + rows.map(({ chapter, depth }) => '<option value="' + html(chapter.id) + '"'
     + (chapter.id === selectedId ? ' selected' : '') + '>'
     + html(indentedTitle(depth, chapter.title)) + '</option>').join('');
+}
+
+function sourceOptionsMarkup(sources, selectedId, placeholder = '') {
+  const placeholderOption = placeholder
+    ? '<option value=""' + (selectedId ? '' : ' selected') + '>' + html(placeholder) + '</option>'
+    : '';
+  return placeholderOption + sources.map(source => '<option value="' + html(source.id) + '"'
+    + (source.id === selectedId ? ' selected' : '') + '>'
+    + html(source.title + '（' + kindLabel(source.kind) + '）') + '</option>').join('');
 }
 
 function defaultMaterial(source) {
@@ -107,8 +119,8 @@ function rangeFieldsMarkup(source, material) {
       + '<label>结束页<input name="end" type="number" min="1" step="1" value="' + html(end) + '"></label>'
       + '</div>';
   }
-  return '<label>电子书章节<input name="chapter" type="text" maxlength="200" placeholder="例如：第二章" value="'
-    + html(locator.chapter || '') + '"></label>';
+  return '<label>电子书章节<input name="chapter" type="text" maxlength="' + MAX_BOOK_CHAPTER_LENGTH
+    + '" placeholder="例如：第二章" value="' + html(locator.chapter || '') + '"></label>';
 }
 
 function wireRangeFields(container, source) {
@@ -248,7 +260,7 @@ export function projectOutlineSection(project, state) {
         '创建最多三级的章节，在章节下添加引用资料的任务点；也可以等待 AI 学习助手按对话生成目录。',
         'toc',
         '<div class="actions">'
-        + action('创建第一个章节', 'create-chapter', 'primary', 'plus')
+        + action('创建第一个章节', 'create-chapter', 'soft', 'plus')
         + link('先导入资料', 'project/' + encodedId + '/more/sources', 'soft', 'library')
         + '</div>',
       )
@@ -274,8 +286,8 @@ export function openChapterModal(project, state, refresh, { parent = null, chapt
     return;
   }
 
-  let content = '<label>章节名称<input name="title" type="text" maxlength="120" required autocomplete="off" value="'
-    + html(chapter?.title || '') + '"></label>';
+  let content = '<label>章节名称<input name="title" type="text" maxlength="' + MAX_CHAPTER_TITLE_LENGTH
+    + '" required autocomplete="off" value="' + html(chapter?.title || '') + '"></label>';
   if (editing) {
     const excluded = new Set([chapter.id, ...chapterDescendantIds(state.chapters, chapter.id)]);
     const height = chapterSubtreeHeight(state.chapters, chapter.id);
@@ -299,8 +311,8 @@ export function openChapterModal(project, state, refresh, { parent = null, chapt
         if (title !== chapter.title) op.title = title;
         if (parentId !== (chapter.parentId ?? null)) op.parentId = parentId;
         if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'parentId')) return;
-        await executeProjectOperation(state, op);
-        notice('已保存章节');
+        const outcome = await executeProjectOperation(state, op);
+        notice(outcome.warnings[0] || '已保存章节');
       } else {
         await executeProjectOperation(state, {
           type: 'chapter.create',
@@ -342,57 +354,62 @@ export function openDeleteChapterModal(chapter, state, refresh) {
 
 export function openTaskPointModal(project, chapter, state, refresh, existing = null) {
   const sources = sourcesOf(state, project.id);
-  if (!sources.length) {
+  const editing = Boolean(existing);
+  if (!sources.length && !editing) {
     notice('请先在「更多 → 资料」中导入资料，再添加任务点');
     return;
   }
-  const editing = Boolean(existing);
   const currentSourceId = existing?.material?.sourceId;
-  const initialSource = sources.find(source => source.id === currentSourceId) || sources[0];
-  if (editing && currentSourceId && initialSource.id !== currentSourceId) {
-    notice('该任务点引用的资料已被移除，请重新选择资料');
-  }
-  const initialMaterial = editing && initialSource.id === currentSourceId
-    ? existing.material
-    : defaultMaterial(initialSource);
+  const referencedSource = sources.find(source => source.id === currentSourceId) || null;
+  const missingSource = editing && Boolean(currentSourceId) && !referencedSource;
+  if (missingSource) notice('该任务点引用的资料已被移除，可重新选择资料或只修改任务点信息');
+  const initialSource = editing ? referencedSource : sources[0];
+  const initialMaterial = editing ? existing.material : defaultMaterial(initialSource);
   const chapters = flatChapters(state, project.id);
   const selectedChapterId = editing ? existing.chapterId : chapter.id;
+  const chapterField = '<label>所属章节<select name="chapterId">'
+    + chapterOptionsMarkup(chapters, selectedChapterId) + '</select></label>';
+  const placeholder = editing && !initialSource
+    ? (missingSource ? '资料已移除，请重新选择' : '请选择资料')
+    : '';
+  const sourceField = sources.length
+    ? '<label>引用资料<select name="sourceId">'
+      + sourceOptionsMarkup(sources, initialSource?.id || '', placeholder) + '</select></label>'
+    : '';
+  const sourceControls = sourceField
+    ? '<div class="form-two">' + chapterField + sourceField + '</div>'
+    : chapterField
+      + '<p class="muted smaller">引用的资料已被移除；可先修改名称或移动到其他章节，或前往资料页重新导入资料。</p>';
+  const rangeBlock = initialSource
+    ? rangeFieldsMarkup(initialSource, initialMaterial)
+    : '<p class="muted smaller" data-range-empty>选择资料后可设置学习范围。</p>';
 
-  const content = '<label>任务点名称<input name="title" type="text" maxlength="120" required autocomplete="off" value="'
-    + html(existing?.title || '') + '"></label>'
-    + '<div class="form-two">'
-    + '<label>所属章节<select name="chapterId">'
-    + chapterOptionsMarkup(chapters, selectedChapterId) + '</select></label>'
-    + '<label>引用资料<select name="sourceId">'
-    + sources.map(source => '<option value="' + html(source.id) + '"'
-      + (source.id === initialSource.id ? ' selected' : '') + '>'
-      + html(source.title + '（' + kindLabel(source.kind) + '）') + '</option>').join('')
-    + '</select></label>'
-    + '</div>'
-    + '<div data-range-fields>' + rangeFieldsMarkup(initialSource, initialMaterial) + '</div>';
+  const content = '<label>任务点名称<input name="title" type="text" maxlength="' + MAX_TASK_POINT_TITLE_LENGTH
+    + '" required autocomplete="off" value="' + html(existing?.title || '') + '"></label>'
+    + sourceControls
+    + '<div data-range-fields>' + rangeBlock + '</div>';
 
   modal(editing ? '编辑任务点' : '新建任务点', content, editing ? '保存' : '创建',
     async data => {
       const title = String(data.get('title') || '').trim();
-      const source = sources.find(item => item.id === String(data.get('sourceId') || ''));
-      if (!source) throw new Error('请选择任务点引用的资料');
       const chapterId = String(data.get('chapterId') || '');
       if (!chapterOf(state, chapterId)) throw new Error('请选择任务点所属章节');
-      const material = materialFromForm(data, source);
+      const source = sources.find(item => item.id === String(data.get('sourceId') || '')) || null;
+      const material = source ? materialFromForm(data, source) : null;
       if (editing) {
-        const changed = title !== existing.title
-          || chapterId !== existing.chapterId
-          || JSON.stringify(material) !== JSON.stringify(existing.material);
-        if (!changed) return;
-        await executeProjectOperation(state, {
-          type: 'taskPoint.update',
-          taskPointId: existing.id,
-          title,
-          chapterId,
-          material,
-        });
-        notice('已保存任务点');
+        const op = { type: 'taskPoint.update', taskPointId: existing.id };
+        if (title !== existing.title) op.title = title;
+        if (chapterId !== existing.chapterId) op.chapterId = chapterId;
+        if (material && (source.id !== currentSourceId
+          || JSON.stringify(material) !== JSON.stringify(existing.material))) {
+          op.material = material;
+        }
+        if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'chapterId')
+          && !Object.hasOwn(op, 'material')) return;
+        const outcome = await executeProjectOperation(state, op);
+        notice(outcome.warnings[0] || '已保存任务点');
       } else {
+        if (!source) throw new Error('请选择任务点引用的资料');
         await executeProjectOperation(state, {
           type: 'taskPoint.create',
           projectId: project.id,
@@ -410,8 +427,11 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
   const rangeContainer = dialog.querySelector('[data-range-fields]');
   if (sourceSelect && rangeContainer) {
     sourceSelect.onchange = () => {
-      const source = sources.find(item => item.id === sourceSelect.value);
-      if (!source) return;
+      const source = sources.find(item => item.id === sourceSelect.value) || null;
+      if (!source) {
+        rangeContainer.innerHTML = '<p class="muted smaller">选择资料后可设置学习范围。</p>';
+        return;
+      }
       rangeContainer.innerHTML = rangeFieldsMarkup(source, defaultMaterial(source));
       wireRangeFields(rangeContainer, source);
     };

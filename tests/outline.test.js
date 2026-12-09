@@ -155,23 +155,23 @@ test('时间显示与时长时间解析使用一致的秒数语义', () => {
 test('任务点显示资料范围与学习目标', () => {
   const video = { id: 'v1', kind: 'video', title: '视频', duration: 600 };
   const timeMaterial = { sourceId: 'v1', locator: { kind: 'time', start: 0, end: 300 }, target: { percent: 90 } };
-  assert.equal(formatMaterialLocator(video, timeMaterial), '观看 00:00–05:00');
+  assert.equal(formatMaterialLocator(timeMaterial), '观看 00:00–05:00');
   assert.equal(formatMaterialTarget(video, timeMaterial), '完成标准 90%');
   assert.equal(formatMaterialGoal(video, timeMaterial), '观看 00:00–05:00（完成标准 90%）');
 
   const percentMaterial = { sourceId: 'v1', locator: { kind: 'percent', start: 0, end: 50 }, target: { percent: 80 } };
-  assert.equal(formatMaterialLocator(video, percentMaterial), '观看 0%–50%');
+  assert.equal(formatMaterialLocator(percentMaterial), '观看 0%–50%');
   assert.equal(formatMaterialGoal(video, percentMaterial), '观看 0%–50%（完成标准 80%）');
 
   const pdf = { id: 'p1', kind: 'pdf', title: '讲义', pageCount: 20 };
   const pagesMaterial = { sourceId: 'p1', locator: { kind: 'pages', start: 1, end: 20 }, target: { percent: 100 } };
-  assert.equal(formatMaterialLocator(pdf, pagesMaterial), '阅读第 1–20 页');
+  assert.equal(formatMaterialLocator(pagesMaterial), '阅读第 1–20 页');
   assert.equal(formatMaterialTarget(pdf, pagesMaterial), '读到范围末尾');
   assert.equal(formatMaterialGoal(pdf, pagesMaterial), '阅读第 1–20 页（读到范围末尾）');
 
   const book = { id: 'b1', kind: 'book', title: '电子书' };
   const chapterMaterial = { sourceId: 'b1', locator: { kind: 'chapter', chapter: '第二章' }, target: { percent: 100 } };
-  assert.equal(formatMaterialLocator(book, chapterMaterial), '阅读「第二章」');
+  assert.equal(formatMaterialLocator(chapterMaterial), '阅读「第二章」');
   assert.equal(formatMaterialGoal(book, chapterMaterial), '阅读「第二章」（读到范围末尾）');
 
   assert.equal(formatMaterialGoal(video, null), '未设置资料范围');
