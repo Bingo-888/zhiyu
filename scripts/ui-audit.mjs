@@ -122,6 +122,56 @@ const seedPayload = {
     projects: [
       ['audit-project', { id: 'audit-project', title: '线性代数学习项目', createdAt: now - 5 * day, updatedAt: now - 2 * hour }],
     ],
+    chapters: [
+      ['audit-ch1', {
+        id: 'audit-ch1', projectId: 'audit-project', parentId: null, title: '第一章 行列式',
+        order: 0, createdAt: now - 5 * day, updatedAt: now - 2 * day,
+      }],
+      ['audit-ch1-1', {
+        id: 'audit-ch1-1', projectId: 'audit-project', parentId: 'audit-ch1', title: '第一节 二阶行列式',
+        order: 0, createdAt: now - 4 * day, updatedAt: now - 2 * day,
+      }],
+      ['audit-ch1-1-1', {
+        id: 'audit-ch1-1-1', projectId: 'audit-project', parentId: 'audit-ch1-1', title: '一、定义',
+        order: 0, createdAt: now - 3 * day, updatedAt: now - 2 * day,
+      }],
+      ['audit-ch2', {
+        id: 'audit-ch2', projectId: 'audit-project', parentId: null, title: '第二章 矩阵',
+        order: 1, createdAt: now - 2 * day, updatedAt: now - day,
+      }],
+    ],
+    taskPoints: [
+      ['audit-tp1', {
+        id: 'audit-tp1', projectId: 'audit-project', chapterId: 'audit-ch1-1',
+        title: '阅读讲义第 1–2 页', order: 0, type: 'material',
+        material: {
+          sourceId: 'audit-source-pdf',
+          locator: { kind: 'pages', start: 1, end: 2 },
+          target: { percent: 100 },
+        },
+        completedAt: null, createdAt: now - 3 * day, updatedAt: now - 2 * day,
+      }],
+      ['audit-tp2', {
+        id: 'audit-tp2', projectId: 'audit-project', chapterId: 'audit-ch1-1-1',
+        title: '观看第 3 讲前 10 分钟', order: 0, type: 'material',
+        material: {
+          sourceId: 'audit-source-video',
+          locator: { kind: 'time', start: 0, end: 600 },
+          target: { percent: 90 },
+        },
+        completedAt: now - day, createdAt: now - 3 * day, updatedAt: now - day,
+      }],
+      ['audit-tp3', {
+        id: 'audit-tp3', projectId: 'audit-project', chapterId: 'audit-ch2',
+        title: '阅读电子书第二章', order: 0, type: 'material',
+        material: {
+          sourceId: 'audit-source-book',
+          locator: { kind: 'chapter', chapter: '第二章' },
+          target: { percent: 100 },
+        },
+        completedAt: null, createdAt: now - 2 * day, updatedAt: now - day,
+      }],
+    ],
     resources: resources.map(resource => [resource.id, {
       ...resource,
       thumb: resource.id !== 'audit-nocover',
@@ -461,6 +511,20 @@ async function assertHierarchy(page, matrix, route) {
     if (sourceStats.rows !== 3) reportFailure(matrix, '项目资料页应列出 3 份资料，实际 ' + sourceStats.rows);
     if (sourceStats.progress !== sourceStats.rows) reportFailure(matrix, '每份项目资料都应显示进度条');
     if (sourceStats.covers !== sourceStats.rows) reportFailure(matrix, '每份项目资料都应显示封面缩略图');
+  }
+  if (route === 'project/audit-project/outline') {
+    const outline = await page.evaluate(() => ({
+      chapters: document.querySelectorAll('#content .outline-chapter').length,
+      levels: [...document.querySelectorAll('#content .outline-chapter')]
+        .map(node => Number(node.dataset.level)),
+      taskPoints: document.querySelectorAll('#content .outline-task-point').length,
+      goals: [...document.querySelectorAll('#content .outline-task-point .outline-goal')]
+        .map(node => node.textContent || ''),
+    }));
+    if (outline.chapters !== 4) reportFailure(matrix, '目录页应渲染 4 个章节，实际 ' + outline.chapters);
+    if (outline.taskPoints !== 3) reportFailure(matrix, '目录页应渲染 3 个任务点，实际 ' + outline.taskPoints);
+    if (!outline.levels.includes(3)) reportFailure(matrix, '目录页应包含三级章节');
+    if (!outline.goals.some(text => /第 1–2 页/.test(text))) reportFailure(matrix, '任务点应显示资料范围');
   }
   if (route.startsWith('detail/')) {
     const detail = await page.evaluate(() => {

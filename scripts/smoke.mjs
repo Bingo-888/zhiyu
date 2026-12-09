@@ -404,6 +404,111 @@ async function browse(page, destination) {
   await page.reload();
   await page.locator('.source-row').first().waitFor();
   assert.equal(await page.locator('.source-row').count(), files.length, '刷新后资料应仍然存在');
+  // 手动目录：三级章节、资料任务点、第四级拒绝、改名、删除与刷新持久化。
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await page.getByText('学习目录为空').waitFor();
+  async function createChapter(title, parent = '') {
+    if (parent) {
+      await page.getByRole('button', { name: '在「' + parent + '」下新建子章节', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: '新建章节', exact: true }).click();
+    }
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('章节名称').fill(title);
+    await dialog.getByRole('button', { name: '创建', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.locator('.outline-title', { hasText: title }).first().waitFor();
+  }
+  await createChapter('第一章 行列式');
+  await createChapter('第一节 定义', '第一章 行列式');
+  await createChapter('一、二阶行列式', '第一节 定义');
+  const nested = await page.locator('.outline-children .outline-children .outline-chapter').count();
+  assert.equal(nested, 1, '目录应渲染三级章节');
+  await page.getByRole('button', { name: '在「一、二阶行列式」下新建子章节', exact: true }).click();
+  await page.locator('#toast').filter({ hasText: '最多三级' }).waitFor();
+  assert.match(await page.locator('#toast').textContent(), /三级/);
+  assert.equal(await page.getByRole('dialog').count(), 0, '第四级章节不应打开创建对话框');
+
+  await page.getByRole('button', { name: '在「第一节 定义」下新建任务点', exact: true }).click();
+  const taskDialog = page.getByRole('dialog');
+  await taskDialog.getByLabel('任务点名称').fill('阅读讲义前两页');
+  await taskDialog.getByLabel('引用资料').selectOption({ label: '阅读测试（PDF）' });
+  await taskDialog.getByLabel('起始页').fill('1');
+  await taskDialog.getByLabel('结束页').fill('2');
+  await taskDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await taskDialog.waitFor({ state: 'hidden' });
+  const taskRow = page.locator('.outline-task-point', { hasText: '阅读讲义前两页' });
+  await taskRow.waitFor();
+  const taskText = await taskRow.textContent();
+  assert.match(taskText, /资料/, '任务点应显示类型');
+  assert.match(taskText, /阅读第 1–2 页/, '任务点应显示学习目标');
+
+  // 电子书任务点使用章节范围，验证引用资料切换后的表单字段。
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  const bookDialog = page.getByRole('dialog');
+  await bookDialog.getByLabel('任务点名称').fill('阅读电子书第二章');
+  await bookDialog.getByLabel('引用资料').selectOption({ label: '电子书测试（电子书）' });
+  await bookDialog.getByLabel('电子书章节').fill('第二章');
+  await bookDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await bookDialog.waitFor({ state: 'hidden' });
+  const bookRow = page.locator('.outline-task-point', { hasText: '阅读电子书第二章' });
+  await bookRow.waitFor();
+  assert.match(await bookRow.textContent(), /阅读「第二章」/, '电子书任务点应显示章节范围');
+
+  await page.getByRole('button', { name: '编辑「第一节 定义」', exact: true }).click();
+  const chapterDialog = page.getByRole('dialog');
+  await chapterDialog.getByLabel('章节名称').fill('第一节 定义（改）');
+  await chapterDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await chapterDialog.waitFor({ state: 'hidden' });
+  await page.locator('.outline-title', { hasText: '第一节 定义（改）' }).waitFor();
+
+  const readOutline = () => page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 3);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const readAll = store => new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+    const [chapters, taskPoints] = await Promise.all([readAll('chapters'), readAll('taskPoints')]);
+    db.close();
+    return {
+      chapters: chapters.map(item => item.title),
+      taskPoints: taskPoints.map(item => item.title),
+    };
+  });
+  await page.reload();
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await page.locator('.outline-chapter').first().waitFor();
+  const outlineTitles = await page.locator('.outline-chapter > .outline-row .outline-title').allTextContents();
+  assert.deepEqual(
+    outlineTitles,
+    ['第一章 行列式', '第一节 定义（改）', '一、二阶行列式'],
+    '刷新后目录结构应与创建顺序一致',
+  );
+  const storedOutline = await readOutline();
+  assert.equal(storedOutline.chapters.length, 3, '刷新后应保存三个章节');
+  assert.deepEqual(
+    storedOutline.taskPoints.slice().sort(),
+    ['阅读电子书第二章', '阅读讲义前两页'],
+    '刷新后任务点应仍然存在',
+  );
+
+  await page.getByRole('button', { name: '删除任务点「阅读讲义前两页」', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
+  await page.locator('.outline-task-point', { hasText: '阅读讲义前两页' }).waitFor({ state: 'detached' });
+  assert.deepEqual((await readOutline()).taskPoints, ['阅读电子书第二章'], '删除后只应保留另一个任务点');
+  await page.getByRole('button', { name: '删除任务点「阅读电子书第二章」', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
+  await page.locator('.outline-task-point').waitFor({ state: 'detached' });
+  assert.deepEqual((await readOutline()).taskPoints, [], '删除后任务点应从存储中移除');
+  await page.getByRole('button', { name: '删除「一、二阶行列式」', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
+  await page.locator('.outline-title', { hasText: '一、二阶行列式' }).waitFor({ state: 'detached' });
+  assert.equal((await readOutline()).chapters.length, 2, '删除章节后目录应少一级');
   let readerPage = await openSourceReader(/阅读测试/, 'pdf');
   await waitReaderReady(readerPage);
   await readerPage.waitForFunction(() => /第 \d+ \/ 2 页/.test(
@@ -1001,6 +1106,7 @@ async function browse(page, destination) {
   assert.equal(await page.locator('.source-row').count(), files.length, '第一个项目的资料不应受第二个项目移除影响');
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
+    + 'manual outline create/reject/rename/delete/refresh, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }
 

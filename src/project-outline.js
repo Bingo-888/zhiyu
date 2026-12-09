@@ -1,0 +1,517 @@
+import {
+  action, empty, html, icon, iconButton, link, modal, notice, report,
+} from './ui.js';
+import { kindLabel } from './library-state.js';
+import {
+  MAX_CHAPTER_DEPTH,
+  buildOutline,
+  chapterDepth,
+  chapterDescendantIds,
+  chapterSubtreeHeight,
+  flatChapters,
+  formatMaterialGoal,
+  formatSeconds,
+  nodeTaskCount,
+  outlineStats,
+  parseTimeInput,
+  taskPointTypeLabel,
+} from './outline.js';
+import { executeProjectOperation } from './project-store.js';
+
+function sourcesOf(state, projectId) {
+  return (Array.isArray(state?.sources) ? state.sources : [])
+    .filter(source => source?.projectId === projectId)
+    .sort((a, b) => String(a?.title || '').localeCompare(String(b?.title || ''), 'zh-CN'));
+}
+
+function chapterOf(state, chapterId) {
+  return (Array.isArray(state?.chapters) ? state.chapters : [])
+    .find(chapter => chapter?.id === chapterId) || null;
+}
+
+function taskPointOf(state, taskPointId) {
+  return (Array.isArray(state?.taskPoints) ? state.taskPoints : [])
+    .find(taskPoint => taskPoint?.id === taskPointId) || null;
+}
+
+function indentedTitle(depth, title) {
+  return '　'.repeat(Math.max(0, depth - 1)) + title;
+}
+
+function chapterOptionsMarkup(rows, selectedId, { includeRoot = false } = {}) {
+  const root = includeRoot
+    ? '<option value=""' + (selectedId ? '' : ' selected') + '>顶级目录</option>'
+    : '';
+  return root + rows.map(({ chapter, depth }) => '<option value="' + html(chapter.id) + '"'
+    + (chapter.id === selectedId ? ' selected' : '') + '>'
+    + html(indentedTitle(depth, chapter.title)) + '</option>').join('');
+}
+
+function defaultMaterial(source) {
+  if (source.kind === 'video') {
+    const duration = Number(source.duration) > 0 ? Number(source.duration) : 300;
+    return {
+      sourceId: source.id,
+      locator: { kind: 'time', start: 0, end: Math.min(300, duration) },
+      target: { percent: 90 },
+    };
+  }
+  if (source.kind === 'pdf') {
+    const pageCount = Number(source.pageCount) > 0 ? Number(source.pageCount) : 20;
+    return {
+      sourceId: source.id,
+      locator: { kind: 'pages', start: 1, end: Math.min(20, pageCount) },
+      target: { percent: 100 },
+    };
+  }
+  return {
+    sourceId: source.id,
+    locator: { kind: 'chapter', chapter: '' },
+    target: { percent: 100 },
+  };
+}
+
+function rangeFieldsMarkup(source, material) {
+  const locator = material?.locator || {};
+  const target = Number(material?.target?.percent) || (source.kind === 'video' ? 90 : 100);
+  if (source.kind === 'video') {
+    const percent = locator.kind === 'percent';
+    const start = percent ? Number(locator.start ?? 0) : formatSeconds(locator.start ?? 0);
+    const end = percent
+      ? Number(locator.end ?? 50)
+      : formatSeconds(locator.end ?? Math.min(300, Number(source.duration) || 300));
+    const numberAttributes = ' min="0" max="100" step="1"';
+    return '<div class="form-three">'
+      + '<label>范围类型<select name="rangeKind">'
+      + '<option value="time"' + (percent ? '' : ' selected') + '>时间</option>'
+      + '<option value="percent"' + (percent ? ' selected' : '') + '>百分比</option>'
+      + '</select></label>'
+      + '<label>' + (percent ? '开始百分比' : '开始时间')
+      + '<input name="start" type="' + (percent ? 'number' : 'text') + '"'
+      + (percent ? numberAttributes : ' placeholder="00:00"')
+      + ' value="' + html(start) + '"></label>'
+      + '<label>' + (percent ? '结束百分比' : '结束时间')
+      + '<input name="end" type="' + (percent ? 'number' : 'text') + '"'
+      + (percent ? numberAttributes : ' placeholder="05:00"')
+      + ' value="' + html(end) + '"></label>'
+      + '</div>'
+      + '<label>完成标准（%）<input name="target" type="number" min="1" max="100" step="1" value="'
+      + html(target) + '"></label>';
+  }
+  if (source.kind === 'pdf') {
+    const pageCount = Number(source.pageCount) > 0 ? Number(source.pageCount) : 20;
+    const start = Number(locator.start) > 0 ? Number(locator.start) : 1;
+    const end = Number(locator.end) > 0 ? Number(locator.end) : Math.min(20, pageCount);
+    return '<div class="form-two">'
+      + '<label>起始页<input name="start" type="number" min="1" step="1" value="' + html(start) + '"></label>'
+      + '<label>结束页<input name="end" type="number" min="1" step="1" value="' + html(end) + '"></label>'
+      + '</div>';
+  }
+  return '<label>电子书章节<input name="chapter" type="text" maxlength="200" placeholder="例如：第二章" value="'
+    + html(locator.chapter || '') + '"></label>';
+}
+
+function wireRangeFields(container, source) {
+  const modeSelect = container.querySelector('[name="rangeKind"]');
+  if (!modeSelect) return;
+  modeSelect.onchange = () => {
+    const percent = modeSelect.value === 'percent';
+    const duration = Number(source.duration) > 0 ? Number(source.duration) : 300;
+    const target = Number(container.querySelector('[name="target"]')?.value) || 90;
+    container.innerHTML = rangeFieldsMarkup(source, {
+      locator: percent
+        ? { kind: 'percent', start: 0, end: 50 }
+        : { kind: 'time', start: 0, end: Math.min(300, duration) },
+      target: { percent: target },
+    });
+    wireRangeFields(container, source);
+    const next = container.querySelector('[name="rangeKind"]');
+    if (next) next.value = percent ? 'percent' : 'time';
+  };
+}
+
+function materialFromForm(data, source) {
+  if (source.kind === 'video') {
+    const percent = data.get('rangeKind') === 'percent';
+    const target = Number(data.get('target') || 90);
+    if (percent) {
+      return {
+        sourceId: source.id,
+        locator: { kind: 'percent', start: Number(data.get('start')), end: Number(data.get('end')) },
+        target: { percent: target },
+      };
+    }
+    const start = parseTimeInput(data.get('start'));
+    const end = parseTimeInput(data.get('end'));
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      throw new Error('请输入有效的时间，例如 01:30');
+    }
+    return {
+      sourceId: source.id,
+      locator: { kind: 'time', start, end },
+      target: { percent: target },
+    };
+  }
+  if (source.kind === 'pdf') {
+    return {
+      sourceId: source.id,
+      locator: { kind: 'pages', start: Number(data.get('start')), end: Number(data.get('end')) },
+      target: { percent: 100 },
+    };
+  }
+  return {
+    sourceId: source.id,
+    locator: { kind: 'chapter', chapter: String(data.get('chapter') || '') },
+    target: { percent: 100 },
+  };
+}
+
+function chapterActions(chapter) {
+  const title = chapter.title;
+  return iconButton('在「' + title + '」下新建子章节', 'plus',
+    'data-create-subchapter="' + html(chapter.id) + '"')
+    + iconButton('在「' + title + '」下新建任务点', 'check',
+      'data-create-task-point="' + html(chapter.id) + '"')
+    + iconButton('上移「' + title + '」', 'arrowUp',
+      'data-move-chapter="' + html(chapter.id) + '" data-direction="up"')
+    + iconButton('下移「' + title + '」', 'arrowDown',
+      'data-move-chapter="' + html(chapter.id) + '" data-direction="down"')
+    + iconButton('编辑「' + title + '」', 'edit',
+      'data-edit-chapter="' + html(chapter.id) + '"')
+    + iconButton('删除「' + title + '」', 'trash',
+      'data-delete-chapter="' + html(chapter.id) + '"', 'danger-icon');
+}
+
+function taskPointActions(taskPoint) {
+  const title = taskPoint.title;
+  return iconButton('编辑任务点「' + title + '」', 'edit',
+    'data-edit-task-point="' + html(taskPoint.id) + '"')
+    + iconButton('上移任务点「' + title + '」', 'arrowUp',
+      'data-move-task-point="' + html(taskPoint.id) + '" data-direction="up"')
+    + iconButton('下移任务点「' + title + '」', 'arrowDown',
+      'data-move-task-point="' + html(taskPoint.id) + '" data-direction="down"')
+    + iconButton('删除任务点「' + title + '」', 'trash',
+      'data-delete-task-point="' + html(taskPoint.id) + '"', 'danger-icon');
+}
+
+function taskPointMarkup(taskPoint, sourceById) {
+  const source = sourceById.get(taskPoint?.material?.sourceId) || null;
+  const sourceTitle = source?.title || '资料已移除';
+  const goal = formatMaterialGoal(source, taskPoint.material);
+  return '<li class="outline-task-point" data-task-point="' + html(taskPoint.id) + '">'
+    + '<div class="outline-row">'
+    + '<span class="outline-type">' + html(taskPointTypeLabel(taskPoint.type)) + '</span>'
+    + '<div class="outline-main">'
+    + '<strong class="outline-title">' + html(taskPoint.title) + '</strong>'
+    + '<span class="outline-goal">' + html(sourceTitle + ' · ' + goal) + '</span>'
+    + '</div>'
+    + '<div class="outline-actions">' + taskPointActions(taskPoint) + '</div>'
+    + '</div></li>';
+}
+
+function chapterMarkup(node, path, sourceById) {
+  const { chapter, children, taskPoints } = node;
+  const count = nodeTaskCount(node);
+  const meta = count.total
+    ? '已完成 ' + count.completed + ' / ' + count.total + ' 个任务点'
+    : '暂无任务点';
+  return '<li class="outline-chapter" data-chapter="' + html(chapter.id) + '" data-level="' + path.length + '">'
+    + '<div class="outline-row">'
+    + '<span class="outline-index" aria-hidden="true">' + html(path.join('.')) + '</span>'
+    + '<div class="outline-main">'
+    + '<strong class="outline-title">' + html(chapter.title) + '</strong>'
+    + '<span class="outline-meta">' + html(meta) + '</span>'
+    + '</div>'
+    + '<div class="outline-actions">' + chapterActions(chapter) + '</div>'
+    + '</div>'
+    + (taskPoints.length
+      ? '<ul class="outline-task-points" aria-label="「' + html(chapter.title) + '」的任务点">'
+        + taskPoints.map(taskPoint => taskPointMarkup(taskPoint, sourceById)).join('')
+        + '</ul>'
+      : '')
+    + (children.length
+      ? '<ol class="outline-children" aria-label="「' + html(chapter.title) + '」的子章节">'
+        + children.map((child, index) => chapterMarkup(child, [...path, index + 1], sourceById)).join('')
+        + '</ol>'
+      : '')
+    + '</li>';
+}
+
+export function projectOutlineSection(project, state) {
+  const tree = buildOutline(state, project.id);
+  const stats = outlineStats(state, project.id);
+  const encodedId = encodeURIComponent(project.id);
+  if (!tree.length) {
+    return '<section class="section project-outline">'
+      + empty(
+        '学习目录为空',
+        '创建最多三级的章节，在章节下添加引用资料的任务点；也可以等待 AI 学习助手按对话生成目录。',
+        'toc',
+        '<div class="actions">'
+        + action('创建第一个章节', 'create-chapter', 'primary', 'plus')
+        + link('先导入资料', 'project/' + encodedId + '/more/sources', 'soft', 'library')
+        + '</div>',
+      )
+      + '</section>';
+  }
+  const sourceById = new Map(sourcesOf(state, project.id).map(source => [source.id, source]));
+  return '<section class="section project-outline">'
+    + '<div class="section-title"><div class="section-heading">'
+    + '<span class="tile sm">' + icon('toc') + '</span>'
+    + '<div><h2>学习目录</h2><p>共 ' + stats.chapterCount + ' 个章节 · '
+    + stats.taskPointCount + ' 个任务点，按学习顺序排列。</p></div>'
+    + '</div></div>'
+    + '<div class="outline-board surface"><ol class="outline-tree">'
+    + tree.map((node, index) => chapterMarkup(node, [index + 1], sourceById)).join('')
+    + '</ol></div>'
+    + '</section>';
+}
+
+export function openChapterModal(project, state, refresh, { parent = null, chapter = null } = {}) {
+  const editing = Boolean(chapter);
+  if (!editing && parent && chapterDepth(state.chapters, parent.id) >= MAX_CHAPTER_DEPTH) {
+    notice('学习目录最多三级章节，不能在第三级章节下继续添加子章节');
+    return;
+  }
+
+  let content = '<label>章节名称<input name="title" type="text" maxlength="120" required autocomplete="off" value="'
+    + html(chapter?.title || '') + '"></label>';
+  if (editing) {
+    const excluded = new Set([chapter.id, ...chapterDescendantIds(state.chapters, chapter.id)]);
+    const height = chapterSubtreeHeight(state.chapters, chapter.id);
+    const rows = flatChapters(state, project.id).filter(({ chapter: item, depth }) =>
+      !excluded.has(item.id) && depth + height <= MAX_CHAPTER_DEPTH);
+    content += '<label>父章节<select name="parentId">'
+      + chapterOptionsMarkup(rows, chapter.parentId ?? '', { includeRoot: true })
+      + '</select></label>'
+      + '<p class="muted smaller">移动章节会调整学习顺序；最多支持三级章节。</p>';
+  } else if (parent) {
+    content += '<p class="muted smaller">将创建在「' + html(parent.title) + '」下。</p>';
+  }
+
+  modal(editing ? '编辑章节' : (parent ? '新建子章节' : '新建章节'), content,
+    editing ? '保存' : '创建',
+    async data => {
+      const title = String(data.get('title') || '').trim();
+      if (editing) {
+        const parentId = String(data.get('parentId') || '') || null;
+        const op = { type: 'chapter.update', chapterId: chapter.id };
+        if (title !== chapter.title) op.title = title;
+        if (parentId !== (chapter.parentId ?? null)) op.parentId = parentId;
+        if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'parentId')) return;
+        await executeProjectOperation(state, op);
+        notice('已保存章节');
+      } else {
+        await executeProjectOperation(state, {
+          type: 'chapter.create',
+          projectId: project.id,
+          parentId: parent?.id ?? null,
+          title,
+        });
+        notice(parent ? '已新建子章节' : '已创建章节');
+      }
+      refresh();
+    });
+}
+
+export function openDeleteChapterModal(chapter, state, refresh) {
+  const descendants = chapterDescendantIds(state.chapters, chapter.id);
+  const subtree = new Set([chapter.id, ...descendants]);
+  const taskCount = (state.taskPoints || []).filter(item => subtree.has(item.chapterId)).length;
+  const consequence = descendants.length || taskCount
+    ? '<p class="error-text">将同时删除 ' + descendants.length + ' 个子章节和 '
+      + taskCount + ' 个任务点，且无法恢复。</p>'
+    : '<p class="muted">删除后无法恢复。</p>';
+  modal(
+    '删除章节',
+    '<p>确定删除章节 <strong>' + html(chapter.title) + '</strong> 吗？</p>' + consequence,
+    '删除',
+    async () => {
+      const outcome = await executeProjectOperation(state, {
+        type: 'chapter.delete',
+        chapterId: chapter.id,
+      });
+      notice(outcome.removedChapters > 1 || outcome.removedTaskPoints
+        ? '已删除章节及其子章节和任务点'
+        : '已删除章节');
+      refresh();
+    },
+    { danger: true },
+  );
+}
+
+export function openTaskPointModal(project, chapter, state, refresh, existing = null) {
+  const sources = sourcesOf(state, project.id);
+  if (!sources.length) {
+    notice('请先在「更多 → 资料」中导入资料，再添加任务点');
+    return;
+  }
+  const editing = Boolean(existing);
+  const currentSourceId = existing?.material?.sourceId;
+  const initialSource = sources.find(source => source.id === currentSourceId) || sources[0];
+  if (editing && currentSourceId && initialSource.id !== currentSourceId) {
+    notice('该任务点引用的资料已被移除，请重新选择资料');
+  }
+  const initialMaterial = editing && initialSource.id === currentSourceId
+    ? existing.material
+    : defaultMaterial(initialSource);
+  const chapters = flatChapters(state, project.id);
+  const selectedChapterId = editing ? existing.chapterId : chapter.id;
+
+  const content = '<label>任务点名称<input name="title" type="text" maxlength="120" required autocomplete="off" value="'
+    + html(existing?.title || '') + '"></label>'
+    + '<div class="form-two">'
+    + '<label>所属章节<select name="chapterId">'
+    + chapterOptionsMarkup(chapters, selectedChapterId) + '</select></label>'
+    + '<label>引用资料<select name="sourceId">'
+    + sources.map(source => '<option value="' + html(source.id) + '"'
+      + (source.id === initialSource.id ? ' selected' : '') + '>'
+      + html(source.title + '（' + kindLabel(source.kind) + '）') + '</option>').join('')
+    + '</select></label>'
+    + '</div>'
+    + '<div data-range-fields>' + rangeFieldsMarkup(initialSource, initialMaterial) + '</div>';
+
+  modal(editing ? '编辑任务点' : '新建任务点', content, editing ? '保存' : '创建',
+    async data => {
+      const title = String(data.get('title') || '').trim();
+      const source = sources.find(item => item.id === String(data.get('sourceId') || ''));
+      if (!source) throw new Error('请选择任务点引用的资料');
+      const chapterId = String(data.get('chapterId') || '');
+      if (!chapterOf(state, chapterId)) throw new Error('请选择任务点所属章节');
+      const material = materialFromForm(data, source);
+      if (editing) {
+        const changed = title !== existing.title
+          || chapterId !== existing.chapterId
+          || JSON.stringify(material) !== JSON.stringify(existing.material);
+        if (!changed) return;
+        await executeProjectOperation(state, {
+          type: 'taskPoint.update',
+          taskPointId: existing.id,
+          title,
+          chapterId,
+          material,
+        });
+        notice('已保存任务点');
+      } else {
+        await executeProjectOperation(state, {
+          type: 'taskPoint.create',
+          projectId: project.id,
+          chapterId,
+          title,
+          material,
+        });
+        notice('已创建任务点');
+      }
+      refresh();
+    });
+
+  const dialog = document.getElementById('dialog');
+  const sourceSelect = dialog.querySelector('[name="sourceId"]');
+  const rangeContainer = dialog.querySelector('[data-range-fields]');
+  if (sourceSelect && rangeContainer) {
+    sourceSelect.onchange = () => {
+      const source = sources.find(item => item.id === sourceSelect.value);
+      if (!source) return;
+      rangeContainer.innerHTML = rangeFieldsMarkup(source, defaultMaterial(source));
+      wireRangeFields(rangeContainer, source);
+    };
+    wireRangeFields(rangeContainer, initialSource);
+  }
+}
+
+export function openDeleteTaskPointModal(taskPoint, state, refresh) {
+  modal(
+    '删除任务点',
+    '<p>确定删除任务点 <strong>' + html(taskPoint.title) + '</strong> 吗？</p>'
+    + '<p class="muted">只删除任务点本身，引用的资料会保留。</p>',
+    '删除',
+    async () => {
+      await executeProjectOperation(state, {
+        type: 'taskPoint.delete',
+        taskPointId: taskPoint.id,
+      });
+      notice('已删除任务点');
+      refresh();
+    },
+    { danger: true },
+  );
+}
+
+async function moveChapter(state, chapterId, direction, refresh) {
+  try {
+    await executeProjectOperation(state, { type: 'chapter.move', chapterId, direction });
+    refresh();
+  } catch (error) {
+    report(error);
+  }
+}
+
+async function moveTaskPoint(state, taskPointId, direction, refresh) {
+  try {
+    await executeProjectOperation(state, { type: 'taskPoint.move', taskPointId, direction });
+    refresh();
+  } catch (error) {
+    report(error);
+  }
+}
+
+export function bindProjectOutline(root, project, state, refresh) {
+  if (!root) return;
+  for (const button of root.querySelectorAll('[data-command="create-chapter"]')) {
+    button.onclick = () => openChapterModal(project, state, refresh);
+  }
+  for (const button of root.querySelectorAll('[data-create-subchapter]')) {
+    button.onclick = () => {
+      const parent = chapterOf(state, button.dataset.createSubchapter);
+      if (parent) openChapterModal(project, state, refresh, { parent });
+    };
+  }
+  for (const button of root.querySelectorAll('[data-create-task-point]')) {
+    button.onclick = () => {
+      const chapter = chapterOf(state, button.dataset.createTaskPoint);
+      if (chapter) openTaskPointModal(project, chapter, state, refresh);
+    };
+  }
+  for (const button of root.querySelectorAll('[data-edit-chapter]')) {
+    button.onclick = () => {
+      const chapter = chapterOf(state, button.dataset.editChapter);
+      if (chapter) openChapterModal(project, state, refresh, { chapter });
+    };
+  }
+  for (const button of root.querySelectorAll('[data-move-chapter]')) {
+    button.onclick = () => moveChapter(
+      state,
+      button.dataset.moveChapter,
+      button.dataset.direction,
+      refresh,
+    );
+  }
+  for (const button of root.querySelectorAll('[data-delete-chapter]')) {
+    button.onclick = () => {
+      const chapter = chapterOf(state, button.dataset.deleteChapter);
+      if (chapter) openDeleteChapterModal(chapter, state, refresh);
+    };
+  }
+  for (const button of root.querySelectorAll('[data-edit-task-point]')) {
+    button.onclick = () => {
+      const taskPoint = taskPointOf(state, button.dataset.editTaskPoint);
+      if (!taskPoint) return;
+      const chapter = chapterOf(state, taskPoint.chapterId);
+      if (chapter) openTaskPointModal(project, chapter, state, refresh, taskPoint);
+    };
+  }
+  for (const button of root.querySelectorAll('[data-move-task-point]')) {
+    button.onclick = () => moveTaskPoint(
+      state,
+      button.dataset.moveTaskPoint,
+      button.dataset.direction,
+      refresh,
+    );
+  }
+  for (const button of root.querySelectorAll('[data-delete-task-point]')) {
+    button.onclick = () => {
+      const taskPoint = taskPointOf(state, button.dataset.deleteTaskPoint);
+      if (taskPoint) openDeleteTaskPointModal(taskPoint, state, refresh);
+    };
+  }
+}

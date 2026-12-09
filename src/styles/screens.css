@@ -1034,6 +1034,118 @@ html[data-ui="winui"] .view-toggle {
   gap: var(--sp-1);
 }
 
+/* 学习目录 --------------------------------------------------------------- */
+.outline-board {
+  overflow: hidden;
+  padding: var(--sp-1) 0;
+}
+
+.outline-tree,
+.outline-children,
+.outline-task-points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outline-children,
+.outline-task-points {
+  margin-left: var(--sp-4);
+  border-left: 1px solid var(--divider);
+}
+
+.outline-chapter,
+.outline-task-point {
+  min-width: 0;
+}
+
+.outline-tree > .outline-chapter + .outline-chapter {
+  border-top: 1px solid var(--divider);
+}
+
+.outline-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.outline-row:hover {
+  background: var(--fill-subtle-hover);
+}
+
+.outline-index {
+  flex: none;
+  min-width: 2.2em;
+  padding-top: 1px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.outline-type {
+  flex: none;
+  min-width: 3em;
+  padding: 2px var(--sp-2);
+  border-radius: var(--chip-radius);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--fw-label);
+  text-align: center;
+}
+
+.outline-main {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.outline-title {
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: var(--fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.outline-meta,
+.outline-goal {
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.outline-goal {
+  color: var(--text-3);
+}
+
+.outline-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: auto;
+}
+
+@media (max-width: 440px) {
+  .outline-row {
+    padding-inline: var(--sp-3);
+  }
+
+  .outline-children,
+  .outline-task-points {
+    margin-left: var(--sp-2);
+  }
+}
+
 .more-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

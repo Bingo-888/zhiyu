@@ -1,3 +1,15 @@
+import {
+  MAX_CHAPTER_DEPTH,
+  chapterDepth,
+  chapterDescendantIds,
+  chapterSiblings,
+  chapterSubtreeHeight,
+  chapterTaskPoints,
+  normalizeMaterial,
+  validateChapterTitle,
+  validateTaskPointTitle,
+} from './outline.js';
+
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
 export const SOURCE_KINDS = Object.freeze(['video', 'pdf', 'book']);
@@ -19,6 +31,15 @@ export const OPERATION_SPECS = {
   'source.create': { danger: false, label: '导入资料' },
   'source.progress': { danger: false, label: '更新资料进度' },
   'source.remove': { danger: true, label: '移除资料' },
+  'chapter.create': { danger: false, label: '创建章节' },
+  // 跨父章节移动会改变学习顺序，按危险操作处理；同级上移/下移不是。
+  'chapter.update': { danger: op => Boolean(op) && Object.hasOwn(op, 'parentId'), label: '编辑章节' },
+  'chapter.move': { danger: false, label: '调整章节顺序' },
+  'chapter.delete': { danger: true, label: '删除章节' },
+  'taskPoint.create': { danger: false, label: '创建任务点' },
+  'taskPoint.update': { danger: op => Boolean(op) && Object.hasOwn(op, 'chapterId'), label: '编辑任务点' },
+  'taskPoint.move': { danger: false, label: '调整任务点顺序' },
+  'taskPoint.delete': { danger: true, label: '删除任务点' },
 };
 
 function generateId() {
@@ -77,7 +98,9 @@ function titleFromFilename(filename) {
 
 export function isDangerousOperation(op) {
   if (!op || typeof op !== 'object') return false;
-  return Boolean(OPERATION_SPECS[op.type]?.danger);
+  const spec = OPERATION_SPECS[op.type];
+  if (!spec) return false;
+  return typeof spec.danger === 'function' ? Boolean(spec.danger(op)) : Boolean(spec.danger);
 }
 
 function emptyChanges() {
@@ -122,8 +145,12 @@ function succeed(op, { danger = false, project = null, nextState, changes, warni
   };
 }
 
+function textId(raw) {
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 function findProject(state, rawProjectId) {
-  const projectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+  const projectId = textId(rawProjectId);
   if (!projectId) return { ok: false, code: 'INVALID_PROJECT_ID', error: '缺少项目标识' };
   const projects = Array.isArray(state?.projects) ? state.projects : [];
   const index = projects.findIndex(item => item?.id === projectId);
@@ -220,12 +247,12 @@ function handleDeleteProject(state, op) {
 }
 
 function findSource(state, rawSourceId, rawProjectId) {
-  const sourceId = typeof rawSourceId === 'string' ? rawSourceId.trim() : '';
+  const sourceId = textId(rawSourceId);
   if (!sourceId) return { ok: false, code: 'INVALID_SOURCE_ID', error: '缺少资料标识' };
   const sources = Array.isArray(state?.sources) ? state.sources : [];
   const index = sources.findIndex(item => item?.id === sourceId);
   if (index === -1) return { ok: false, code: 'SOURCE_NOT_FOUND', error: '找不到指定的资料' };
-  const projectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+  const projectId = textId(rawProjectId);
   if (projectId && sources[index].projectId !== projectId) {
     return { ok: false, code: 'SOURCE_NOT_FOUND', error: '找不到指定的资料' };
   }
@@ -233,7 +260,7 @@ function findSource(state, rawSourceId, rawProjectId) {
 }
 
 export function sourceReferences(state, rawSourceId) {
-  const sourceId = typeof rawSourceId === 'string' ? rawSourceId.trim() : '';
+  const sourceId = textId(rawSourceId);
   if (!sourceId) return [];
   return (Array.isArray(state?.taskPoints) ? state.taskPoints : [])
     .filter(item => item?.material?.sourceId === sourceId);
@@ -395,6 +422,411 @@ function handleRemoveSource(state, op) {
   });
 }
 
+// --- 章节与任务点 ---------------------------------------------------------
+
+function findChapter(state, rawChapterId, rawProjectId) {
+  const chapterId = textId(rawChapterId);
+  if (!chapterId) return { ok: false, code: 'INVALID_CHAPTER_ID', error: '缺少章节标识' };
+  const chapters = Array.isArray(state?.chapters) ? state.chapters : [];
+  const index = chapters.findIndex(item => item?.id === chapterId);
+  if (index === -1) return { ok: false, code: 'CHAPTER_NOT_FOUND', error: '找不到指定的章节' };
+  const projectId = textId(rawProjectId);
+  if (projectId && chapters[index].projectId !== projectId) {
+    return { ok: false, code: 'CHAPTER_NOT_FOUND', error: '找不到指定的章节' };
+  }
+  return { ok: true, chapterId, index, chapter: chapters[index] };
+}
+
+function findTaskPoint(state, rawTaskPointId, rawProjectId) {
+  const taskPointId = textId(rawTaskPointId);
+  if (!taskPointId) return { ok: false, code: 'INVALID_TASK_POINT_ID', error: '缺少任务点标识' };
+  const taskPoints = Array.isArray(state?.taskPoints) ? state.taskPoints : [];
+  const index = taskPoints.findIndex(item => item?.id === taskPointId);
+  if (index === -1) return { ok: false, code: 'TASK_POINT_NOT_FOUND', error: '找不到指定的任务点' };
+  const projectId = textId(rawProjectId);
+  if (projectId && taskPoints[index].projectId !== projectId) {
+    return { ok: false, code: 'TASK_POINT_NOT_FOUND', error: '找不到指定的任务点' };
+  }
+  return { ok: true, taskPointId, index, taskPoint: taskPoints[index] };
+}
+
+function nextOrder(records) {
+  return records.reduce((max, record) => Math.max(max, Number(record?.order) || 0), -1) + 1;
+}
+
+function replaceRecords(list, records) {
+  if (!records.length) return list;
+  const byId = new Map(records.map(record => [record.id, record]));
+  return list.map(item => byId.get(item?.id) ?? item);
+}
+
+function renumber(records, now, bumpedId = '') {
+  return records.map((record, order) => {
+    const bumped = record.id === bumpedId;
+    if (record.order === order && !bumped) return record;
+    const next = record.order === order ? record : { ...record, order };
+    return bumped ? { ...next, updatedAt: now } : next;
+  });
+}
+
+function changedRecords(original, updated) {
+  const originalById = new Map(original.map(record => [record.id, record]));
+  return updated.filter(record => {
+    const before = originalById.get(record.id);
+    return !before || before.order !== record.order || before.updatedAt !== record.updatedAt
+      || before.title !== record.title || before.material !== record.material
+      || before.parentId !== record.parentId || before.chapterId !== record.chapterId;
+  });
+}
+
+function handleCreateChapter(state, op, now) {
+  const found = findProject(state, op.projectId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const checked = validateChapterTitle(op.title);
+  if (!checked.ok) return fail(op, checked.code, checked.error);
+
+  let parentId = null;
+  if (op.parentId !== undefined && op.parentId !== null && op.parentId !== '') {
+    const parent = findChapter(state, op.parentId, found.projectId);
+    if (!parent.ok) return fail(op, parent.code, parent.error);
+    parentId = parent.chapterId;
+    if (chapterDepth(state.chapters, parentId) + 1 > MAX_CHAPTER_DEPTH) {
+      return fail(op, 'MAX_CHAPTER_DEPTH', '学习目录最多三级章节，不能在第三级章节下继续添加子章节');
+    }
+  }
+
+  const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
+  if ((state.chapters || []).some(item => item?.id === id)) {
+    return fail(op, 'DUPLICATE_CHAPTER_ID', '章节标识已存在');
+  }
+
+  const siblings = chapterSiblings(state.chapters, found.projectId, parentId);
+  const chapter = {
+    id,
+    projectId: found.projectId,
+    parentId,
+    title: checked.title,
+    order: nextOrder(siblings),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const nextState = collectionSnapshot(state);
+  nextState.chapters = [...nextState.chapters, chapter];
+  const changes = emptyChanges();
+  changes.put.chapters = [chapter];
+  return succeed(op, { nextState, changes, result: { chapter } });
+}
+
+function handleUpdateChapter(state, op, now) {
+  const found = findChapter(state, op.chapterId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const projectId = found.chapter.projectId;
+  let title = found.chapter.title;
+  let titleChanged = false;
+  if (Object.hasOwn(op, 'title')) {
+    const checked = validateChapterTitle(op.title);
+    if (!checked.ok) return fail(op, checked.code, checked.error);
+    title = checked.title;
+    titleChanged = title !== found.chapter.title;
+  }
+
+  const oldParentId = found.chapter.parentId ?? null;
+  let parentId = oldParentId;
+  if (Object.hasOwn(op, 'parentId')) {
+    let target = op.parentId ?? null;
+    if (target === '') target = null;
+    parentId = target;
+    if (target !== null) {
+      if (typeof target !== 'string' || !target.trim()) {
+        return fail(op, 'INVALID_PARENT', '目标章节无效');
+      }
+      if (target.trim() === found.chapterId) {
+        return fail(op, 'INVALID_TARGET', '不能把章节移动到自身下');
+      }
+      const parent = findChapter(state, target, projectId);
+      if (!parent.ok) return fail(op, 'INVALID_TARGET', '找不到目标章节');
+      if (chapterDescendantIds(state.chapters, found.chapterId).includes(parent.chapterId)) {
+        return fail(op, 'INVALID_TARGET', '不能把章节移动到自己的子章节下');
+      }
+      if (chapterDepth(state.chapters, parent.chapterId)
+        + chapterSubtreeHeight(state.chapters, found.chapterId) > MAX_CHAPTER_DEPTH) {
+        return fail(op, 'MAX_CHAPTER_DEPTH', '移动后章节将超过三级，学习目录最多三级章节');
+      }
+      parentId = parent.chapterId;
+    }
+  }
+  const parentChanged = parentId !== oldParentId;
+  if (!titleChanged && !parentChanged) {
+    return fail(op, 'NO_CHANGE', '没有需要保存的修改');
+  }
+
+  const nextState = collectionSnapshot(state);
+  const changes = emptyChanges();
+  const updated = [];
+  let chapter = { ...found.chapter, title, updatedAt: now };
+  if (parentChanged) {
+    const oldSiblings = chapterSiblings(state.chapters, projectId, oldParentId)
+      .filter(item => item.id !== found.chapterId);
+    updated.push(...renumber(oldSiblings, now));
+    const newSiblings = chapterSiblings(state.chapters, projectId, parentId)
+      .filter(item => item.id !== found.chapterId);
+    updated.push(...renumber(newSiblings, now));
+    chapter = { ...chapter, parentId, order: newSiblings.length };
+  }
+  updated.push(chapter);
+  nextState.chapters = replaceRecords(nextState.chapters, updated);
+  changes.put.chapters = changedRecords(state.chapters, updated);
+  return succeed(op, {
+    danger: parentChanged,
+    nextState,
+    changes,
+    warnings: parentChanged ? ['章节已移动到新的父章节，学习顺序随之调整'] : [],
+    result: { chapter },
+  });
+}
+
+function handleMoveChapter(state, op, now) {
+  const found = findChapter(state, op.chapterId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const direction = op.direction;
+  if (direction !== 'up' && direction !== 'down') {
+    return fail(op, 'INVALID_MOVE', '请选择上移或下移');
+  }
+
+  const parentId = found.chapter.parentId ?? null;
+  const siblings = chapterSiblings(state.chapters, found.chapter.projectId, parentId);
+  const index = siblings.findIndex(item => item.id === found.chapterId);
+  const target = index + (direction === 'up' ? -1 : 1);
+  if (target < 0) return fail(op, 'ALREADY_FIRST', '已经是第一个章节');
+  if (target >= siblings.length) return fail(op, 'ALREADY_LAST', '已经是最后一个章节');
+
+  const reordered = [...siblings];
+  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+  const updated = renumber(reordered, now, found.chapterId);
+  const changed = changedRecords(siblings, updated);
+  const nextState = collectionSnapshot(state);
+  nextState.chapters = replaceRecords(nextState.chapters, updated);
+  const changes = emptyChanges();
+  changes.put.chapters = changed;
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { chapter: updated.find(item => item.id === found.chapterId) },
+  });
+}
+
+function handleDeleteChapter(state, op, now) {
+  const found = findChapter(state, op.chapterId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const subtree = [found.chapterId, ...chapterDescendantIds(state.chapters, found.chapterId)];
+  const subtreeIds = new Set(subtree);
+  const removedTaskPoints = (state.taskPoints || []).filter(item => subtreeIds.has(item.chapterId));
+  const parentId = found.chapter.parentId ?? null;
+  const siblings = chapterSiblings(state.chapters, found.chapter.projectId, parentId)
+    .filter(item => !subtreeIds.has(item.id));
+  const renumbered = renumber(siblings, now);
+
+  const nextState = collectionSnapshot(state);
+  nextState.chapters = replaceRecords(
+    nextState.chapters.filter(item => !subtreeIds.has(item.id)),
+    renumbered,
+  );
+  nextState.taskPoints = nextState.taskPoints.filter(item => !subtreeIds.has(item.chapterId));
+
+  const changes = emptyChanges();
+  changes.remove.chapters = subtree;
+  const reordered = changedRecords(state.chapters, renumbered);
+  if (reordered.length) changes.put.chapters = reordered;
+  if (removedTaskPoints.length) changes.remove.taskPoints = removedTaskPoints.map(item => item.id);
+  const warnings = [];
+  if (subtree.length > 1 || removedTaskPoints.length) {
+    warnings.push('已同时删除 ' + (subtree.length - 1) + ' 个子章节和 '
+      + removedTaskPoints.length + ' 个任务点');
+  }
+  return succeed(op, {
+    danger: true,
+    nextState,
+    changes,
+    warnings,
+    result: {
+      chapter: found.chapter,
+      removedChapters: subtree.length,
+      removedTaskPoints: removedTaskPoints.length,
+    },
+  });
+}
+
+function handleCreateTaskPoint(state, op, now) {
+  const found = findProject(state, op.projectId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const chapter = findChapter(state, op.chapterId, found.projectId);
+  if (!chapter.ok) return fail(op, chapter.code, chapter.error);
+
+  if (op.taskType && op.taskType !== 'material') {
+    return fail(op, 'UNSUPPORTED_TASK_TYPE', '当前版本只支持资料任务点');
+  }
+  const checked = validateTaskPointTitle(op.title);
+  if (!checked.ok) return fail(op, checked.code, checked.error);
+
+  if (!op.material || typeof op.material !== 'object' || Array.isArray(op.material)) {
+    return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料范围');
+  }
+  const source = findSource(state, op.material.sourceId, found.projectId);
+  if (!source.ok) return fail(op, 'SOURCE_NOT_FOUND', '找不到任务点引用的资料');
+  const normalized = normalizeMaterial(source.source, op.material);
+  if (!normalized.ok) return fail(op, normalized.code, normalized.error);
+
+  const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
+  if ((state.taskPoints || []).some(item => item?.id === id)) {
+    return fail(op, 'DUPLICATE_TASK_POINT_ID', '任务点标识已存在');
+  }
+
+  const siblings = chapterTaskPoints(state.taskPoints, chapter.chapterId);
+  const taskPoint = {
+    id,
+    projectId: found.projectId,
+    chapterId: chapter.chapterId,
+    title: checked.title,
+    order: nextOrder(siblings),
+    type: 'material',
+    material: normalized.material,
+    completedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const nextState = collectionSnapshot(state);
+  nextState.taskPoints = [...nextState.taskPoints, taskPoint];
+  const changes = emptyChanges();
+  changes.put.taskPoints = [taskPoint];
+  return succeed(op, { nextState, changes, result: { taskPoint } });
+}
+
+function handleUpdateTaskPoint(state, op, now) {
+  const found = findTaskPoint(state, op.taskPointId);
+  if (!found.ok) return fail(op, found.code, found.error);
+  const projectId = found.taskPoint.projectId;
+
+  let title = found.taskPoint.title;
+  let titleChanged = false;
+  if (Object.hasOwn(op, 'title')) {
+    const checked = validateTaskPointTitle(op.title);
+    if (!checked.ok) return fail(op, checked.code, checked.error);
+    title = checked.title;
+    titleChanged = title !== found.taskPoint.title;
+  }
+
+  let material = found.taskPoint.material;
+  let materialChanged = false;
+  if (Object.hasOwn(op, 'material')) {
+    if (!op.material || typeof op.material !== 'object' || Array.isArray(op.material)) {
+      return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料范围');
+    }
+    const sourceId = textId(op.material.sourceId) || textId(found.taskPoint.material?.sourceId);
+    if (!sourceId) return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料');
+    const source = findSource(state, sourceId, projectId);
+    if (!source.ok) return fail(op, 'SOURCE_NOT_FOUND', '找不到任务点引用的资料');
+    const normalized = normalizeMaterial(source.source, { ...op.material, sourceId });
+    if (!normalized.ok) return fail(op, normalized.code, normalized.error);
+    material = normalized.material;
+    materialChanged = true;
+  }
+
+  let chapterId = found.taskPoint.chapterId;
+  let chapterChanged = false;
+  if (Object.hasOwn(op, 'chapterId')) {
+    const chapter = findChapter(state, op.chapterId, projectId);
+    if (!chapter.ok) return fail(op, 'CHAPTER_NOT_FOUND', '找不到目标章节');
+    chapterChanged = chapter.chapterId !== found.taskPoint.chapterId;
+    chapterId = chapter.chapterId;
+  }
+  if (!titleChanged && !materialChanged && !chapterChanged) {
+    return fail(op, 'NO_CHANGE', '没有需要保存的修改');
+  }
+
+  const nextState = collectionSnapshot(state);
+  const changes = emptyChanges();
+  const updated = [];
+  let taskPoint = { ...found.taskPoint, title, material, updatedAt: now };
+  if (chapterChanged) {
+    const oldSiblings = chapterTaskPoints(state.taskPoints, found.taskPoint.chapterId)
+      .filter(item => item.id !== found.taskPointId);
+    updated.push(...renumber(oldSiblings, now));
+    const newSiblings = chapterTaskPoints(state.taskPoints, chapterId)
+      .filter(item => item.id !== found.taskPointId);
+    updated.push(...renumber(newSiblings, now));
+    taskPoint = { ...taskPoint, chapterId, order: newSiblings.length };
+  }
+  updated.push(taskPoint);
+  nextState.taskPoints = replaceRecords(nextState.taskPoints, updated);
+  changes.put.taskPoints = changedRecords(state.taskPoints, updated);
+  return succeed(op, {
+    danger: chapterChanged,
+    nextState,
+    changes,
+    warnings: chapterChanged ? ['任务点已移动到其他章节，排序随之调整'] : [],
+    result: { taskPoint },
+  });
+}
+
+function handleMoveTaskPoint(state, op, now) {
+  const found = findTaskPoint(state, op.taskPointId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const direction = op.direction;
+  if (direction !== 'up' && direction !== 'down') {
+    return fail(op, 'INVALID_MOVE', '请选择上移或下移');
+  }
+
+  const siblings = chapterTaskPoints(state.taskPoints, found.taskPoint.chapterId);
+  const index = siblings.findIndex(item => item.id === found.taskPointId);
+  const target = index + (direction === 'up' ? -1 : 1);
+  if (target < 0) return fail(op, 'ALREADY_FIRST', '已经是第一个任务点');
+  if (target >= siblings.length) return fail(op, 'ALREADY_LAST', '已经是最后一个任务点');
+
+  const reordered = [...siblings];
+  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+  const updated = renumber(reordered, now, found.taskPointId);
+  const changed = changedRecords(siblings, updated);
+  const nextState = collectionSnapshot(state);
+  nextState.taskPoints = replaceRecords(nextState.taskPoints, updated);
+  const changes = emptyChanges();
+  changes.put.taskPoints = changed;
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { taskPoint: updated.find(item => item.id === found.taskPointId) },
+  });
+}
+
+function handleDeleteTaskPoint(state, op, now) {
+  const found = findTaskPoint(state, op.taskPointId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const siblings = chapterTaskPoints(state.taskPoints, found.taskPoint.chapterId)
+    .filter(item => item.id !== found.taskPointId);
+  const renumbered = renumber(siblings, now);
+  const nextState = collectionSnapshot(state);
+  nextState.taskPoints = replaceRecords(
+    nextState.taskPoints.filter(item => item.id !== found.taskPointId),
+    renumbered,
+  );
+  const changes = emptyChanges();
+  changes.remove.taskPoints = [found.taskPointId];
+  const reordered = changedRecords(state.taskPoints, renumbered);
+  if (reordered.length) changes.put.taskPoints = reordered;
+  return succeed(op, {
+    danger: true,
+    nextState,
+    changes,
+    result: { taskPoint: found.taskPoint },
+  });
+}
+
 export function applyProjectOperation(state, op, options = {}) {
   if (!op || typeof op !== 'object' || typeof op.type !== 'string' || !op.type) {
     return fail(op, 'INVALID_OPERATION', '无效的项目操作');
@@ -413,6 +845,22 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleProgressSource(state, op, now);
     case 'source.remove':
       return handleRemoveSource(state, op);
+    case 'chapter.create':
+      return handleCreateChapter(state, op, now);
+    case 'chapter.update':
+      return handleUpdateChapter(state, op, now);
+    case 'chapter.move':
+      return handleMoveChapter(state, op, now);
+    case 'chapter.delete':
+      return handleDeleteChapter(state, op, now);
+    case 'taskPoint.create':
+      return handleCreateTaskPoint(state, op, now);
+    case 'taskPoint.update':
+      return handleUpdateTaskPoint(state, op, now);
+    case 'taskPoint.move':
+      return handleMoveTaskPoint(state, op, now);
+    case 'taskPoint.delete':
+      return handleDeleteTaskPoint(state, op, now);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }

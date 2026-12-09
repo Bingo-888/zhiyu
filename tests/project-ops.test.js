@@ -16,6 +16,442 @@ import {
   sortProjects,
 } from '../src/project-summary.js';
 
+function outlineState(overrides = {}) {
+  return emptyState({
+    projects: [
+      normalizeProject({ id: 'p1', title: '项目一', createdAt: 1000, updatedAt: 1000 }),
+      normalizeProject({ id: 'p2', title: '项目二', createdAt: 1000, updatedAt: 1000 }),
+    ],
+    sources: [
+      {
+        id: 'pdf1', projectId: 'p1', kind: 'pdf', title: '讲义', filename: 'a.pdf',
+        size: 10, pageCount: 20, created: 1000, updatedAt: 1000,
+      },
+      {
+        id: 'book1', projectId: 'p1', kind: 'book', title: '电子书', filename: 'b.epub',
+        size: 10, created: 1000, updatedAt: 1000,
+      },
+      {
+        id: 'video1', projectId: 'p1', kind: 'video', title: '视频', filename: 'c.mp4',
+        size: 10, duration: 300, created: 1000, updatedAt: 1000,
+      },
+      {
+        id: 'other-source', projectId: 'p2', kind: 'pdf', title: '别的项目资料', filename: 'd.pdf',
+        size: 10, pageCount: 5, created: 1000, updatedAt: 1000,
+      },
+    ],
+    chapters: [
+      { id: 'ch1', projectId: 'p1', parentId: null, title: '第一章', order: 0, createdAt: 1000, updatedAt: 1000 },
+      { id: 'ch2', projectId: 'p1', parentId: null, title: '第二章', order: 1, createdAt: 1000, updatedAt: 1000 },
+      { id: 'ch-other', projectId: 'p2', parentId: null, title: '别的章节', order: 0, createdAt: 1000, updatedAt: 1000 },
+    ],
+    ...overrides,
+  });
+}
+
+function chapterIds(state) {
+  return state.chapters.map(item => item.id);
+}
+
+function chapterOrders(state, parentId = null) {
+  return state.chapters
+    .filter(item => item.projectId === 'p1' && (item.parentId ?? null) === parentId)
+    .sort((a, b) => a.order - b.order)
+    .map(item => item.id + ':' + item.order);
+}
+
+test('chapter.create 支持三级章节并拒绝第四级', () => {
+  const initial = outlineState();
+  const root = applyProjectOperation(initial, {
+    type: 'chapter.create', projectId: 'p1', id: 'root', title: '  第一章  ',
+  }, { now: 2000 });
+  assert.equal(root.ok, true);
+  assert.equal(root.danger, false);
+  assert.equal(root.chapter.title, '第一章');
+  assert.equal(root.chapter.parentId, null);
+  assert.equal(root.chapter.order, 2, '新顶级章节追加到同级末尾');
+  assert.equal(root.chapter.createdAt, 2000);
+  assert.deepEqual(root.changes.put.chapters, [root.chapter]);
+
+  const third = applyProjectOperation(initial, {
+    type: 'chapter.create', projectId: 'p1', id: 'lvl2', parentId: 'ch1', title: '第一节',
+  }, { now: 3000 });
+  assert.equal(third.ok, true);
+  assert.equal(third.chapter.parentId, 'ch1');
+  assert.equal(third.chapter.order, 0, '新章节追加到同级末尾');
+
+  // 用三个连续层级验证深度：第一章 → 第一节 → 一、定义，第四级被拒绝。
+  let state = initial;
+  const chain = [
+    { id: 'l1', title: '第一章', parentId: null },
+    { id: 'l2', title: '第一节', parentId: 'l1' },
+    { id: 'l3', title: '一、定义', parentId: 'l2' },
+  ];
+  for (const [index, spec] of chain.entries()) {
+    const outcome = applyProjectOperation(state, {
+      type: 'chapter.create', projectId: 'p1', ...spec,
+    }, { now: 4000 + index });
+    assert.equal(outcome.ok, true);
+    state = outcome.nextState;
+  }
+  const fourth = applyProjectOperation(state, {
+    type: 'chapter.create', projectId: 'p1', parentId: 'l3', title: '第四级',
+  }, { now: 5000 });
+  assert.equal(fourth.ok, false);
+  assert.equal(fourth.code, 'MAX_CHAPTER_DEPTH');
+  assert.match(fourth.error, /三级/);
+  assert.equal(fourth.nextState, null);
+
+  const failures = [
+    [{ type: 'chapter.create', projectId: 'p1', title: '   ' }, 'INVALID_TITLE'],
+    [{ type: 'chapter.create', projectId: 'p1', title: 'x'.repeat(121) }, 'INVALID_TITLE'],
+    [{ type: 'chapter.create', projectId: '', title: '第一章' }, 'INVALID_PROJECT_ID'],
+    [{ type: 'chapter.create', projectId: 'missing', title: '第一章' }, 'PROJECT_NOT_FOUND'],
+    [{ type: 'chapter.create', projectId: 'p1', parentId: 'missing', title: '第一章' }, 'CHAPTER_NOT_FOUND'],
+    [{ type: 'chapter.create', projectId: 'p1', parentId: 'ch-other', title: '第一章' }, 'CHAPTER_NOT_FOUND'],
+    [{ type: 'chapter.create', projectId: 'p1', id: 'ch1', title: '重复' }, 'DUPLICATE_CHAPTER_ID'],
+  ];
+  for (const [op, code] of failures) {
+    const outcome = applyProjectOperation(initial, op, { now: 6000 });
+    assert.equal(outcome.ok, false, code);
+    assert.equal(outcome.code, code);
+  }
+});
+
+test('chapter.update 改名与跨父章节移动，拒绝成环和超深', () => {
+  const initial = outlineState();
+  const renamed = applyProjectOperation(initial, {
+    type: 'chapter.update', chapterId: 'ch1', title: '  新第一章  ',
+  }, { now: 5000 });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.danger, false);
+  assert.equal(renamed.chapter.title, '新第一章');
+  assert.equal(renamed.chapter.updatedAt, 5000);
+  assert.equal(renamed.changes.put.chapters[0].title, '新第一章');
+
+  // 把第二章移动到第一章下：旧同级重新编号，新同级追加到末尾。
+  const moved = applyProjectOperation(initial, {
+    type: 'chapter.update', chapterId: 'ch2', parentId: 'ch1',
+  }, { now: 6000 });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.danger, true);
+  assert.equal(moved.chapter.parentId, 'ch1');
+  assert.equal(moved.chapter.order, 0);
+  assert.deepEqual(chapterOrders(moved.nextState), ['ch1:0']);
+  assert.deepEqual(chapterOrders(moved.nextState, 'ch1'), ['ch2:0']);
+  assert.deepEqual(moved.changes.put.chapters.map(item => item.id).sort(), ['ch2']);
+  assert.equal(initial.chapters.find(item => item.id === 'ch2').parentId, null, '操作不应修改传入状态');
+
+  const backToRoot = applyProjectOperation(moved.nextState, {
+    type: 'chapter.update', chapterId: 'ch2', parentId: null,
+  }, { now: 6500 });
+  assert.equal(backToRoot.ok, true);
+  assert.equal(backToRoot.danger, true);
+  assert.equal(backToRoot.chapter.parentId, null);
+  assert.deepEqual(chapterOrders(backToRoot.nextState), ['ch1:0', 'ch2:1']);
+
+  const toRoot = applyProjectOperation({
+    ...initial,
+    chapters: [{ ...initial.chapters[0], parentId: null }],
+  }, { type: 'chapter.update', chapterId: 'ch1', parentId: null }, { now: 7000 });
+  assert.equal(toRoot.code, 'NO_CHANGE');
+
+  const cyclingInitial = outlineState({
+    chapters: [
+      { id: 'a', projectId: 'p1', parentId: null, title: 'A', order: 0 },
+      { id: 'b', projectId: 'p1', parentId: 'a', title: 'B', order: 0 },
+      { id: 'c', projectId: 'p1', parentId: 'b', title: 'C', order: 0 },
+    ],
+  });
+  const cycle = applyProjectOperation(cyclingInitial, {
+    type: 'chapter.update', chapterId: 'a', parentId: 'c',
+  }, { now: 8000 });
+  assert.equal(cycle.ok, false);
+  assert.equal(cycle.code, 'INVALID_TARGET');
+  const self = applyProjectOperation(cyclingInitial, {
+    type: 'chapter.update', chapterId: 'a', parentId: 'a',
+  }, { now: 8000 });
+  assert.equal(self.ok, false);
+  assert.equal(self.code, 'INVALID_TARGET');
+
+  const tooDeep = applyProjectOperation({
+    ...cyclingInitial,
+    chapters: [...cyclingInitial.chapters, { id: 'd', projectId: 'p1', parentId: null, title: 'D', order: 1 }],
+  }, { type: 'chapter.update', chapterId: 'a', parentId: 'd' }, { now: 9000 });
+  assert.equal(tooDeep.ok, false);
+  assert.equal(tooDeep.code, 'MAX_CHAPTER_DEPTH');
+  assert.match(tooDeep.error, /三级/);
+
+  const noChange = applyProjectOperation(initial, { type: 'chapter.update', chapterId: 'ch1' }, { now: 9000 });
+  assert.equal(noChange.code, 'NO_CHANGE');
+});
+
+test('chapter.move 上移下移保持同级顺序稳定', () => {
+  const initial = outlineState({
+    chapters: [
+      { id: 'a', projectId: 'p1', parentId: null, title: 'A', order: 0 },
+      { id: 'b', projectId: 'p1', parentId: null, title: 'B', order: 1 },
+      { id: 'c', projectId: 'p1', parentId: null, title: 'C', order: 2 },
+    ],
+  });
+  const down = applyProjectOperation(initial, {
+    type: 'chapter.move', chapterId: 'a', direction: 'down',
+  }, { now: 5000 });
+  assert.equal(down.ok, true);
+  assert.equal(down.danger, false);
+  assert.deepEqual(chapterOrders(down.nextState), ['b:0', 'a:1', 'c:2']);
+  assert.equal(down.chapter.updatedAt, 5000);
+
+  const up = applyProjectOperation(down.nextState, {
+    type: 'chapter.move', chapterId: 'c', direction: 'up',
+  }, { now: 6000 });
+  assert.deepEqual(chapterOrders(up.nextState), ['b:0', 'c:1', 'a:2']);
+
+  const first = applyProjectOperation(initial, { type: 'chapter.move', chapterId: 'a', direction: 'up' });
+  assert.equal(first.ok, false);
+  assert.equal(first.code, 'ALREADY_FIRST');
+  const last = applyProjectOperation(initial, { type: 'chapter.move', chapterId: 'c', direction: 'down' });
+  assert.equal(last.code, 'ALREADY_LAST');
+  const invalid = applyProjectOperation(initial, { type: 'chapter.move', chapterId: 'a', direction: 'sideways' });
+  assert.equal(invalid.code, 'INVALID_MOVE');
+});
+
+test('chapter.delete 级联删除子章节与任务点并标记危险', () => {
+  const initial = outlineState({
+    chapters: [
+      { id: 'ch1', projectId: 'p1', parentId: null, title: '第一章', order: 0 },
+      { id: 'ch1a', projectId: 'p1', parentId: 'ch1', title: '第一节', order: 0 },
+      { id: 'ch1a1', projectId: 'p1', parentId: 'ch1a', title: '一、定义', order: 0 },
+      { id: 'ch2', projectId: 'p1', parentId: null, title: '第二章', order: 1 },
+    ],
+    taskPoints: [
+      { id: 't1', projectId: 'p1', chapterId: 'ch1', title: '根任务', order: 0 },
+      { id: 't2', projectId: 'p1', chapterId: 'ch1a1', title: '深层任务', order: 0 },
+      { id: 't3', projectId: 'p1', chapterId: 'ch2', title: '保留任务', order: 0 },
+    ],
+  });
+  assert.equal(isDangerousOperation({ type: 'chapter.delete', chapterId: 'ch1' }), true);
+
+  const deleted = applyProjectOperation(initial, { type: 'chapter.delete', chapterId: 'ch1' }, { now: 5000 });
+  assert.equal(deleted.ok, true);
+  assert.equal(deleted.danger, true);
+  assert.deepEqual(chapterIds(deleted.nextState), ['ch2']);
+  assert.deepEqual(deleted.nextState.taskPoints.map(item => item.id), ['t3']);
+  assert.deepEqual(deleted.changes.remove.chapters.sort(), ['ch1', 'ch1a', 'ch1a1']);
+  assert.deepEqual(deleted.changes.remove.taskPoints.sort(), ['t1', 't2']);
+  assert.equal(deleted.removedChapters, 3);
+  assert.equal(deleted.removedTaskPoints, 2);
+  assert.deepEqual(deleted.nextState.chapters.map(item => item.id + ':' + item.order), ['ch2:0'], '根章节剩余项重新编号');
+  assert.deepEqual(deleted.changes.put.chapters.map(item => item.id + ':' + item.order), ['ch2:0'],
+    '重新编号需要持久化');
+  assert.match(deleted.warnings.join(''), /子章节/);
+
+  const missing = applyProjectOperation(initial, { type: 'chapter.delete', chapterId: 'missing' });
+  assert.equal(missing.code, 'CHAPTER_NOT_FOUND');
+});
+
+test('chapter 操作通过执行器提交并更新内存状态', async () => {
+  const commits = [];
+  const runOperation = createProjectExecutor(async changes => { commits.push(changes); });
+  const state = outlineState();
+  const created = await runOperation(state, {
+    type: 'chapter.create', projectId: 'p1', title: '新章节',
+  }, { now: 5000 });
+  assert.equal(created.ok, true);
+  assert.equal(state.chapters.filter(item => item.projectId === 'p1').length, 3);
+  assert.equal(commits.length, 1);
+  assert.deepEqual(commits[0].put.chapters.map(item => item.title), ['新章节']);
+
+  await runOperation(state, { type: 'chapter.move', chapterId: created.chapter.id, direction: 'up' }, { now: 6000 });
+  assert.equal(state.chapters.find(item => item.id === created.chapter.id).order, 1);
+  assert.equal(commits.length, 2);
+
+  await runOperation(state, { type: 'chapter.delete', chapterId: created.chapter.id });
+  assert.equal(state.chapters.filter(item => item.projectId === 'p1').length, 2);
+  assert.equal(commits.length, 3);
+});
+
+test('taskPoint.create 引用资料范围并校验类型与范围', () => {
+  const initial = outlineState();
+  const pdf = applyProjectOperation(initial, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', id: 't1',
+    title: '  阅读讲义  ',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 20 } },
+  }, { now: 2000 });
+  assert.equal(pdf.ok, true);
+  assert.equal(pdf.danger, false);
+  assert.equal(pdf.taskPoint.type, 'material');
+  assert.equal(pdf.taskPoint.title, '阅读讲义');
+  assert.equal(pdf.taskPoint.chapterId, 'ch1');
+  assert.equal(pdf.taskPoint.order, 0);
+  assert.equal(pdf.taskPoint.completedAt, null);
+  assert.deepEqual(pdf.taskPoint.material, {
+    sourceId: 'pdf1',
+    locator: { kind: 'pages', start: 1, end: 20 },
+    target: { percent: 100 },
+  });
+  assert.deepEqual(pdf.changes.put.taskPoints, [pdf.taskPoint]);
+
+  const video = applyProjectOperation(initial, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch2', title: '看视频',
+    material: { sourceId: 'video1', locator: { kind: 'time', start: 0, end: 300 } },
+  }, { now: 3000 });
+  assert.equal(video.ok, true);
+  assert.deepEqual(video.taskPoint.material.target, { percent: 90 });
+
+  const book = applyProjectOperation(pdf.nextState, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', title: '读第二章',
+    material: { sourceId: 'book1', locator: { kind: 'chapter', chapter: '第二章' } },
+  }, { now: 4000 });
+  assert.equal(book.ok, true);
+  assert.deepEqual(book.taskPoint.material.locator, { kind: 'chapter', chapter: '第二章' });
+  assert.equal(book.taskPoint.order, 1, '同一章节的任务点按创建顺序追加');
+
+  const failures = [
+    [{ chapterId: 'missing', title: '任务', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }, 'CHAPTER_NOT_FOUND'],
+    [{ chapterId: 'ch-other', title: '任务', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }, 'CHAPTER_NOT_FOUND'],
+    [{ chapterId: 'ch1', title: '任务' }, 'INVALID_MATERIAL'],
+    [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'missing', locator: { kind: 'pages', start: 1, end: 2 } } }, 'SOURCE_NOT_FOUND'],
+    [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'other-source', locator: { kind: 'pages', start: 1, end: 2 } } }, 'SOURCE_NOT_FOUND'],
+    [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'pdf1', locator: { kind: 'chapter', chapter: '一' } } }, 'RANGE_KIND_MISMATCH'],
+    [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 0, end: 2 } } }, 'INVALID_RANGE'],
+    [{ chapterId: 'ch1', title: '任务', taskType: 'deck', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }, 'UNSUPPORTED_TASK_TYPE'],
+    [{ chapterId: 'ch1', title: '  ', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }, 'INVALID_TITLE'],
+  ];
+  for (const [op, code] of failures) {
+    const outcome = applyProjectOperation(initial, {
+      type: 'taskPoint.create', projectId: 'p1', ...op,
+    }, { now: 5000 });
+    assert.equal(outcome.ok, false, code);
+    assert.equal(outcome.code, code);
+  }
+  const duplicate = applyProjectOperation(pdf.nextState, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', title: '重复', id: 't1',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+  }, { now: 5000 });
+  assert.equal(duplicate.code, 'DUPLICATE_TASK_POINT_ID');
+});
+
+test('taskPoint.update 改名、改范围与跨章节移动', () => {
+  const initial = outlineState({
+    taskPoints: [
+      {
+        id: 't1', projectId: 'p1', chapterId: 'ch1', title: '旧任务', order: 0, type: 'material',
+        material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 5 }, target: { percent: 100 } },
+        createdAt: 1000,
+      },
+      {
+        id: 't2', projectId: 'p1', chapterId: 'ch1', title: '第二个任务', order: 1, type: 'material',
+        material: { sourceId: 'book1', locator: { kind: 'chapter', chapter: '一' }, target: { percent: 100 } },
+        createdAt: 2000,
+      },
+    ],
+  });
+
+  const renamed = applyProjectOperation(initial, {
+    type: 'taskPoint.update', taskPointId: 't1', title: '  新任务  ',
+  }, { now: 5000 });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.danger, false);
+  assert.equal(renamed.taskPoint.title, '新任务');
+  assert.deepEqual(renamed.taskPoint.material, initial.taskPoints[0].material);
+  assert.equal(renamed.taskPoint.updatedAt, 5000);
+
+  const reranged = applyProjectOperation(initial, {
+    type: 'taskPoint.update', taskPointId: 't1',
+    material: { sourceId: 'video1', locator: { kind: 'percent', start: 0, end: 50 }, target: { percent: 80 } },
+  }, { now: 6000 });
+  assert.equal(reranged.ok, true);
+  assert.equal(reranged.taskPoint.title, '旧任务');
+  assert.deepEqual(reranged.taskPoint.material, {
+    sourceId: 'video1',
+    locator: { kind: 'percent', start: 0, end: 50 },
+    target: { percent: 80 },
+  });
+
+  const moved = applyProjectOperation(initial, {
+    type: 'taskPoint.update', taskPointId: 't1', chapterId: 'ch2',
+  }, { now: 7000 });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.danger, true);
+  assert.equal(moved.taskPoint.chapterId, 'ch2');
+  assert.equal(moved.taskPoint.order, 0);
+  assert.deepEqual(
+    moved.nextState.taskPoints.filter(item => item.chapterId === 'ch1').map(item => item.id + ':' + item.order),
+    ['t2:0'],
+  );
+
+  const noChange = applyProjectOperation(initial, { type: 'taskPoint.update', taskPointId: 't1' }, { now: 8000 });
+  assert.equal(noChange.code, 'NO_CHANGE');
+  const missing = applyProjectOperation(initial, { type: 'taskPoint.update', taskPointId: 'missing', title: 'A' });
+  assert.equal(missing.code, 'TASK_POINT_NOT_FOUND');
+  const badChapter = applyProjectOperation(initial, {
+    type: 'taskPoint.update', taskPointId: 't1', chapterId: 'missing',
+  });
+  assert.equal(badChapter.code, 'CHAPTER_NOT_FOUND');
+  const badRange = applyProjectOperation(initial, {
+    type: 'taskPoint.update', taskPointId: 't1',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 2, end: 1 } },
+  });
+  assert.equal(badRange.code, 'INVALID_RANGE');
+  const missingSource = applyProjectOperation(initial, {
+    type: 'taskPoint.update', taskPointId: 't1', material: { sourceId: 'missing', locator: { kind: 'pages', start: 1, end: 2 } },
+  });
+  assert.equal(missingSource.code, 'SOURCE_NOT_FOUND');
+});
+
+test('taskPoint.move 上移下移稳定排序，taskPoint.delete 删除并重排', () => {
+  const initial = outlineState({
+    taskPoints: [
+      { id: 't1', projectId: 'p1', chapterId: 'ch1', title: 'A', order: 0, type: 'material', material: {} },
+      { id: 't2', projectId: 'p1', chapterId: 'ch1', title: 'B', order: 1, type: 'material', material: {} },
+      { id: 't3', projectId: 'p1', chapterId: 'ch1', title: 'C', order: 2, type: 'material', material: {} },
+    ],
+  });
+  const down = applyProjectOperation(initial, {
+    type: 'taskPoint.move', taskPointId: 't1', direction: 'down',
+  }, { now: 5000 });
+  assert.equal(down.ok, true);
+  assert.equal(down.danger, false);
+  assert.deepEqual(
+    down.nextState.taskPoints.sort((a, b) => a.order - b.order).map(item => item.id + ':' + item.order),
+    ['t2:0', 't1:1', 't3:2'],
+  );
+
+  const first = applyProjectOperation(initial, { type: 'taskPoint.move', taskPointId: 't1', direction: 'up' });
+  assert.equal(first.code, 'ALREADY_FIRST');
+  const last = applyProjectOperation(initial, { type: 'taskPoint.move', taskPointId: 't3', direction: 'down' });
+  assert.equal(last.code, 'ALREADY_LAST');
+
+  assert.equal(isDangerousOperation({ type: 'taskPoint.delete', taskPointId: 't1' }), true);
+  const deleted = applyProjectOperation(initial, { type: 'taskPoint.delete', taskPointId: 't1' }, { now: 6000 });
+  assert.equal(deleted.ok, true);
+  assert.equal(deleted.danger, true);
+  assert.deepEqual(deleted.nextState.taskPoints.map(item => item.id + ':' + item.order), ['t2:0', 't3:1']);
+  assert.deepEqual(deleted.changes.remove.taskPoints, ['t1']);
+  assert.deepEqual(deleted.changes.put.taskPoints.map(item => item.id + ':' + item.order), ['t2:0', 't3:1'],
+    '删除后的重排需要持久化');
+});
+
+test('outline 操作通过执行器提交，失败时不写入', async () => {
+  const commits = [];
+  const runOperation = createProjectExecutor(async changes => { commits.push(changes); });
+  const state = outlineState();
+  const created = await runOperation(state, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', title: '阅读讲义',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+  }, { now: 5000 });
+  assert.equal(created.ok, true);
+  assert.equal(state.taskPoints.length, 1);
+  assert.equal(commits.length, 1);
+  await assert.rejects(runOperation(state, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', title: '坏范围',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 0, end: 2 } },
+  }), /页码范围/);
+  assert.equal(state.taskPoints.length, 1);
+  assert.equal(commits.length, 1);
+});
+
 function emptyState(overrides = {}) {
   return {
     projects: [],

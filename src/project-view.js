@@ -4,6 +4,7 @@ import {
 import { formatTaskProgress, projectSummary } from './project-summary.js';
 import { openDeleteProjectModal, openRenameProjectModal } from './projects-view.js';
 import { bindProjectSources, projectSourcesSection } from './project-sources.js';
+import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
 
 const PROJECT_TABS = [
   ['home', '首页'],
@@ -82,16 +83,6 @@ function renderHomeTab(project, summary, encodedId) {
   return progressSection + followUp;
 }
 
-function renderOutlineTab() {
-  return '<section class="section">'
-    + empty(
-      '学习目录为空',
-      '最多支持三级章节与任务点结构。后续可在此手动建立目录，或由 AI 学习助手协助生成。',
-      'toc',
-    )
-    + '</section>';
-}
-
 function renderMoreTab(summary, encodedId) {
   return '<div class="more-grid">'
     + MORE_ENTRIES.map(entry => '<a class="surface interactive more-card" href="#project/' + encodedId + '/' + entry.id + '">'
@@ -161,14 +152,16 @@ export function projectView(content, state, projectId, rawTab, refresh) {
 
   let body = '';
   if (tab === 'home') body = renderHomeTab(project, summary, encodedId);
-  else if (tab === 'outline') body = renderOutlineTab();
+  else if (tab === 'outline') body = projectOutlineSection(project, state);
   else if (tab === 'more') body = renderMoreTab(summary, encodedId);
   else body = renderMoreSubSection(tab, project, state, encodedId);
 
-  // 资料页的主操作是上传；其余页签的主操作仍是项目级管理。
+  // 资料页的主操作是上传，目录页的主操作是新建章节；其余页签的主操作仍是项目级管理。
   const headerActions = (tab === 'sources'
     ? action('上传资料', 'import', 'primary', 'upload', 'data-project="' + html(project.id) + '"')
-    : '')
+    : tab === 'outline'
+      ? action('新建章节', 'create-chapter', 'primary', 'plus')
+      : '')
     + action('重命名', 'rename-project', '', 'edit')
     + action('删除项目', 'delete-project', 'danger', 'trash');
 
@@ -194,4 +187,5 @@ export function projectView(content, state, projectId, rawTab, refresh) {
     });
   }
   if (tab === 'sources') bindProjectSources(content, project, state, () => refresh());
+  if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh());
 }
