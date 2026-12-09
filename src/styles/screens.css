@@ -897,6 +897,200 @@ html[data-ui="winui"] .view-toggle {
   font-size: var(--fs-body);
 }
 
+/* Projects --------------------------------------------------------------- */
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--sp-4);
+}
+
+.project-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--card-pad);
+}
+
+.project-card-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: var(--sp-2);
+  min-width: 0;
+  border-radius: var(--radius-inset);
+  color: inherit;
+  text-decoration: none;
+}
+
+.project-card-main:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 4px;
+}
+
+.project-card-main .eyebrow,
+.project-card-title {
+  padding-right: 84px;
+}
+
+.project-card-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-title);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.project-card-main:hover .project-card-title {
+  color: var(--accent);
+}
+
+.project-card-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.project-card-progress .progress {
+  flex: 1 1 auto;
+}
+
+.project-card-progress span {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-card-meta,
+.project-card-activity {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+}
+
+.project-card-activity {
+  margin-top: auto;
+  padding-top: var(--sp-1);
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.project-card-actions {
+  position: absolute;
+  top: var(--sp-3);
+  right: var(--sp-3);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.project-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: calc(var(--sp-2) * -1);
+}
+
+.project-tabs {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
+}
+
+.project-summary-card {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.project-summary-card .section-title {
+  margin-bottom: 0;
+}
+
+.project-percent {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--fs-section);
+  line-height: var(--lh-section);
+  font-weight: var(--fw-section);
+  font-variant-numeric: tabular-nums;
+}
+
+.more-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+
+.more-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--card-pad);
+  color: inherit;
+  text-decoration: none;
+}
+
+.more-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.more-card-count {
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.more-card h2 {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-title);
+  color: var(--text);
+}
+
+.more-card p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+}
+
+.more-card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-top: auto;
+  padding-top: var(--sp-2);
+  color: var(--accent);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: var(--fw-label);
+}
+
+.more-card-link .icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sub-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
 /* Responsive ------------------------------------------------------------- */
 @media (max-width: 1120px) {
   .overview-grid {
@@ -971,6 +1165,10 @@ html[data-ui="winui"] .view-toggle {
   .page-heading h1 {
     font-size: clamp(28px, 7vw, var(--fs-display));
     line-height: 1.15;
+  }
+
+  .more-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

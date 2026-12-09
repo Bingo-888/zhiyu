@@ -42,6 +42,8 @@ const icons = {
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   listView: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  quiz: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
 };
 
 export const icon = name => '<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">'
@@ -120,7 +122,7 @@ export function empty(title, description, glyph, control = '') {
     + '</h3><p>' + html(description) + '</p>' + control + '</div>';
 }
 
-export function modal(title, content, submit, handle) {
+export function modal(title, content, submit, handle, { danger = false } = {}) {
   const dialog = document.getElementById('dialog');
   if (dialog.open) dialog.close();
   const titleId = 'dialog-title-' + (++modalSequence);
@@ -128,7 +130,8 @@ export function modal(title, content, submit, handle) {
     + '</h2><button type="button" class="icon-button" data-close aria-label="关闭" title="关闭">'
     + icon('close') + '</button></header><div class="dialog-body">' + content
     + '<p class="error-text" role="alert" hidden></p></div><footer class="actions">'
-    + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button primary">'
+    + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button '
+    + (danger ? 'danger-solid' : 'primary') + '">'
     + html(submit) + '</button></footer></form>';
   dialog.setAttribute('aria-labelledby', titleId);
   for (const control of dialog.querySelectorAll('[data-close]')) {

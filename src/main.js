@@ -1,9 +1,11 @@
 import './style.css';
 import { get, list } from './store.js';
 import { heading, html, icon, notice, report } from './ui.js';
-import { homeView, importResources, libraryView, resourceView } from './library.js';
-import { cardsView, importCards, studyView } from './flashcards-view.js';
-import { settingsView, studioView } from './studio.js';
+import { importResources, resourceView } from './library.js';
+import { settingsView } from './studio.js';
+import { projectsView } from './projects-view.js';
+import { projectView } from './project-view.js';
+import { loadProjectWorkspace } from './project-store.js';
 import { normalizeReaderStore, watchReaderSettings } from './reader-preferences.js';
 import { watchReaderProgress } from './reader/progress.js';
 import { canOpenReaderWindow, openReaderWindow } from './platform.js';
@@ -15,10 +17,9 @@ import { rememberCoverFrame } from './cover-transition.js';
 const content = document.getElementById('content');
 const nav = document.getElementById('navigation');
 const resourcesInput = document.getElementById('import-file');
-const ankiInput = document.getElementById('anki-file');
 const routes = [
-  ['home', '首页', 'home'], ['library', '资料库', 'library'], ['cards', '抽认卡', 'cards'],
-  ['studio', 'AI 工作台', 'ai'], ['settings', '设置', 'settings'],
+  ['projects', '项目', 'folder'],
+  ['settings', '设置', 'settings'],
 ];
 
 nav.innerHTML = routes.map(([id, name, glyph]) =>
@@ -26,39 +27,55 @@ nav.innerHTML = routes.map(([id, name, glyph]) =>
   + icon(glyph) + '<span>' + html(name) + '</span></a>').join('');
 
 const state = {
-  resources: [], cards: [], profiles: [], notes: [],
+  projects: [], chapters: [], taskPoints: [], sources: [], decks: [],
+  cards: [], quizzes: [], questions: [], attempts: [],
+  conversations: [], messages: [], operationLogs: [],
+  resources: [], profiles: [], notes: [],
   reader: normalizeReaderStore(), filters: { query: '', type: 'all', group: '' },
 };
 let pageScope = new AbortController();
 let progressRenderTimer = 0;
 
+function decodeSegment(segment) {
+  try { return segment ? decodeURIComponent(segment) : ''; }
+  catch { return ''; }
+}
+
 function currentRoute() {
-  const [route, segment] = location.hash.slice(1).split('/');
-  try { return [route || 'home', segment ? decodeURIComponent(segment) : '']; }
-  catch { return ['home', '']; }
+  const [route, segment1, segment2] = location.hash.slice(1).split('/');
+  return [route || 'projects', decodeSegment(segment1), decodeSegment(segment2)];
 }
 
 function render() {
   pageScope.abort();
   pageScope = new AbortController();
   const { signal } = pageScope;
-  const [route, id] = currentRoute();
+  const [route, id, subroute] = currentRoute();
   const resource = state.resources.find(item => item.id === id);
+  const project = state.projects.find(item => item.id === id);
   const readingResource = resource?.kind === 'book' || resource?.kind === 'pdf';
   const immersive = route === 'reader' || (route === 'resource' && readingResource);
   document.body.classList.toggle('reader-active', immersive);
   document.title = route === 'reader'
     ? '阅读 · 知屿'
-    : route === 'detail' ? (resource?.title ? resource.title + ' · 知屿' : '资料 · 知屿') : '知屿';
-  const parent = route === 'resource' || route === 'detail'
-    ? 'library' : (route === 'deck' || route === 'study') ? 'cards' : route;
+    : route === 'project'
+      ? (project?.title ? project.title + ' · 知屿' : '项目 · 知屿')
+      : route === 'detail'
+        ? (resource?.title ? resource.title + ' · 知屿' : '资料 · 知屿')
+        : route === 'settings' ? '设置 · 知屿' : '知屿';
+  const parent = route === 'settings' ? 'settings' : 'projects';
   for (const link of nav.querySelectorAll('a')) {
     if (link.hash === '#' + parent) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   switch (route) {
-    case 'home': homeView(content, state); break;
-    case 'library': libraryView(content, state, render); break;
+    case 'projects':
+    case 'home':
+      projectsView(content, state, render);
+      break;
+    case 'project':
+      projectView(content, state, id, subroute, render);
+      break;
     case 'detail': detailView(content, state, id, signal, render); break;
     case 'resource':
       resourceView(content, state, id, signal, render, { immersive: readingResource }).catch(report);
@@ -66,12 +83,8 @@ function render() {
     case 'reader':
       resourceView(content, state, id, signal, render, { immersive: true, readerWindow: true }).catch(report);
       break;
-    case 'cards': cardsView(content, state, render); break;
-    case 'deck': cardsView(content, state, render, id); break;
-    case 'study': studyView(content, state, id, signal); break;
-    case 'studio': studioView(content, state, signal); break;
     case 'settings': settingsView(content, state, render); break;
-    default: homeView(content, state);
+    default: projectsView(content, state, render);
   }
 }
 
@@ -99,7 +112,6 @@ content.addEventListener('click', event => {
   }
   const control = event.target.closest('button[data-command]');
   if (control?.dataset.command === 'import') resourcesInput.click();
-  else if (control?.dataset.command === 'anki-import') ankiInput.click();
 });
 
 let importing = false;
@@ -111,23 +123,9 @@ resourcesInput.addEventListener('change', async () => {
   notice('正在导入本地资料…');
   try {
     await importResources(files, state);
-    if (['home', 'library'].includes(currentRoute()[0])) render();
+    render();
   } catch (error) { report(error); }
   finally { importing = false; }
-});
-
-let loadingAnki = false;
-ankiInput.addEventListener('change', async () => {
-  const file = ankiInput.files[0];
-  ankiInput.value = '';
-  if (!file || loadingAnki) return;
-  loadingAnki = true;
-  notice('正在读取 Anki 文件…');
-  try {
-    await importCards(file, state);
-    if (['cards', 'deck'].includes(currentRoute()[0])) render();
-  } catch (error) { report(error); }
-  finally { loadingAnki = false; }
 });
 
 const skipLink = document.querySelector('.skip');
@@ -139,12 +137,12 @@ skipLink.addEventListener('click', event => {
 try { await initAppearance(); } catch { /* appearance must never block the app */ }
 
 try {
-  const [resources, cards, profiles, notes, reader] = await Promise.all([
-    list('resources'), list('cards'), get('settings', 'profiles'), get('settings', 'notes'),
+  const [workspace, resources, profiles, notes, reader] = await Promise.all([
+    loadProjectWorkspace(), list('resources'), get('settings', 'profiles'), get('settings', 'notes'),
     get('settings', 'reader'),
   ]);
-  Object.assign(state, {
-    resources, cards, profiles: profiles || [], notes: notes || [],
+  Object.assign(state, workspace, {
+    resources, profiles: profiles || [], notes: notes || [],
     reader: normalizeReaderStore(reader),
   });
   watchReaderSettings(settings => {
@@ -163,14 +161,14 @@ try {
       progressRenderTimer = 0;
       if (document.body.classList.contains('reader-active')) return;
       const [route] = currentRoute();
-      if (route === 'home' || route === 'library' || route === 'detail') render();
+      if (route === 'detail') render();
     }, 300);
   });
   render();
   addEventListener('hashchange', () => {
     const dialog = document.getElementById('dialog');
     if (dialog.open) dialog.close();
-    const target = location.hash || '#home';
+    const target = location.hash || '#projects';
     const restore = consumeScrollRestore(target);
     if (restore === null) scrollTo(0, 0);
     render();
@@ -178,6 +176,6 @@ try {
     if (!document.body.classList.contains('reader-active')) content.focus({ preventScroll: true });
   });
 } catch (error) {
-  content.innerHTML = heading('无法打开本地资料库', error.message);
+  content.innerHTML = heading('无法打开本地数据', error.message);
   report(error);
 }

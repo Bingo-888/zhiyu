@@ -362,6 +362,15 @@ main {
   --btn-active-bg: var(--danger-soft);
 }
 
+.button.danger-solid {
+  --btn-bg: var(--danger);
+  --btn-fg: var(--on-danger);
+  --btn-border: var(--danger);
+  --btn-hover-bg: var(--danger);
+  --btn-hover-border: var(--danger);
+  --btn-active-bg: var(--danger);
+}
+
 .button.small {
   --btn-h: var(--control-h-sm);
   --btn-pad-x: 12px;
@@ -387,6 +396,11 @@ main {
 .icon-button:hover {
   background: var(--fill-subtle-hover);
   color: var(--text);
+}
+
+.icon-button.danger-icon:hover {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
 }
 
 .icon-button:disabled {
