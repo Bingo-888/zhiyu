@@ -61,6 +61,7 @@ export function normalizeMessage(raw, now = Date.now()) {
     error: text(raw.error).trim() || null,
     status,
     seq: Math.max(0, Math.round(Number(raw.seq) || 0)),
+    pendingFrom: Math.max(0, Math.round(Number(raw.pendingFrom) || 0)),
     createdAt: timestamp(raw.createdAt, now),
   };
 }
@@ -95,6 +96,7 @@ export function newMessage({
   error = null,
   status = 'done',
   seq = 0,
+  pendingFrom = 0,
   createdAt = Date.now(),
   id,
 } = {}) {
@@ -109,6 +111,7 @@ export function newMessage({
     error,
     status,
     seq,
+    pendingFrom,
     createdAt,
   }, createdAt);
 }

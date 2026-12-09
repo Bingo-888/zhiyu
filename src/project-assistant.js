@@ -26,7 +26,7 @@ const openProjects = new Set();
 const activeConversations = new Map();
 const drafts = new Map();
 const runningProjects = new Set();
-let pendingTurn = null;
+let pendingSend = null;
 let focusRequested = false;
 let lastProfileId = '';
 
@@ -47,7 +47,7 @@ export function toggleAssistant(projectId) {
   focusRequested = true;
 }
 
-export function currentConversationOf(state, projectId) {
+function currentConversationOf(state, projectId) {
   const list = conversationsOf(state, projectId);
   const activeId = activeConversations.get(projectId);
   return list.find(conversation => conversation.id === activeId) || list[0] || null;
@@ -119,7 +119,7 @@ function confirmMarkup(message) {
     + '</div></div>';
 }
 
-export function messageMarkup(message) {
+function messageMarkup(message) {
   const role = message.role === 'user' ? 'user' : 'assistant';
   const body = message.error
     ? '<p class="assistant-error">' + html(message.error) + '</p>'
@@ -215,12 +215,15 @@ export function bindProjectAssistant(root, project, state, refresh) {
   let busyControls = [];
 
   // 面板关闭或页面重渲染后，正在进行的请求仍会把结果写回存储，
-  // 刷新只针对当前项目路由，避免打断其他页面。
-  const refreshProject = () => {
+  // 刷新/提示只针对当前项目路由，避免打断其他页面。
+  const onProjectRoute = () => {
     const [route, id] = location.hash.slice(1).split('/');
     let decoded = '';
     try { decoded = decodeURIComponent(id || ''); } catch { decoded = ''; }
-    if (route === 'project' && decoded === project.id) refresh();
+    return route === 'project' && decoded === project.id;
+  };
+  const refreshProject = () => {
+    if (onProjectRoute()) refresh();
   };
   const setBusy = value => {
     if (value) {
@@ -283,6 +286,7 @@ export function bindProjectAssistant(root, project, state, refresh) {
       const result = pending
         ? await resumeAssistantTurn({ ...turn, message: pending })
         : await runAssistantTurn(turn);
+      if (!onProjectRoute()) return;
       if (result.status === 'limit') notice('本轮操作轮次已达上限，可以继续发送消息让 AI 接着处理');
       if (result.status === 'failed') notice(result.error?.message || 'AI 回复无法执行', true);
     } catch (error) {
@@ -292,7 +296,7 @@ export function bindProjectAssistant(root, project, state, refresh) {
         errorText.textContent = error.message;
         errorText.hidden = false;
       }
-      report(error);
+      if (onProjectRoute()) report(error);
     } finally {
       busy = false;
       runningProjects.delete(project.id);
@@ -457,7 +461,7 @@ export function bindProjectAssistant(root, project, state, refresh) {
         });
         await saveRecords(state, { messages: [message] });
         drafts.delete(project.id);
-        pendingTurn = { projectId: project.id, conversationId: touched.id };
+        pendingSend = { projectId: project.id, conversationId: touched.id };
         refreshProject();
       } catch (error) {
         report(error);
@@ -469,9 +473,9 @@ export function bindProjectAssistant(root, project, state, refresh) {
     };
   }
 
-  if (pendingTurn && pendingTurn.projectId === project.id) {
-    const { conversationId } = pendingTurn;
-    pendingTurn = null;
+  if (pendingSend && pendingSend.projectId === project.id) {
+    const { conversationId } = pendingSend;
+    pendingSend = null;
     queueMicrotask(() => runTurn({ conversationId }));
   }
 

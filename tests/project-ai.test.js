@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ASSISTANT_OPERATIONS,
   MAX_ASSISTANT_ROUNDS,
+  MAX_BATCH_ATTEMPTS,
   MAX_OPERATIONS_PER_ROUND,
   MAX_REPAIR_ATTEMPTS,
   buildChatMessages,
@@ -213,6 +214,22 @@ test('上下文过长时截断，模型历史保留操作结果并跳过无效�
   assert.equal(messages[2].role, 'user');
   assert.match(messages[2].content, /创建章节成功/);
   assert.equal(messages.length, 3, '无效回复不进入模型上下文');
+});
+
+test('模型历史从用户消息开始，避免 Anthropic 拒绝 assistant 开头的对话', () => {
+  const history = [];
+  for (let index = 0; index < 24; index++) {
+    history.push({
+      id: 'm' + index,
+      role: index % 2 === 0 ? 'assistant' : 'user',
+      text: '第 ' + index + ' 条',
+      operations: [],
+      results: [],
+    });
+  }
+  const messages = buildChatMessages(history);
+  assert.ok(messages.length > 0);
+  assert.equal(messages[0].role, 'user');
 });
 
 test('操作目录覆盖章节与任务点的创建和修改', () => {
@@ -431,12 +448,34 @@ test('对话循环：超过每轮操作上限时要求模型分批，且不写�
 
   assert.equal(result.status, 'failed');
   assert.equal(fixture.executed.length, 0);
-  assert.equal(fixture.requests.length, 1 + MAX_REPAIR_ATTEMPTS);
+  assert.equal(fixture.requests.length, 1 + MAX_BATCH_ATTEMPTS);
   assert.match(fixture.recorded[0].error, /分批/);
   assert.match(fixture.recorded[0].error, new RegExp(String(MAX_OPERATIONS_PER_ROUND)));
   for (const request of fixture.requests.slice(1)) {
     assert.match(request.body.messages.at(-1).content, /分批/);
   }
+});
+
+test('对话循环：分批请求不占用格式修复次数', async () => {
+  const many = Array.from({ length: MAX_OPERATIONS_PER_ROUND + 1 }, (_, index) => ({
+    type: 'chapter.create', title: '章节 ' + (index + 1),
+  }));
+  const fixture = loopFixture({
+    replies: [
+      '先给一段不是 JSON 的回复',
+      assistantReply('一次全建', many),
+      assistantReply('第一批', [{ type: 'chapter.create', title: '第一批章节' }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'done', '格式修复后再遇到超量操作仍应要求分批');
+  assert.equal(fixture.requests.length, 4);
+  assert.match(fixture.requests[1].body.messages.at(-1).content, /JSON/);
+  assert.match(fixture.requests[2].body.messages.at(-1).content, /分批/);
+  assert.ok(fixture.state.chapters.some(chapter => chapter.title === '第一批章节'));
+  assert.equal(fixture.state.chapters.filter(chapter => /^章节 \d/.test(chapter.title)).length, 0);
 });
 
 test('对话循环：危险操作先出确认卡，确认后才执行并继续', async () => {
@@ -477,6 +516,51 @@ test('对话循环：取消确认卡不执行任何操作', async () => {
   assert.equal(fixture.executed.length, 0);
   assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
   assert.equal(fixture.requests.length, 1, '取消后不再调用模型');
+});
+
+test('对话循环：危险操作前的安全操作直接执行，确认卡只暂停其余操作', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('先改名再删除', [
+        { type: 'chapter.update', chapterId: 'ch2', title: '第一节 定义（改）' },
+        { type: 'chapter.delete', chapterId: 'ch2' },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const first = await runAssistantTurn(fixture.options);
+  assert.equal(first.status, 'pending');
+  assert.equal(fixture.executed.length, 1, '危险操作之前的安全操作应直接执行');
+  assert.ok(fixture.state.chapters.some(chapter => chapter.title === '第一节 定义（改）'));
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch2'), '删除仍待确认');
+  const pending = fixture.recorded[0];
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.pendingFrom, 1);
+  assert.equal(pending.results.length, 1);
+  assert.equal(pending.results[0].ok, true);
+
+  const resumed = await resumeAssistantTurn({ ...fixture.options, message: pending });
+  assert.equal(resumed.status, 'done');
+  assert.ok(!fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
+  assert.deepEqual(fixture.recorded[0].results.map(result => result.ok), [true, true]);
+  assert.deepEqual(fixture.recorded[0].results.map(result => result.index), [0, 1]);
+});
+
+test('对话循环：取消确认卡保留已执行的安全操作', async () => {
+  const fixture = loopFixture({
+    replies: [assistantReply('先改名再删除', [
+      { type: 'chapter.update', chapterId: 'ch2', title: '第一节 定义（改）' },
+      { type: 'chapter.delete', chapterId: 'ch2' },
+    ])],
+  });
+  const first = await runAssistantTurn(fixture.options);
+  assert.equal(first.status, 'pending');
+  const cancelled = await cancelPendingTurn({ message: fixture.recorded[0], record: fixture.options.record });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.deepEqual(cancelled.results.map(result => result.skipped === true), [false, true]);
+  assert.equal(fixture.executed.length, 1, '取消只取消危险操作及其后的操作');
+  assert.ok(fixture.state.chapters.some(chapter => chapter.title === '第一节 定义（改）'));
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
 });
 
 test('对话循环：安全操作直接执行，不弹确认', async () => {

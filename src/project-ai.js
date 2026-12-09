@@ -24,6 +24,8 @@ export const MAX_OPERATIONS_PER_ROUND = 8;
 export const MAX_ASSISTANT_ROUNDS = 6;
 // 模型输出不合规时先要求修复一次；仍失败就把可读错误交给用户，不写项目。
 export const MAX_REPAIR_ATTEMPTS = 1;
+// 一轮操作超出上限时单独要求模型分批，不占用修复次数。
+export const MAX_BATCH_ATTEMPTS = 1;
 export const MAX_CONTEXT_LENGTH = 6000;
 export const MAX_HISTORY_MESSAGES = 24;
 
@@ -58,7 +60,7 @@ export const ASSISTANT_OPERATIONS = {
     example: { type: 'chapter.create', id: 'ch-1', title: '第一章 行列式' },
   },
   'chapter.update': {
-    label: '修改章节',
+    label: '编辑章节',
     fields: { chapterId: 'id', title: 'string', parentId: 'idOrNull' },
     required: ['chapterId'],
     hint: 'chapterId：要修改的章节 id；title：新名称；parentId：新的父章节 id，'
@@ -95,7 +97,7 @@ export const ASSISTANT_OPERATIONS = {
     },
   },
   'taskPoint.update': {
-    label: '修改任务点',
+    label: '编辑任务点',
     fields: { taskPointId: 'id', title: 'string', chapterId: 'id', material: 'material' },
     required: ['taskPointId'],
     hint: 'taskPointId：任务点 id；title：新名称；chapterId：移动到其他章节（需要用户确认）；'
@@ -318,6 +320,8 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
       if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'parentId')) {
         throw invalidOperation(index, type, '至少需要 title 或 parentId 中的一项');
       }
+      // 移动相关的成环/超深检查与操作层重复，但必须在任何写入之前完成，
+      // 否则同一批里前面已执行的操作会在后面失败时留下半截结果。
       if (op.parentId !== undefined && op.parentId !== null) {
         if (op.parentId === chapter.id) throw invalidOperation(index, type, '不能把章节移动到自身下');
         const parent = chapterInProject(state, projectId, op.parentId);
@@ -453,6 +457,8 @@ export function assistantSystemPrompt(context) {
     + '规则：\n'
     + '- operations 可以为空数组；没有要做的改动时就返回空数组。\n'
     + '- 一次最多 ' + MAX_OPERATIONS_PER_ROUND + ' 个操作；超过时请分批，先返回第一批。\n'
+    + '- 当前权限模式：逐次确认；删除、跨父章节移动等危险操作会先请用户确认，'
+    + '这些操作之前的普通操作会直接执行。\n'
     + '- 只能使用下面的操作和字段，不要编造 id；已有章节和任务点请使用项目结构里给出的 id。\n'
     + '- 新建章节或任务点时，可以自己指定 ASCII id（例如 ch-1、tp-1），方便同一批操作里引用。\n'
     + '- 删除、跨父章节移动等危险操作会先请用户确认，不要重复发送已执行的操作。\n'
@@ -465,8 +471,11 @@ export function assistantSystemPrompt(context) {
 export function buildChatMessages(history, { limit = MAX_HISTORY_MESSAGES } = {}) {
   const stored = asArray(history).filter(message =>
     message && (message.role === 'user' || message.role === 'assistant'));
+  let recent = stored.slice(-limit);
+  // Anthropic 要求对话从用户消息开始：截断窗口落在助手消息时向后让一条。
+  while (recent.length && recent[0].role === 'assistant') recent = recent.slice(1);
   const messages = [];
-  for (const message of stored.slice(-limit)) {
+  for (const message of recent) {
     if (message.role === 'user') {
       const content = textOf(message.text).trim();
       if (content) messages.push({ role: 'user', content });
@@ -550,10 +559,11 @@ function summarizeOperation(op, outcome, index) {
 }
 
 /** 顺序执行一批操作；一个失败后其余标记为未执行，结果全部回填给模型。 */
-async function executeBatch(operations, { state, execute, now }) {
+async function executeBatch(operations, { state, execute, now, offset = 0 }) {
   const results = [];
   let stopped = false;
-  for (const [index, op] of operations.entries()) {
+  for (const [position, op] of operations.entries()) {
+    const index = offset + position;
     if (stopped) {
       results.push({
         index,
@@ -579,6 +589,11 @@ async function executeBatch(operations, { state, execute, now }) {
   return results;
 }
 
+function pendingFromOf(message) {
+  const from = Math.round(Number(message?.pendingFrom) || 0);
+  return Math.max(0, Math.min(asArray(message?.operations).length, from));
+}
+
 function repairPrompt(error) {
   if (error.code === 'OPERATION_LIMIT') {
     return '上一条回复要执行的操作太多：' + error.message
@@ -598,7 +613,11 @@ function requireFunction(value, label) {
   return value;
 }
 
-async function runLoop({
+/**
+ * 一轮对话：把用户消息之后的历史交给模型，执行它返回的项目操作并回填结果，
+ * 直到模型不再返回操作、需要确认，或达到轮次上限。
+ */
+export async function runAssistantTurn({
   profile,
   transport,
   state,
@@ -617,6 +636,7 @@ async function runLoop({
   const thread = [...asArray(history)];
   let seq = thread.reduce((max, message) => Math.max(max, Number(message?.seq) || 0), 0) + 1;
   let repairs = 0;
+  let batchRequests = 0;
   let rounds = 0;
 
   const persist = async fields => {
@@ -644,8 +664,12 @@ async function runLoop({
       operations = validateAssistantOperations(operations, { state, projectId });
     } catch (error) {
       if (!(error instanceof AssistantReplyError)) throw error;
-      if (repairs < MAX_REPAIR_ATTEMPTS) {
-        repairs += 1;
+      // 超量操作要求分批，与「格式/参数修复」各用一次机会，互不挤占。
+      const canBatch = error.code === 'OPERATION_LIMIT' && batchRequests < MAX_BATCH_ATTEMPTS;
+      const canRepair = error.code !== 'OPERATION_LIMIT' && repairs < MAX_REPAIR_ATTEMPTS;
+      if (canBatch || canRepair) {
+        if (canBatch) batchRequests += 1;
+        else repairs += 1;
         thread.push({ role: 'user', text: repairPrompt(error) });
         continue;
       }
@@ -659,24 +683,23 @@ async function runLoop({
       });
       return { status: 'done', message, messages: created };
     }
-    if (!trustDanger && operations.some(isDangerousOperation)) {
-      const message = await persist({
-        role: 'assistant', text: reply, operations, results: [], status: 'pending',
-      });
-      return { status: 'pending', message, messages: created };
+    if (!trustDanger) {
+      const dangerIndex = operations.findIndex(isDangerousOperation);
+      if (dangerIndex !== -1) {
+        // 危险操作之前的普通操作直接执行；确认卡只暂停从危险操作开始的这一批。
+        const head = operations.slice(0, dangerIndex);
+        const results = head.length ? await executeBatch(head, { state, execute, now }) : [];
+        const message = await persist({
+          role: 'assistant', text: reply, operations, results,
+          status: 'pending', pendingFrom: dangerIndex,
+        });
+        return { status: 'pending', message, messages: created };
+      }
     }
     const results = await executeBatch(operations, { state, execute, now });
     await persist({ role: 'assistant', text: reply, operations, results, status: 'done' });
   }
   return { status: 'limit', messages: created };
-}
-
-/**
- * 一轮对话：把用户消息之后的历史交给模型，执行它返回的项目操作并回填结果，
- * 直到模型不再返回操作、需要确认，或达到轮次上限。
- */
-export async function runAssistantTurn(options) {
-  return runLoop(options);
 }
 
 /** 用户确认危险操作后执行这批操作，然后继续同一轮对话。 */
@@ -696,12 +719,18 @@ export async function resumeAssistantTurn({
   if (!message || message.status !== 'pending') throw new Error('没有待确认的项目操作');
   requireFunction(execute, '项目操作执行器');
   requireFunction(record, '消息保存器');
-  const results = await executeBatch(asArray(message.operations), { state, execute, now });
-  const updated = { ...message, results, status: 'done' };
+  const from = pendingFromOf(message);
+  const head = asArray(message.results);
+  const tail = await executeBatch(asArray(message.operations).slice(from), {
+    state, execute, now, offset: from,
+  });
+  const updated = {
+    ...message, results: [...head, ...tail], status: 'done', pendingFrom: 0,
+  };
   await record(updated);
   const thread = asArray(history).map(item => (item?.id === updated.id ? updated : item));
   if (!thread.some(item => item?.id === updated.id)) thread.push(updated);
-  return runLoop({
+  return runAssistantTurn({
     profile, transport, state, projectId, conversationId, history: thread,
     execute, record, trustDanger, now,
   });
@@ -711,8 +740,9 @@ export async function resumeAssistantTurn({
 export async function cancelPendingTurn({ message, record }) {
   if (!message || message.status !== 'pending') throw new Error('没有待确认的项目操作');
   requireFunction(record, '消息保存器');
-  const results = asArray(message.operations).map((op, index) => ({
-    index,
+  const from = pendingFromOf(message);
+  const skipped = asArray(message.operations).slice(from).map((op, position) => ({
+    index: from + position,
     type: op.type,
     label: operationLabel(op.type),
     ok: false,
@@ -720,7 +750,10 @@ export async function cancelPendingTurn({ message, record }) {
     code: 'CANCELLED',
     message: '已取消：' + operationLabel(op.type),
   }));
-  const updated = { ...message, results, status: 'cancelled' };
+  const updated = {
+    ...message, results: [...asArray(message.results), ...skipped],
+    status: 'cancelled', pendingFrom: 0,
+  };
   await record(updated);
   return updated;
 }

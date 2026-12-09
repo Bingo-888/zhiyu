@@ -734,11 +734,22 @@ async function assertAssistantPanel(page, matrix, spec) {
     const rect = panel.getBoundingClientRect();
     const composer = panel.querySelector('.assistant-composer');
     const input = panel.querySelector('.assistant-composer textarea');
+    const thread = panel.querySelector('[data-assistant-thread]');
+    const messages = [...panel.querySelectorAll('.assistant-message')];
+    const last = messages.at(-1)?.getBoundingClientRect();
+    const threadRect = thread?.getBoundingClientRect();
     return {
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       viewport: { width: innerWidth, height: innerHeight },
-      thread: Boolean(panel.querySelector('[data-assistant-thread]')),
-      messageCount: panel.querySelectorAll('.assistant-message').length,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      thread: Boolean(thread),
+      threadRect: threadRect
+        ? { x: threadRect.x, y: threadRect.y, width: threadRect.width, height: threadRect.height }
+        : null,
+      lastMessage: last
+        ? { top: last.top, bottom: last.bottom, right: last.right }
+        : null,
+      messageCount: messages.length,
       input: Boolean(input) && input.getBoundingClientRect().height > 0,
       composerBottom: composer ? composer.getBoundingClientRect().bottom : 0,
     };
@@ -747,6 +758,7 @@ async function assertAssistantPanel(page, matrix, spec) {
   if (state.messageCount < 2) reportFailure(matrix, 'AI 助手: 应显示已保存的对话消息');
   if (!state.thread) reportFailure(matrix, 'AI 助手: 缺少消息列表');
   if (!state.input) reportFailure(matrix, 'AI 助手: 缺少消息输入框');
+  if (state.overflow > 1) reportFailure(matrix, 'AI 助手: 面板打开时横向溢出 ' + state.overflow + 'px');
   if (Math.abs(state.rect.height - state.viewport.height) > 1 || state.rect.y > 1) {
     reportFailure(matrix, 'AI 助手: 面板应占满视口高度');
   }
@@ -757,6 +769,16 @@ async function assertAssistantPanel(page, matrix, spec) {
   } else if (state.rect.x + state.rect.width > state.viewport.width + 1
     || state.rect.x < state.viewport.width - 460) {
     reportFailure(matrix, 'AI 助手: 桌面应停靠在右侧侧栏');
+  }
+  if (!state.threadRect || state.threadRect.x < -1
+    || state.threadRect.x + state.threadRect.width > state.viewport.width + 1) {
+    reportFailure(matrix, 'AI 助手: 消息列表超出视口');
+  }
+  if (state.lastMessage && (!state.threadRect
+    || state.lastMessage.top < state.threadRect.y - 1
+    || state.lastMessage.bottom > state.threadRect.y + state.threadRect.height + 1
+    || state.lastMessage.right > state.viewport.width + 1)) {
+    reportFailure(matrix, 'AI 助手: 最后一条消息不在消息列表视口内');
   }
   if (state.composerBottom > state.viewport.height + 1) {
     reportFailure(matrix, 'AI 助手: 输入区超出视口');
