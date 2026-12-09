@@ -11,6 +11,7 @@ Windows 使用 Electron，Android 使用 Capacitor。两端共用 Vite 界面和
 | 阅读与播放 | src/media.js、src/reader/*、src/reader-preferences.js、src/reader-fullscreen.js、android/app/src/main/java/org/zhiyu/study、desktop | 视频进度、字幕、倍速、列表管理；电子书与 PDF 共用阅读器外壳，工具栏自动隐藏、面板可固定、手机底部面板；电子书目录、全书搜索、书签、高亮、笔记、主题/布局/字体排版与选区菜单（含 AI 入口）；PDF 连续/单页、目录、页码与进度、按页书签、全文搜索、适宽/适页与缩放；桌面独立阅读窗口与手机沉浸式阅读保留，系统全屏 API 不可用时改用原生沉浸式全屏；阅读偏好支持全局和单文件设置 |
 | FSRS 与交换 | src/cards.js、src/anki.js | 四级评分推进到期时间，Anki 基础牌组可双向交换 |
 | 项目 AI 助手 | src/project-assistant.js、src/project-ai.js、src/conversations.js | 项目内打开 AI 面板（桌面为右侧侧栏，窄屏全屏），可新建、切换、改名、删除多条对话；模型返回“回复 + 项目操作”，应用先做不写入的校验（操作名、字段、参数范围、目标任务归属），再按顺序经项目操作层执行，把成功与失败结果回填给模型继续，直到不再返回操作；非法 JSON 先要求模型修复一次，仍失败显示可读错误且不写入项目；每轮操作有数量上限，超出时要求分批；删除、跨父章节移动等危险操作先出确认卡，确认后才执行；对话、消息、操作和执行结果持久化，刷新后仍在，不同项目互不共享上下文 |
+| 资料读取 | src/source-reading.js、src/source-text.js | AI 通过 `source.read` 按范围读取项目资料：PDF 按页（一次最多 12 页，返回“[第 N 页]”与页码定位）、电子书按章节或 CFI（返回章节名与章节定位）、视频按时间段或百分比读取已导入的 SRT/VTT 字幕或逐字稿（返回时间点）；长资料按 6000 字分块并返回 `nextOffset` 供继续读取；没有文字层、没有字幕/逐字稿、范围内没有内容或章节不存在时明确说明，不自动转写、不做 OCR；读取结果作为工具结果回填给模型，提示要求回答时引用页码、章节或时间点 |
 | AI | src/ai.js | 按章节、字幕或转写生成总结和可编辑卡片，配置多个厂商入口；项目助手复用同一条请求路径，按协议发送多轮消息 |
 | 发布 | LICENSE、README.md、.github/workflows | 可复验 Windows 制品、Android APK 和格式测试 |
 

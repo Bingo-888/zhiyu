@@ -605,3 +605,138 @@ test('对话循环：轮次上限避免模型无限返回操作', async () => {
   assert.equal(fixture.requests.length, MAX_ASSISTANT_ROUNDS);
   assert.equal(fixture.recorded.length, MAX_ASSISTANT_ROUNDS);
 });
+
+// --- 资料读取 ---------------------------------------------------------------
+
+test('校验操作：source.read 校验资料归属与范围，并接受 offset', () => {
+  const [read] = validate([{
+    type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+  }]);
+  assert.deepEqual(read, {
+    type: 'source.read',
+    projectId: 'p1',
+    sourceId: 'pdf1',
+    locator: { kind: 'pages', start: 1, end: 2 },
+    offset: 0,
+  });
+
+  const [continued] = validate([{
+    type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 }, offset: 1200,
+  }]);
+  assert.equal(continued.offset, 1200);
+
+  const rejects = [
+    [[{ type: 'source.read', sourceId: 'pdf2', locator: { kind: 'pages', start: 1, end: 2 } }], /资料/],
+    [[{ type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 99 } }], /页数/],
+    [[{ type: 'source.read', sourceId: 'pdf1' }], /缺少字段/],
+    [[{ type: 'source.read', sourceId: 'pdf1', locator: { kind: 'chapter', chapter: '第一章' } }], /页码/],
+    [[{ type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 }, offset: -5 }], /offset|偏移/],
+  ];
+  for (const [operations, pattern] of rejects) {
+    assert.throws(() => validate(operations), error => {
+      assert.equal(error.name, 'AssistantReplyError');
+      assert.match(error.message, pattern);
+      return true;
+    }, JSON.stringify(operations));
+  }
+});
+
+test('对话循环：source.read 读取资料并把文字回填给模型，不经过写入执行器', async () => {
+  const reads = [];
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('先读讲义前两页', [{
+        type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+      }]),
+      assistantReply('第 1 页讲了行列式的定义。', []),
+    ],
+  });
+  const result = await runAssistantTurn({
+    ...fixture.options,
+    read: async op => {
+      reads.push(op);
+      return {
+        ok: true, text: '[第 1 页]\n行列式定义', label: '第 1–2 页',
+        chars: 12, totalChars: 12, truncated: false, nextOffset: null,
+      };
+    },
+  });
+
+  assert.equal(result.status, 'done');
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].sourceId, 'pdf1');
+  assert.equal(fixture.executed.length, 0, '读取不是写入，不经过项目操作执行器');
+
+  const [record] = fixture.recorded;
+  assert.equal(record.results[0].ok, true);
+  assert.match(record.results[0].message, /已读取「讲义」/);
+  assert.match(record.results[0].message, /第 1–2 页/);
+  assert.equal(record.results[0].text, '[第 1 页]\n行列式定义');
+
+  const feedback = fixture.requests[1].body.messages.find(message =>
+    message.role === 'user' && /读取资料成功/.test(message.content));
+  assert.ok(feedback, '模型应在下一轮看到读取结果');
+  assert.match(feedback.content, /行列式定义/);
+});
+
+test('对话循环：读取失败或没有读取能力时作为结果回填，模型仍可继续', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('读扫描件', [{
+        type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+      }]),
+      assistantReply('这份 PDF 没有文字层，请先识别文字。', []),
+    ],
+  });
+  const result = await runAssistantTurn({
+    ...fixture.options,
+    read: async () => ({
+      ok: false, code: 'NO_TEXT_LAYER', error: '「讲义」没有文字层，不做 OCR。',
+    }),
+  });
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.recorded[0].results[0].ok, false);
+  assert.match(fixture.recorded[0].results[0].message, /没有文字层/);
+  assert.match(fixture.requests[1].body.messages.at(-1).content, /没有文字层/);
+
+  const noReader = loopFixture({
+    replies: [
+      assistantReply('读资料', [{
+        type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+      }]),
+      assistantReply('换个方式。', []),
+    ],
+  });
+  const fallback = await runAssistantTurn(noReader.options);
+  assert.equal(fallback.status, 'done');
+  assert.equal(noReader.recorded[0].results[0].ok, false);
+  assert.match(noReader.recorded[0].results[0].message, /无法读取/);
+});
+
+test('对话循环：读取和写入按模型给出的顺序执行，结果索引连续', async () => {
+  const order = [];
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('先读第 2 页再建任务点', [
+        { type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 2, end: 2 } },
+        {
+          type: 'chapter.create', id: 'ch-read', title: '按第 2 页建章',
+        },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const read = async () => {
+    order.push('read');
+    return { ok: true, text: '[第 2 页]\n行列式展开', label: '第 2 页', chars: 8, totalChars: 8 };
+  };
+  const execute = async (state, op, options) => {
+    order.push('write:' + op.type);
+    return fixture.options.execute(state, op, options);
+  };
+  const result = await runAssistantTurn({ ...fixture.options, read, execute });
+  assert.equal(result.status, 'done');
+  assert.deepEqual(order, ['read', 'write:chapter.create']);
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.index), [0, 1]);
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.ok), [true, true]);
+});

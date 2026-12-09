@@ -1230,6 +1230,76 @@ async function browse(page, destination) {
   assert.equal(mockAi.requests.length, 2, '执行完操作后应把结果回填给模型继续一轮');
   assert.match(JSON.stringify(mockAi.requests[1].messages), /创建章节成功/, '模型应看到执行结果');
   await assistantThread.getByText('先把目录拆成两章。').waitFor();
+
+  // AI 读取资料：PDF 按页、EPUB 按章节、视频按时间段；读取到的文字回填给模型。
+  const projectSources = await page.evaluate(async title => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 4);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const readAll = store => new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+    const [sources, projects] = await Promise.all([readAll('sources'), readAll('projects')]);
+    db.close();
+    const project = projects.find(item => item.title === title);
+    return sources.filter(item => item.projectId === project?.id)
+      .map(item => ({ id: item.id, kind: item.kind, title: item.title }));
+  }, projectName);
+  const pdfSource = projectSources.find(item => item.kind === 'pdf' && /阅读测试/.test(item.title));
+  const bookSource = projectSources.find(item => item.kind === 'book' && /电子书测试/.test(item.title));
+  assert.ok(pdfSource && bookSource, '读取资料前应能在项目里找到 PDF 和电子书');
+
+  mockAi.replies.push(JSON.stringify({
+    reply: '先读讲义第 1–2 页。',
+    operations: [{
+      type: 'source.read', sourceId: pdfSource.id, locator: { kind: 'pages', start: 1, end: 2 },
+    }],
+  }));
+  mockAi.replies.push(JSON.stringify({ reply: 'PDF 第 1 页写的是 A test for PDF.js。', operations: [] }));
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('读一下讲义前两页');
+  await assistant.getByRole('button', { name: '发送', exact: true }).click();
+  await assistantThread.getByText('PDF 第 1 页写的是 A test for PDF.js。').waitFor();
+  let readRequest = JSON.stringify(mockAi.requests.at(-1).messages);
+  assert.match(readRequest, /A test for PDF\.js/, '模型应收到 PDF 页面文字');
+  assert.match(readRequest, /第 1–2 页/, '读取结果应带页码范围');
+  await assistant.locator('.assistant-operation', { hasText: '读取资料' }).waitFor();
+
+  mockAi.replies.push(JSON.stringify({
+    reply: '再读电子书第一章。',
+    operations: [{
+      type: 'source.read', sourceId: bookSource.id, locator: { kind: 'chapter', chapter: '第一章' },
+    }],
+  }));
+  mockAi.replies.push(JSON.stringify({ reply: '「第一章」提到间隔复习可以帮助记忆。', operations: [] }));
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('读一下电子书第一章');
+  await assistant.getByRole('button', { name: '发送', exact: true }).click();
+  await assistantThread.getByText('「第一章」提到间隔复习可以帮助记忆。').waitFor();
+  readRequest = JSON.stringify(mockAi.requests.at(-1).messages);
+  assert.match(readRequest, /间隔复习可以帮助记忆/, '模型应收到电子书章节文字');
+  assert.match(readRequest, /「第一章」/, '读取结果应带章节定位');
+
+  if (video) {
+    const videoSource = projectSources.find(item => item.kind === 'video' && /视频测试/.test(item.title));
+    assert.ok(videoSource, '读取视频字幕前应能找到视频资料');
+    mockAi.replies.push(JSON.stringify({
+      reply: '再读视频前 10 秒的字幕。',
+      operations: [{
+        type: 'source.read', sourceId: videoSource.id, locator: { kind: 'time', start: 0, end: 8 },
+      }],
+    }));
+    mockAi.replies.push(JSON.stringify({ reply: '视频 00:04 提到视频复习样本。', operations: [] }));
+    await assistant.getByLabel('向 AI 学习助手发送消息').fill('读一下视频开头的字幕');
+    await assistant.getByRole('button', { name: '发送', exact: true }).click();
+    await assistantThread.getByText('视频 00:04 提到视频复习样本。').waitFor();
+    readRequest = JSON.stringify(mockAi.requests.at(-1).messages);
+    assert.match(readRequest, /视频复习样本/, '模型应收到视频字幕文字');
+    assert.match(readRequest, /00:04/, '读取结果应带时间定位');
+  }
+
   await assistant.getByRole('button', { name: '关闭 AI 学习助手' }).click();
   await assistant.waitFor({ state: 'hidden' });
 
@@ -1276,7 +1346,7 @@ async function browse(page, destination) {
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
-    + 'AI conversation creating chapters and conversation management, '
+    + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles and conversation management, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }
 

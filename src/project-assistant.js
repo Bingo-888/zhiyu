@@ -21,6 +21,7 @@ import {
   nextMessageSeq, touchConversation,
 } from './conversations.js';
 import { executeProjectOperation } from './project-store.js';
+import { readProjectSource } from './source-text.js';
 
 const openProjects = new Set();
 const activeConversations = new Map();
@@ -281,6 +282,11 @@ export function bindProjectAssistant(root, project, state, refresh) {
         conversationId,
         history: messagesOf(state, conversationId),
         execute: executeProjectOperation,
+        read: op => readProjectSource(
+          (Array.isArray(state.sources) ? state.sources : [])
+            .find(source => source?.id === op.sourceId) || null,
+          { locator: op.locator, offset: op.offset },
+        ),
         record,
       };
       const result = pending
