@@ -1,4 +1,4 @@
-import { get, put, storeCover } from './store.js';
+import { get, patchRecord, storeCover } from './store.js';
 
 const BOOK_SIZE = [480, 720];
 const VIDEO_SIZE = [640, 360];
@@ -47,7 +47,7 @@ export function retryCover(resource) {
   cancelled.delete(resource.id);
   resource.thumb = false;
   resource.thumbState = '';
-  return put('resources', resource.id, resource)
+  return patchRecord(resource, { thumb: false, thumbState: '' })
     .catch(() => {})
     .then(() => ensureCover(resource, null, { priority: true }));
 }
@@ -115,7 +115,7 @@ async function markFailed(resource) {
   if (!resource?.id) return;
   resource.thumb = false;
   resource.thumbState = 'failed';
-  await put('resources', resource.id, resource).catch(() => {});
+  await patchRecord(resource, { thumb: false, thumbState: 'failed' }).catch(() => {});
 }
 
 async function createCover(resource, file) {

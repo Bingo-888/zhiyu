@@ -23,6 +23,7 @@ import { coverMarkup, hydrateCovers } from './cover-view.js';
 import { ensureCover } from './covers.js';
 import { editResource } from './resource-actions.js';
 import { readerReturnHash } from './navigation.js';
+import { executeProjectOperation } from './project-store.js';
 
 const TYPES = [['all', '全部'], ['video', '视频'], ['pdf', 'PDF'], ['book', '电子书']];
 const dateLabel = () => new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date());
@@ -260,20 +261,36 @@ export async function importResources(files, state) {
 }
 
 export async function resourceView(content, state, id, signal, refresh, readerOptions = {}) {
-  const resource = state.resources.find(item => item.id === id);
+  const resource = state.sources.find(item => item.id === id)
+    || state.resources.find(item => item.id === id);
   if (!resource) {
-    content.innerHTML = heading('找不到资料', '', link('返回资料库', 'library'));
+    content.innerHTML = heading('找不到资料', '', link('返回项目', 'projects'));
     return;
   }
+  const isSource = Boolean(resource?.projectId);
+  const sourcesHash = isSource
+    ? '#project/' + encodeURIComponent(resource.projectId) + '/sources'
+    : '';
 
   async function update(changes = {}) {
-    Object.assign(resource, changes, { lastOpened: Date.now() });
     try {
-      await put('resources', resource.id, resource);
+      if (isSource) {
+        const patch = Object.keys(changes).length ? changes : { lastOpened: Date.now() };
+        const outcome = await executeProjectOperation(state, {
+          type: 'source.progress',
+          projectId: resource.projectId,
+          sourceId: resource.id,
+          changes: patch,
+        });
+        Object.assign(resource, outcome.source);
+      } else {
+        Object.assign(resource, changes, { lastOpened: Date.now() });
+        await put('resources', resource.id, resource);
+      }
       if (resource.kind === 'book' || resource.kind === 'pdf') {
         const entry = { id: resource.id, lastOpened: resource.lastOpened };
         for (const key of ['position', 'percent', 'chapter', 'pageCount']) {
-          if (key in changes) entry[key] = resource[key];
+          if (key in resource) entry[key] = resource[key];
         }
         publishReaderProgress(entry);
       }
@@ -339,7 +356,8 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
           if (closed) return true;
         }
       } catch (error) { report(error); }
-      const target = readerReturnHash(resource.id) || '#detail/' + encodeURIComponent(resource.id);
+      const target = readerReturnHash(resource.id) || sourcesHash
+        || '#detail/' + encodeURIComponent(resource.id);
       location.hash = target.slice(1);
       return true;
     }
@@ -352,13 +370,14 @@ export async function resourceView(content, state, id, signal, refresh, readerOp
     return;
   }
 
-  const back = readerReturnHash(resource.id);
+  const back = readerReturnHash(resource.id) || sourcesHash;
   content.innerHTML = '<div class="page">'
     + heading(resource.title, [kindLabel(resource.kind), grouping(resource)].join(' · '),
-      link(back ? '返回详情' : '资料库', back ? back.slice(1) : 'library', 'small')
-      + action('管理资料', 'edit-resource', 'small', 'more'))
+      link(back ? (isSource ? '返回项目资料' : '返回详情') : '资料库', back ? back.slice(1) : 'library', 'small')
+      + (isSource ? '' : action('管理资料', 'edit-resource', 'small', 'more')))
     + '<div class="content-view"></div><p class="muted" role="status" id="loading-resource">正在打开…</p></div>';
-  content.querySelector('[data-command=edit-resource]').onclick = () => editResource(resource, state, refresh);
+  const editButton = content.querySelector('[data-command=edit-resource]');
+  if (editButton) editButton.onclick = () => editResource(resource, state, refresh);
   const view = content.querySelector('.content-view');
   const status = content.querySelector('#loading-resource');
   function transcriptPicker(video) {

@@ -64,6 +64,27 @@ const resources = [
   },
 ];
 
+const sources = [
+  {
+    id: 'audit-source-pdf', projectId: 'audit-project', kind: 'pdf',
+    title: '线性代数第 3 章讲义', filename: 'linear-algebra-ch3.pdf', size: 5242880,
+    created: now - 3 * day, updatedAt: now - 2 * hour, lastOpened: now - 2 * hour,
+    position: 24, percent: 38, pageCount: 64,
+  },
+  {
+    id: 'audit-source-book', projectId: 'audit-project', kind: 'book',
+    title: '人类简史（项目副本）', filename: 'sapiens.epub', size: 3145728,
+    created: now - 2 * day, updatedAt: now - day, lastOpened: now - day,
+    percent: 12, position: 'epubcfi(/6/8!/4/2/2)', pageCount: 420,
+  },
+  {
+    id: 'audit-source-video', projectId: 'audit-project', kind: 'video',
+    title: '第 3 讲：特征值', filename: 'lecture-03.mp4', size: 20971520,
+    created: now - day, updatedAt: now - hour, lastOpened: now - hour,
+    duration: 1800, position: 300, percent: 17,
+  },
+];
+
 const coverSvg = (label, from, to, width = 480, height = 720) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" '
   + 'viewBox="0 0 ' + width + ' ' + height + '"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
   + '<stop offset="0" stop-color="' + from + '"/><stop offset="1" stop-color="' + to + '"/>'
@@ -106,10 +127,18 @@ const seedPayload = {
       thumb: resource.id !== 'audit-nocover',
       thumbState: resource.thumbState || 'ready',
     }]),
+    sources: sources.map(source => [source.id, {
+      ...source,
+      thumb: true,
+      thumbState: 'ready',
+    }]),
     files: [
       ['thumb:audit-video', { __cover: coverSvg('线性代数', '#1d4ed8', '#0f172a', 640, 360) }],
       ['thumb:audit-pdf', { __cover: coverSvg('深度学习', '#b3261e', '#633b48') }],
       ['thumb:audit-book', { __cover: coverSvg('人类简史', '#7d5260', '#2b2930') }],
+      ['thumb:audit-source-pdf', { __cover: coverSvg('讲义', '#0f766e', '#134e4a') }],
+      ['thumb:audit-source-book', { __cover: coverSvg('人类简史', '#7d5260', '#2b2930') }],
+      ['thumb:audit-source-video', { __cover: coverSvg('特征值', '#1d4ed8', '#0f172a', 640, 360) }],
     ],
     cards: cards.map(card => [card.id, card]),
     settings: [],
@@ -422,6 +451,16 @@ async function assertHierarchy(page, matrix, route) {
       reportFailure(matrix, '项目更多页列数应为 ' + expected + '，实际 ' + more.columns);
     }
     if (more.cards !== 3) reportFailure(matrix, '项目更多页入口卡数量应为 3，实际 ' + more.cards);
+  }
+  if (route === 'project/audit-project/sources') {
+    const sourceStats = await page.evaluate(() => ({
+      rows: document.querySelectorAll('#content .source-row').length,
+      progress: document.querySelectorAll('#content .source-row .progress').length,
+      covers: document.querySelectorAll('#content .source-row .cover-frame').length,
+    }));
+    if (sourceStats.rows !== 3) reportFailure(matrix, '项目资料页应列出 3 份资料，实际 ' + sourceStats.rows);
+    if (sourceStats.progress !== sourceStats.rows) reportFailure(matrix, '每份项目资料都应显示进度条');
+    if (sourceStats.covers !== sourceStats.rows) reportFailure(matrix, '每份项目资料都应显示封面缩略图');
   }
   if (route.startsWith('detail/')) {
     const detail = await page.evaluate(() => {

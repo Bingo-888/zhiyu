@@ -45,15 +45,15 @@ export function consumeScrollRestore(hash) {
   return Math.max(0, Number(value.y) || 0);
 }
 
-export function setReaderReturn(hash) {
-  if (typeof hash !== 'string' || !hash.startsWith('#detail/')) return;
-  write(READER_KEY, hash);
+export function setReaderReturn(hash, id) {
+  if (typeof hash !== 'string' || !hash.startsWith('#')) return;
+  write(READER_KEY, { hash, id: String(id || '') });
 }
 
 export function readerReturnHash(id) {
   const value = read(READER_KEY);
-  if (typeof value !== 'string' || !value.startsWith('#detail/')) return '';
-  let target = '';
-  try { target = decodeURIComponent(value.slice('#detail/'.length)); } catch { return ''; }
-  return target === id ? value : '';
+  if (!value || typeof value !== 'object' || typeof value.hash !== 'string' || !value.hash.startsWith('#')) {
+    return '';
+  }
+  return String(id || '') === String(value.id || '') ? value.hash : '';
 }

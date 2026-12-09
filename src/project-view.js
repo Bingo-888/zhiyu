@@ -3,6 +3,7 @@ import {
 } from './ui.js';
 import { formatTaskProgress, projectSummary } from './project-summary.js';
 import { openDeleteProjectModal, openRenameProjectModal } from './projects-view.js';
+import { bindProjectSources, projectSourcesSection } from './project-sources.js';
 
 const PROJECT_TABS = [
   ['home', '首页'],
@@ -105,7 +106,7 @@ function renderMoreTab(summary, encodedId) {
     + '</div>';
 }
 
-function renderMoreSubSection(section, encodedId) {
+function renderMoreSubSection(section, project, state, encodedId) {
   const subNav = '<div class="sub-nav">'
     + '<a class="button ghost small" href="#project/' + encodedId + '/more">'
     + icon('chevronLeft') + '<span>更多</span></a>'
@@ -119,25 +120,21 @@ function renderMoreSubSection(section, encodedId) {
 
   let body = '';
   if (section === 'sources') {
-    body = empty(
-      '项目内还没有资料',
-      '导入本地视频、PDF 或电子书后，将作为当前项目的独立拷贝保存在本地。',
-      'library',
-    );
+    body = projectSourcesSection(project, state);
   } else if (section === 'cards') {
-    body = empty(
+    body = '<section class="section">' + empty(
       '项目内还没有抽认卡',
       '建立牌组或导入 Anki 卡片后，可在此管理并按间隔重复调度复习。',
       'cards',
-    );
+    ) + '</section>';
   } else {
-    body = empty(
+    body = '<section class="section">' + empty(
       '项目内还没有测验',
       '创建测验或由 AI 生成题目后，可在此答题、查看成绩与回顾错题。',
       'quiz',
-    );
+    ) + '</section>';
   }
-  return subNav + '<section class="section">' + body + '</section>';
+  return subNav + body;
 }
 
 export function projectView(content, state, projectId, rawTab, refresh) {
@@ -166,7 +163,7 @@ export function projectView(content, state, projectId, rawTab, refresh) {
   if (tab === 'home') body = renderHomeTab(project, summary, encodedId);
   else if (tab === 'outline') body = renderOutlineTab();
   else if (tab === 'more') body = renderMoreTab(summary, encodedId);
-  else body = renderMoreSubSection(tab, encodedId);
+  else body = renderMoreSubSection(tab, project, state, encodedId);
 
   content.innerHTML = '<div class="page project-page">'
     + heading(
@@ -190,4 +187,5 @@ export function projectView(content, state, projectId, rawTab, refresh) {
       location.hash = 'projects';
     });
   }
+  if (tab === 'sources') bindProjectSources(content, project, state, () => refresh());
 }

@@ -1018,6 +1018,22 @@ html[data-ui="winui"] .view-toggle {
   font-variant-numeric: tabular-nums;
 }
 
+.source-list {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+
+.source-row {
+  padding-inline: var(--sp-4);
+}
+
+.source-row .row-title {
+  gap: var(--sp-1);
+}
+
 .more-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

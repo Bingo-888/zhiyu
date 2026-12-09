@@ -63,10 +63,47 @@ export function storeResource(resource, file) {
   });
 }
 
-export function storeCover(resource, blob) {
-  return transact(['files', 'resources'], 'readwrite', stores => {
-    stores.files.put(blob, 'thumb:' + resource.id);
-    stores.resources.put(resource, resource.id);
+export function storeCover(record, blob) {
+  const name = recordStoreOf(record);
+  return transact(['files', name], 'readwrite', stores => {
+    stores.files.put(blob, 'thumb:' + record.id);
+    // Covers are generated asynchronously; merge into the latest stored record so
+    // a slow cover job cannot roll back reading progress written in the meantime.
+    // A record removed mid-generation must stay removed (and drop the orphan thumb).
+    const request = stores[name].get(record.id);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (!current || typeof current !== 'object') {
+        stores.files.delete('thumb:' + record.id);
+        return;
+      }
+      current.thumb = record.thumb ?? true;
+      current.thumbState = record.thumbState ?? 'ready';
+      if (record.meta) current.meta = { ...(current.meta || {}), ...record.meta };
+      stores[name].put(current, record.id);
+    };
+  });
+}
+
+// Project materials live in `sources`; the legacy global library in `resources`.
+// Records carry their owner store by shape so derived metadata (covers) can be
+// persisted without threading the collection name through every caller.
+function recordStoreOf(record) {
+  return record?.projectId ? 'sources' : 'resources';
+}
+
+export function patchRecord(record, patch) {
+  if (!record || typeof record.id !== 'string' || !record.id) {
+    return Promise.reject(new Error('资料缺少 id'));
+  }
+  const name = recordStoreOf(record);
+  return transact([name], 'readwrite', stores => {
+    const request = stores[name].get(record.id);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (!current || typeof current !== 'object') return;
+      stores[name].put({ ...current, ...patch }, record.id);
+    };
   });
 }
 
@@ -117,6 +154,8 @@ export function removeAnnotationsFor(resourceId) {
 export function commitChanges(changes) {
   const putEntries = Object.entries(changes?.put || {}).filter(([, items]) => Array.isArray(items) && items.length);
   const removeEntries = Object.entries(changes?.remove || {}).filter(([, ids]) => Array.isArray(ids) && ids.length);
+  const fileEntries = (Array.isArray(changes?.files?.put) ? changes.files.put : [])
+    .filter(entry => entry && typeof entry.key === 'string' && entry.key);
   const annotationOwners = Array.isArray(changes?.removeAnnotationsFor)
     ? changes.removeAnnotationsFor.filter(id => typeof id === 'string' && id)
     : [];
@@ -124,6 +163,7 @@ export function commitChanges(changes) {
     ...putEntries.map(([name]) => name),
     ...removeEntries.map(([name]) => name),
     ...(annotationOwners.length ? ['annotations'] : []),
+    ...(fileEntries.length ? ['files'] : []),
   ])];
   if (!storeNames.length) return Promise.resolve();
   return transact(storeNames, 'readwrite', stores => {
@@ -131,6 +171,9 @@ export function commitChanges(changes) {
       for (const item of items) {
         stores[name].put(item, item.id);
       }
+    }
+    for (const entry of fileEntries) {
+      stores.files.put(entry.value, entry.key);
     }
     for (const [name, ids] of removeEntries) {
       for (const id of ids) stores[name].delete(id);

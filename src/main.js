@@ -2,6 +2,7 @@ import './style.css';
 import { get, list } from './store.js';
 import { heading, html, icon, notice, report } from './ui.js';
 import { importResources, resourceView } from './library.js';
+import { importProjectSources } from './project-sources.js';
 import { settingsView } from './studio.js';
 import { projectsView } from './projects-view.js';
 import { projectView } from './project-view.js';
@@ -11,7 +12,7 @@ import { watchReaderProgress } from './reader/progress.js';
 import { canOpenReaderWindow, openReaderWindow } from './platform.js';
 import { initAppearance } from './appearance.js';
 import { detailView } from './detail-view.js';
-import { consumeScrollRestore, rememberDetailOrigin } from './navigation.js';
+import { consumeScrollRestore, rememberDetailOrigin, setReaderReturn } from './navigation.js';
 import { rememberCoverFrame } from './cover-transition.js';
 
 const content = document.getElementById('content');
@@ -50,7 +51,8 @@ function render() {
   pageScope = new AbortController();
   const { signal } = pageScope;
   const [route, id, subroute] = currentRoute();
-  const resource = state.resources.find(item => item.id === id);
+  const resource = state.sources.find(item => item.id === id)
+    || state.resources.find(item => item.id === id);
   const project = state.projects.find(item => item.id === id);
   const readingResource = resource?.kind === 'book' || resource?.kind === 'pdf';
   const immersive = route === 'reader' || (route === 'resource' && readingResource);
@@ -94,11 +96,12 @@ content.addEventListener('click', event => {
     rememberCoverFrame(detailLink.dataset.detail, detailLink.querySelector('.cover-frame'));
   }
   const resourceLink = event.target.closest('a[href^="#resource/"]');
-  if (resourceLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey
-      && canOpenReaderWindow()) {
+  if (resourceLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
     const id = decodeURIComponent(resourceLink.hash.slice('#resource/'.length));
-    const resource = state.resources.find(item => item.id === id);
-    if (resource?.kind === 'book' || resource?.kind === 'pdf') {
+    if (resourceLink.dataset.readerReturn) setReaderReturn(resourceLink.dataset.readerReturn, id);
+    const resource = state.sources.find(item => item.id === id)
+      || state.resources.find(item => item.id === id);
+    if ((resource?.kind === 'book' || resource?.kind === 'pdf') && canOpenReaderWindow()) {
       event.preventDefault();
       Promise.resolve().then(() => openReaderWindow(id))
         .then(opened => { if (!opened) location.hash = 'reader/' + encodeURIComponent(id); })
@@ -110,22 +113,37 @@ content.addEventListener('click', event => {
     }
   }
   const control = event.target.closest('button[data-command]');
-  if (control?.dataset.command === 'import') resourcesInput.click();
+  if (control?.dataset.command === 'import') {
+    if (control.dataset.project) resourcesInput.dataset.project = control.dataset.project;
+    else delete resourcesInput.dataset.project;
+    resourcesInput.click();
+  }
 });
 
 let importing = false;
 resourcesInput.addEventListener('change', async () => {
   const files = [...resourcesInput.files];
+  const projectId = resourcesInput.dataset.project || projectImportTarget();
+  delete resourcesInput.dataset.project;
   resourcesInput.value = '';
   if (!files.length || importing) return;
   importing = true;
-  notice('正在导入本地资料…');
+  notice(projectId ? '正在导入项目资料…' : '正在导入本地资料…');
   try {
-    await importResources(files, state);
+    if (projectId) await importProjectSources(files, state, projectId);
+    else await importResources(files, state);
     render();
   } catch (error) { report(error); }
   finally { importing = false; }
 });
+
+// 平台文件选择器（Android）直接给 input 赋文件，不会经过按钮点击；此时按当前
+// 路由判断导入目标，避免把项目资料写进旧全局资料库。
+function projectImportTarget() {
+  const [route, id, subroute] = currentRoute();
+  if (route !== 'project' || subroute !== 'sources') return '';
+  return state.projects.some(project => project.id === id) ? id : '';
+}
 
 const skipLink = document.querySelector('.skip');
 skipLink.addEventListener('click', event => {
@@ -149,7 +167,8 @@ try {
     if (currentRoute()[0] === 'settings') render();
   });
   watchReaderProgress(entry => {
-    const resource = state.resources.find(item => item.id === entry.id);
+    const resource = state.sources.find(item => item.id === entry.id)
+      || state.resources.find(item => item.id === entry.id);
     if (!resource) return;
     for (const key of ['position', 'percent', 'chapter', 'pageCount', 'lastOpened']) {
       if (entry[key] !== undefined) resource[key] = entry[key];
@@ -160,7 +179,7 @@ try {
       progressRenderTimer = 0;
       if (document.body.classList.contains('reader-active')) return;
       const [route] = currentRoute();
-      if (route === 'detail') render();
+      if (route === 'detail' || route === 'project') render();
     }, 300);
   });
   render();

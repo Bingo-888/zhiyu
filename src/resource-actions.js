@@ -8,7 +8,7 @@ import { setReaderReturn } from './navigation.js';
 export async function openResource(resource) {
   if (!resource) return;
   const id = encodeURIComponent(resource.id);
-  setReaderReturn('#detail/' + id);
+  setReaderReturn('#detail/' + id, resource.id);
   if ((resource.kind === 'book' || resource.kind === 'pdf') && canOpenReaderWindow()) {
     try {
       if (await openReaderWindow(resource.id)) return;

@@ -66,9 +66,10 @@ export function button(label, variant = '', glyph = '') {
   return element;
 }
 
-export function action(label, command, variant = '', glyph = '') {
+export function action(label, command, variant = '', glyph = '', attributes = '') {
   return '<button type="button" class="button ' + variant + (glyph ? ' has-icon' : '')
-    + '" data-command="' + html(command) + '" title="' + html(label) + '">'
+    + '" data-command="' + html(command) + '"' + (attributes ? ' ' + attributes : '')
+    + ' title="' + html(label) + '">'
     + (glyph ? icon(glyph) : '') + '<span class="action-label">' + html(label) + '</span></button>';
 }
 
