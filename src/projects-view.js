@@ -1,9 +1,8 @@
 import {
   action, empty, heading, html, iconButton, modal, notice, progressBar,
 } from './ui.js';
-import {
-  MAX_PROJECT_TITLE_LENGTH, projectSummary, sortProjects,
-} from './project-ops.js';
+import { MAX_PROJECT_TITLE_LENGTH } from './project-ops.js';
+import { formatTaskProgress, projectSummary, sortProjects } from './project-summary.js';
 import { executeProjectOperation } from './project-store.js';
 
 export function openCreateProjectModal(state, onCreated) {
@@ -64,9 +63,7 @@ export function openDeleteProjectModal(project, state, onDeleted) {
 
 function projectCard(project, state) {
   const summary = projectSummary(project, state);
-  const progressText = summary.totalTasks
-    ? '已完成 ' + summary.completedTasks + ' / ' + summary.totalTasks + ' 个任务点'
-    : '暂无任务点';
+  const progressText = formatTaskProgress(summary);
   return '<article class="surface interactive project-card">'
     + '<div class="project-card-head">'
     + '<span class="eyebrow">学习项目</span>'

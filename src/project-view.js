@@ -1,10 +1,14 @@
 import {
   action, empty, heading, html, icon, link, progressBar,
 } from './ui.js';
-import {
-  PROJECT_MORE_SECTIONS, PROJECT_TABS, projectSummary,
-} from './project-ops.js';
+import { formatTaskProgress, projectSummary } from './project-summary.js';
 import { openDeleteProjectModal, openRenameProjectModal } from './projects-view.js';
+
+const PROJECT_TABS = [
+  ['home', '首页'],
+  ['outline', '目录'],
+  ['more', '更多'],
+];
 
 const MORE_ENTRIES = [
   {
@@ -30,35 +34,51 @@ const MORE_ENTRIES = [
   },
 ];
 
+const MORE_SECTION_IDS = MORE_ENTRIES.map(entry => entry.id);
+
 function normalizeTab(rawTab) {
-  if (PROJECT_TABS.includes(rawTab) || PROJECT_MORE_SECTIONS.includes(rawTab)) {
+  if (PROJECT_TABS.some(([key]) => key === rawTab) || MORE_SECTION_IDS.includes(rawTab)) {
     return rawTab;
   }
   return 'home';
 }
 
+function segmentedNav(label, items, activeKey, encodedId, className = '') {
+  return '<nav class="' + (className ? className + ' ' : '') + 'segmented" aria-label="' + html(label) + '">'
+    + items.map(([key, text, itemClass = '']) => '<a class="button' + (itemClass ? ' ' + itemClass : '')
+      + '" href="#project/' + encodedId + '/' + key + '" '
+      + (activeKey === key ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"')
+      + '>' + html(text) + '</a>').join('')
+    + '</nav>';
+}
+
 function renderHomeTab(project, summary, encodedId) {
-  const taskStatus = summary.totalTasks
-    ? '已完成 ' + summary.completedTasks + ' / ' + summary.totalTasks + ' 个任务点'
-    : '暂无任务点';
-  return '<section class="surface padded project-summary-card">'
+  const taskStatus = formatTaskProgress(summary);
+  const progressSection = '<section class="surface padded project-summary-card">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('folder') + '</span>'
     + '<div><h2>项目进度</h2><p>' + html(taskStatus) + ' · 最近活动：' + html(summary.lastActivityLabel) + '</p></div>'
     + '</div><strong class="project-percent">' + summary.percent + '%</strong></div>'
     + progressBar(summary.percent, project.title + ' 总体进度')
-    + '</section>'
-    + '<section class="section">'
-    + empty(
-      '还没有任务点',
-      '前往「目录」组织章节和任务点，或从「更多」进入资料、卡片与测验。',
-      'toc',
-      '<div class="actions">'
-        + link('前往目录', 'project/' + encodedId + '/outline', 'soft', 'arrow')
-        + link('进入更多', 'project/' + encodedId + '/more', '', 'arrow')
-        + '</div>',
-    )
     + '</section>';
+
+  const followUp = summary.totalTasks > 0
+    ? '<section class="surface padded"><div class="section-title"><h2>继续学习</h2>'
+      + link('前往目录', 'project/' + encodedId + '/outline', 'soft small', 'arrow') + '</div>'
+      + '<p class="muted">' + html(taskStatus) + '。</p></section>'
+    : '<section class="section">'
+      + empty(
+        '还没有任务点',
+        '前往「目录」组织章节和任务点，或从「更多」进入资料、卡片与测验。',
+        'toc',
+        '<div class="actions">'
+          + link('前往目录', 'project/' + encodedId + '/outline', 'soft', 'arrow')
+          + link('进入更多', 'project/' + encodedId + '/more', '', 'arrow')
+          + '</div>',
+      )
+      + '</section>';
+
+  return progressSection + followUp;
 }
 
 function renderOutlineTab() {
@@ -89,11 +109,13 @@ function renderMoreSubSection(section, encodedId) {
   const subNav = '<div class="sub-nav">'
     + '<a class="button ghost small" href="#project/' + encodedId + '/more">'
     + icon('chevronLeft') + '<span>更多</span></a>'
-    + '<nav class="segmented" aria-label="更多功能">'
-    + MORE_ENTRIES.map(entry => '<a class="button small" href="#project/' + encodedId + '/' + entry.id + '" '
-      + (section === entry.id ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"')
-      + '>' + html(entry.title) + '</a>').join('')
-    + '</nav></div>';
+    + segmentedNav(
+      '更多功能',
+      MORE_ENTRIES.map(entry => [entry.id, entry.title, 'small']),
+      section,
+      encodedId,
+    )
+    + '</div>';
 
   let body = '';
   if (section === 'sources') {
@@ -133,10 +155,12 @@ export function projectView(content, state, projectId, rawTab, refresh) {
   }
 
   const tab = normalizeTab(rawTab);
-  const topTab = PROJECT_MORE_SECTIONS.includes(tab) ? 'more' : tab;
+  const topTab = MORE_SECTION_IDS.includes(tab) ? 'more' : tab;
   const encodedId = encodeURIComponent(project.id);
   const summary = projectSummary(project, state);
   const subtitle = '进度 ' + summary.percent + '% · ' + summary.sourceCount + ' 份资料 · 最近活动：' + summary.lastActivityLabel;
+  const backLink = '<div class="project-back"><a class="button ghost small" href="#projects">'
+    + icon('chevronLeft') + '<span>所有项目</span></a></div>';
 
   let body = '';
   if (tab === 'home') body = renderHomeTab(project, summary, encodedId);
@@ -145,21 +169,14 @@ export function projectView(content, state, projectId, rawTab, refresh) {
   else body = renderMoreSubSection(tab, encodedId);
 
   content.innerHTML = '<div class="page project-page">'
-    + '<div class="project-topbar">'
-    + '<a class="button ghost small" href="#projects">' + icon('chevronLeft') + '<span>所有项目</span></a>'
-    + '</div>'
     + heading(
       project.title,
       subtitle,
       action('重命名', 'rename-project', '', 'edit')
         + action('删除项目', 'delete-project', 'danger', 'trash'),
+      backLink,
     )
-    + '<nav class="project-tabs segmented" aria-label="项目页签">'
-    + [['home', '首页'], ['outline', '目录'], ['more', '更多']].map(([key, label]) =>
-      '<a class="button" href="#project/' + encodedId + '/' + key + '" '
-      + (topTab === key ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"')
-      + '>' + label + '</a>').join('')
-    + '</nav>'
+    + segmentedNav('项目页签', PROJECT_TABS, topTab, encodedId, 'project-tabs')
     + body
     + '</div>';
 

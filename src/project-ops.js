@@ -1,7 +1,4 @@
-export const PERMISSION_MODES = ['confirm', 'review', 'trust'];
 export const MAX_PROJECT_TITLE_LENGTH = 120;
-export const PROJECT_TABS = ['home', 'outline', 'more'];
-export const PROJECT_MORE_SECTIONS = ['sources', 'cards', 'quizzes'];
 
 export const PROJECT_COLLECTIONS = [
   'projects',
@@ -11,11 +8,6 @@ export const PROJECT_COLLECTIONS = [
   'decks',
   'cards',
   'quizzes',
-  'questions',
-  'attempts',
-  'conversations',
-  'messages',
-  'operationLogs',
 ];
 
 export const OPERATION_SPECS = {
@@ -29,29 +21,6 @@ function generateId(prefix = 'proj') {
     return globalThis.crypto.randomUUID();
   }
   return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
-}
-
-function idArray(value) {
-  return Array.isArray(value)
-    ? value.filter(item => typeof item === 'string' && item)
-    : [];
-}
-
-function filterByProject(list, projectId) {
-  return Array.isArray(list) ? list.filter(item => item?.projectId === projectId) : [];
-}
-
-function timestampOf(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-  if (typeof value === 'string' && value) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
-}
-
-export function isValidPermissionMode(mode) {
-  return PERMISSION_MODES.includes(mode);
 }
 
 export function validateProjectTitle(rawTitle) {
@@ -76,101 +45,17 @@ export function normalizeProject(raw, now = Date.now()) {
     ? Number(raw.createdAt) : now;
   const updatedAt = Number.isFinite(Number(raw.updatedAt)) && Number(raw.updatedAt) >= createdAt
     ? Number(raw.updatedAt) : createdAt;
-  const permissionMode = isValidPermissionMode(raw.permissionMode) ? raw.permissionMode : 'confirm';
   return {
     id,
     title,
     createdAt,
     updatedAt,
-    permissionMode,
-    chapterIds: idArray(raw.chapterIds),
-    sourceIds: idArray(raw.sourceIds),
-    conversationIds: idArray(raw.conversationIds),
   };
-}
-
-export function operationSpec(type) {
-  return OPERATION_SPECS[type] || null;
 }
 
 export function isDangerousOperation(op) {
   if (!op || typeof op !== 'object') return false;
   return Boolean(OPERATION_SPECS[op.type]?.danger);
-}
-
-export function formatActivityTime(timestamp, now = Date.now()) {
-  const ts = Number(timestamp) || 0;
-  if (ts <= 0) return '刚刚';
-  const diff = Math.max(0, now - ts);
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return Math.floor(diff / 60_000) + ' 分钟前';
-  if (diff < 86_400_000) return Math.floor(diff / 3_600_000) + ' 小时前';
-  const days = Math.floor(diff / 86_400_000);
-  if (days === 1) return '昨天';
-  if (days < 7) return days + ' 天前';
-  const date = new Date(ts);
-  const currentYear = new Date(now).getFullYear();
-  if (date.getFullYear() === currentYear) {
-    return (date.getMonth() + 1) + '月' + date.getDate() + '日';
-  }
-  return date.getFullYear() + '年' + (date.getMonth() + 1) + '月' + date.getDate() + '日';
-}
-
-export function projectSummary(project, state = {}, now = Date.now()) {
-  const projectId = project?.id;
-  const chapters = filterByProject(state.chapters, projectId);
-  const taskPoints = filterByProject(state.taskPoints, projectId);
-  const sources = filterByProject(state.sources, projectId);
-  const decks = filterByProject(state.decks, projectId);
-  const cards = filterByProject(state.cards, projectId);
-  const quizzes = filterByProject(state.quizzes, projectId);
-  const attempts = filterByProject(state.attempts, projectId);
-  const conversations = filterByProject(state.conversations, projectId);
-  const messages = filterByProject(state.messages, projectId);
-
-  const totalTasks = taskPoints.length;
-  const completedTasks = taskPoints.filter(item => Boolean(item?.completedAt)).length;
-  const percent = totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
-
-  let lastActivityAt = Math.max(timestampOf(project?.updatedAt), timestampOf(project?.createdAt));
-  for (const list of [chapters, taskPoints, sources, decks, cards, quizzes, attempts, conversations, messages]) {
-    for (const item of list) {
-      lastActivityAt = Math.max(
-        lastActivityAt,
-        timestampOf(item?.updatedAt),
-        timestampOf(item?.completedAt),
-        timestampOf(item?.submittedAt),
-        timestampOf(item?.createdAt),
-        timestampOf(item?.schedule?.last_review),
-      );
-    }
-  }
-
-  return {
-    totalTasks,
-    completedTasks,
-    percent,
-    chapterCount: chapters.length,
-    sourceCount: sources.length,
-    deckCount: decks.length,
-    cardCount: cards.length,
-    quizCount: quizzes.length,
-    conversationCount: conversations.length,
-    lastActivityAt,
-    lastActivityLabel: formatActivityTime(lastActivityAt, now),
-  };
-}
-
-export function sortProjects(projects, state = {}, now = Date.now()) {
-  return [...(Array.isArray(projects) ? projects : [])].sort((a, b) => {
-    const sa = projectSummary(a, state, now);
-    const sb = projectSummary(b, state, now);
-    if (sb.lastActivityAt !== sa.lastActivityAt) return sb.lastActivityAt - sa.lastActivityAt;
-    if ((Number(b.createdAt) || 0) !== (Number(a.createdAt) || 0)) {
-      return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
-    }
-    return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
-  });
 }
 
 function emptyChanges() {
@@ -194,13 +79,12 @@ function fail(op, code, error) {
     result: { ok: false, code, error },
     nextState: null,
     changes: emptyChanges(),
-    inverse: null,
     code,
     error,
   };
 }
 
-function succeed(op, { danger = false, project, result, nextState, changes, inverse = null }) {
+function succeed(op, { danger = false, project, result, nextState, changes }) {
   return {
     ok: true,
     op,
@@ -209,19 +93,23 @@ function succeed(op, { danger = false, project, result, nextState, changes, inve
     result: { ok: true, type: op.type, ...result },
     nextState,
     changes,
-    inverse,
     error: null,
     code: null,
   };
 }
 
+function findProject(state, rawProjectId) {
+  const projectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+  if (!projectId) return { ok: false, code: 'INVALID_PROJECT_ID', error: '缺少项目标识' };
+  const projects = Array.isArray(state?.projects) ? state.projects : [];
+  const index = projects.findIndex(item => item?.id === projectId);
+  if (index === -1) return { ok: false, code: 'PROJECT_NOT_FOUND', error: '找不到指定的项目' };
+  return { ok: true, projectId, index, project: projects[index] };
+}
+
 function handleCreateProject(state, op, now) {
   const checked = validateProjectTitle(op.title);
   if (!checked.ok) return fail(op, checked.code, checked.error);
-  const mode = op.permissionMode === undefined ? 'confirm' : op.permissionMode;
-  if (!isValidPermissionMode(mode)) {
-    return fail(op, 'INVALID_PERMISSION_MODE', '无效的权限模式');
-  }
   const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
   const projects = Array.isArray(state?.projects) ? state.projects : [];
   if (projects.some(item => item?.id === id)) {
@@ -232,10 +120,6 @@ function handleCreateProject(state, op, now) {
     title: checked.title,
     createdAt: now,
     updatedAt: now,
-    permissionMode: mode,
-    chapterIds: [],
-    sourceIds: [],
-    conversationIds: [],
   };
   const nextState = collectionSnapshot(state);
   nextState.projects = [...nextState.projects, project];
@@ -246,61 +130,51 @@ function handleCreateProject(state, op, now) {
     result: { projectId: project.id, title: project.title },
     nextState,
     changes,
-    inverse: { type: 'project.delete', projectId: project.id },
   });
 }
 
 function handleRenameProject(state, op, now) {
-  const projectId = typeof op.projectId === 'string' ? op.projectId.trim() : '';
-  if (!projectId) return fail(op, 'INVALID_PROJECT_ID', '缺少项目标识');
-  const projects = Array.isArray(state?.projects) ? state.projects : [];
-  const index = projects.findIndex(item => item?.id === projectId);
-  if (index === -1) return fail(op, 'PROJECT_NOT_FOUND', '找不到指定的项目');
+  const found = findProject(state, op.projectId);
+  if (!found.ok) return fail(op, found.code, found.error);
 
   const checked = validateProjectTitle(op.title);
   if (!checked.ok) return fail(op, checked.code, checked.error);
 
-  const current = projects[index];
-  const previousTitle = current.title;
   const updated = {
-    ...current,
+    ...found.project,
     title: checked.title,
-    updatedAt: Math.max(now, Number(current.updatedAt) || 0),
+    updatedAt: Math.max(now, Number(found.project.updatedAt) || 0),
   };
   const nextState = collectionSnapshot(state);
-  nextState.projects[index] = updated;
+  nextState.projects[found.index] = updated;
   const changes = emptyChanges();
   changes.put.projects = [updated];
   return succeed(op, {
     project: updated,
-    result: { projectId: updated.id, title: updated.title, previousTitle },
+    result: { projectId: updated.id, title: updated.title, previousTitle: found.project.title },
     nextState,
     changes,
-    inverse: { type: 'project.rename', projectId: updated.id, title: previousTitle },
   });
 }
 
 function handleDeleteProject(state, op) {
-  const projectId = typeof op.projectId === 'string' ? op.projectId.trim() : '';
-  if (!projectId) return fail(op, 'INVALID_PROJECT_ID', '缺少项目标识');
-  const projects = Array.isArray(state?.projects) ? state.projects : [];
-  const target = projects.find(item => item?.id === projectId);
-  if (!target) return fail(op, 'PROJECT_NOT_FOUND', '找不到指定的项目');
+  const found = findProject(state, op.projectId);
+  if (!found.ok) return fail(op, found.code, found.error);
 
   const nextState = collectionSnapshot(state);
   const changes = emptyChanges();
 
-  nextState.projects = nextState.projects.filter(item => item?.id !== projectId);
-  changes.remove.projects = [projectId];
+  nextState.projects = nextState.projects.filter(item => item?.id !== found.projectId);
+  changes.remove.projects = [found.projectId];
 
   let deletedSources = [];
   for (const name of PROJECT_COLLECTIONS) {
     if (name === 'projects') continue;
-    const removed = nextState[name].filter(item => item?.projectId === projectId);
+    const removed = nextState[name].filter(item => item?.projectId === found.projectId);
     if (!removed.length) continue;
     if (name === 'sources') deletedSources = removed;
     changes.remove[name] = removed.map(item => item.id).filter(Boolean);
-    nextState[name] = nextState[name].filter(item => item?.projectId !== projectId);
+    nextState[name] = nextState[name].filter(item => item?.projectId !== found.projectId);
   }
 
   if (deletedSources.length) {
@@ -317,8 +191,8 @@ function handleDeleteProject(state, op) {
 
   return succeed(op, {
     danger: true,
-    project: target,
-    result: { projectId: target.id, title: target.title },
+    project: found.project,
+    result: { projectId: found.project.id, title: found.project.title },
     nextState,
     changes,
   });
@@ -341,75 +215,9 @@ export function applyProjectOperation(state, op, options = {}) {
   }
 }
 
-function reconcileStoreChanges(target, storeName, entries, isRemove) {
-  if (!entries?.length) return;
-  const putMap = new Map((target.put[storeName] || []).map(item => [item.id ?? item.key, item]));
-  const removeSet = new Set(target.remove[storeName] || []);
-  for (const entry of entries) {
-    const id = isRemove ? entry : (entry.id ?? entry.key);
-    if (isRemove) {
-      putMap.delete(id);
-      removeSet.add(id);
-    } else {
-      removeSet.delete(id);
-      putMap.set(id, entry);
-    }
-  }
-  if (putMap.size) target.put[storeName] = [...putMap.values()];
-  else delete target.put[storeName];
-  if (removeSet.size) target.remove[storeName] = [...removeSet];
-  else delete target.remove[storeName];
-}
-
-function mergeChanges(target, addition) {
-  for (const [storeName, items] of Object.entries(addition.put || {})) {
-    reconcileStoreChanges(target, storeName, items, false);
-  }
-  for (const [storeName, ids] of Object.entries(addition.remove || {})) {
-    reconcileStoreChanges(target, storeName, ids, true);
-  }
-  if (addition.removeAnnotationsFor?.length) {
-    target.removeAnnotationsFor = [...new Set([...target.removeAnnotationsFor, ...addition.removeAnnotationsFor])];
-  }
-}
-
-export function applyProjectOperations(state, ops, options = {}) {
-  const list = Array.isArray(ops) ? ops : [];
-  let current = collectionSnapshot(state);
-  const results = [];
-  const inverse = [];
-  const changes = emptyChanges();
-  for (const op of list) {
-    const outcome = applyProjectOperation(current, op, options);
-    results.push(outcome.result);
-    if (!outcome.ok) {
-      return {
-        ok: false,
-        results,
-        nextState: null,
-        changes: emptyChanges(),
-        inverse: [],
-        error: outcome.error,
-        code: outcome.code,
-      };
-    }
-    current = outcome.nextState;
-    mergeChanges(changes, outcome.changes);
-    if (outcome.inverse) inverse.unshift(outcome.inverse);
-  }
-  return {
-    ok: true,
-    results,
-    nextState: current,
-    changes,
-    inverse,
-    error: null,
-    code: null,
-  };
-}
-
 export function createProjectExecutor(commit) {
-  async function execute(state, outcome, options = {}) {
+  return async function run(state, op, options = {}) {
+    const outcome = applyProjectOperation(state, op, options);
     if (!outcome.ok) {
       if (options.throwOnError !== false) throw new Error(outcome.error);
       return outcome;
@@ -419,10 +227,5 @@ export function createProjectExecutor(commit) {
       state[name] = outcome.nextState[name];
     }
     return outcome;
-  }
-
-  return {
-    runOne: (state, op, options = {}) => execute(state, applyProjectOperation(state, op, options), options),
-    runBatch: (state, ops, options = {}) => execute(state, applyProjectOperations(state, ops, options), options),
   };
 }

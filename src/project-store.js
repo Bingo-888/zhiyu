@@ -5,7 +5,7 @@ import {
   normalizeProject,
 } from './project-ops.js';
 
-const executor = createProjectExecutor(commitChanges);
+const runOperation = createProjectExecutor(commitChanges);
 
 export async function loadProjectWorkspace() {
   const entries = await Promise.all(PROJECT_COLLECTIONS.map(async name => [name, await list(name)]));
@@ -17,9 +17,5 @@ export async function loadProjectWorkspace() {
 }
 
 export function executeProjectOperation(state, op, options = {}) {
-  return executor.runOne(state, op, options);
-}
-
-export function executeProjectOperations(state, ops, options = {}) {
-  return executor.runBatch(state, ops, options);
+  return runOperation(state, op, options);
 }

@@ -83,8 +83,24 @@ cards[2].schedule.due = new Date(now + 2 * day).toISOString();
 cards[3].schedule.due = new Date(now + 6 * day).toISOString();
 
 const seedPayload = {
-  stores: ['resources', 'files', 'cards', 'settings', 'annotations'],
+  version: 3,
+  stores: {
+    projects: [],
+    chapters: [['projectId', 'projectId', { unique: false }]],
+    taskPoints: [['projectId', 'projectId', { unique: false }], ['chapterId', 'chapterId', { unique: false }]],
+    sources: [['projectId', 'projectId', { unique: false }]],
+    decks: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]],
+    cards: [['projectId', 'projectId', { unique: false }], ['deckId', 'deckId', { unique: false }]],
+    quizzes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]],
+    resources: [],
+    files: [],
+    settings: [],
+    annotations: [['resourceId', 'resourceId', { unique: false }]],
+  },
   data: {
+    projects: [
+      ['audit-project', { id: 'audit-project', title: '线性代数学习项目', createdAt: now - 5 * day, updatedAt: now - 2 * hour }],
+    ],
     resources: resources.map(resource => [resource.id, {
       ...resource,
       thumb: resource.id !== 'audit-nocover',
@@ -146,20 +162,24 @@ const readerFixtures = [
 async function seedDatabase(payload) {
   if (!/^https?:$/.test(location.protocol)) return;
   try { if (sessionStorage.getItem('__zhiyuAuditSeeded')) return; } catch { return; }
-  const request = indexedDB.open('zhiyu', 2);
+  const storeNames = Object.keys(payload.stores);
+  const request = indexedDB.open('zhiyu', payload.version);
   request.onupgradeneeded = () => {
     const db = request.result;
-    for (const name of payload.stores) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
-    const annotations = request.transaction.objectStore('annotations');
-    if (!annotations.indexNames.contains('resourceId')) {
-      annotations.createIndex('resourceId', 'resourceId', { unique: false });
+    for (const [name, indexes] of Object.entries(payload.stores)) {
+      const store = db.objectStoreNames.contains(name)
+        ? request.transaction.objectStore(name)
+        : db.createObjectStore(name);
+      for (const [indexName, keyPath, options] of indexes) {
+        if (!store.indexNames.contains(indexName)) store.createIndex(indexName, keyPath, options);
+      }
     }
   };
   request.onerror = () => { /* leave seed marker unset so the harness fails loudly */ };
   request.onsuccess = () => {
     const db = request.result;
     try {
-      const transaction = db.transaction(payload.stores, 'readwrite');
+      const transaction = db.transaction(storeNames, 'readwrite');
       for (const [name, entries] of Object.entries(payload.data)) {
         const store = transaction.objectStore(name);
         for (const [id, value] of entries) {
