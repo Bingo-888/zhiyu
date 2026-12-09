@@ -7,8 +7,10 @@ import {
   MAX_OPERATIONS_PER_ROUND,
   MAX_READ_CHARS_PER_TURN,
   MAX_REPAIR_ATTEMPTS,
+  assistantSystemPrompt,
   buildChatMessages,
   cancelPendingTurn,
+  outlineGenerationPrompt,
   parseAssistantReply,
   projectContext,
   resumeAssistantTurn,
@@ -178,6 +180,35 @@ test('校验操作：一批操作的数量有上限，并要求分批', () => {
   assert.equal(validate(many.slice(0, MAX_OPERATIONS_PER_ROUND)).length, MAX_OPERATIONS_PER_ROUND);
 });
 
+test('校验操作：同一批创建的章节也不能超过三级', () => {
+  const chain = [
+    { type: 'chapter.create', id: 'n1', title: '第一章' },
+    { type: 'chapter.create', id: 'n2', title: '第一节', parentId: 'n1' },
+    { type: 'chapter.create', id: 'n3', title: '一、定义', parentId: 'n2' },
+  ];
+  assert.equal(validate(chain).length, 3, '三级章节应通过校验');
+  assert.throws(() => validate([
+    ...chain,
+    { type: 'chapter.create', id: 'n4', title: '第四级', parentId: 'n3' },
+  ]), error => {
+    assert.equal(error.name, 'AssistantReplyError');
+    assert.match(error.message, /三级/);
+    return true;
+  });
+
+  // 把已有章节移动到同一批新建的深层章节下，也要先在写入前拒绝。
+  assert.throws(() => validate([
+    ...chain,
+    { type: 'chapter.update', chapterId: 'ch1', parentId: 'n3' },
+  ]), /三级/);
+
+  // 同一批新建的父章节如果把已有章节绕成环，同样拒绝。
+  assert.throws(() => validate([
+    { type: 'chapter.create', id: 'n1', title: '新章节', parentId: 'ch1' },
+    { type: 'chapter.update', chapterId: 'ch1', parentId: 'n1' },
+  ]), /子章节/);
+});
+
 test('项目上下文包含资料、章节和任务点的 id，且不泄露其他项目', () => {
   const context = projectContext(baseState(), 'p1');
   assert.match(context, /线性代数/);
@@ -265,6 +296,35 @@ test('操作目录覆盖章节与任务点的创建和修改', () => {
     assert.ok(ASSISTANT_OPERATIONS[type], type);
     assert.ok(ASSISTANT_OPERATIONS[type].label);
   }
+});
+
+// --- 生成学习目录 -----------------------------------------------------------
+
+test('生成目录提示：只列出选中资料，并写明生成规则和补充要求', () => {
+  const state = baseState();
+  const [pdf] = state.sources;
+  const prompt = outlineGenerationPrompt([pdf], { instruction: '每章一个任务点' });
+  assert.match(prompt, /生成学习目录/);
+  assert.match(prompt, /讲义/);
+  assert.match(prompt, /pdf1/);
+  assert.match(prompt, /最多三级/);
+  assert.match(prompt, /没有可读文本/);
+  assert.match(prompt, /任务点/);
+  assert.match(prompt, /每章一个任务点/);
+  assert.doesNotMatch(prompt, /别的讲义/);
+  assert.doesNotMatch(prompt, /pdf2/);
+
+  const regenerate = outlineGenerationPrompt([pdf], { regenerate: true });
+  assert.match(regenerate, /重新整理/);
+  assert.match(regenerate, /删除/);
+});
+
+test('系统提示要求生成目录前读取资料，并跳过没有可读文本的资料', () => {
+  const prompt = assistantSystemPrompt(projectContext(baseState(), 'p1'));
+  assert.match(prompt, /生成/);
+  assert.match(prompt, /没有可读文本/);
+  assert.match(prompt, /最多 3 级|三级/);
+  assert.match(prompt, /任务点/);
 });
 
 // --- 对话循环 -------------------------------------------------------------

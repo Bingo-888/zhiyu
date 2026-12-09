@@ -284,9 +284,25 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
     );
   }
 
-  const createdChapters = new Set();
+  // 同一批里新建的章节在写入前只存在于这里：记下深度和父章节，用来提前发现
+  // 第四级章节、成环移动和超深移动，避免执行到一半才失败。
+  const createdChapters = new Map();
   const createdIds = new Set();
   const operations = [];
+
+  const pendingChainHas = (startId, predicate) => {
+    const seen = new Set();
+    let cursor = startId;
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      if (predicate(cursor)) return true;
+      const pending = createdChapters.get(cursor);
+      // 走到已有章节时交给调用方的后代检查，不再继续向上。
+      if (!pending) break;
+      cursor = pending.parentId;
+    }
+    return false;
+  };
 
   const requireChapter = (index, type, id) => {
     const chapter = chapterInProject(state, projectId, id);
@@ -336,16 +352,20 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
     } else if (type === 'chapter.create') {
       op.projectId = projectId;
       claimCreateId(index, type, op.id);
+      let depth = 1;
       if (op.parentId !== undefined && op.parentId !== null) {
         const parent = chapterInProject(state, projectId, op.parentId);
         if (!parent && !createdChapters.has(op.parentId)) {
           throw invalidOperation(index, type, '找不到父章节「' + op.parentId + '」');
         }
-        if (parent && chapterDepth(state.chapters, parent.id) + 1 > MAX_CHAPTER_DEPTH) {
-          throw invalidOperation(index, type, '学习目录最多 ' + MAX_CHAPTER_DEPTH + ' 级章节');
+        depth = (parent
+          ? chapterDepth(state.chapters, parent.id)
+          : createdChapters.get(op.parentId).depth) + 1;
+        if (depth > MAX_CHAPTER_DEPTH) {
+          throw invalidOperation(index, type, '学习目录最多三级章节');
         }
       }
-      if (op.id) createdChapters.add(op.id);
+      if (op.id) createdChapters.set(op.id, { depth, parentId: op.parentId ?? null });
     } else if (type === 'chapter.update') {
       const chapter = requireChapter(index, type, op.chapterId);
       if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'parentId')) {
@@ -359,12 +379,20 @@ export function validateAssistantOperations(rawOperations, { state, projectId } 
         if (!parent && !createdChapters.has(op.parentId)) {
           throw invalidOperation(index, type, '找不到父章节「' + op.parentId + '」');
         }
-        if (parent && chapterDescendantIds(state.chapters, chapter.id).includes(parent.id)) {
+        const descendants = new Set(chapterDescendantIds(state.chapters, chapter.id));
+        if (parent && descendants.has(parent.id)) {
           throw invalidOperation(index, type, '不能把章节移动到自己的子章节下');
         }
-        if (parent && chapterDepth(state.chapters, parent.id)
-          + chapterSubtreeHeight(state.chapters, chapter.id) > MAX_CHAPTER_DEPTH) {
-          throw invalidOperation(index, type, '移动后章节将超过 ' + MAX_CHAPTER_DEPTH + ' 级');
+        // 父章节也可能是这一批刚建的：沿新建链向上走，能走到自己或自己的后代就是成环。
+        if (!parent && pendingChainHas(op.parentId,
+          id => id === chapter.id || descendants.has(id))) {
+          throw invalidOperation(index, type, '不能把章节移动到自己的子章节下');
+        }
+        const parentDepth = parent
+          ? chapterDepth(state.chapters, parent.id)
+          : createdChapters.get(op.parentId).depth;
+        if (parentDepth + chapterSubtreeHeight(state.chapters, chapter.id) > MAX_CHAPTER_DEPTH) {
+          throw invalidOperation(index, type, '移动后章节将超过三级');
         }
       }
     } else if (type === 'chapter.move' || type === 'chapter.delete') {
@@ -495,6 +523,34 @@ export function projectContext(state, projectId, { maxLength = MAX_CONTEXT_LENGT
   return context;
 }
 
+/**
+ * 把「按资料生成目录」的快捷入口转成一条用户消息：只列出选中的资料，
+ * 并写明章节层级、任务点范围和跳过无文本资料的要求。UI 与单测共用。
+ */
+export function outlineGenerationPrompt(sources, { instruction = '', regenerate = false } = {}) {
+  const chosen = asArray(sources).filter(source => source && typeof source.id === 'string' && source.id);
+  const lines = [
+    regenerate
+      ? '请根据下面的资料重新整理当前项目的学习目录：'
+      : '请根据下面的资料生成学习目录：',
+    ...chosen.map(source => '- ' + describeSource(source)),
+    '',
+    '要求：',
+    '1. 先用 source.read 读取这些资料的必要内容，再创建章节和任务点；不要只根据标题或文件名猜测内容。',
+    '2. 学习目录最多三级章节；每个任务点都必须是 material 类型，'
+      + '引用上面选中的资料，并写明页码范围、电子书章节或视频时间/百分比，以及完成标准。',
+    '3. 没有可读文本（没有文字层、没有字幕或逐字稿）的资料请跳过，不要为它创建任务点，'
+      + '并在回复里说明跳过了哪份资料和原因。',
+    '4. 完成后在回复里用一两句话概括创建了哪些章节和任务点，方便我检查。',
+  ];
+  if (regenerate) {
+    lines.push('5. 当前目录已有内容：优先用改名、移动或新建来调整；需要删除章节或任务点时先说明原因，我会确认。');
+  }
+  const extra = textOf(instruction).trim();
+  if (extra) lines.push('补充要求：' + extra);
+  return lines.join('\n');
+}
+
 export function assistantSystemPrompt(context) {
   const catalog = Object.entries(ASSISTANT_OPERATIONS).map(([type, spec]) => {
     const required = spec.required.map(field => field + '（必填）');
@@ -515,7 +571,13 @@ export function assistantSystemPrompt(context) {
     + '- 只能使用下面的操作和字段，不要编造 id；已有章节和任务点请使用项目结构里给出的 id。\n'
     + '- 新建章节或任务点时，可以自己指定 ASCII id（例如 ch-1、tp-1），方便同一批操作里引用。\n'
     + '- 删除、跨父章节移动等危险操作会先请用户确认，不要重复发送已执行的操作。\n'
-    + '- 学习目录最多 ' + MAX_CHAPTER_DEPTH + ' 级章节；任务点必须引用项目内的资料。\n'
+    + '- 学习目录最多三级章节；任务点必须引用项目内的资料，'
+    + '并写明资料范围和完成标准（视频默认 90%，PDF/电子书默认 100%）。\n'
+    + '- 用户要求生成或重新整理学习目录时，先按需用 source.read 读取选定的资料，再创建章节和任务点；'
+    + '不要只根据标题或文件名猜测内容。\n'
+    + '- 没有可读文本的资料（没有文字层、没有字幕或逐字稿）不要为它创建任务点；'
+    + '请在 reply 里说明跳过了哪份资料和原因。\n'
+    + '- 生成或调整完成后，在 reply 里概括创建了哪些章节和任务点，方便用户核对。\n'
     + '- 需要引用资料原文时，先用 source.read 读取对应的页、章节或时间段，再基于返回的文字回答；'
     + '回复里要写明页码、章节或时间点（例如「第 2 页」「第一章」「00:04」）。\n'
     + '- 长资料会分块返回；需要更多内容时用上一轮结果里的 nextOffset 作为 offset 继续读取。\n'

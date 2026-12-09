@@ -48,22 +48,7 @@ const server = createServer(async (request, response) => {
   } catch { response.writeHead(404).end(); }
 });
 
-function pdfFixture() {
-  // Two pages so the reader can prove continuous placeholders, page jumps,
-  // per-page bookmarks and full-text search results across pages.
-  const streams = [
-    'BT /F1 20 Tf 72 690 Td (' + pdfText + ') Tj ET',
-    'BT /F1 20 Tf 72 690 Td (A test for PDF.js second page) Tj ET',
-  ];
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    '<< /Length ' + streams[0].length + ' >>\nstream\n' + streams[0] + '\nendstream',
-    '<< /Length ' + streams[1].length + ' >>\nstream\n' + streams[1] + '\nendstream',
-  ];
+function buildPdf(objects) {
   let file = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {
     const offset = file.length;
@@ -74,6 +59,34 @@ function pdfFixture() {
   file += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n' + offsets.join('')
     + 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
   return Buffer.from(file);
+}
+
+function pdfFixture() {
+  // Two pages so the reader can prove continuous placeholders, page jumps,
+  // per-page bookmarks and full-text search results across pages.
+  const streams = [
+    'BT /F1 20 Tf 72 690 Td (' + pdfText + ') Tj ET',
+    'BT /F1 20 Tf 72 690 Td (A test for PDF.js second page) Tj ET',
+  ];
+  return buildPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + streams[0].length + ' >>\nstream\n' + streams[0] + '\nendstream',
+    '<< /Length ' + streams[1].length + ' >>\nstream\n' + streams[1] + '\nendstream',
+  ]);
+}
+
+// 没有文字层的扫描版：AI 读取应明确拒绝，并在生成目录时跳过这份资料。
+function scannedPdfFixture() {
+  return buildPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>',
+    '<< /Length 0 >>\nstream\n\nendstream',
+  ]);
 }
 
 function epubFixture() {
@@ -380,6 +393,7 @@ async function browse(page, destination) {
   const video = sampleVideo(extension);
   const files = [
     { name: '阅读测试.pdf', mimeType: 'application/pdf', buffer: pdfFixture() },
+    { name: '扫描讲义.pdf', mimeType: 'application/pdf', buffer: scannedPdfFixture() },
     { name: '电子书测试.epub', mimeType: 'application/epub+zip', buffer: epubFixture() },
   ];
   const kindle = process.env.ZHIYU_KINDLE_FIXTURES;
@@ -1250,8 +1264,9 @@ async function browse(page, destination) {
       .map(item => ({ id: item.id, kind: item.kind, title: item.title }));
   }, projectName);
   const pdfSource = projectSources.find(item => item.kind === 'pdf' && /阅读测试/.test(item.title));
+  const scannedSource = projectSources.find(item => item.kind === 'pdf' && /扫描讲义/.test(item.title));
   const bookSource = projectSources.find(item => item.kind === 'book' && /电子书测试/.test(item.title));
-  assert.ok(pdfSource && bookSource, '读取资料前应能在项目里找到 PDF 和电子书');
+  assert.ok(pdfSource && scannedSource && bookSource, '读取资料前应能在项目里找到 PDF、扫描版 PDF 和电子书');
 
   mockAi.replies.push(JSON.stringify({
     reply: '先读讲义第 1–2 页。',
@@ -1300,12 +1315,76 @@ async function browse(page, destination) {
     assert.match(readRequest, /00:04/, '读取结果应带时间定位');
   }
 
+  // 按资料生成目录：勾选两份 PDF；模型先读有文字的讲义，再读扫描版并跳过，最后创建章节与任务点。
+  mockAi.replies.push(JSON.stringify({
+    reply: '先读讲义第 1–2 页。',
+    operations: [{
+      type: 'source.read', sourceId: pdfSource.id, locator: { kind: 'pages', start: 1, end: 2 },
+    }],
+  }));
+  mockAi.replies.push(JSON.stringify({
+    reply: '再读扫描讲义。',
+    operations: [{
+      type: 'source.read', sourceId: scannedSource.id, locator: { kind: 'pages', start: 1, end: 1 },
+    }],
+  }));
+  mockAi.replies.push(JSON.stringify({
+    reply: '已按《阅读测试》生成「第四章 线性变换」和阅读任务；《扫描讲义》没有文字层，已跳过。',
+    operations: [
+      { type: 'chapter.create', id: 'ai-outline-1', title: '第四章 线性变换' },
+      {
+        type: 'taskPoint.create',
+        chapterId: 'ai-outline-1',
+        title: '阅读讲义第 1–2 页',
+        material: {
+          sourceId: pdfSource.id,
+          locator: { kind: 'pages', start: 1, end: 2 },
+          target: { percent: 100 },
+        },
+      },
+    ],
+  }));
+  mockAi.replies.push(JSON.stringify({ reply: '目录生成完成。', operations: [] }));
+  const beforeOutline = mockAi.requests.length;
+  await assistant.getByRole('button', { name: '按资料生成目录' }).click();
+  const outlineDialog = page.getByRole('dialog');
+  await outlineDialog.getByRole('checkbox').first().waitFor();
+  const outlineCheckboxes = outlineDialog.getByRole('checkbox');
+  for (let index = 0; index < await outlineCheckboxes.count(); index += 1) {
+    if (await outlineCheckboxes.nth(index).isChecked()) await outlineCheckboxes.nth(index).uncheck();
+  }
+  await outlineDialog.getByRole('checkbox', { name: /阅读测试/ }).check();
+  await outlineDialog.getByRole('checkbox', { name: /扫描讲义/ }).check();
+  await outlineDialog.getByLabel('补充要求（可选）').fill('每章一个任务点');
+  await outlineDialog.getByRole('button', { name: /^(生成目录|重新生成)$/ }).click();
+  await outlineDialog.waitFor({ state: 'hidden' });
+  await assistantThread.getByText(/已跳过/).waitFor();
+  await assistantThread.getByText('目录生成完成。').waitFor();
+  const outlineRequests = mockAi.requests.slice(beforeOutline);
+  const outlinePrompt = outlineRequests[0].messages.filter(message => message.role === 'user').at(-1).content;
+  assert.match(outlinePrompt, /根据下面的资料(生成|重新整理)/,
+    '快捷入口应把选中的资料转成目录请求');
+  assert.match(outlinePrompt, /阅读测试/, '目录请求应包含勾选的讲义');
+  assert.match(outlinePrompt, /扫描讲义/, '目录请求应包含勾选的扫描版');
+  assert.match(outlinePrompt, /每章一个任务点/, '目录请求应包含补充要求');
+  assert.doesNotMatch(outlinePrompt, /电子书测试/, '未勾选的资料不应出现在目录请求里');
+  assert.match(JSON.stringify(outlineRequests.at(-1).messages), /没有文字层/,
+    '扫描版读取失败的结果应回填给模型');
+  await assistant.locator('.assistant-operation', { hasText: '创建章节' }).last().waitFor();
+  assert.equal(await assistant.locator('.assistant-operation.is-ok', { hasText: '第四章 线性变换' }).count(), 1,
+    'AI 生成的章节应显示在对话里');
+
   await assistant.getByRole('button', { name: '关闭 AI 学习助手' }).click();
   await assistant.waitFor({ state: 'hidden' });
 
   await page.getByRole('link', { name: '目录', exact: true }).click();
   await page.locator('.outline-title', { hasText: '第三章 向量空间' }).waitFor();
   await page.locator('.outline-children .outline-title', { hasText: '第一节 线性相关' }).waitFor();
+  await page.locator('.outline-title', { hasText: '第四章 线性变换' }).waitFor();
+  const generatedTask = page.locator('.outline-task-point', { hasText: '阅读讲义第 1–2 页' });
+  await generatedTask.waitFor();
+  assert.match(await generatedTask.textContent(), /阅读第 1–2 页/, 'AI 创建的任务点应带资料范围');
+  assert.match(await generatedTask.textContent(), /读到范围末尾/, 'AI 创建的任务点应带完成标准');
 
   // 刷新后对话、消息和 AI 创建的目录都还在。
   await page.reload();
@@ -1346,7 +1425,8 @@ async function browse(page, destination) {
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
-    + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles and conversation management, '
+    + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles, '
+    + 'generating an outline from selected sources with skipped scanned PDF and conversation management, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }
 

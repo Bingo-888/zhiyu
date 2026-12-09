@@ -1511,6 +1511,47 @@ html[data-ui="winui"] .view-toggle {
   line-height: var(--lh-body-sm);
 }
 
+.assistant-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.assistant-source-picker {
+  display: grid;
+  gap: var(--sp-2);
+  max-height: 260px;
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inset);
+  overflow-y: auto;
+}
+
+.assistant-source-picker legend {
+  margin-bottom: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: var(--fw-label);
+}
+
+.assistant-source-picker .check {
+  align-items: flex-start;
+}
+
+.assistant-source-picker .check span {
+  display: grid;
+  gap: 2px;
+}
+
+.assistant-source-picker .check small {
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
 .assistant-composer {
   display: grid;
   gap: var(--sp-2);

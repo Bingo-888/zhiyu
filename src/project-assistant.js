@@ -13,6 +13,7 @@ import { commitChanges } from './store.js';
 import {
   cancelPendingTurn,
   operationLabel,
+  outlineGenerationPrompt,
   resumeAssistantTurn,
   runAssistantTurn,
 } from './project-ai.js';
@@ -20,6 +21,7 @@ import {
   conversationsOf, messagesOf, newConversation, newMessage,
   nextMessageSeq, touchConversation,
 } from './conversations.js';
+import { kindLabel } from './library-state.js';
 import { executeProjectOperation } from './project-store.js';
 import { readProjectSource } from './reader/source-text.js';
 
@@ -46,6 +48,13 @@ export function toggleAssistant(projectId) {
   }
   openProjects.add(projectId);
   focusRequested = true;
+}
+
+function projectSources(state, projectId) {
+  return (Array.isArray(state?.sources) ? state.sources : [])
+    .filter(source => source?.projectId === projectId && source?.id)
+    .sort((a, b) => (Number(a.created) || 0) - (Number(b.created) || 0)
+      || String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN'));
 }
 
 function currentConversationOf(state, projectId) {
@@ -135,16 +144,25 @@ function messageMarkup(message) {
     + '</div>';
 }
 
-function threadEmptyMarkup(conversation) {
+function threadEmptyMarkup(state, project, conversation) {
+  const sources = projectSources(state, project.id);
   return '<div class="assistant-empty">'
     + '<h3>' + (conversation ? '对话还没有消息' : '用对话搭起学习目录') + '</h3>'
     + '<p>' + (conversation
       ? '描述你想调整的章节或任务点，例如「把第一章拆成两节」。'
-      : '发送第一条消息会自动创建对话。可以让 AI 按资料草拟章节和任务点，再继续调整。')
-    + '</p></div>';
+      : sources.length
+        ? '先按资料生成目录，AI 会读取选中的资料再创建章节和任务点；也可以直接在下方描述需求。'
+        : '项目内还没有可读取的资料。先导入资料，再让 AI 按资料生成目录。')
+    + '</p>'
+    + '<div class="assistant-empty-actions">'
+    + (sources.length
+      ? '<button type="button" class="button soft small has-icon" data-assistant-outline>'
+        + icon('toc') + '<span class="action-label">按资料生成目录</span></button>'
+      : link('先导入资料', 'project/' + encodeURIComponent(project.id) + '/more/sources', 'soft small', 'library'))
+    + '</div></div>';
 }
 
-function conversationsToolbar(conversations, conversation) {
+function conversationsToolbar(conversations, conversation, sources) {
   const hasConversation = Boolean(conversation);
   return '<div class="assistant-toolbar">'
     + '<select aria-label="当前对话" data-assistant-select>'
@@ -152,6 +170,8 @@ function conversationsToolbar(conversations, conversation) {
       ? options(conversations.map(item => [item.id, item.title]), conversation?.id)
       : '<option value="">还没有对话</option>')
     + '</select>'
+    + iconButton('按资料生成目录', 'toc',
+      'data-assistant-outline' + (sources.length ? '' : ' disabled'))
     + iconButton('新建对话', 'plus', 'data-assistant-new')
     + iconButton('重命名对话', 'edit', 'data-assistant-rename' + (hasConversation ? '' : ' disabled'))
     + iconButton('删除对话', 'trash', 'data-assistant-delete' + (hasConversation ? '' : ' disabled'), 'danger-icon')
@@ -186,6 +206,7 @@ export function projectAssistantPanel(project, state) {
   const conversations = conversationsOf(state, project.id);
   const conversation = currentConversationOf(state, project.id);
   const messages = conversation ? messagesOf(state, conversation.id) : [];
+  const sources = projectSources(state, project.id);
   return '<aside class="assistant-panel" id="project-assistant" data-assistant-panel'
     + ' aria-label="AI 学习助手">'
     + '<header class="assistant-head">'
@@ -193,10 +214,10 @@ export function projectAssistantPanel(project, state) {
     + '<div class="assistant-heading"><h2>AI 学习助手</h2><p>' + html(profileHint(state)) + '</p></div>'
     + iconButton('关闭 AI 学习助手', 'close', 'data-assistant-close')
     + '</header>'
-    + conversationsToolbar(conversations, conversation)
+    + conversationsToolbar(conversations, conversation, sources)
     + '<div class="assistant-thread" data-assistant-thread role="log" aria-live="polite"'
     + ' aria-label="对话消息">'
-    + (messages.length ? messages.map(messageMarkup).join('') : threadEmptyMarkup(conversation))
+    + (messages.length ? messages.map(messageMarkup).join('') : threadEmptyMarkup(state, project, conversation))
     + '</div>'
     + composerMarkup(state, conversation)
     + '</aside>';
@@ -212,6 +233,7 @@ export function bindProjectAssistant(root, project, state, refresh) {
   const thread = panel.querySelector('[data-assistant-thread]');
   const form = panel.querySelector('[data-assistant-form]');
   const status = panel.querySelector('.assistant-status');
+  const sources = projectSources(state, project.id);
   let busy = false;
   let busyControls = [];
 
@@ -313,6 +335,80 @@ export function bindProjectAssistant(root, project, state, refresh) {
         if (status) status.textContent = '';
       }
     }
+  }
+
+  async function sendMessage(text) {
+    if (runningProjects.has(project.id)) {
+      notice('AI 正在处理这个项目，请稍候');
+      return;
+    }
+    const errorText = form?.querySelector('.error-text');
+    if (errorText) errorText.hidden = true;
+    try {
+      let target = currentConversationOf(state, project.id);
+      if (!target) target = newConversation({ projectId: project.id });
+      const touched = touchConversation(target, text);
+      await saveRecords(state, { conversations: [touched] });
+      setActiveConversation(project.id, touched.id);
+      const message = newMessage({
+        projectId: project.id,
+        conversationId: touched.id,
+        role: 'user',
+        text,
+        seq: nextMessageSeq(messagesOf(state, touched.id)),
+      });
+      await saveRecords(state, { messages: [message] });
+      drafts.delete(project.id);
+      pendingSend = { projectId: project.id, conversationId: touched.id };
+      refreshProject();
+    } catch (error) {
+      report(error);
+      if (errorText && form?.isConnected) {
+        errorText.textContent = error.message;
+        errorText.hidden = false;
+      }
+    }
+  }
+
+  // 快捷入口：勾选全部或部分资料，生成一条带资料的目录请求；已有目录时按重新整理提示。
+  function openOutlineModal() {
+    if (busy) return;
+    if (!(state.profiles || []).length) {
+      notice('请先在设置中配置模型接口', true);
+      return;
+    }
+    if (!sources.length) {
+      notice('请先在项目里导入资料', true);
+      return;
+    }
+    const regenerate = (Array.isArray(state.chapters) ? state.chapters : [])
+      .some(chapter => chapter?.projectId === project.id);
+    modal(
+      regenerate ? '按资料重新生成目录' : '按资料生成学习目录',
+      '<p class="muted smaller">AI 会先读取选中的资料，再创建最多三级的章节和带资料范围、完成标准的任务点。'
+        + '没有可读文本的资料会被跳过，并在对话里说明。</p>'
+      + '<fieldset class="assistant-source-picker"><legend>选择资料</legend>'
+      + sources.map(source => '<label class="check"><input type="checkbox" name="source" value="'
+        + html(source.id) + '" checked><span>' + html(source.title)
+        + '<small class="muted"> · ' + html(kindLabel(source.kind)) + '</small></span></label>').join('')
+      + '</fieldset>'
+      + '<label>补充要求（可选）<textarea name="instruction" rows="2" maxlength="500"'
+      + ' placeholder="例如：按周划分，每章一个任务点"></textarea></label>',
+      regenerate ? '重新生成' : '生成目录',
+      async data => {
+        const ids = data.getAll('source').map(String);
+        const chosen = sources.filter(source => ids.includes(source.id));
+        if (!chosen.length) throw new Error('请至少选择一份资料');
+        await sendMessage(outlineGenerationPrompt(chosen, {
+          instruction: String(data.get('instruction') || ''),
+          regenerate,
+        }));
+      },
+    );
+  }
+
+  for (const button of panel.querySelectorAll('[data-assistant-outline]')) {
+    button.onclick = openOutlineModal;
   }
 
   panel.querySelector('[data-assistant-close]')?.addEventListener('click', () => {
@@ -450,32 +546,7 @@ export function bindProjectAssistant(root, project, state, refresh) {
       }
       const profileId = String(values.get('profile') || '');
       if (profileId) lastProfileId = profileId;
-      const errorText = form.querySelector('.error-text');
-      if (errorText) errorText.hidden = true;
-      try {
-        let target = currentConversationOf(state, project.id);
-        if (!target) target = newConversation({ projectId: project.id });
-        const touched = touchConversation(target, text);
-        await saveRecords(state, { conversations: [touched] });
-        setActiveConversation(project.id, touched.id);
-        const message = newMessage({
-          projectId: project.id,
-          conversationId: touched.id,
-          role: 'user',
-          text,
-          seq: nextMessageSeq(messagesOf(state, touched.id)),
-        });
-        await saveRecords(state, { messages: [message] });
-        drafts.delete(project.id);
-        pendingSend = { projectId: project.id, conversationId: touched.id };
-        refreshProject();
-      } catch (error) {
-        report(error);
-        if (errorText) {
-          errorText.textContent = error.message;
-          errorText.hidden = false;
-        }
-      }
+      await sendMessage(text);
     };
   }
 
