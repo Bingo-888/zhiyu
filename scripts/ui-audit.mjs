@@ -485,8 +485,16 @@ async function assertHierarchy(page, matrix, route) {
     }
   }
   if (route === 'project/audit-project/home') {
-    const hasProgress = await page.locator('#content .project-summary-card .progress').count();
-    if (!hasProgress) reportFailure(matrix, '项目首页缺少总体进度条');
+    const home = await page.evaluate(() => ({
+      progress: document.querySelectorAll('#content .project-summary-card .progress').length,
+      next: document.querySelectorAll('#content .project-next').length,
+      nextTitle: document.querySelector('#content .next-task-title')?.textContent || '',
+      activity: document.querySelectorAll('#content .activity-list .activity-item').length,
+    }));
+    if (!home.progress) reportFailure(matrix, '项目首页缺少总体进度条');
+    if (home.next !== 1) reportFailure(matrix, '项目首页应显示下一个任务卡片');
+    if (!home.nextTitle) reportFailure(matrix, '项目首页的下一个任务卡片缺少任务名称');
+    if (!home.activity) reportFailure(matrix, '项目首页应显示最近活动列表');
   }
   if (route === 'project/audit-project/more') {
     const more = await page.evaluate(() => {
@@ -525,6 +533,8 @@ async function assertHierarchy(page, matrix, route) {
     if (outline.taskPoints !== 3) reportFailure(matrix, '目录页应渲染 3 个任务点，实际 ' + outline.taskPoints);
     if (!outline.levels.includes(3)) reportFailure(matrix, '目录页应包含三级章节');
     if (!outline.goals.some(text => /第 1–2 页/.test(text))) reportFailure(matrix, '任务点应显示资料范围');
+    const completedTasks = await page.locator('#content .outline-task-point.is-complete').count();
+    if (completedTasks !== 1) reportFailure(matrix, '目录页应标记已完成的任务点，实际 ' + completedTasks);
   }
   if (route.startsWith('detail/')) {
     const detail = await page.evaluate(() => {
@@ -1799,7 +1809,7 @@ console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
   .map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
-  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、项目列表与项目壳页签/进度/更多网格、'
+  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、项目列表与项目壳页签/进度/下一个任务/最近活动/更多网格、目录页已完成任务点标记、'
   + '详情页媒体比例/统计/主操作首屏、设置表单列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'

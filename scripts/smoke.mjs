@@ -509,6 +509,17 @@ async function browse(page, destination) {
   await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
   await page.locator('.outline-title', { hasText: '一、二阶行列式' }).waitFor({ state: 'detached' });
   assert.equal((await readOutline()).chapters.length, 2, '删除章节后目录应少一级');
+
+  // 任务完成与项目首页：建一个覆盖 PDF 两页的任务点，读到第 2 页后应自动完成。
+  await page.getByRole('button', { name: '在「第一节 定义（改）」下新建任务点', exact: true }).click();
+  const autoDialog = page.getByRole('dialog');
+  await autoDialog.getByLabel('任务点名称').fill('阅读讲义全部');
+  await autoDialog.getByLabel('引用资料').selectOption({ label: '阅读测试（PDF）' });
+  await autoDialog.getByLabel('起始页').fill('1');
+  await autoDialog.getByLabel('结束页').fill('2');
+  await autoDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await autoDialog.waitFor({ state: 'hidden' });
+  await page.locator('.outline-task-point', { hasText: '阅读讲义全部' }).waitFor();
   let readerPage = await openSourceReader(/阅读测试/, 'pdf');
   await waitReaderReady(readerPage);
   await readerPage.waitForFunction(() => /第 \d+ \/ 2 页/.test(
@@ -703,6 +714,21 @@ async function browse(page, destination) {
     (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'));
   await readerPage.locator('.pdf-page[data-page="2"] canvas').waitFor();
   assert.equal((await readerPage.locator('[data-reader-percent]').textContent()).trim(), '100%');
+  // 读到任务点范围末尾：资料进度写入后，引用它的任务点由项目操作层自动完成。
+  await waitForIdb(readerPage, () => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('taskPoints').objectStore('taskPoints').getAll();
+      request.onsuccess = () => {
+        const record = (request.result || []).find(item => item.title === '阅读讲义全部');
+        resolve(Boolean(record?.completedAt));
+        db.close();
+      };
+      request.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), undefined, '等待阅读完成任务点超时');
   // 全文搜索：结果分页列出，点击第一条跳回第 1 页。
   readerNav = await readerTab(readerPage, 'nav', 'toc');
   await readerNav.getByLabel('搜索 PDF 全文').fill('A test');
@@ -740,6 +766,19 @@ async function browse(page, destination) {
   const pdfRow = page.locator('.source-row', { hasText: '阅读测试' });
   await pdfRow.waitFor();
   assert.match(await pdfRow.textContent(), /第 1 页/, '返回项目后应显示最新阅读进度');
+
+  // 完成后的项目首页：进度 100%、没有待办任务、最近活动记录完成，刷新后保持。
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  await page.locator('.project-summary-card').waitFor();
+  await page.waitForFunction(() => (document.querySelector('.project-percent')?.textContent || '').trim() === '100%');
+  assert.equal(await page.locator('.project-next.is-complete').count(), 1, '读完后首页应显示全部任务已完成');
+  await page.locator('.activity-item', { hasText: '完成「阅读讲义全部」' }).waitFor();
+  await page.reload();
+  await page.locator('.project-percent').waitFor();
+  assert.equal((await page.locator('.project-percent').textContent()).trim(), '100%', '刷新后项目进度应保持');
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await page.locator('.outline-task-point.is-complete', { hasText: '阅读讲义全部' }).waitFor();
+  assert.equal(await page.locator('.outline-task-point.is-complete').count(), 1, '目录页应显示已完成的任务点');
 
   readerPage = await openSourceReader(/电子书测试/, 'book');
   await waitReaderReady(readerPage);
@@ -865,6 +904,24 @@ async function browse(page, destination) {
   // 确认恢复到第二章（高亮所在 section），且 overlay 已在页内重建。
   await waitBookText(readerPage, '第二章正文');
   await waitBookChapter(readerPage, '第二章');
+  // 电子书目录边界写回资料，任务点据此判断“读到章节末尾”。
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('sources').objectStore('sources').get(id);
+      request.onsuccess = () => {
+        const outline = request.result?.outline || [];
+        const labels = outline.map(item => item.chapter);
+        resolve(labels.includes('第一章') && labels.includes('第二章')
+          && outline.every(item => item.start === null
+            || (Number.isFinite(item.start) && item.start >= 0 && item.start <= 100)));
+        db.close();
+      };
+      request.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), resourceId, '等待电子书目录边界写入超时');
   await waitHighlightOverlay(readerPage);
   bookNav = await readerTab(readerPage, 'nav', 'highlights');
   visiblePane = bookNav.locator('.reader-pane:not([hidden])');

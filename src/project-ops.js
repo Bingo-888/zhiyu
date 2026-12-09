@@ -1,5 +1,6 @@
 import {
   MAX_CHAPTER_DEPTH,
+  MAX_BOOK_CHAPTER_LENGTH,
   chapterDepth,
   chapterDescendantIds,
   chapterSiblings,
@@ -9,9 +10,11 @@ import {
   validateChapterTitle,
   validateTaskPointTitle,
 } from './outline.js';
+import { materialProgress } from './project-progress.js';
 
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
+export const MAX_BOOK_OUTLINE_LENGTH = 500;
 export const SOURCE_KINDS = Object.freeze(['video', 'pdf', 'book']);
 
 export const PROJECT_COLLECTIONS = [
@@ -379,6 +382,25 @@ function handleProgressSource(state, op, now) {
     updated.cues = [...input.cues];
     touched = true;
   }
+  if ('outline' in input) {
+    // 电子书目录边界由阅读器上报，用于判断“读到章节末尾”。
+    if (!Array.isArray(input.outline)) return fail(op, 'INVALID_CHANGES', '电子书目录格式无效');
+    const outline = [];
+    for (const row of input.outline.slice(0, MAX_BOOK_OUTLINE_LENGTH)) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const chapter = typeof row.chapter === 'string'
+        ? row.chapter.trim().slice(0, MAX_BOOK_CHAPTER_LENGTH)
+        : '';
+      if (!chapter) continue;
+      const start = Number(row.start);
+      outline.push({
+        chapter,
+        start: Number.isFinite(start) ? Math.min(100, Math.max(0, start)) : null,
+      });
+    }
+    updated.outline = outline;
+    touched = true;
+  }
   if ('lastOpened' in input) {
     const lastOpened = Number(input.lastOpened);
     if (!Number.isFinite(lastOpened)) return fail(op, 'INVALID_CHANGES', '阅读时间无效');
@@ -390,11 +412,28 @@ function handleProgressSource(state, op, now) {
   if (!('lastOpened' in input)) updated.lastOpened = now;
   updated.updatedAt = now;
 
+  // 阅读器/播放器上报进度时，同一资料被多个任务点引用也各按自己的范围判断完成。
+  const completedTaskPoints = [];
+  for (const taskPoint of Array.isArray(state.taskPoints) ? state.taskPoints : []) {
+    if (taskPoint?.completedAt) continue;
+    if (taskPoint?.material?.sourceId !== updated.id) continue;
+    if (!materialProgress(taskPoint, updated).complete) continue;
+    completedTaskPoints.push({ ...taskPoint, completedAt: now, updatedAt: now });
+  }
+
   const nextState = collectionSnapshot(state);
   nextState.sources[found.index] = updated;
   const changes = emptyChanges();
   changes.put.sources = [updated];
-  return succeed(op, { nextState, changes, result: { source: updated } });
+  if (completedTaskPoints.length) {
+    nextState.taskPoints = replaceRecords(nextState.taskPoints, completedTaskPoints);
+    changes.put.taskPoints = completedTaskPoints;
+  }
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { source: updated, completedTaskPoints },
+  });
 }
 
 function handleRemoveSource(state, op) {

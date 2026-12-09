@@ -1161,6 +1161,38 @@ export async function mountBookReader(shell, options = {}) {
     }));
   }
 
+  // 把目录章节的起始百分比写回资料，项目操作层据此判断“读到章节末尾”。
+  function chapterOutline() {
+    const fractions = typeof view.getSectionFractions === 'function' ? view.getSectionFractions() : [];
+    const rows = [];
+    for (const entry of tocEntries) {
+      let index = Number(entry.index);
+      if (entry.href) {
+        try {
+          const resolved = view.book?.resolveHref?.(entry.href);
+          const resolvedIndex = typeof resolved === 'number' ? resolved : resolved?.index;
+          if (Number.isFinite(resolvedIndex)) index = resolvedIndex;
+        } catch { /* 目录项无法解析时保留原有索引 */ }
+      }
+      const fraction = fractions[index];
+      rows.push({
+        chapter: entry.label,
+        start: Number.isFinite(Number(fraction)) ? Math.round(clamp(Number(fraction) * 100, 0, 100) * 10) / 10 : null,
+      });
+    }
+    return rows;
+  }
+
+  if (update) {
+    try {
+      const outline = chapterOutline();
+      if (outline.length) {
+        const result = update({ outline });
+        if (result && typeof result.catch === 'function') result.catch(report);
+      }
+    } catch (error) { console.warn('上报电子书目录失败', error); }
+  }
+
   try { shell.navPanel.setToolbar(buildSearchForm()); } catch (error) { console.warn(error); }
   shell.navPanel.setTabs(NAV_TABS);
   setupSettings();

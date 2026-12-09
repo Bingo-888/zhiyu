@@ -860,3 +860,110 @@ test('项目摘要计算进度百分比、最近活动时间与排序', () => {
   assert.equal(projectSummary(sorted[1], state, now).lastActivityLabel, '5 分钟前');
   assert.equal(formatActivityTime(now - 20_000, now), '刚刚');
 });
+
+test('source.progress 自动完成引用该资料的任务点，各自按范围判断', () => {
+  const state = emptyState({
+    projects: [normalizeProject({ id: 'p1', title: '项目一', createdAt: 1000, updatedAt: 1000 })],
+    chapters: [{ id: 'c1', projectId: 'p1', parentId: null, title: '第一章', order: 0 }],
+    sources: [
+      {
+        id: 'pdf1', projectId: 'p1', kind: 'pdf', title: '讲义', filename: 'a.pdf', size: 10,
+        pageCount: 20, created: 1000, updatedAt: 1000,
+      },
+      {
+        id: 'video1', projectId: 'p1', kind: 'video', title: '视频', filename: 'b.mp4', size: 10,
+        duration: 600, created: 1000, updatedAt: 1000,
+      },
+    ],
+    taskPoints: [
+      {
+        id: 't1', projectId: 'p1', chapterId: 'c1', title: '读前两页', order: 0, type: 'material',
+        completedAt: null,
+        material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 }, target: { percent: 100 } },
+      },
+      {
+        id: 't2', projectId: 'p1', chapterId: 'c1', title: '读第五六页', order: 1, type: 'material',
+        completedAt: null,
+        material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 5, end: 6 }, target: { percent: 100 } },
+      },
+      {
+        id: 't3', projectId: 'p1', chapterId: 'c1', title: '看视频', order: 2, type: 'material',
+        completedAt: null,
+        material: { sourceId: 'video1', locator: { kind: 'time', start: 0, end: 60 }, target: { percent: 90 } },
+      },
+    ],
+  });
+
+  const halfway = applyProjectOperation(state, {
+    type: 'source.progress', projectId: 'p1', sourceId: 'pdf1', changes: { position: 1 },
+  }, { now: 2000 });
+  assert.equal(halfway.ok, true);
+  assert.deepEqual(halfway.completedTaskPoints, [], '读到范围中间不应完成任务点');
+  assert.equal(halfway.changes.put.taskPoints, undefined);
+
+  const firstDone = applyProjectOperation(halfway.nextState, {
+    type: 'source.progress', projectId: 'p1', sourceId: 'pdf1', changes: { position: 2 },
+  }, { now: 3000 });
+  assert.deepEqual(firstDone.completedTaskPoints.map(item => item.id), ['t1']);
+  assert.equal(firstDone.completedTaskPoints[0].completedAt, 3000);
+  assert.deepEqual(firstDone.changes.put.taskPoints.map(item => item.id), ['t1']);
+  assert.equal(firstDone.nextState.taskPoints.find(item => item.id === 't2').completedAt, null,
+    '同一资料的另一个任务点按自己的范围判断');
+
+  const secondDone = applyProjectOperation(firstDone.nextState, {
+    type: 'source.progress', projectId: 'p1', sourceId: 'pdf1', changes: { position: 6 },
+  }, { now: 4000 });
+  assert.deepEqual(secondDone.completedTaskPoints.map(item => item.id), ['t2']);
+  assert.equal(secondDone.nextState.taskPoints.find(item => item.id === 't1').completedAt, 3000,
+    '已完成的任务点不会被重复写入');
+
+  const videoHalf = applyProjectOperation(secondDone.nextState, {
+    type: 'source.progress', sourceId: 'video1', changes: { position: 53 },
+  }, { now: 5000 });
+  assert.deepEqual(videoHalf.completedTaskPoints, [], '视频达到 90% 前不完成');
+  const videoDone = applyProjectOperation(videoHalf.nextState, {
+    type: 'source.progress', sourceId: 'video1', changes: { position: 54 },
+  }, { now: 6000 });
+  assert.deepEqual(videoDone.completedTaskPoints.map(item => item.id), ['t3']);
+  assert.equal(state.taskPoints.every(item => !item.completedAt), true, '操作不应修改传入状态');
+});
+
+test('source.progress 接收电子书目录边界，按章节末尾完成任务点', () => {
+  const state = emptyState({
+    projects: [normalizeProject({ id: 'p1', title: '项目一', createdAt: 1000, updatedAt: 1000 })],
+    chapters: [{ id: 'c1', projectId: 'p1', parentId: null, title: '第一章', order: 0 }],
+    sources: [{
+      id: 'b1', projectId: 'p1', kind: 'book', title: '电子书', filename: 'a.epub', size: 10,
+      created: 1000, updatedAt: 1000,
+    }],
+    taskPoints: [{
+      id: 't1', projectId: 'p1', chapterId: 'c1', title: '读第二章', order: 0, type: 'material',
+      completedAt: null,
+      material: { sourceId: 'b1', locator: { kind: 'chapter', chapter: '第二章' }, target: { percent: 100 } },
+    }],
+  });
+  const outline = [
+    { chapter: '第一章', start: 0 },
+    { chapter: '第二章', start: 25 },
+    { chapter: '第三章', start: 60 },
+  ];
+  const opened = applyProjectOperation(state, {
+    type: 'source.progress', sourceId: 'b1',
+    changes: { percent: 30, chapter: '第二章', outline },
+  }, { now: 2000 });
+  assert.equal(opened.ok, true);
+  assert.deepEqual(opened.source.outline, outline);
+  assert.deepEqual(opened.completedTaskPoints, []);
+
+  const done = applyProjectOperation(opened.nextState, {
+    type: 'source.progress', sourceId: 'b1', changes: { percent: 60 },
+  }, { now: 3000 });
+  assert.deepEqual(done.completedTaskPoints.map(item => item.id), ['t1']);
+  assert.equal(done.completedTaskPoints[0].completedAt, 3000);
+
+  const invalid = applyProjectOperation(state, {
+    type: 'source.progress', sourceId: 'b1', changes: { outline: '不是数组' },
+  }, { now: 2000 });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.code, 'INVALID_CHANGES');
+});

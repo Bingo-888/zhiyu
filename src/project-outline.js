@@ -20,6 +20,7 @@ import {
   taskPointTypeLabel,
 } from './outline.js';
 import { executeProjectOperation } from './project-store.js';
+import { chapterProgress, materialProgress } from './project-progress.js';
 
 function sourcesOf(state, projectId) {
   return (Array.isArray(state?.sources) ? state.sources : [])
@@ -210,22 +211,33 @@ function taskPointMarkup(taskPoint, sourceById) {
   const source = sourceById.get(taskPoint?.material?.sourceId) || null;
   const sourceTitle = source?.title || '资料已移除';
   const goal = formatMaterialGoal(source, taskPoint.material);
-  return '<li class="outline-task-point" data-task-point="' + html(taskPoint.id) + '">'
+  const progress = materialProgress(taskPoint, source);
+  const stateText = taskPoint.completedAt
+    ? '已完成'
+    : progress.percent > 0 ? '进度 ' + Math.round(progress.percent) + '%' : '';
+  return '<li class="outline-task-point' + (taskPoint.completedAt ? ' is-complete' : '')
+    + '" data-task-point="' + html(taskPoint.id) + '">'
     + '<div class="outline-row">'
     + '<span class="outline-type">' + html(taskPointTypeLabel(taskPoint.type)) + '</span>'
     + '<div class="outline-main">'
     + '<strong class="outline-title">' + html(taskPoint.title) + '</strong>'
     + '<span class="outline-goal">' + html(sourceTitle + ' · ' + goal) + '</span>'
     + '</div>'
+    + (stateText
+      ? '<span class="outline-state' + (taskPoint.completedAt ? ' is-done' : '') + '">'
+        + (taskPoint.completedAt ? icon('check') : '')
+        + '<span>' + html(stateText) + '</span></span>'
+      : '')
     + '<div class="outline-actions">' + taskPointActions(taskPoint) + '</div>'
     + '</div></li>';
 }
 
-function chapterMarkup(node, path, sourceById) {
+function chapterMarkup(node, path, sourceById, state) {
   const { chapter, children, taskPoints } = node;
   const count = nodeTaskCount(node);
+  const progress = chapterProgress(state, chapter.id);
   const meta = count.total
-    ? '已完成 ' + count.completed + ' / ' + count.total + ' 个任务点'
+    ? '已完成 ' + count.completed + ' / ' + count.total + ' 个任务点（' + progress.percent + '%）'
     : '暂无任务点';
   return '<li class="outline-chapter" data-chapter="' + html(chapter.id) + '" data-level="' + path.length + '">'
     + '<div class="outline-row">'
@@ -243,7 +255,7 @@ function chapterMarkup(node, path, sourceById) {
       : '')
     + (children.length
       ? '<ol class="outline-children" aria-label="「' + html(chapter.title) + '」的子章节">'
-        + children.map((child, index) => chapterMarkup(child, [...path, index + 1], sourceById)).join('')
+        + children.map((child, index) => chapterMarkup(child, [...path, index + 1], sourceById, state)).join('')
         + '</ol>'
       : '')
     + '</li>';
@@ -274,7 +286,7 @@ export function projectOutlineSection(project, state) {
     + stats.taskPointCount + ' 个任务点，按学习顺序排列。</p></div>'
     + '</div></div>'
     + '<div class="outline-board surface"><ol class="outline-tree">'
-    + tree.map((node, index) => chapterMarkup(node, [index + 1], sourceById)).join('')
+    + tree.map((node, index) => chapterMarkup(node, [index + 1], sourceById, state)).join('')
     + '</ol></div>'
     + '</section>';
 }

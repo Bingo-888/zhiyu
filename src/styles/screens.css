@@ -1018,6 +1018,94 @@ html[data-ui="winui"] .view-toggle {
   font-variant-numeric: tabular-nums;
 }
 
+.project-summary-meta {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.project-next {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.project-next .section-title {
+  margin-bottom: 0;
+}
+
+.next-task {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.next-task p {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+}
+
+.next-task-title {
+  color: var(--text);
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-title);
+  overflow-wrap: anywhere;
+}
+
+.activity-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: var(--sp-1);
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+
+.activity-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-inset);
+}
+
+.activity-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-2);
+}
+
+.activity-icon .icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.activity-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.activity-main strong {
+  color: var(--text);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+  font-weight: var(--fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.activity-main small {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
 .source-list {
   overflow: hidden;
   border: 1px solid var(--border);
@@ -1124,6 +1212,36 @@ html[data-ui="winui"] .view-toggle {
 
 .outline-goal {
   color: var(--text-3);
+}
+
+.outline-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  align-self: flex-start;
+  padding: 2px var(--sp-2);
+  border-radius: var(--chip-radius);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--fw-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.outline-state.is-done {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.outline-state .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.outline-task-point.is-complete .outline-title {
+  color: var(--text-2);
 }
 
 .outline-actions {

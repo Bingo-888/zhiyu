@@ -1,7 +1,10 @@
 import {
   action, empty, heading, html, icon, link, progressBar,
 } from './ui.js';
-import { formatTaskProgress, projectSummary } from './project-summary.js';
+import { formatActivityTime, formatTaskProgress, projectSummary } from './project-summary.js';
+import { nextIncompleteTask, recentActivity } from './project-progress.js';
+import { formatMaterialGoal } from './outline.js';
+import { dueCards } from './cards.js';
 import { openDeleteProjectModal, openRenameProjectModal } from './projects-view.js';
 import { bindProjectSources, projectSourcesSection } from './project-sources.js';
 import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
@@ -54,21 +57,29 @@ function segmentedNav(label, items, activeKey, encodedId, className = '') {
     + '</nav>';
 }
 
-function renderHomeTab(project, summary, encodedId) {
+function renderHomeTab(project, state, summary, encodedId) {
+  const projectId = project.id;
+  const sources = new Map((Array.isArray(state.sources) ? state.sources : [])
+    .filter(source => source?.projectId === projectId)
+    .map(source => [source.id, source]));
+  const next = nextIncompleteTask(state, projectId);
+  const due = dueCards((Array.isArray(state.cards) ? state.cards : [])
+    .filter(card => card?.projectId === projectId)).length;
   const taskStatus = formatTaskProgress(summary);
+  const metaParts = [summary.chapterCount + ' 个章节', summary.sourceCount + ' 份资料'];
+  if (summary.cardCount) metaParts.push(summary.cardCount + ' 张卡片（到期 ' + due + ' 张）');
   const progressSection = '<section class="surface padded project-summary-card">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('folder') + '</span>'
     + '<div><h2>项目进度</h2><p>' + html(taskStatus) + ' · 最近活动：' + html(summary.lastActivityLabel) + '</p></div>'
     + '</div><strong class="project-percent">' + summary.percent + '%</strong></div>'
     + progressBar(summary.percent, project.title + ' 总体进度')
+    + '<p class="project-summary-meta">' + html(metaParts.join(' · ')) + '</p>'
     + '</section>';
 
-  const followUp = summary.totalTasks > 0
-    ? '<section class="surface padded"><div class="section-title"><h2>继续学习</h2>'
-      + link('前往目录', 'project/' + encodedId + '/outline', 'soft small', 'arrow') + '</div>'
-      + '<p class="muted">' + html(taskStatus) + '。</p></section>'
-    : '<section class="section">'
+  const activitySection = renderActivity(state, projectId);
+  if (summary.totalTasks === 0) {
+    return progressSection + '<section class="section">'
       + empty(
         '还没有任务点',
         '前往「目录」组织章节和任务点，或从「更多」进入资料、卡片与测验。',
@@ -78,9 +89,63 @@ function renderHomeTab(project, summary, encodedId) {
           + link('进入更多', 'project/' + encodedId + '/more', '', 'arrow')
           + '</div>',
       )
-      + '</section>';
+      + '</section>' + activitySection;
+  }
 
-  return progressSection + followUp;
+  const nextSection = next
+    ? renderNextTask(sources, next, encodedId)
+    : '<section class="surface padded project-next is-complete">'
+      + '<div class="section-title"><div class="section-heading">'
+      + '<span class="tile sm">' + icon('check') + '</span>'
+      + '<div><h2>全部任务已完成</h2><p>可以回顾目录，或继续复习到期卡片。</p></div>'
+      + '</div>' + link('查看目录', 'project/' + encodedId + '/outline', 'ghost small', 'toc') + '</div>'
+      + '<div class="actions">'
+      + link('进入更多', 'project/' + encodedId + '/more', 'soft', 'arrow')
+      + '</div></section>';
+
+  return progressSection + nextSection + activitySection;
+}
+
+function renderNextTask(sources, next, encodedId) {
+  const source = sources.get(next.taskPoint?.material?.sourceId) || null;
+  const goal = formatMaterialGoal(source, next.taskPoint.material);
+  const resume = source
+    ? '<a class="button primary has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
+      + ' data-reader-return="#project/' + encodedId + '">'
+      + icon('arrow') + '<span class="action-label">继续学习</span></a>'
+    : link('查看目录', 'project/' + encodedId + '/outline', 'primary', 'toc');
+  return '<section class="surface padded project-next">'
+    + '<div class="section-title"><div class="section-heading">'
+    + '<span class="tile sm">' + icon('check') + '</span>'
+    + '<div><h2>下一个任务</h2><p>' + html(next.path.join(' › ')) + '</p></div>'
+    + '</div>' + link('查看目录', 'project/' + encodedId + '/outline', 'ghost small', 'toc') + '</div>'
+    + '<div class="next-task">'
+    + '<strong class="next-task-title">' + html(next.taskPoint.title) + '</strong>'
+    + '<p class="muted">' + html((source?.title || '资料已移除') + ' · ' + goal) + '</p>'
+    + '</div>'
+    + '<div class="actions">' + resume + '</div>'
+    + '</section>';
+}
+
+const ACTIVITY_GLYPHS = {
+  task: 'check',
+  source: 'library',
+  chapter: 'toc',
+  project: 'folder',
+};
+
+function renderActivity(state, projectId) {
+  const items = recentActivity(state, projectId, 4);
+  if (!items.length) return '';
+  return '<section class="section project-activity">'
+    + '<div class="section-title"><h2>最近活动</h2><span class="eyebrow">按时间倒序</span></div>'
+    + '<ul class="activity-list">'
+    + items.map(item => '<li class="activity-item">'
+      + '<span class="activity-icon">' + icon(ACTIVITY_GLYPHS[item.kind] || 'clock') + '</span>'
+      + '<span class="activity-main"><strong>' + html(item.label) + '</strong>'
+      + '<small>' + html(formatActivityTime(item.at)) + '</small></span>'
+      + '</li>').join('')
+    + '</ul></section>';
 }
 
 function renderMoreTab(summary, encodedId) {
@@ -151,7 +216,7 @@ export function projectView(content, state, projectId, rawTab, refresh) {
     + icon('chevronLeft') + '<span>所有项目</span></a></div>';
 
   let body = '';
-  if (tab === 'home') body = renderHomeTab(project, summary, encodedId);
+  if (tab === 'home') body = renderHomeTab(project, state, summary, encodedId);
   else if (tab === 'outline') body = projectOutlineSection(project, state);
   else if (tab === 'more') body = renderMoreTab(summary, encodedId);
   else body = renderMoreSubSection(tab, project, state, encodedId);

@@ -175,11 +175,15 @@ try {
     }
     if (document.body.classList.contains('reader-active')) return;
     if (progressRenderTimer) clearTimeout(progressRenderTimer);
-    progressRenderTimer = setTimeout(() => {
+    progressRenderTimer = setTimeout(async () => {
       progressRenderTimer = 0;
       if (document.body.classList.contains('reader-active')) return;
       const [route] = currentRoute();
-      if (route === 'detail' || route === 'project') render();
+      if (route !== 'detail' && route !== 'project' && route !== 'projects') return;
+      // 阅读器窗口写入进度时也可能自动完成任务点；重新载入项目数据，
+      // 让首页进度、下一个任务和最近活动反映另一个窗口的写入。
+      try { Object.assign(state, await loadProjectWorkspace()); } catch (error) { report(error); }
+      render();
     }, 300);
   });
   render();
