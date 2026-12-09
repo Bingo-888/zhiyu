@@ -267,6 +267,14 @@ test('校验操作：按资料生成目录时，读取和任务点只能使用�
   ], { state, projectId: 'p1' }));
 });
 
+test('校验操作：没有可读文本的资料不能再用于任务点', () => {
+  assert.throws(() => validateAssistantOperations([{
+    type: 'taskPoint.create', chapterId: 'ch1', title: '扫描版任务', material: {
+      sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+    },
+  }], { state: baseState(), projectId: 'p1', blockedSourceIds: ['pdf1'] }), /已跳过/);
+});
+
 test('项目上下文包含资料、章节和任务点的 id，且不泄露其他项目', () => {
   const context = projectContext(baseState(), 'p1');
   assert.match(context, /线性代数/);
@@ -861,6 +869,54 @@ test('对话循环：source.read 读取资料并把文字回填给模型，不�
     message.role === 'user' && /读取资料成功/.test(message.content));
   assert.ok(feedback, '模型应在下一轮看到读取结果');
   assert.match(feedback.content, /行列式定义/);
+});
+
+test('对话循环：读取失败的资料不能在同一批或后续轮次创建任务点', async () => {
+  const state = baseState();
+  state.sources.push({
+    id: 'pdf3', projectId: 'p1', kind: 'pdf', title: '扫描讲义', filename: 'scan.pdf',
+    size: 10, pageCount: 20, created: 1, updatedAt: 1,
+  });
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('先读扫描版再建任务点', [
+        { type: 'source.read', sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 1 } },
+        {
+          type: 'taskPoint.create', chapterId: 'ch1', title: '扫描版任务', material: {
+            sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 1 },
+          },
+        },
+      ]),
+      assistantReply('再试一次扫描版', [{
+        type: 'taskPoint.create', chapterId: 'ch1', title: '再试扫描版', material: {
+          sourceId: 'pdf3', locator: { kind: 'pages', start: 1, end: 1 },
+        },
+      }]),
+      assistantReply('换成有文字的资料', [{
+        type: 'taskPoint.create', chapterId: 'ch1', title: '可读资料任务', material: {
+          sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
+        },
+      }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const read = async op => (op.sourceId === 'pdf3'
+    ? { ok: false, code: 'NO_TEXT_LAYER', error: '「扫描讲义」没有文字层，不做 OCR。' }
+    : {
+      ok: true, text: '讲义正文', label: '第 1–2 页', chars: 4, totalChars: 4,
+      truncated: false, nextOffset: null,
+    });
+  const result = await runAssistantTurn({ ...fixture.options, read });
+
+  assert.equal(result.status, 'done');
+  assert.ok(!state.taskPoints.some(item => item.title === '扫描版任务'));
+  assert.ok(!state.taskPoints.some(item => item.title === '再试扫描版'));
+  assert.ok(state.taskPoints.some(item => item.title === '可读资料任务'));
+  assert.equal(fixture.recorded[0].results[1].code, 'UNREADABLE_SOURCE');
+  assert.match(fixture.recorded[0].results[1].message, /已跳过/);
+  assert.match(fixture.requests[2].body.messages.at(-1).content, /没有可读文本/,
+    '后续轮次应在写入前拒绝为无文字资料创建任务点');
 });
 
 test('对话循环：读取失败或没有读取能力时作为结果回填，不阻塞同批写入', async () => {

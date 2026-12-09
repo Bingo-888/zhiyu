@@ -277,7 +277,9 @@ function readField(index, type, field, kind, value) {
  * 参数范围、目标任务归属和同批 id。执行期的业务失败（例如重复创建）由操作层
  * 作为执行结果回填，不会抛到这里。
  */
-export function validateAssistantOperations(rawOperations, { state, projectId, sourceIds } = {}) {
+export function validateAssistantOperations(rawOperations, {
+  state, projectId, sourceIds, blockedSourceIds,
+} = {}) {
   if (!Array.isArray(rawOperations)) {
     throw new AssistantReplyError('模型返回的操作不是数组', 'INVALID_OPERATIONS');
   }
@@ -301,11 +303,20 @@ export function validateAssistantOperations(rawOperations, { state, projectId, s
   const allowedSourceIds = Array.isArray(sourceIds) && sourceIds.length
     ? new Set(sourceIds.filter(id => typeof id === 'string' && id))
     : null;
+  const unreadableSourceIds = blockedSourceIds instanceof Set
+    ? blockedSourceIds
+    : new Set(Array.isArray(blockedSourceIds) ? blockedSourceIds : []);
   const requireSourceScope = (index, type, sourceId) => {
     if (allowedSourceIds && !allowedSourceIds.has(sourceId)) {
       throw invalidOperation(index, type,
         '这次只按选中的资料生成目录，不能使用未选中的资料「' + sourceId + '」');
     }
+  };
+  const requireReadableSource = (index, type, sourceId) => {
+    if (!unreadableSourceIds.has(sourceId)) return;
+    const source = sourceInProject(state, projectId, sourceId);
+    throw invalidOperation(index, type,
+      '「' + textOf(source?.title || sourceId) + '」没有可读文本，已跳过，不能为它创建任务点');
   };
 
   const virtualChapters = () => {
@@ -412,6 +423,7 @@ export function validateAssistantOperations(rawOperations, { state, projectId, s
       const source = sourceInProject(state, projectId, sourceId);
       if (!source) throw invalidOperation(index, type, '找不到任务点引用的资料「' + sourceId + '」');
       requireSourceScope(index, type, sourceId);
+      requireReadableSource(index, type, sourceId);
       const normalized = normalizeMaterial(source, { ...op.material, sourceId });
       if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
       op.material = normalized.material;
@@ -431,6 +443,7 @@ export function validateAssistantOperations(rawOperations, { state, projectId, s
         const source = sourceInProject(state, projectId, sourceId);
         if (!source) throw invalidOperation(index, type, '找不到任务点引用的资料「' + sourceId + '」');
         requireSourceScope(index, type, sourceId);
+        requireReadableSource(index, type, sourceId);
         const normalized = normalizeMaterial(source, { ...op.material, sourceId });
         if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
         op.material = normalized.material;
@@ -674,6 +687,8 @@ function summarizeOperation(op, outcome, index) {
       label,
       ok: false,
       code: outcome?.code || 'EXECUTION_FAILED',
+      // 读取失败时记下来源 id，续写轮次和确认后的轮次据此继续跳过这份资料。
+      recordId: op.type === 'source.read' ? textOf(op.sourceId) || null : null,
       message: label + '失败：' + (outcome?.error || '未知错误'),
     };
   }
@@ -724,9 +739,20 @@ async function executeRead(read, op) {
   return outcome;
 }
 
+/** 任务点写入引用的资料 id；修改范围时可以省略 sourceId，沿用任务点原来的资料。 */
+function taskPointSourceId(state, op) {
+  if (op.type === 'taskPoint.create') return textOf(op.material?.sourceId);
+  if (op.type === 'taskPoint.update') {
+    if (textOf(op.material?.sourceId)) return op.material.sourceId;
+    const taskPoint = asArray(state?.taskPoints).find(item => item?.id === op.taskPointId);
+    return textOf(taskPoint?.material?.sourceId);
+  }
+  return '';
+}
+
 /** 顺序执行一批操作；一个写入失败后其余标记为未执行，结果全部回填给模型。 */
 async function executeBatch(operations, {
-  state, execute, read, readBudget, now, offset = 0,
+  state, execute, read, readBudget, now, offset = 0, unreadable = new Set(),
 }) {
   const results = [];
   let stopped = false;
@@ -764,10 +790,23 @@ async function executeBatch(operations, {
           }
         }
       } else {
-        outcome = await execute(state, op, { now: now(), throwOnError: false });
+        // 同一批里先读取失败的无文字资料，后面不能再为它创建或修改任务点。
+        const blocked = taskPointSourceId(state, op);
+        if (blocked && unreadable.has(blocked)) {
+          outcome = {
+            ok: false,
+            code: 'UNREADABLE_SOURCE',
+            error: '这份资料没有可读文本，已跳过，不能为它创建任务点',
+          };
+        } else {
+          outcome = await execute(state, op, { now: now(), throwOnError: false });
+        }
       }
     } catch (error) {
       outcome = { ok: false, code: 'EXECUTION_FAILED', error: error?.message || '执行失败' };
+    }
+    if (op.type === 'source.read' && outcome?.code === 'NO_TEXT_LAYER') {
+      unreadable.add(op.sourceId);
     }
     const result = summarizeOperation(op, outcome, index);
     results.push(result);
@@ -816,6 +855,7 @@ export async function runAssistantTurn({
   read,
   record,
   sourceIds = null,
+  blockedSourceIds = [],
   trustDanger = false,
   now = Date.now,
 }) {
@@ -824,6 +864,7 @@ export async function runAssistantTurn({
   requireFunction(record, '消息保存器');
   const created = [];
   const thread = [...asArray(history)];
+  const unreadable = new Set(blockedSourceIds);
   let seq = thread.reduce((max, message) => Math.max(max, Number(message?.seq) || 0), 0) + 1;
   let repairs = 0;
   let batchRequests = 0;
@@ -852,7 +893,9 @@ export async function runAssistantTurn({
     try {
       const text = responseText(profile.kind, await transport(request));
       ({ reply, operations } = parseAssistantReply(text));
-      operations = validateAssistantOperations(operations, { state, projectId, sourceIds });
+      operations = validateAssistantOperations(operations, {
+        state, projectId, sourceIds, blockedSourceIds: unreadable,
+      });
     } catch (error) {
       if (!(error instanceof AssistantReplyError)) throw error;
       // 超量操作要求分批，与「格式/参数修复」各用一次机会，互不挤占。
@@ -880,7 +923,7 @@ export async function runAssistantTurn({
         // 危险操作之前的普通操作直接执行；确认卡只暂停从危险操作开始的这一批。
         const head = operations.slice(0, dangerIndex);
         const results = head.length ? await executeBatch(head, {
-          state, execute, read, readBudget, now,
+          state, execute, read, readBudget, now, unreadable,
         }) : [];
         const message = await persist({
           role: 'assistant', text: reply, operations, results,
@@ -890,7 +933,7 @@ export async function runAssistantTurn({
       }
     }
     const results = await executeBatch(operations, {
-      state, execute, read, readBudget, now,
+      state, execute, read, readBudget, now, unreadable,
     });
     await persist({ role: 'assistant', text: reply, operations, results, status: 'done' });
   }
@@ -918,10 +961,15 @@ export async function resumeAssistantTurn({
   requireFunction(record, '消息保存器');
   const from = pendingFromOf(message);
   const head = asArray(message.results);
+  // 本次对话里已经读取失败的无文字资料，确认后继续的轮次仍要跳过。
+  const unreadable = new Set(asArray(history)
+    .flatMap(item => asArray(item?.results))
+    .filter(result => result?.code === 'NO_TEXT_LAYER' && textOf(result.recordId))
+    .map(result => result.recordId));
   const used = head.reduce((total, result) => total + textOf(result?.text).length, 0);
   const readBudget = { remaining: Math.max(0, MAX_READ_CHARS_PER_TURN - used) };
   const tail = await executeBatch(asArray(message.operations).slice(from), {
-    state, execute, read, readBudget, now, offset: from,
+    state, execute, read, readBudget, now, offset: from, unreadable,
   });
   const updated = {
     ...message, results: [...head, ...tail], status: 'done', pendingFrom: 0,
@@ -933,7 +981,7 @@ export async function resumeAssistantTurn({
   const scope = asArray(message.sourceIds).length ? message.sourceIds : sourceIds;
   return runAssistantTurn({
     profile, transport, state, projectId, conversationId, history: thread,
-    execute, read, record, sourceIds: scope, trustDanger, now,
+    execute, read, record, sourceIds: scope, blockedSourceIds: [...unreadable], trustDanger, now,
   });
 }
 
