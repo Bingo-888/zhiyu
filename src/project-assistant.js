@@ -21,7 +21,7 @@ import {
   conversationsOf, lastUndoableMessage, messagesOf, newConversation, newMessage,
   nextMessageSeq, touchConversation,
 } from './conversations.js';
-import { PERMISSION_MODE_LABELS, normalizePermissionMode } from './project-ops.js';
+import { PERMISSION_MODE_LABELS, projectPermissionMode } from './project-ops.js';
 import { kindLabel } from './library-state.js';
 import { projectSources } from './project-sources.js';
 import { executeProjectOperation } from './project-store.js';
@@ -95,11 +95,14 @@ function operationSummary(op) {
   return title ? operationLabel(op.type) + '「' + title + '」' : operationLabel(op.type);
 }
 
-function operationStateClass(result) {
-  if (!result) return 'is-pending';
-  if (result.ok) return 'is-ok';
-  if (result.skipped) return 'is-skipped';
-  return 'is-failed';
+/** 操作结果在消息里的状态与图标；自动审核拒绝算失败，不算待确认。 */
+function operationState(result) {
+  if (!result) return { className: 'is-pending', glyph: 'clock' };
+  if (result.ok) return { className: 'is-ok', glyph: 'check' };
+  if (result.skipped && result.code !== 'REVIEW_REJECTED') {
+    return { className: 'is-skipped', glyph: 'clock' };
+  }
+  return { className: 'is-failed', glyph: 'close' };
 }
 
 function operationsMarkup(message) {
@@ -109,10 +112,10 @@ function operationsMarkup(message) {
   return '<ul class="assistant-operations" aria-label="项目操作">'
     + operations.map((op, index) => {
       const result = results[index];
+      const state = operationState(result);
       const text = result?.message || operationSummary(op);
-      const glyph = !result ? 'clock' : result.ok ? 'check' : result.skipped ? 'clock' : 'close';
-      return '<li class="assistant-operation ' + operationStateClass(result) + '">'
-        + '<span class="assistant-operation-icon">' + icon(glyph) + '</span>'
+      return '<li class="assistant-operation ' + state.className + '">'
+        + '<span class="assistant-operation-icon">' + icon(state.glyph) + '</span>'
         + '<span>' + html(text) + '</span></li>';
     }).join('')
     + '</ul>';
@@ -137,6 +140,13 @@ function reviewMarkup(message) {
     + (review.reason ? '：' + html(review.reason) : '') + '</span></p>';
 }
 
+function undoNoteMarkup(message) {
+  if (!message.undone) return '';
+  const restored = Number(message.undoRestored) || 0;
+  return '<p class="assistant-undo-note">已撤销这次操作'
+    + (restored > 0 ? '（' + restored + ' 项改动）' : '') + '</p>';
+}
+
 function messageMarkup(message) {
   const role = message.role === 'user' ? 'user' : 'assistant';
   const body = message.error
@@ -149,7 +159,7 @@ function messageMarkup(message) {
     + body
     + reviewMarkup(message)
     + operationsMarkup(message)
-    + (message.undone ? '<p class="assistant-undo-note">已撤销这次操作</p>' : '')
+    + undoNoteMarkup(message)
     + (message.status === 'pending' ? confirmMarkup(message) : '')
     + '</div>';
 }
@@ -218,7 +228,7 @@ export function projectAssistantPanel(project, state) {
   const conversation = currentConversationOf(state, project.id);
   const messages = conversation ? messagesOf(state, conversation.id) : [];
   const sources = projectSources(state, project.id);
-  const mode = normalizePermissionMode(project.permissionMode);
+  const mode = projectPermissionMode(state, project.id);
   return '<aside class="assistant-panel" id="project-assistant" data-assistant-panel'
     + ' aria-label="AI 学习助手">'
     + '<header class="assistant-head">'
@@ -310,8 +320,7 @@ export function bindProjectAssistant(root, project, state, refresh) {
       appendOrReplace(message);
     };
     try {
-      const permissionMode = normalizePermissionMode(
-        (state.projects || []).find(item => item.id === project.id)?.permissionMode);
+      const permissionMode = projectPermissionMode(state, project.id);
       const turn = {
         profile,
         transport: request => requestProvider(request),
@@ -548,7 +557,14 @@ export function bindProjectAssistant(root, project, state, refresh) {
         const outcome = await executeProjectOperation(state, {
           type: 'project.undo', projectId: project.id, steps: message.undo.steps,
         });
-        await saveRecords(state, { messages: [{ ...message, undone: true }] });
+        await saveRecords(state, {
+          messages: [{
+            ...message,
+            undone: true,
+            undoneAt: Date.now(),
+            undoRestored: Number(outcome.restored) || 0,
+          }],
+        });
         if (onProjectRoute()) {
           notice('已撤销上一次操作'
             + (Number(outcome.restored) > 0 ? '（' + Number(outcome.restored) + ' 项改动）' : ''));

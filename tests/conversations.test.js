@@ -97,6 +97,20 @@ test('消息保留自动审核结果与逆操作，坏数据被丢弃', () => {
   assert.equal(normalizeMessage({
     id: 'm3', conversationId: 'c1', role: 'assistant', undo: { steps: [] },
   }).undo, null, '没有步骤的逆操作不保存');
+
+  const undone = newMessage({
+    projectId: 'p1', conversationId: 'c1', role: 'assistant', id: 'm4',
+    undo: { steps: [{ remove: { chapters: ['ch1'] } }] }, undone: true, undoneAt: 9000, undoRestored: 3,
+  });
+  assert.equal(undone.undone, true);
+  assert.equal(undone.undoneAt, 9000, '撤销时间随消息保存');
+  assert.equal(undone.undoRestored, 3, '撤销恢复的改动数量随消息保存');
+  assert.equal(normalizeMessage({
+    id: 'm5', conversationId: 'c1', role: 'assistant', undoneAt: '坏数据', undoRestored: -2,
+  }).undoneAt, null);
+  assert.equal(normalizeMessage({
+    id: 'm6', conversationId: 'c1', role: 'assistant', undoRestored: -2,
+  }).undoRestored, 0);
 });
 
 test('最近一次可撤销的消息只取最新的成功批次，待确认或已撤销时不再提供', () => {

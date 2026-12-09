@@ -10,6 +10,7 @@ import { MAX_UNDO_STEPS } from './project-ops.js';
 export const DEFAULT_CONVERSATION_TITLE = '新对话';
 export const MAX_CONVERSATION_TITLE_LENGTH = 60;
 export const MAX_AUTO_TITLE_LENGTH = 18;
+export const MAX_REVIEW_REASON_LENGTH = 500;
 export const MESSAGE_ROLES = Object.freeze(['user', 'assistant']);
 export const MESSAGE_STATUSES = Object.freeze(['done', 'pending', 'cancelled', 'failed', 'rejected']);
 
@@ -41,7 +42,7 @@ function sourceIdList(value) {
 function normalizeReview(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (typeof raw.approved !== 'boolean') return null;
-  return { approved: raw.approved, reason: text(raw.reason).trim().slice(0, 500) };
+  return { approved: raw.approved, reason: text(raw.reason).trim().slice(0, MAX_REVIEW_REASON_LENGTH) };
 }
 
 /** 一步撤销的逆操作步骤；形状在执行时由项目操作层再次校验。 */
@@ -88,6 +89,8 @@ export function normalizeMessage(raw, now = Date.now()) {
     review: normalizeReview(raw.review),
     undo: normalizeUndo(raw.undo),
     undone: raw.undone === true,
+    undoneAt: timestamp(raw.undoneAt, null),
+    undoRestored: Math.max(0, Math.round(Number(raw.undoRestored) || 0)),
     error: text(raw.error).trim() || null,
     status,
     seq: Math.max(0, Math.round(Number(raw.seq) || 0)),
@@ -127,6 +130,8 @@ export function newMessage({
   review = null,
   undo = null,
   undone = false,
+  undoneAt = null,
+  undoRestored = 0,
   error = null,
   status = 'done',
   seq = 0,
@@ -146,6 +151,8 @@ export function newMessage({
     review,
     undo,
     undone,
+    undoneAt,
+    undoRestored,
     error,
     status,
     seq,

@@ -1119,13 +1119,14 @@ test('对话循环：自动审核返回不可读结果时按拒绝处理，不�
   assert.match(fixture.recorded[0].review.reason, /没有返回可读结果/);
 });
 
-test('对话循环：自动审核只覆盖写入，纯读取不触发审核', async () => {
+test('对话循环：自动审核也覆盖纯读取批次', async () => {
   const fixture = loopFixture({
     state: withPermission('review'),
     replies: [
       assistantReply('读一页', [{
         type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 1 },
       }]),
+      reviewReply(true, '读取范围与请求一致'),
       assistantReply('读完了', []),
     ],
   });
@@ -1134,8 +1135,25 @@ test('对话循环：自动审核只覆盖写入，纯读取不触发审核', as
     read: async () => ({ ok: true, text: 'A test', label: '第 1 页', chars: 6, totalChars: 6 }),
   });
   assert.equal(result.status, 'done');
-  assert.equal(fixture.requests.length, 2, '纯读取不消耗一次审核调用');
-  assert.equal(fixture.recorded[0].review, null);
+  assert.equal(fixture.requests.length, 3, '读取批次也要经过一次独立审核');
+  assert.match(fixture.requests[1].body.messages[1].content, /source\.read/);
+  assert.deepEqual(fixture.recorded[0].review, { approved: true, reason: '读取范围与请求一致' });
+});
+
+test('对话循环：模型历史标明已撤销的批次，避免下一轮以为改动仍生效', () => {
+  const messages = buildChatMessages([
+    { role: 'user', text: '把第一章拆成两节', seq: 1, createdAt: 1 },
+    {
+      role: 'assistant', text: '已拆成两节', seq: 2, createdAt: 2,
+      operations: [{ type: 'chapter.create', id: 'ch-split', title: '第一节' }],
+      results: [{ ok: true, message: '创建章节成功：章节「第一节」' }],
+      undo: { steps: [{ remove: { chapters: ['ch-split'] } }] },
+      undone: true,
+    },
+  ]);
+  const assistant = messages.find(message => message.role === 'assistant');
+  assert.match(assistant.content, /chapter\.create/, '撤销前的操作仍作为历史回放');
+  assert.match(assistant.content, /已被用户撤销/, '回放时标明这次操作已撤销');
 });
 
 test('对话循环：成功的批次记录逆变更，可通过项目操作层一步撤销', async () => {

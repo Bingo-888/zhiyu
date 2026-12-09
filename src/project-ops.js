@@ -27,13 +27,11 @@ export const PERMISSION_MODE_LABELS = Object.freeze({
 });
 export const PERMISSION_MODE_HINTS = Object.freeze({
   confirm: '普通操作直接执行；删除、跨章节移动等危险操作先出确认卡。',
-  review: '每批写入操作先由一次独立的模型调用审核，通过后才执行，被拒绝时显示原因。',
+  review: '每批操作先由一次独立的模型调用审核，通过后才执行，被拒绝时显示原因。',
   trust: '所有操作直接执行，不再确认或审核。',
 });
-// 一步撤销只覆盖项目内的结构记录；文件与标注不进入逆操作。
-export const UNDOABLE_COLLECTIONS = Object.freeze([
-  'projects', 'chapters', 'taskPoints', 'sources', 'decks', 'cards', 'quizzes',
-]);
+// 一步撤销只覆盖 AI 项目操作今天能写到的结构记录；文件与标注不进入逆操作。
+export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'taskPoints']);
 export const MAX_UNDO_STEPS = 32;
 
 export const PROJECT_COLLECTIONS = [
@@ -94,6 +92,12 @@ export function validateProjectTitle(rawTitle) {
 
 export function normalizePermissionMode(raw) {
   return PERMISSION_MODES.includes(raw) ? raw : DEFAULT_PERMISSION_MODE;
+}
+
+/** 读取项目当前的权限模式；项目不存在或字段缺失时回落到逐次确认。 */
+export function projectPermissionMode(state, projectId) {
+  const project = asArray(state?.projects).find(item => item?.id === projectId);
+  return normalizePermissionMode(project?.permissionMode);
 }
 
 export function normalizeProject(raw, now = Date.now()) {
@@ -337,6 +341,22 @@ function undoOwnsProjectRecord(name, record, projectId) {
   return name === 'projects' ? record?.id === projectId : record?.projectId === projectId;
 }
 
+/** 项目内指向不存在章节的记录（正常情况下应为空）。 */
+function orphanRecords(state, projectId) {
+  const chapters = new Set(asArray(state?.chapters).map(chapter => chapter?.id));
+  const orphans = new Set();
+  for (const chapter of asArray(state?.chapters)) {
+    if (chapter?.projectId !== projectId) continue;
+    const parentId = chapter?.parentId ?? null;
+    if (parentId && !chapters.has(parentId)) orphans.add('chapter:' + chapter.id);
+  }
+  for (const taskPoint of asArray(state?.taskPoints)) {
+    if (taskPoint?.projectId !== projectId) continue;
+    if (!chapters.has(taskPoint?.chapterId)) orphans.add('taskPoint:' + taskPoint.id);
+  }
+  return orphans;
+}
+
 function upsertRecord(list, record) {
   const index = list.findIndex(item => item?.id === record.id);
   if (index === -1) return [...list, record];
@@ -361,6 +381,7 @@ function handleUndoProject(state, op, now) {
   }
 
   const nextState = collectionSnapshot(state);
+  const beforeOrphans = orphanRecords(state, found.projectId);
   // 按操作逆序还原：每一步先删除它新建的记录，再写回它改动或删除前的版本。
   for (const step of [...steps].reverse()) {
     for (const [name, ids] of Object.entries(step.remove || {})) {
@@ -401,6 +422,12 @@ function handleUndoProject(state, op, now) {
         nextState[name] = upsertRecord(nextState[name], restored);
       }
     }
+  }
+
+  // 撤销可能删除随即被手动挂上子章节或任务点的记录：宁可拒绝，也不留下孤儿。
+  for (const orphan of orphanRecords(nextState, found.projectId)) {
+    if (beforeOrphans.has(orphan)) continue;
+    return fail(op, 'UNDO_CONFLICT', '项目在撤销前已有新的改动，无法撤销这次操作');
   }
 
   const changes = emptyChanges();

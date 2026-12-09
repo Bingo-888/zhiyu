@@ -1479,7 +1479,7 @@ async function browse(page, destination) {
     '确认后危险操作才执行');
 
   await assistant.getByRole('button', { name: '撤销上一次操作' }).click();
-  await assistant.getByText('已撤销这次操作').waitFor();
+  await assistant.getByText(/已撤销这次操作/).waitFor();
   assert.equal(await page.locator('.outline-title', { hasText: '第四章 线性变换' }).count(), 1,
     '撤销后章节回到目录');
   assert.equal(await assistant.getByRole('button', { name: '撤销上一次操作' }).count(), 0,

@@ -1139,6 +1139,42 @@ test('project.undo 不会回退权限模式，也拒绝失效或跨项目的逆�
   assert.equal(isDangerousOperation({ type: 'project.undo', projectId: 'p1', steps: [] }), false);
 });
 
+test('project.undo 拒绝会留下孤立章节或任务点的撤销', async () => {
+  const runOperation = createProjectExecutor();
+  const state = outlineState();
+  const created = await runOperation(state, {
+    type: 'chapter.create', projectId: 'p1', id: 'ch-new', title: '新章节',
+  }, { now: 2000 });
+  // 撤销前用户手动把任务点挂到这批新建的章节下：撤销必须拒绝，不能留下孤儿。
+  await runOperation(state, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch-new', title: '后加的任务点',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 1 } },
+  }, { now: 3000 });
+  const before = JSON.stringify(state.chapters);
+  await assert.rejects(
+    runOperation(state, { type: 'project.undo', projectId: 'p1', steps: [created.undo] }),
+    /新的改动/,
+  );
+  assert.equal(JSON.stringify(state.chapters), before, '冲突时不做任何改动');
+  assert.ok(state.taskPoints.some(taskPoint => taskPoint.title === '后加的任务点'));
+  assert.ok(state.chapters.some(chapter => chapter.id === 'ch-new'));
+
+  // 子章节同理。
+  const childState = outlineState();
+  const childCreated = await runOperation(childState, {
+    type: 'chapter.create', projectId: 'p1', id: 'ch-parent-new', title: '新父章节',
+  }, { now: 4000 });
+  await runOperation(childState, {
+    type: 'chapter.create', projectId: 'p1', parentId: 'ch-parent-new', title: '后加的子章节',
+  }, { now: 5000 });
+  await assert.rejects(
+    runOperation(childState, {
+      type: 'project.undo', projectId: 'p1', steps: [childCreated.undo],
+    }),
+    /新的改动/,
+  );
+});
+
 test('inverseProjectChanges 为写入和删除都保留执行前的版本', () => {
   const state = outlineState();
   const outcome = applyProjectOperation(state, { type: 'chapter.delete', chapterId: 'ch2' }, { now: 2000 });
