@@ -1492,6 +1492,67 @@ html[data-ui="winui"] .view-toggle {
   font-weight: var(--fw-strong);
 }
 
+.assistant-review {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+}
+
+.assistant-review .icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.assistant-review.is-approved {
+  color: var(--on-accent-soft);
+}
+
+.assistant-review.is-rejected {
+  color: var(--danger);
+}
+
+.assistant-undo-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.permission-modes {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inset);
+  background: var(--surface-2);
+}
+
+.permission-modes legend {
+  margin-bottom: var(--sp-2);
+  padding: 0 var(--sp-1);
+  color: var(--text-2);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: var(--fw-label);
+}
+
+.permission-option {
+  align-items: flex-start;
+}
+
+.permission-option span {
+  display: grid;
+  gap: 2px;
+}
+
+.permission-option small {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
 .assistant-empty {
   margin: auto;
   max-width: 40ch;

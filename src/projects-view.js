@@ -1,7 +1,13 @@
 import {
   action, empty, heading, html, iconButton, modal, notice, progressBar,
 } from './ui.js';
-import { MAX_PROJECT_TITLE_LENGTH } from './project-ops.js';
+import {
+  MAX_PROJECT_TITLE_LENGTH,
+  PERMISSION_MODES,
+  PERMISSION_MODE_HINTS,
+  PERMISSION_MODE_LABELS,
+  normalizePermissionMode,
+} from './project-ops.js';
 import { formatTaskProgress, projectSummary, sortProjects } from './project-summary.js';
 import { executeProjectOperation } from './project-store.js';
 
@@ -58,6 +64,34 @@ export function openDeleteProjectModal(project, state, onDeleted) {
       onDeleted?.(project.id);
     },
     { danger: true },
+  );
+}
+
+export function openProjectSettingsModal(project, state, onSaved) {
+  if (!project) return;
+  const current = normalizePermissionMode(project.permissionMode);
+  modal(
+    '项目设置',
+    '<fieldset class="permission-modes"><legend>AI 权限模式</legend>'
+      + PERMISSION_MODES.map(mode => '<label class="check permission-option">'
+        + '<input type="radio" name="permissionMode" value="' + html(mode) + '"'
+        + (mode === current ? ' checked' : '') + '>'
+        + '<span><strong>' + html(PERMISSION_MODE_LABELS[mode]) + '</strong>'
+        + '<small class="muted">' + html(PERMISSION_MODE_HINTS[mode]) + '</small></span></label>').join('')
+      + '</fieldset>'
+      + '<p class="muted smaller">权限模式随项目保存，只约束 AI 学习助手的项目操作；'
+      + '界面上的手动编辑和撤销不受影响。</p>',
+    '保存',
+    async values => {
+      const permissionMode = String(values.get('permissionMode') || '');
+      const outcome = await executeProjectOperation(state, {
+        type: 'project.permission',
+        projectId: project.id,
+        permissionMode,
+      });
+      notice('已保存项目设置');
+      onSaved?.(outcome.project);
+    },
   );
 }
 

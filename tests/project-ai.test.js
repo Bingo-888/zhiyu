@@ -12,12 +12,14 @@ import {
   cancelPendingTurn,
   outlineGenerationPrompt,
   parseAssistantReply,
+  parseReviewReply,
   projectContext,
   resumeAssistantTurn,
   runAssistantTurn,
   validateAssistantOperations,
 } from '../src/project-ai.js';
 import { createProjectExecutor } from '../src/project-ops.js';
+import { lastUndoableMessage } from '../src/conversations.js';
 
 function baseState() {
   return {
@@ -391,6 +393,10 @@ test('系统提示要求生成目录前读取资料，并跳过没有可读文�
   assert.match(prompt, /没有可读文本/);
   assert.match(prompt, /最多 3 级|三级/);
   assert.match(prompt, /任务点/);
+  assert.match(prompt, /逐次确认/, '默认提示说明当前权限模式');
+  assert.match(assistantSystemPrompt('上下文', 'review'), /自动审核/);
+  assert.match(assistantSystemPrompt('上下文', 'trust'), /完全信任/);
+  assert.match(assistantSystemPrompt('上下文', 'trust'), /直接执行/);
 });
 
 // --- 对话循环 -------------------------------------------------------------
@@ -1004,4 +1010,217 @@ test('对话循环：读取和写入按模型给出的顺序执行，结果索�
   assert.deepEqual(order, ['read', 'write:chapter.create']);
   assert.deepEqual(fixture.recorded[0].results.map(item => item.index), [0, 1]);
   assert.deepEqual(fixture.recorded[0].results.map(item => item.ok), [true, true]);
+});
+
+// --- 权限模式与撤销 -------------------------------------------------------
+
+const withPermission = mode => {
+  const state = baseState();
+  state.projects = state.projects.map(project =>
+    (project.id === 'p1' ? { ...project, permissionMode: mode } : project));
+  return state;
+};
+
+const reviewReply = (approved, reason) => JSON.stringify({ approved, reason });
+
+test('自动审核结果解析：只接受布尔 approved，无法解析时按拒绝处理', () => {
+  assert.deepEqual(parseReviewReply('{"approved":true,"reason":"安全"}'),
+    { approved: true, reason: '安全', invalid: false });
+  assert.deepEqual(parseReviewReply('说明文字\n```json\n{"approved":false,"reason":"危险"}\n```'),
+    { approved: false, reason: '危险', invalid: false });
+  assert.deepEqual(parseReviewReply('{"approved":true}'),
+    { approved: true, reason: '', invalid: false }, '通过但没有理由时不编造理由');
+
+  const unreadable = parseReviewReply('我觉得可以直接执行');
+  assert.equal(unreadable.approved, false, '审核结果不可读时按拒绝处理');
+  assert.equal(unreadable.invalid, true);
+  assert.match(unreadable.reason, /没有返回可读结果/);
+  assert.equal(parseReviewReply('{"approved":"yes"}').approved, false, 'approved 必须是布尔值');
+  assert.equal(parseReviewReply('').approved, false);
+});
+
+test('对话循环：完全信任模式直接执行危险操作，不出确认卡也不审核', async () => {
+  const fixture = loopFixture({
+    state: withPermission('trust'),
+    replies: [
+      assistantReply('删除第二节', [{ type: 'chapter.delete', chapterId: 'ch2' }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.executed.length, 1);
+  assert.equal(fixture.state.chapters.some(chapter => chapter.id === 'ch2'), false);
+  assert.equal(fixture.recorded[0].status, 'done');
+  assert.equal(fixture.recorded[0].review, null, '完全信任模式不做额外审核');
+  assert.equal(fixture.requests.length, 2);
+});
+
+test('对话循环：自动审核用一次独立模型调用审核操作计划，通过后执行', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('删除第二节', [{ type: 'chapter.delete', chapterId: 'ch2' }]),
+      reviewReply(true, '用户明确要求删除这一节'),
+      assistantReply('已删除', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3);
+
+  const reviewRequest = fixture.requests[1];
+  assert.match(reviewRequest.body.messages[0].content, /审核/);
+  assert.match(reviewRequest.body.messages[0].content, /JSON/);
+  assert.match(reviewRequest.body.messages[1].content, /chapter\.delete/, '审核请求包含待审核的操作');
+  assert.match(reviewRequest.body.messages[1].content, /帮我按讲义整理目录/, '审核请求包含用户请求');
+
+  assert.equal(fixture.executed.length, 1, '审核通过后执行');
+  assert.equal(fixture.state.chapters.some(chapter => chapter.id === 'ch2'), false);
+  assert.deepEqual(fixture.recorded[0].review, { approved: true, reason: '用户明确要求删除这一节' });
+  assert.equal(fixture.recorded[0].status, 'done');
+});
+
+test('对话循环：自动审核拒绝时不执行操作，并把原因显示给用户', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('删除第二节', [{ type: 'chapter.delete', chapterId: 'ch2' }]),
+      reviewReply(false, '用户没有要求删除章节'),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'rejected');
+  assert.equal(fixture.executed.length, 0, '审核拒绝时不能写入');
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
+  assert.equal(fixture.requests.length, 2, '拒绝后不再调用模型继续');
+  const message = fixture.recorded[0];
+  assert.equal(message.status, 'rejected');
+  assert.deepEqual(message.review, { approved: false, reason: '用户没有要求删除章节' });
+  assert.deepEqual(message.results.map(item => ({
+    ok: item.ok, skipped: item.skipped, code: item.code,
+  })), [{ ok: false, skipped: true, code: 'REVIEW_REJECTED' }]);
+  assert.match(message.results[0].message, /用户没有要求删除章节/);
+});
+
+test('对话循环：自动审核返回不可读结果时按拒绝处理，不写入也不继续', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('删除第二节', [{ type: 'chapter.delete', chapterId: 'ch2' }]),
+      '可以直接执行，没问题。',
+      assistantReply('继续', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'rejected');
+  assert.equal(fixture.executed.length, 0);
+  assert.equal(fixture.requests.length, 2);
+  assert.match(fixture.recorded[0].review.reason, /没有返回可读结果/);
+});
+
+test('对话循环：自动审核只覆盖写入，纯读取不触发审核', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('读一页', [{
+        type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 1 },
+      }]),
+      assistantReply('读完了', []),
+    ],
+  });
+  const result = await runAssistantTurn({
+    ...fixture.options,
+    read: async () => ({ ok: true, text: 'A test', label: '第 1 页', chars: 6, totalChars: 6 }),
+  });
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 2, '纯读取不消耗一次审核调用');
+  assert.equal(fixture.recorded[0].review, null);
+});
+
+test('对话循环：成功的批次记录逆变更，可通过项目操作层一步撤销', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('建章并改名', [
+        { type: 'chapter.create', id: 'ch-undo', title: '可撤销章节' },
+        { type: 'chapter.update', chapterId: 'ch1', title: '第一章 行列式（改）' },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  const message = fixture.recorded[0];
+  assert.equal(message.undo.steps.length, 2, '每个成功写入都记录一个逆操作步骤');
+  assert.deepEqual(message.undo.steps[0].remove.chapters, ['ch-undo']);
+  assert.deepEqual(message.undo.steps[1].put.chapters.map(chapter => chapter.title), ['第一章 行列式']);
+
+  const messageId = lastUndoableMessage(fixture.state, 'p1')?.id;
+  assert.equal(messageId, message.id, '最近一次成功批次就是可撤销的消息');
+
+  const undoExecutor = createProjectExecutor();
+  await undoExecutor(fixture.state, {
+    type: 'project.undo', projectId: 'p1', steps: message.undo.steps,
+  }, { now: 9000 });
+  assert.equal(fixture.state.chapters.some(chapter => chapter.id === 'ch-undo'), false);
+  assert.equal(fixture.state.chapters.find(chapter => chapter.id === 'ch1').title, '第一章 行列式');
+  assert.ok(!message.undone, '撤销本身不改写消息对象，由界面标记');
+});
+
+test('对话循环：确认卡暂停后，整批操作可以一次性撤销', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('先改名再删除', [
+        { type: 'chapter.update', chapterId: 'ch2', title: '第一节 定义（改）' },
+        { type: 'chapter.delete', chapterId: 'ch2' },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const first = await runAssistantTurn(fixture.options);
+  assert.equal(first.status, 'pending');
+  const pending = fixture.recorded[0];
+  assert.equal(pending.undo.steps.length, 1, '确认前已执行的安全操作也要记录逆变更');
+  assert.deepEqual(pending.undo.steps[0].put.chapters.map(chapter => chapter.title), ['第一节 定义']);
+
+  const resumed = await resumeAssistantTurn({ ...fixture.options, message: pending });
+  assert.equal(resumed.status, 'done');
+  const updated = fixture.recorded[0];
+  assert.equal(updated.undo.steps.length, 2, '确认后整批操作的逆变更合并到同一条消息');
+  assert.ok(!fixture.state.chapters.some(chapter => chapter.id === 'ch2'));
+
+  const undoExecutor = createProjectExecutor();
+  await undoExecutor(fixture.state, {
+    type: 'project.undo', projectId: 'p1', steps: updated.undo.steps,
+  }, { now: 9000 });
+  assert.equal(fixture.state.chapters.find(chapter => chapter.id === 'ch2').title, '第一节 定义',
+    '撤销整批操作后章节标题和存在状态都回到批次之前');
+});
+
+test('对话循环：只有读取或没有成功写入的批次不产生撤销记录', async () => {
+  const fixture = loopFixture({
+    replies: [
+      assistantReply('重复创建', [{ type: 'chapter.create', id: 'ch1', title: '重复的章节' }]),
+      assistantReply('不再重复', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.recorded[0].results[0].ok, false);
+  assert.equal(fixture.recorded[0].undo, null, '失败的操作没有可撤销的写入');
+});
+
+test('对话循环：自动审核通过后的批次也可以撤销', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('创建章节', [{ type: 'chapter.create', id: 'ch-reviewed', title: '审核通过的章节' }]),
+      reviewReply(true, '只是新增章节'),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.recorded[0].undo.steps.length, 1);
+  assert.deepEqual(fixture.recorded[0].undo.steps[0].remove.chapters, ['ch-reviewed']);
 });

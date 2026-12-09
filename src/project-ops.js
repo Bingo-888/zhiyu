@@ -17,6 +17,25 @@ export const MAX_SOURCE_TITLE_LENGTH = 240;
 export const MAX_BOOK_OUTLINE_LENGTH = 500;
 export const SOURCE_KINDS = Object.freeze(['video', 'pdf', 'book']);
 
+// 项目级 AI 权限：逐次确认（默认）、自动审核、完全信任。
+export const PERMISSION_MODES = Object.freeze(['confirm', 'review', 'trust']);
+export const DEFAULT_PERMISSION_MODE = 'confirm';
+export const PERMISSION_MODE_LABELS = Object.freeze({
+  confirm: '逐次确认',
+  review: '自动审核',
+  trust: '完全信任',
+});
+export const PERMISSION_MODE_HINTS = Object.freeze({
+  confirm: '普通操作直接执行；删除、跨章节移动等危险操作先出确认卡。',
+  review: '每批写入操作先由一次独立的模型调用审核，通过后才执行，被拒绝时显示原因。',
+  trust: '所有操作直接执行，不再确认或审核。',
+});
+// 一步撤销只覆盖项目内的结构记录；文件与标注不进入逆操作。
+export const UNDOABLE_COLLECTIONS = Object.freeze([
+  'projects', 'chapters', 'taskPoints', 'sources', 'decks', 'cards', 'quizzes',
+]);
+export const MAX_UNDO_STEPS = 32;
+
 export const PROJECT_COLLECTIONS = [
   'projects',
   'chapters',
@@ -32,6 +51,10 @@ export const PROJECT_COLLECTIONS = [
 export const OPERATION_SPECS = {
   'project.create': { danger: false, label: '创建项目' },
   'project.rename': { danger: false, label: '重命名项目' },
+  // 权限模式只能由项目设置修改，不暴露给 AI 操作目录。
+  'project.permission': { danger: false, label: '修改权限模式' },
+  // 撤销只覆盖最近一批操作；撤销本身也是项目操作，结果会照常记录。
+  'project.undo': { danger: false, label: '撤销操作' },
   'project.delete': { danger: true, label: '删除项目' },
   'source.create': { danger: false, label: '导入资料' },
   'source.progress': { danger: false, label: '更新资料进度' },
@@ -69,6 +92,10 @@ export function validateProjectTitle(rawTitle) {
   return { ok: true, title };
 }
 
+export function normalizePermissionMode(raw) {
+  return PERMISSION_MODES.includes(raw) ? raw : DEFAULT_PERMISSION_MODE;
+}
+
 export function normalizeProject(raw, now = Date.now()) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
   const id = raw.id.trim();
@@ -80,6 +107,7 @@ export function normalizeProject(raw, now = Date.now()) {
   return {
     id,
     title,
+    permissionMode: normalizePermissionMode(raw.permissionMode),
     createdAt,
     updatedAt,
   };
@@ -107,6 +135,31 @@ export function isDangerousOperation(op) {
   const spec = OPERATION_SPECS[op.type];
   if (!spec) return false;
   return typeof spec.danger === 'function' ? Boolean(spec.danger(op)) : Boolean(spec.danger);
+}
+
+/**
+ * 计算一个操作结果的逆变更：put 里每条记录在执行前的版本、remove 里每个 id
+ * 在执行前的记录。撤销时按操作的逆序应用这些步骤，就能回到批次开始前。
+ * 只处理记录集合；文件与标注不进入逆操作（AI 操作不写这两类数据）。
+ */
+export function inverseProjectChanges(state, changes) {
+  const put = {};
+  const remove = {};
+  for (const [name, records] of Object.entries(changes?.put || {})) {
+    for (const record of asArray(records)) {
+      if (!record || typeof record.id !== 'string' || !record.id) continue;
+      const previous = asArray(state?.[name]).find(item => item?.id === record.id);
+      if (previous) (put[name] ||= []).push(previous);
+      else (remove[name] ||= []).push(record.id);
+    }
+  }
+  for (const [name, ids] of Object.entries(changes?.remove || {})) {
+    for (const id of asArray(ids)) {
+      const previous = asArray(state?.[name]).find(item => item?.id === id);
+      if (previous) (put[name] ||= []).push(previous);
+    }
+  }
+  return { put, remove };
 }
 
 function emptyChanges() {
@@ -155,6 +208,10 @@ function textId(raw) {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
 function findProject(state, rawProjectId) {
   const projectId = textId(rawProjectId);
   if (!projectId) return { ok: false, code: 'INVALID_PROJECT_ID', error: '缺少项目标识' };
@@ -175,6 +232,7 @@ function handleCreateProject(state, op, now) {
   const project = {
     id,
     title: checked.title,
+    permissionMode: normalizePermissionMode(op.permissionMode),
     createdAt: now,
     updatedAt: now,
   };
@@ -199,6 +257,29 @@ function handleRenameProject(state, op, now) {
   const updated = {
     ...found.project,
     title: checked.title,
+    updatedAt: Math.max(now, Number(found.project.updatedAt) || 0),
+  };
+  const nextState = collectionSnapshot(state);
+  nextState.projects[found.index] = updated;
+  const changes = emptyChanges();
+  changes.put.projects = [updated];
+  return succeed(op, {
+    project: updated,
+    nextState,
+    changes,
+  });
+}
+
+function handlePermissionProject(state, op, now) {
+  const found = findProject(state, op.projectId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  if (!PERMISSION_MODES.includes(op.permissionMode)) {
+    return fail(op, 'INVALID_PERMISSION_MODE', '权限模式只能是逐次确认、自动审核或完全信任');
+  }
+  const updated = {
+    ...found.project,
+    permissionMode: op.permissionMode,
     updatedAt: Math.max(now, Number(found.project.updatedAt) || 0),
   };
   const nextState = collectionSnapshot(state);
@@ -249,6 +330,103 @@ function handleDeleteProject(state, op) {
     project: found.project,
     nextState,
     changes,
+  });
+}
+
+function undoOwnsProjectRecord(name, record, projectId) {
+  return name === 'projects' ? record?.id === projectId : record?.projectId === projectId;
+}
+
+function upsertRecord(list, record) {
+  const index = list.findIndex(item => item?.id === record.id);
+  if (index === -1) return [...list, record];
+  const next = [...list];
+  next[index] = record;
+  return next;
+}
+
+function handleUndoProject(state, op, now) {
+  const found = findProject(state, op.projectId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const steps = Array.isArray(op.steps) ? op.steps : [];
+  if (!steps.length) return fail(op, 'NOTHING_TO_UNDO', '没有可以撤销的操作');
+  if (steps.length > MAX_UNDO_STEPS) {
+    return fail(op, 'UNDO_TOO_LARGE', '这次操作改动太多，无法一步撤销');
+  }
+  for (const step of steps) {
+    if (!step || typeof step !== 'object' || Array.isArray(step)) {
+      return fail(op, 'INVALID_UNDO', '撤销记录无效');
+    }
+  }
+
+  const nextState = collectionSnapshot(state);
+  // 按操作逆序还原：每一步先删除它新建的记录，再写回它改动或删除前的版本。
+  for (const step of [...steps].reverse()) {
+    for (const [name, ids] of Object.entries(step.remove || {})) {
+      if (!UNDOABLE_COLLECTIONS.includes(name)) {
+        return fail(op, 'INVALID_UNDO', '撤销记录包含不支持的集合');
+      }
+      for (const id of asArray(ids)) {
+        const record = nextState[name].find(item => item?.id === id);
+        if (!record || !undoOwnsProjectRecord(name, record, found.projectId)) {
+          return fail(op, 'UNDO_CONFLICT', '项目已经发生变化，无法撤销这次操作');
+        }
+      }
+      const targets = new Set(asArray(ids));
+      nextState[name] = nextState[name].filter(item => !targets.has(item?.id));
+    }
+    for (const [name, records] of Object.entries(step.put || {})) {
+      if (!UNDOABLE_COLLECTIONS.includes(name)) {
+        return fail(op, 'INVALID_UNDO', '撤销记录包含不支持的集合');
+      }
+      for (const record of asArray(records)) {
+        if (!record || typeof record !== 'object' || Array.isArray(record)
+          || typeof record.id !== 'string' || !record.id) {
+          return fail(op, 'INVALID_UNDO', '撤销记录里的记录无效');
+        }
+        if (!undoOwnsProjectRecord(name, record, found.projectId)) {
+          return fail(op, 'UNDO_CONFLICT', '项目已经发生变化，无法撤销这次操作');
+        }
+      }
+      for (const record of asArray(records)) {
+        // 撤销改名等操作时保留当前权限模式，不把用户刚改过的设置一起回退。
+        const restored = name === 'projects'
+          ? {
+            ...record,
+            permissionMode: found.project.permissionMode,
+            updatedAt: Math.max(now, Number(found.project.updatedAt) || 0),
+          }
+          : record;
+        nextState[name] = upsertRecord(nextState[name], restored);
+      }
+    }
+  }
+
+  const changes = emptyChanges();
+  let restored = 0;
+  for (const name of UNDOABLE_COLLECTIONS) {
+    const before = new Map(asArray(state?.[name]).map(record => [record?.id, record]));
+    const after = new Map(asArray(nextState[name]).map(record => [record?.id, record]));
+    const put = [...after.values()].filter(record => record && before.get(record.id) !== record);
+    const remove = [...before.keys()].filter(id => id && !after.has(id));
+    if (put.length) {
+      changes.put[name] = put;
+      restored += put.length;
+    }
+    if (remove.length) {
+      changes.remove[name] = remove;
+      restored += remove.length;
+    }
+  }
+  if (!restored) return fail(op, 'NOTHING_TO_UNDO', '项目已经处于这次操作之前的状态');
+
+  const project = nextState.projects.find(item => item?.id === found.projectId) || found.project;
+  return succeed(op, {
+    project,
+    nextState,
+    changes,
+    result: { restored },
   });
 }
 
@@ -884,6 +1062,10 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleCreateProject(state, op, now);
     case 'project.rename':
       return handleRenameProject(state, op, now);
+    case 'project.permission':
+      return handlePermissionProject(state, op, now);
+    case 'project.undo':
+      return handleUndoProject(state, op, now);
     case 'project.delete':
       return handleDeleteProject(state, op);
     case 'source.create':
@@ -920,10 +1102,12 @@ export function createProjectExecutor(commit) {
       if (options.throwOnError !== false) throw new Error(outcome.error);
       return outcome;
     }
+    // 逆操作必须在把 nextState 写回 state 之前计算：它需要每条记录执行前的版本。
+    const undo = inverseProjectChanges(state, outcome.changes);
     if (typeof commit === 'function') await commit(outcome.changes);
     for (const name of PROJECT_COLLECTIONS) {
       state[name] = outcome.nextState[name];
     }
-    return outcome;
+    return { ...outcome, undo };
   };
 }

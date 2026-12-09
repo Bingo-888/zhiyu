@@ -18,9 +18,10 @@ import {
   runAssistantTurn,
 } from './project-ai.js';
 import {
-  conversationsOf, messagesOf, newConversation, newMessage,
+  conversationsOf, lastUndoableMessage, messagesOf, newConversation, newMessage,
   nextMessageSeq, touchConversation,
 } from './conversations.js';
+import { PERMISSION_MODE_LABELS, normalizePermissionMode } from './project-ops.js';
 import { kindLabel } from './library-state.js';
 import { projectSources } from './project-sources.js';
 import { executeProjectOperation } from './project-store.js';
@@ -126,6 +127,16 @@ function confirmMarkup(message) {
     + '</div></div>';
 }
 
+function reviewMarkup(message) {
+  const review = message.review;
+  if (!review) return '';
+  const approved = review.approved === true;
+  return '<p class="assistant-review ' + (approved ? 'is-approved' : 'is-rejected') + '">'
+    + icon(approved ? 'check' : 'close')
+    + '<span>' + html(approved ? '已通过自动审核' : '自动审核未通过')
+    + (review.reason ? '：' + html(review.reason) : '') + '</span></p>';
+}
+
 function messageMarkup(message) {
   const role = message.role === 'user' ? 'user' : 'assistant';
   const body = message.error
@@ -136,7 +147,9 @@ function messageMarkup(message) {
   return '<div class="assistant-message is-' + role + (message.error ? ' is-error' : '')
     + '" data-message="' + html(message.id) + '">'
     + body
+    + reviewMarkup(message)
     + operationsMarkup(message)
+    + (message.undone ? '<p class="assistant-undo-note">已撤销这次操作</p>' : '')
     + (message.status === 'pending' ? confirmMarkup(message) : '')
     + '</div>';
 }
@@ -157,7 +170,7 @@ function threadEmptyMarkup(sources, project, conversation) {
     + '</div></div>';
 }
 
-function conversationsToolbar(conversations, conversation, sources, showOutline) {
+function conversationsToolbar(conversations, conversation, sources, showOutline, undoable) {
   const hasConversation = Boolean(conversation);
   return '<div class="assistant-toolbar">'
     + '<select aria-label="当前对话" data-assistant-select>'
@@ -169,6 +182,7 @@ function conversationsToolbar(conversations, conversation, sources, showOutline)
       ? iconButton('按资料生成目录', 'toc',
         'data-command="assistant-outline"' + (sources.length ? '' : ' disabled'))
       : '')
+    + (undoable ? iconButton('撤销上一次操作', 'undo', 'data-assistant-undo') : '')
     + iconButton('新建对话', 'plus', 'data-assistant-new')
     + iconButton('重命名对话', 'edit', 'data-assistant-rename' + (hasConversation ? '' : ' disabled'))
     + iconButton('删除对话', 'trash', 'data-assistant-delete' + (hasConversation ? '' : ' disabled'), 'danger-icon')
@@ -204,14 +218,17 @@ export function projectAssistantPanel(project, state) {
   const conversation = currentConversationOf(state, project.id);
   const messages = conversation ? messagesOf(state, conversation.id) : [];
   const sources = projectSources(state, project.id);
+  const mode = normalizePermissionMode(project.permissionMode);
   return '<aside class="assistant-panel" id="project-assistant" data-assistant-panel'
     + ' aria-label="AI 学习助手">'
     + '<header class="assistant-head">'
     + '<span class="tile sm">' + icon('ai') + '</span>'
-    + '<div class="assistant-heading"><h2>AI 学习助手</h2><p>' + html(profileHint(state)) + '</p></div>'
+    + '<div class="assistant-heading"><h2>AI 学习助手</h2><p>'
+    + html(PERMISSION_MODE_LABELS[mode] + ' · ' + profileHint(state)) + '</p></div>'
     + iconButton('关闭 AI 学习助手', 'close', 'data-assistant-close')
     + '</header>'
-    + conversationsToolbar(conversations, conversation, sources, messages.length > 0)
+    + conversationsToolbar(conversations, conversation, sources, messages.length > 0,
+      Boolean(lastUndoableMessage(state, project.id)))
     + '<div class="assistant-thread" data-assistant-thread role="log" aria-live="polite"'
     + ' aria-label="对话消息">'
     + (messages.length ? messages.map(messageMarkup).join('') : threadEmptyMarkup(sources, project, conversation))
@@ -293,6 +310,8 @@ export function bindProjectAssistant(root, project, state, refresh) {
       appendOrReplace(message);
     };
     try {
+      const permissionMode = normalizePermissionMode(
+        (state.projects || []).find(item => item.id === project.id)?.permissionMode);
       const turn = {
         profile,
         transport: request => requestProvider(request),
@@ -308,12 +327,16 @@ export function bindProjectAssistant(root, project, state, refresh) {
         ),
         record,
         sourceIds,
+        permissionMode,
       };
       const result = pending
         ? await resumeAssistantTurn({ ...turn, message: pending })
         : await runAssistantTurn(turn);
       if (!onProjectRoute()) return;
       if (result.status === 'limit') notice('本轮操作轮次已达上限，可以继续发送消息让 AI 接着处理');
+      if (result.status === 'rejected') {
+        notice('自动审核未通过：' + (result.message?.review?.reason || '操作未执行'), true);
+      }
       if (result.status === 'failed') notice(result.error?.message || 'AI 回复无法执行', true);
     } catch (error) {
       failed = true;
@@ -505,6 +528,36 @@ export function bindProjectAssistant(root, project, state, refresh) {
         report(error);
       } finally {
         busy = false;
+        refreshProject();
+      }
+    };
+  }
+
+  // 撤销最近一次成功执行的批次：逆变更走项目操作层，撤销后消息标记为已撤销。
+  const undoButton = panel.querySelector('[data-assistant-undo]');
+  if (undoButton) {
+    undoButton.onclick = async () => {
+      if (busy) return;
+      const message = lastUndoableMessage(state, project.id);
+      if (!message?.undo) return;
+      busy = true;
+      runningProjects.add(project.id);
+      setBusy(true);
+      if (status) status.textContent = '正在撤销…';
+      try {
+        const outcome = await executeProjectOperation(state, {
+          type: 'project.undo', projectId: project.id, steps: message.undo.steps,
+        });
+        await saveRecords(state, { messages: [{ ...message, undone: true }] });
+        if (onProjectRoute()) {
+          notice('已撤销上一次操作'
+            + (Number(outcome.restored) > 0 ? '（' + Number(outcome.restored) + ' 项改动）' : ''));
+        }
+      } catch (error) {
+        report(error);
+      } finally {
+        busy = false;
+        runningProjects.delete(project.id);
         refreshProject();
       }
     };

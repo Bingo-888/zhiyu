@@ -5,7 +5,7 @@ import { formatActivityTime, formatTaskProgress, projectSummary } from './projec
 import { nextIncompleteTask, recentActivity } from './project-progress.js';
 import { formatMaterialGoal } from './outline.js';
 import { dueCards } from './cards.js';
-import { openDeleteProjectModal, openRenameProjectModal } from './projects-view.js';
+import { openDeleteProjectModal, openProjectSettingsModal, openRenameProjectModal } from './projects-view.js';
 import { bindProjectSources, projectSourcesSection } from './project-sources.js';
 import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
 import {
@@ -234,6 +234,7 @@ export function projectView(content, state, projectId, rawTab, refresh) {
       : '')
     + action('AI 助手', 'toggle-assistant', open ? 'soft' : '', 'ai',
       'aria-pressed="' + open + '" aria-controls="project-assistant"')
+    + action('项目设置', 'project-settings', '', 'settings')
     + action('重命名', 'rename-project', '', 'edit')
     + action('删除项目', 'delete-project', 'danger', 'trash');
 
@@ -260,6 +261,10 @@ export function projectView(content, state, projectId, rawTab, refresh) {
   const renameButton = content.querySelector('[data-command="rename-project"]');
   if (renameButton) {
     renameButton.onclick = () => openRenameProjectModal(project, state, () => refresh());
+  }
+  const settingsButton = content.querySelector('[data-command="project-settings"]');
+  if (settingsButton) {
+    settingsButton.onclick = () => openProjectSettingsModal(project, state, () => refresh());
   }
   const deleteButton = content.querySelector('[data-command="delete-project"]');
   if (deleteButton) {

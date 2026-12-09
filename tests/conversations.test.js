@@ -5,6 +5,7 @@ import {
   MAX_AUTO_TITLE_LENGTH,
   conversationTitleFromText,
   conversationsOf,
+  lastUndoableMessage,
   messagesOf,
   newConversation,
   newMessage,
@@ -78,4 +79,59 @@ test('消息与对话的坏数据被规范化或丢弃', () => {
   assert.equal(message.status, 'done');
   assert.equal(message.seq, 0);
   assert.equal(message.error, null);
+});
+
+test('消息保留自动审核结果与逆操作，坏数据被丢弃', () => {
+  const message = newMessage({
+    projectId: 'p1', conversationId: 'c1', role: 'assistant', id: 'm1',
+    review: { approved: false, reason: '用户没有要求删除' },
+    undo: { steps: [{ put: { chapters: [{ id: 'ch1' }] } }, null, '坏数据'] },
+  });
+  assert.deepEqual(message.review, { approved: false, reason: '用户没有要求删除' });
+  assert.deepEqual(message.undo.steps, [{ put: { chapters: [{ id: 'ch1' }] } }]);
+  assert.equal(message.undone, false);
+
+  assert.equal(normalizeMessage({
+    id: 'm2', conversationId: 'c1', role: 'assistant', review: { approved: 'yes' },
+  }).review, null, 'approved 必须是布尔值');
+  assert.equal(normalizeMessage({
+    id: 'm3', conversationId: 'c1', role: 'assistant', undo: { steps: [] },
+  }).undo, null, '没有步骤的逆操作不保存');
+});
+
+test('最近一次可撤销的消息只取最新的成功批次，待确认或已撤销时不再提供', () => {
+  const state = {
+    messages: [
+      newMessage({
+        projectId: 'p1', conversationId: 'c1', role: 'assistant', seq: 2, createdAt: 1000, id: 'm-old',
+        undo: { steps: [{ remove: { chapters: ['a'] } }] },
+      }),
+      newMessage({
+        projectId: 'p1', conversationId: 'c1', role: 'assistant', seq: 4, createdAt: 3000, id: 'm-new',
+        undo: { steps: [{ remove: { chapters: ['b'] } }] },
+      }),
+      newMessage({
+        projectId: 'p2', conversationId: 'c2', role: 'assistant', seq: 7, createdAt: 6000, id: 'm-other',
+        undo: { steps: [{ remove: { chapters: ['e'] } }] },
+      }),
+    ],
+  };
+  assert.equal(lastUndoableMessage(state, 'p1')?.id, 'm-new');
+  assert.equal(lastUndoableMessage(state, 'p2')?.id, 'm-other');
+
+  // 有待确认的危险操作时，整轮还没结束，先不提供撤销。
+  state.messages.push(newMessage({
+    projectId: 'p1', conversationId: 'c1', role: 'assistant', seq: 6, createdAt: 5000, id: 'm-pending',
+    status: 'pending', undo: { steps: [{ remove: { chapters: ['d'] } }] },
+  }));
+  assert.equal(lastUndoableMessage(state, 'p1'), null);
+
+  // 处理完确认卡后，最近一批撤销之前不提供更早批次的撤销入口。
+  state.messages = state.messages.filter(message => message.id !== 'm-pending');
+  state.messages.push(newMessage({
+    projectId: 'p1', conversationId: 'c1', role: 'assistant', seq: 8, createdAt: 7000, id: 'm-undone',
+    undo: { steps: [{ remove: { chapters: ['f'] } }] }, undone: true,
+  }));
+  assert.equal(lastUndoableMessage(state, 'p1'), null);
+  assert.equal(lastUndoableMessage({ messages: [] }, 'p1'), null);
 });

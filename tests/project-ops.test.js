@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_PERMISSION_MODE,
   MAX_PROJECT_TITLE_LENGTH,
   MAX_SOURCE_TITLE_LENGTH,
+  PERMISSION_MODES,
   applyProjectOperation,
   createProjectExecutor,
+  inverseProjectChanges,
   isDangerousOperation,
+  normalizePermissionMode,
   normalizeProject,
   sourceReferences,
 } from '../src/project-ops.js';
@@ -983,4 +987,169 @@ test('source.progress 接收电子书目录边界，按章节末尾完成任务�
   }, { now: 2000 });
   assert.equal(invalid.ok, false);
   assert.equal(invalid.code, 'INVALID_CHANGES');
+});
+
+// --- 权限模式与撤销 -------------------------------------------------------
+
+test('项目权限模式：默认逐次确认，可切换三档并随项目保存', () => {
+  assert.deepEqual(PERMISSION_MODES, ['confirm', 'review', 'trust']);
+  assert.equal(DEFAULT_PERMISSION_MODE, 'confirm');
+  assert.equal(normalizePermissionMode('trust'), 'trust');
+  assert.equal(normalizePermissionMode('auto'), 'confirm', '未知模式回落到逐次确认');
+  assert.equal(normalizePermissionMode(undefined), 'confirm');
+  assert.equal(normalizeProject({ id: 'p9', title: '旧项目' }).permissionMode, 'confirm',
+    '缺字段的旧项目默认逐次确认');
+
+  const created = applyProjectOperation(emptyState(), {
+    type: 'project.create', id: 'p1', title: '项目一',
+  }, { now: 1000 });
+  assert.equal(created.project.permissionMode, 'confirm');
+  assert.equal(created.changes.put.projects[0].permissionMode, 'confirm');
+
+  const reviewed = applyProjectOperation(created.nextState, {
+    type: 'project.permission', projectId: 'p1', permissionMode: 'review',
+  }, { now: 2000 });
+  assert.equal(reviewed.ok, true);
+  assert.equal(reviewed.danger, false, '切换权限模式不是危险操作');
+  assert.equal(reviewed.project.permissionMode, 'review');
+  assert.equal(reviewed.project.updatedAt, 2000);
+  assert.deepEqual(reviewed.changes.put.projects.map(project => project.id), ['p1']);
+  assert.equal(normalizeProject(reviewed.changes.put.projects[0]).permissionMode, 'review',
+    '写入存储的记录保留权限模式，刷新后仍然有效');
+
+  for (const permissionMode of ['', 'auto', null, 42]) {
+    const rejected = applyProjectOperation(reviewed.nextState, {
+      type: 'project.permission', projectId: 'p1', permissionMode,
+    }, { now: 3000 });
+    assert.equal(rejected.ok, false, String(permissionMode));
+    assert.equal(rejected.code, 'INVALID_PERMISSION_MODE');
+  }
+  const missing = applyProjectOperation(reviewed.nextState, {
+    type: 'project.permission', projectId: 'missing', permissionMode: 'trust',
+  }, { now: 3000 });
+  assert.equal(missing.code, 'PROJECT_NOT_FOUND');
+});
+
+test('project.undo 通过逆变更恢复创建、改名、删除和同级顺序', async () => {
+  const runOperation = createProjectExecutor();
+  const state = outlineState({
+    chapters: [
+      { id: 'ch1', projectId: 'p1', parentId: null, title: '第一章', order: 0, createdAt: 1000, updatedAt: 1000 },
+      { id: 'ch2', projectId: 'p1', parentId: null, title: '第二章', order: 1, createdAt: 1000, updatedAt: 1000 },
+      { id: 'ch3', projectId: 'p1', parentId: null, title: '第三章', order: 2, createdAt: 1000, updatedAt: 1000 },
+    ],
+  });
+
+  // 创建章节：逆操作是删除这个新 id。
+  const created = await runOperation(state, {
+    type: 'chapter.create', projectId: 'p1', id: 'ch4', title: '第四章',
+  }, { now: 2000 });
+  assert.deepEqual(created.undo.remove.chapters, ['ch4']);
+  const afterCreate = await runOperation(state, {
+    type: 'project.undo', projectId: 'p1', steps: [created.undo],
+  }, { now: 3000 });
+  assert.equal(afterCreate.ok, true);
+  assert.equal(afterCreate.danger, false);
+  assert.deepEqual(chapterIds(state), ['ch1', 'ch2', 'ch3']);
+
+  // 删除章节：逆操作恢复被删章节，并把被重新编号的同级章节恢复原顺序。
+  const deleted = await runOperation(state, { type: 'chapter.delete', chapterId: 'ch2' }, { now: 4000 });
+  assert.deepEqual(chapterIds(state), ['ch1', 'ch3']);
+  const afterDelete = await runOperation(state, {
+    type: 'project.undo', projectId: 'p1', steps: [deleted.undo],
+  }, { now: 5000 });
+  assert.equal(afterDelete.ok, true);
+  assert.deepEqual(chapterOrders(state), ['ch1:0', 'ch2:1', 'ch3:2']);
+  assert.equal(state.chapters.find(chapter => chapter.id === 'ch2').title, '第二章');
+
+  // 改名：逆操作恢复旧标题。
+  const renamed = await runOperation(state, {
+    type: 'chapter.update', chapterId: 'ch1', title: '第一章（改）',
+  }, { now: 6000 });
+  assert.deepEqual(renamed.undo.put.chapters.map(chapter => chapter.title), ['第一章']);
+  await runOperation(state, {
+    type: 'project.undo', projectId: 'p1', steps: [renamed.undo],
+  }, { now: 7000 });
+  assert.equal(state.chapters.find(chapter => chapter.id === 'ch1').title, '第一章');
+});
+
+test('project.undo 按操作顺序依次还原同一批的多个改动', async () => {
+  const runOperation = createProjectExecutor();
+  const state = outlineState();
+  const first = await runOperation(state, {
+    type: 'chapter.create', projectId: 'p1', id: 'ch-new', title: '新章节',
+  }, { now: 2000 });
+  const second = await runOperation(state, {
+    type: 'chapter.update', chapterId: 'ch-new', title: '新章节（改）',
+  }, { now: 3000 });
+  assert.equal(state.chapters.find(chapter => chapter.id === 'ch-new').title, '新章节（改）');
+
+  await runOperation(state, {
+    type: 'project.undo', projectId: 'p1', steps: [first.undo, second.undo],
+  }, { now: 4000 });
+  assert.equal(state.chapters.some(chapter => chapter.id === 'ch-new'), false,
+    '整批撤销后新建的章节不再存在');
+});
+
+test('project.undo 不会回退权限模式，也拒绝失效或跨项目的逆操作', async () => {
+  const runOperation = createProjectExecutor();
+  const state = outlineState({
+    projects: [normalizeProject({ id: 'p1', title: '项目一', createdAt: 1000, updatedAt: 1000 })],
+  });
+
+  const renamed = await runOperation(state, {
+    type: 'project.rename', projectId: 'p1', title: '项目一（改）',
+  }, { now: 2000 });
+  const changed = await runOperation(state, {
+    type: 'project.permission', projectId: 'p1', permissionMode: 'trust',
+  }, { now: 2500 });
+  assert.equal(changed.project.permissionMode, 'trust');
+  await runOperation(state, {
+    type: 'project.undo', projectId: 'p1', steps: [renamed.undo],
+  }, { now: 3000 });
+  assert.equal(state.projects[0].title, '项目一');
+  assert.equal(state.projects[0].permissionMode, 'trust',
+    '撤销改名不应悄悄改回权限模式');
+
+  const nothing = applyProjectOperation(state, { type: 'project.undo', projectId: 'p1', steps: [] });
+  assert.equal(nothing.ok, false);
+  assert.equal(nothing.code, 'NOTHING_TO_UNDO');
+
+  const missing = applyProjectOperation(state, {
+    type: 'project.undo', projectId: 'p1',
+    steps: [{ remove: { chapters: ['ghost'] } }],
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, 'UNDO_CONFLICT');
+
+  const foreign = applyProjectOperation(state, {
+    type: 'project.undo', projectId: 'p1',
+    steps: [{ remove: { chapters: ['ch-other'] } }],
+  });
+  assert.equal(foreign.ok, false, '不能借撤销删除其他项目的数据');
+  assert.equal(foreign.code, 'UNDO_CONFLICT');
+
+  const forged = applyProjectOperation(state, {
+    type: 'project.undo', projectId: 'p1',
+    steps: [{ put: { chapters: [{ id: 'evil', projectId: 'p2', title: '注入' }] } }],
+  });
+  assert.equal(forged.ok, false, '不能借撤销写入其他项目的记录');
+  assert.equal(forged.code, 'UNDO_CONFLICT');
+
+  assert.equal(isDangerousOperation({ type: 'project.undo', projectId: 'p1', steps: [] }), false);
+});
+
+test('inverseProjectChanges 为写入和删除都保留执行前的版本', () => {
+  const state = outlineState();
+  const outcome = applyProjectOperation(state, { type: 'chapter.delete', chapterId: 'ch2' }, { now: 2000 });
+  const inverse = inverseProjectChanges(state, outcome.changes);
+  assert.deepEqual(inverse.remove.chapters, undefined, '删除章节的逆操作只恢复，不删除');
+  assert.deepEqual(inverse.put.chapters.map(chapter => chapter.id), ['ch2']);
+
+  const created = applyProjectOperation(state, {
+    type: 'chapter.create', projectId: 'p1', id: 'ch-new', title: '新章节',
+  }, { now: 3000 });
+  assert.deepEqual(inverseProjectChanges(state, created.changes).remove.chapters, ['ch-new']);
+  assert.deepEqual(inverseProjectChanges(state, created.changes).put, {});
+  assert.deepEqual(inverseProjectChanges(state, { put: {}, remove: {} }), { put: {}, remove: {} });
 });

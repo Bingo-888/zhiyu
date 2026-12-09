@@ -5,11 +5,13 @@
  * 这里只处理记录形状、排序和标题，不碰 IndexedDB。
  */
 
+import { MAX_UNDO_STEPS } from './project-ops.js';
+
 export const DEFAULT_CONVERSATION_TITLE = '新对话';
 export const MAX_CONVERSATION_TITLE_LENGTH = 60;
 export const MAX_AUTO_TITLE_LENGTH = 18;
 export const MESSAGE_ROLES = Object.freeze(['user', 'assistant']);
-export const MESSAGE_STATUSES = Object.freeze(['done', 'pending', 'cancelled', 'failed']);
+export const MESSAGE_STATUSES = Object.freeze(['done', 'pending', 'cancelled', 'failed', 'rejected']);
 
 function randomId() {
   if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
@@ -33,6 +35,24 @@ function sourceIdList(value) {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim()))]
     .slice(0, 50);
+}
+
+/** 自动审核结果：必须明确给出布尔 approved；理由只保留可读文本。 */
+function normalizeReview(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (typeof raw.approved !== 'boolean') return null;
+  return { approved: raw.approved, reason: text(raw.reason).trim().slice(0, 500) };
+}
+
+/** 一步撤销的逆操作步骤；形状在执行时由项目操作层再次校验。 */
+function normalizeUndo(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const steps = Array.isArray(raw.steps)
+    ? raw.steps
+      .filter(step => step && typeof step === 'object' && !Array.isArray(step))
+      .slice(0, MAX_UNDO_STEPS)
+    : [];
+  return steps.length ? { steps } : null;
 }
 
 export function normalizeConversation(raw, now = Date.now()) {
@@ -65,6 +85,9 @@ export function normalizeMessage(raw, now = Date.now()) {
     operations: records(raw.operations),
     results: records(raw.results),
     sourceIds: sourceIdList(raw.sourceIds),
+    review: normalizeReview(raw.review),
+    undo: normalizeUndo(raw.undo),
+    undone: raw.undone === true,
     error: text(raw.error).trim() || null,
     status,
     seq: Math.max(0, Math.round(Number(raw.seq) || 0)),
@@ -101,6 +124,9 @@ export function newMessage({
   operations = [],
   results = [],
   sourceIds = [],
+  review = null,
+  undo = null,
+  undone = false,
   error = null,
   status = 'done',
   seq = 0,
@@ -117,6 +143,9 @@ export function newMessage({
     operations,
     results,
     sourceIds,
+    review,
+    undo,
+    undone,
     error,
     status,
     seq,
@@ -155,4 +184,21 @@ export function touchConversation(conversation, messageText, now = Date.now()) {
     ? conversation.title
     : conversationTitleFromText(messageText);
   return { ...conversation, title, updatedAt: Math.max(Number(conversation.updatedAt) || 0, now) };
+}
+
+/**
+ * 项目范围内最近一次成功执行的批次：只有它支持一步撤销。
+ * 有待确认的消息时先不提供撤销（危险操作还没执行完）；
+ * 最近一批已经撤销后，不再显示更早批次的撤销入口——这里只做一步，不做版本历史。
+ */
+export function lastUndoableMessage(state, projectId) {
+  const messages = (Array.isArray(state?.messages) ? state.messages : [])
+    .filter(message => message?.projectId === projectId);
+  if (messages.some(message => message.status === 'pending')) return null;
+  const candidates = messages.filter(message => message.undo);
+  candidates.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+    || (Number(b.seq) || 0) - (Number(a.seq) || 0)
+    || String(b.id).localeCompare(String(a.id)));
+  const latest = candidates[0] || null;
+  return latest && !latest.undone ? latest : null;
 }

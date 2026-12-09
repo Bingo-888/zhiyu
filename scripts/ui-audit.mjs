@@ -838,6 +838,20 @@ async function auditMatrix(browser, spec) {
     await assertAssistantPanel(page, matrix, spec);
     await page.locator('[data-assistant-panel] [data-assistant-close]').click();
     await page.locator('[data-assistant-panel]').waitFor({ state: 'hidden' });
+    // 项目设置：三档 AI 权限模式的对话框在视口内，默认逐次确认。
+    await page.locator('#content [data-command="project-settings"]').click();
+    await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
+    await settle(page);
+    await page.screenshot({ path: join(shotsDir, matrix.label + '-project-settings-dialog.png') });
+    shotCount += 1;
+    await assertDialogBounds(page, matrix, '项目设置');
+    if (await page.locator('#dialog input[name="permissionMode"]').count() !== 3) {
+      reportFailure(matrix, '项目设置: 应提供三档权限模式');
+    }
+    if (await page.locator('#dialog input[name="permissionMode"]:checked').getAttribute('value') !== 'confirm') {
+      reportFailure(matrix, '项目设置: 默认权限模式应为逐次确认');
+    }
+    await closeDialog(page, matrix, '项目设置');
     await auditAppearance(page, spec, matrix);
   } catch (error) {
     reportFailure(matrix, '执行失败 ' + (error?.message || error));

@@ -1424,11 +1424,78 @@ async function browse(page, destination) {
   assert.ok(!conversationLabels.includes('向量空间讨论'), '删除的对话不应再出现在列表里');
   assert.ok(conversationLabels.includes('按讲义把目录拆成两章'), '删除后应切回剩余对话');
 
+  // 权限模式：默认逐次确认，切换后随项目保存；刷新后仍然生效。
+  await assistant.getByRole('button', { name: '关闭 AI 学习助手' }).click();
+  await assistant.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const permissionDialog = page.getByRole('dialog');
+  await permissionDialog.getByRole('radio').first().waitFor();
+  assert.equal(await permissionDialog.getByRole('radio', { name: /逐次确认/ }).isChecked(), true,
+    '项目默认权限模式是逐次确认');
+  await permissionDialog.getByRole('radio', { name: /完全信任/ }).check();
+  await permissionDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await permissionDialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await heading(projectName).waitFor();
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const reopenedPermissions = page.getByRole('dialog');
+  assert.equal(await reopenedPermissions.getByRole('radio', { name: /完全信任/ }).isChecked(), true,
+    '刷新后权限模式仍随项目保存');
+  await reopenedPermissions.getByRole('radio', { name: /逐次确认/ }).check();
+  await reopenedPermissions.getByRole('button', { name: '保存', exact: true }).click();
+  await reopenedPermissions.waitFor({ state: 'hidden' });
+
+  // 删除确认：危险操作先出确认卡；取消不执行，确认后才删除。
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await assistant.waitFor({ state: 'visible' });
+  mockAi.replies.push(JSON.stringify({
+    reply: '要删除「第四章 线性变换」。',
+    operations: [{ type: 'chapter.delete', chapterId: 'ai-outline-1' }],
+  }));
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('删除第四章');
+  await assistant.getByRole('button', { name: '发送', exact: true }).click();
+  await assistant.locator('.assistant-confirm').waitFor();
+  assert.equal(await assistant.getByRole('button', { name: '撤销上一次操作' }).count(), 0,
+    '待确认的删除还没有执行，不能撤销');
+  await assistant.locator('.assistant-confirm').getByRole('button', { name: '取消', exact: true }).click();
+  await assistant.getByText('已取消：删除章节').waitFor();
+  await assistant.getByRole('button', { name: '关闭 AI 学习助手' }).click();
+  await page.locator('.outline-title', { hasText: '第四章 线性变换' }).waitFor();
+
+  // 再次发起删除并确认：章节从目录消失，随后一步撤销恢复。
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await assistant.waitFor({ state: 'visible' });
+  mockAi.replies.push(JSON.stringify({
+    reply: '要删除「第四章 线性变换」。',
+    operations: [{ type: 'chapter.delete', chapterId: 'ai-outline-1' }],
+  }));
+  mockAi.replies.push(JSON.stringify({ reply: '第四章已删除。', operations: [] }));
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('删除第四章');
+  await assistant.getByRole('button', { name: '发送', exact: true }).click();
+  await assistant.locator('.assistant-confirm').waitFor();
+  await assistant.locator('.assistant-confirm').getByRole('button', { name: '确认执行', exact: true }).click();
+  await assistantThread.getByText('第四章已删除。').waitFor();
+  assert.equal(await page.locator('.outline-title', { hasText: '第四章 线性变换' }).count(), 0,
+    '确认后危险操作才执行');
+
+  await assistant.getByRole('button', { name: '撤销上一次操作' }).click();
+  await assistant.getByText('已撤销这次操作').waitFor();
+  assert.equal(await page.locator('.outline-title', { hasText: '第四章 线性变换' }).count(), 1,
+    '撤销后章节回到目录');
+  assert.equal(await assistant.getByRole('button', { name: '撤销上一次操作' }).count(), 0,
+    '只支持一步撤销，撤销后不再提供更早批次');
+
+  // 撤销写入存储：刷新后目录仍是撤销后的状态。
+  await page.reload();
+  await heading(projectName).waitFor();
+  await page.locator('.outline-title', { hasText: '第四章 线性变换' }).waitFor();
+
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
     + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles, '
     + 'generating an outline from selected sources with skipped scanned PDF and conversation management, '
+    + 'project permission modes with persisted default and delete confirm/cancel, one-step undo, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }
 
