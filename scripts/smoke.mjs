@@ -780,6 +780,16 @@ async function browse(page, destination) {
   await page.locator('.outline-task-point.is-complete', { hasText: '阅读讲义全部' }).waitFor();
   assert.equal(await page.locator('.outline-task-point.is-complete').count(), 1, '目录页应显示已完成的任务点');
 
+  // 电子书任务点：进入下一章即视为读完本章，回到首页验证第二个任务点也自动完成。
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  const bookAutoDialog = page.getByRole('dialog');
+  await bookAutoDialog.getByLabel('任务点名称').fill('阅读电子书第一章');
+  await bookAutoDialog.getByLabel('引用资料').selectOption({ label: '电子书测试（电子书）' });
+  await bookAutoDialog.getByLabel('电子书章节').fill('第一章');
+  await bookAutoDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await bookAutoDialog.waitFor({ state: 'hidden' });
+  await page.locator('.outline-task-point', { hasText: '阅读电子书第一章' }).waitFor();
+
   readerPage = await openSourceReader(/电子书测试/, 'book');
   await waitReaderReady(readerPage);
   await waitBookText(readerPage, '第一章正文');
@@ -936,6 +946,14 @@ async function browse(page, destination) {
   await bookSettings.getByRole('button', { name: '设为全局默认' }).click();
   await readerPage.getByText('本书跟随全局阅读设置。', { exact: true }).waitFor();
   await closeReader(readerPage);
+  // 电子书读到下一章后，首页进度应覆盖两个任务点并记录完成活动。
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  await page.locator('.project-summary-card').waitFor();
+  await page.waitForFunction(() => (document.querySelector('.project-percent')?.textContent || '').trim() === '100%');
+  assert.equal(await page.locator('.project-next.is-complete').count(), 1, '读完电子书章节后首页应显示全部任务已完成');
+  await page.locator('.activity-item', { hasText: '完成「阅读电子书第一章」' }).waitFor();
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  assert.equal(await page.locator('.outline-task-point.is-complete').count(), 2, '目录页应显示两个已完成任务点');
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
   assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'kai');
   assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), String(fontSize));

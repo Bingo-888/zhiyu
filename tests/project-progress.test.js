@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chapterProgress,
-  isMaterialComplete,
   materialProgress,
   nextIncompleteTask,
   projectProgress,
@@ -51,7 +50,9 @@ test('视频任务点按指定进度完成', () => {
   // 播放位置在范围内时按比例折算，起点之前为 0。
   assert.deepEqual(materialProgress(time, { ...source, position: 30 }), { percent: 10, complete: false });
   assert.deepEqual(materialProgress(time, { ...source, position: 0 }), { percent: 0, complete: false });
-  assert.equal(isMaterialComplete(time, { ...source, position: 300 }), true);
+  assert.equal(materialProgress(time, { ...source, position: 300 }).complete, true);
+  // 89.95% 会四舍五入成 90%，但完成判断使用未取整的比例，不能提前完成任务点。
+  assert.deepEqual(materialProgress(time, { ...source, position: 269.9 }), { percent: 90, complete: false });
 
   const part = materialTask({
     material: { sourceId: 'v1', locator: { kind: 'time', start: 60, end: 120 }, target: { percent: 50 } },
@@ -92,14 +93,14 @@ test('PDF 任务点读到结束页后完成', () => {
   assert.deepEqual(materialProgress(half, { ...source, position: 7 }), { percent: 50, complete: true });
 
   assert.deepEqual(materialProgress(whole, { ...source }), { percent: 0, complete: false });
-  assert.equal(isMaterialComplete(whole, { ...source, position: 20 }), true);
+  assert.equal(materialProgress(whole, { ...source, position: 20 }).complete, true);
 });
 
 test('电子书任务点读到章节范围末尾后完成', () => {
   const outline = [
-    { chapter: '第一章', start: 0 },
-    { chapter: '第二章', start: 25 },
-    { chapter: '第三章', start: 60 },
+    { chapter: '第一章', start: 0, depth: 0 },
+    { chapter: '第二章', start: 25, depth: 0 },
+    { chapter: '第三章', start: 60, depth: 0 },
   ];
   const source = {
     id: 'b1', projectId: 'p1', kind: 'book', percent: 30, chapter: '第二章', outline,
@@ -116,6 +117,51 @@ test('电子书任务点读到章节范围末尾后完成', () => {
   });
   assert.equal(materialProgress(last, { ...source, percent: 99 }).complete, false);
   assert.deepEqual(materialProgress(last, { ...source, percent: 100 }), { percent: 100, complete: true });
+
+  // 已经进入下一章时，即使整书百分比因四舍五入没跨过边界也算读完。
+  const rounded = [
+    { chapter: '第一章', start: 0, depth: 0 },
+    { chapter: '第二章', start: 25, depth: 0 },
+    { chapter: '第三章', start: 50.4, depth: 0 },
+    { chapter: '第四章', start: 80, depth: 0 },
+  ];
+  assert.equal(materialProgress(chapter, {
+    ...source, outline: rounded, percent: 50, chapter: '第三章',
+  }).complete, true);
+  assert.equal(materialProgress(chapter, {
+    ...source, outline: rounded, percent: 50, chapter: '第二章',
+  }).complete, false);
+
+  // 嵌套目录：子小节不是本章的结束边界，同级下一章才是。
+  const nested = [
+    { chapter: '第一章', start: 0, depth: 0 },
+    { chapter: '第一节', start: 0, depth: 1 },
+    { chapter: '第二章', start: 50, depth: 0 },
+  ];
+  const first = materialTask({
+    material: { sourceId: 'b1', locator: { kind: 'chapter', chapter: '第一章' }, target: { percent: 100 } },
+  });
+  assert.deepEqual(materialProgress(first, {
+    ...source, outline: nested, percent: 25, chapter: '第一章',
+  }), { percent: 50, complete: false });
+  assert.deepEqual(materialProgress(first, {
+    ...source, outline: nested, percent: 50, chapter: '第二章',
+  }), { percent: 100, complete: true });
+
+  // 无法解析起始百分比的目录项保留 null，不能当成从 0% 开始。
+  const withNull = [
+    { chapter: '第一章', start: 0, depth: 0 },
+    { chapter: '第二章', start: null, depth: 0 },
+  ];
+  const second = materialTask({
+    material: { sourceId: 'b1', locator: { kind: 'chapter', chapter: '第二章' }, target: { percent: 100 } },
+  });
+  assert.equal(materialProgress(second, {
+    ...source, outline: withNull, percent: 100, chapter: '第二章',
+  }).complete, true);
+  assert.equal(materialProgress(second, {
+    ...source, outline: withNull, percent: 60, chapter: '第二章',
+  }).complete, false);
 
   // 没有目录边界时退化为：当前章节匹配且进度达到完成标准。
   const fallback = { ...source, outline: [] };
@@ -170,7 +216,6 @@ test('下一个未完成任务按目录顺序选取', () => {
 
   const next = nextIncompleteTask(s, 'p1');
   assert.equal(next.taskPoint.id, 'b');
-  assert.equal(next.chapter.id, 'ch1-1');
   assert.deepEqual(next.path, ['第一章', '第一节']);
 
   s.taskPoints[1].completedAt = 200;

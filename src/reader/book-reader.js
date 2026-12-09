@@ -1162,14 +1162,15 @@ export async function mountBookReader(shell, options = {}) {
   }
 
   // 把目录章节的起始百分比写回资料，项目操作层据此判断“读到章节末尾”。
-  function chapterOutline() {
+  async function chapterOutline() {
     const fractions = typeof view.getSectionFractions === 'function' ? view.getSectionFractions() : [];
     const rows = [];
     for (const entry of tocEntries) {
       let index = Number(entry.index);
       if (entry.href) {
         try {
-          const resolved = view.book?.resolveHref?.(entry.href);
+          // MOBI 的 resolveHref 是异步的，统一 await 才能拿到章节索引。
+          const resolved = await view.book?.resolveHref?.(entry.href);
           const resolvedIndex = typeof resolved === 'number' ? resolved : resolved?.index;
           if (Number.isFinite(resolvedIndex)) index = resolvedIndex;
         } catch { /* 目录项无法解析时保留原有索引 */ }
@@ -1177,6 +1178,7 @@ export async function mountBookReader(shell, options = {}) {
       const fraction = fractions[index];
       rows.push({
         chapter: entry.label,
+        depth: Number.isFinite(Number(entry.depth)) ? Number(entry.depth) : 0,
         start: Number.isFinite(Number(fraction)) ? Math.round(clamp(Number(fraction) * 100, 0, 100) * 10) / 10 : null,
       });
     }
@@ -1185,11 +1187,9 @@ export async function mountBookReader(shell, options = {}) {
 
   if (update) {
     try {
-      const outline = chapterOutline();
-      if (outline.length) {
-        const result = update({ outline });
-        if (result && typeof result.catch === 'function') result.catch(report);
-      }
+      const outline = await chapterOutline();
+      // 等目录写回完成再进入 view.init，避免紧随其后的进度上报覆盖掉 outline。
+      if (outline.length) await update({ outline });
     } catch (error) { console.warn('上报电子书目录失败', error); }
   }
 

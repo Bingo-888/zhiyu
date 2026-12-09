@@ -1055,14 +1055,10 @@ html[data-ui="winui"] .view-toggle {
 
 .activity-list {
   display: grid;
-  gap: 2px;
+  gap: var(--sp-1);
   margin: 0;
   padding: var(--sp-1);
   list-style: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--card-shadow);
 }
 
 .activity-item {
@@ -1088,7 +1084,7 @@ html[data-ui="winui"] .view-toggle {
 
 .activity-main {
   display: grid;
-  gap: 2px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 

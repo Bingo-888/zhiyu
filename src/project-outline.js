@@ -14,7 +14,6 @@ import {
   flatChapters,
   formatMaterialGoal,
   formatSeconds,
-  nodeTaskCount,
   outlineStats,
   parseTimeInput,
   taskPointTypeLabel,
@@ -234,10 +233,9 @@ function taskPointMarkup(taskPoint, sourceById) {
 
 function chapterMarkup(node, path, sourceById, state) {
   const { chapter, children, taskPoints } = node;
-  const count = nodeTaskCount(node);
   const progress = chapterProgress(state, chapter.id);
-  const meta = count.total
-    ? '已完成 ' + count.completed + ' / ' + count.total + ' 个任务点（' + progress.percent + '%）'
+  const meta = progress.total
+    ? '已完成 ' + progress.completed + ' / ' + progress.total + ' 个任务点（' + progress.percent + '%）'
     : '暂无任务点';
   return '<li class="outline-chapter" data-chapter="' + html(chapter.id) + '" data-level="' + path.length + '">'
     + '<div class="outline-row">'

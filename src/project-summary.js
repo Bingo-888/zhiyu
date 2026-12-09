@@ -1,3 +1,5 @@
+import { projectProgress } from './project-progress.js';
+
 function filterByProject(list, projectId) {
   return Array.isArray(list) ? list.filter(item => item?.projectId === projectId) : [];
 }
@@ -44,9 +46,10 @@ export function projectSummary(project, state = {}, now = Date.now()) {
   const cards = filterByProject(state.cards, projectId);
   const quizzes = filterByProject(state.quizzes, projectId);
 
-  const totalTasks = taskPoints.length;
-  const completedTasks = taskPoints.filter(item => Boolean(item?.completedAt)).length;
-  const percent = totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  const progress = projectProgress(state, projectId);
+  const totalTasks = progress.total;
+  const completedTasks = progress.completed;
+  const percent = progress.percent;
 
   let lastActivityAt = Math.max(timestampOf(project?.updatedAt), timestampOf(project?.createdAt));
   for (const list of [chapters, taskPoints, sources, decks, cards, quizzes]) {

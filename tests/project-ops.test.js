@@ -943,9 +943,9 @@ test('source.progress 接收电子书目录边界，按章节末尾完成任务�
     }],
   });
   const outline = [
-    { chapter: '第一章', start: 0 },
-    { chapter: '第二章', start: 25 },
-    { chapter: '第三章', start: 60 },
+    { chapter: '第一章', start: 0, depth: 0 },
+    { chapter: '第二章', start: 25, depth: 0 },
+    { chapter: '第三章', start: 60, depth: 0 },
   ];
   const opened = applyProjectOperation(state, {
     type: 'source.progress', sourceId: 'b1',
@@ -956,10 +956,27 @@ test('source.progress 接收电子书目录边界，按章节末尾完成任务�
   assert.deepEqual(opened.completedTaskPoints, []);
 
   const done = applyProjectOperation(opened.nextState, {
-    type: 'source.progress', sourceId: 'b1', changes: { percent: 60 },
+    type: 'source.progress', sourceId: 'b1', changes: { percent: 60, chapter: '第二章' },
   }, { now: 3000 });
   assert.deepEqual(done.completedTaskPoints.map(item => item.id), ['t1']);
   assert.equal(done.completedTaskPoints[0].completedAt, 3000);
+
+  // 无法解析起始位置的目录项保留 null，嵌套深度也要原样保存。
+  const nested = applyProjectOperation(done.nextState, {
+    type: 'source.progress', sourceId: 'b1',
+    changes: {
+      outline: [
+        { chapter: '第一章', start: 0, depth: 0 },
+        { chapter: '第一节', start: 0, depth: 1 },
+        { chapter: '第二章', start: null, depth: 0 },
+      ],
+    },
+  }, { now: 3500 });
+  assert.deepEqual(nested.source.outline, [
+    { chapter: '第一章', start: 0, depth: 0 },
+    { chapter: '第一节', start: 0, depth: 1 },
+    { chapter: '第二章', start: null, depth: 0 },
+  ]);
 
   const invalid = applyProjectOperation(state, {
     type: 'source.progress', sourceId: 'b1', changes: { outline: '不是数组' },

@@ -110,10 +110,10 @@ function renderNextTask(sources, next, encodedId) {
   const source = sources.get(next.taskPoint?.material?.sourceId) || null;
   const goal = formatMaterialGoal(source, next.taskPoint.material);
   const resume = source
-    ? '<a class="button primary has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
+    ? '<a class="button soft has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
       + ' data-reader-return="#project/' + encodedId + '">'
       + icon('arrow') + '<span class="action-label">继续学习</span></a>'
-    : link('查看目录', 'project/' + encodedId + '/outline', 'primary', 'toc');
+    : link('查看目录', 'project/' + encodedId + '/outline', 'soft', 'toc');
   return '<section class="surface padded project-next">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('check') + '</span>'
@@ -139,7 +139,7 @@ function renderActivity(state, projectId) {
   if (!items.length) return '';
   return '<section class="section project-activity">'
     + '<div class="section-title"><h2>最近活动</h2><span class="eyebrow">按时间倒序</span></div>'
-    + '<ul class="activity-list">'
+    + '<ul class="activity-list surface">'
     + items.map(item => '<li class="activity-item">'
       + '<span class="activity-icon">' + icon(ACTIVITY_GLYPHS[item.kind] || 'clock') + '</span>'
       + '<span class="activity-main"><strong>' + html(item.label) + '</strong>'

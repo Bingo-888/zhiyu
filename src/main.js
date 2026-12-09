@@ -23,6 +23,8 @@ const routes = [
   ['projects', '项目', 'folder'],
   ['settings', '设置', 'settings'],
 ];
+// 阅读进度可能改变项目任务点完成状态，这些路由需要在别的窗口上报后重新载入。
+const PROGRESS_REFRESH_ROUTES = new Set(['projects', 'project', 'detail']);
 
 nav.innerHTML = routes.map(([id, name, glyph]) =>
   '<a class="nav-link" href="#' + id + '" title="' + html(name) + '">'
@@ -178,11 +180,12 @@ try {
     progressRenderTimer = setTimeout(async () => {
       progressRenderTimer = 0;
       if (document.body.classList.contains('reader-active')) return;
-      const [route] = currentRoute();
-      if (route !== 'detail' && route !== 'project' && route !== 'projects') return;
+      if (!PROGRESS_REFRESH_ROUTES.has(currentRoute()[0])) return;
       // 阅读器窗口写入进度时也可能自动完成任务点；重新载入项目数据，
       // 让首页进度、下一个任务和最近活动反映另一个窗口的写入。
       try { Object.assign(state, await loadProjectWorkspace()); } catch (error) { report(error); }
+      if (document.body.classList.contains('reader-active')) return;
+      if (!PROGRESS_REFRESH_ROUTES.has(currentRoute()[0])) return;
       render();
     }, 300);
   });

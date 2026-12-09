@@ -10,7 +10,7 @@ import {
   validateChapterTitle,
   validateTaskPointTitle,
 } from './outline.js';
-import { materialProgress } from './project-progress.js';
+import { materialProgress, MAX_BOOK_OUTLINE_DEPTH } from './project-progress.js';
 
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
@@ -392,10 +392,15 @@ function handleProgressSource(state, op, now) {
         ? row.chapter.trim().slice(0, MAX_BOOK_CHAPTER_LENGTH)
         : '';
       if (!chapter) continue;
-      const start = Number(row.start);
+      // 无法解析起始位置的目录项保留 null，不能当成 0%（否则所有章节都从开头算起）。
+      const start = row.start === null || row.start === undefined || row.start === ''
+        ? null
+        : Number(row.start);
+      const depth = Number(row.depth);
       outline.push({
         chapter,
         start: Number.isFinite(start) ? Math.min(100, Math.max(0, start)) : null,
+        depth: Number.isFinite(depth) ? Math.min(MAX_BOOK_OUTLINE_DEPTH, Math.max(0, Math.round(depth))) : 0,
       });
     }
     updated.outline = outline;
