@@ -22,7 +22,6 @@ export const OPERATION_SPECS = {
   'project.create': { danger: false, label: '创建项目' },
   'project.rename': { danger: false, label: '重命名项目' },
   'project.delete': { danger: true, label: '删除项目' },
-  'project.restore': { danger: false, label: '恢复项目' },
 };
 
 function generateId(prefix = 'proj') {
@@ -36,6 +35,19 @@ function idArray(value) {
   return Array.isArray(value)
     ? value.filter(item => typeof item === 'string' && item)
     : [];
+}
+
+function filterByProject(list, projectId) {
+  return Array.isArray(list) ? list.filter(item => item?.projectId === projectId) : [];
+}
+
+function timestampOf(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string' && value) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
 }
 
 export function isValidPermissionMode(mode) {
@@ -106,26 +118,30 @@ export function formatActivityTime(timestamp, now = Date.now()) {
 
 export function projectSummary(project, state = {}, now = Date.now()) {
   const projectId = project?.id;
-  const chapters = (Array.isArray(state.chapters) ? state.chapters : []).filter(item => item?.projectId === projectId);
-  const taskPoints = (Array.isArray(state.taskPoints) ? state.taskPoints : []).filter(item => item?.projectId === projectId);
-  const sources = (Array.isArray(state.sources) ? state.sources : []).filter(item => item?.projectId === projectId);
-  const decks = (Array.isArray(state.decks) ? state.decks : []).filter(item => item?.projectId === projectId);
-  const cards = (Array.isArray(state.cards) ? state.cards : []).filter(item => item?.projectId === projectId);
-  const quizzes = (Array.isArray(state.quizzes) ? state.quizzes : []).filter(item => item?.projectId === projectId);
-  const conversations = (Array.isArray(state.conversations) ? state.conversations : []).filter(item => item?.projectId === projectId);
+  const chapters = filterByProject(state.chapters, projectId);
+  const taskPoints = filterByProject(state.taskPoints, projectId);
+  const sources = filterByProject(state.sources, projectId);
+  const decks = filterByProject(state.decks, projectId);
+  const cards = filterByProject(state.cards, projectId);
+  const quizzes = filterByProject(state.quizzes, projectId);
+  const attempts = filterByProject(state.attempts, projectId);
+  const conversations = filterByProject(state.conversations, projectId);
+  const messages = filterByProject(state.messages, projectId);
 
   const totalTasks = taskPoints.length;
   const completedTasks = taskPoints.filter(item => Boolean(item?.completedAt)).length;
   const percent = totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-  let lastActivityAt = Math.max(Number(project?.updatedAt) || 0, Number(project?.createdAt) || 0);
-  for (const list of [chapters, taskPoints, sources, decks, quizzes, conversations]) {
+  let lastActivityAt = Math.max(timestampOf(project?.updatedAt), timestampOf(project?.createdAt));
+  for (const list of [chapters, taskPoints, sources, decks, cards, quizzes, attempts, conversations, messages]) {
     for (const item of list) {
       lastActivityAt = Math.max(
         lastActivityAt,
-        Number(item?.updatedAt) || 0,
-        Number(item?.completedAt) || 0,
-        Number(item?.createdAt) || 0,
+        timestampOf(item?.updatedAt),
+        timestampOf(item?.completedAt),
+        timestampOf(item?.submittedAt),
+        timestampOf(item?.createdAt),
+        timestampOf(item?.schedule?.last_review),
       );
     }
   }
@@ -134,12 +150,12 @@ export function projectSummary(project, state = {}, now = Date.now()) {
     totalTasks,
     completedTasks,
     percent,
-    chapterCount: chapters.length || idArray(project?.chapterIds).length,
-    sourceCount: sources.length || idArray(project?.sourceIds).length,
+    chapterCount: chapters.length,
+    sourceCount: sources.length,
     deckCount: decks.length,
     cardCount: cards.length,
     quizCount: quizzes.length,
-    conversationCount: conversations.length || idArray(project?.conversationIds).length,
+    conversationCount: conversations.length,
     lastActivityAt,
     lastActivityLabel: formatActivityTime(lastActivityAt, now),
   };
@@ -184,6 +200,21 @@ function fail(op, code, error) {
   };
 }
 
+function succeed(op, { danger = false, project, result, nextState, changes, inverse = null }) {
+  return {
+    ok: true,
+    op,
+    danger,
+    project,
+    result: { ok: true, type: op.type, ...result },
+    nextState,
+    changes,
+    inverse,
+    error: null,
+    code: null,
+  };
+}
+
 function handleCreateProject(state, op, now) {
   const checked = validateProjectTitle(op.title);
   if (!checked.ok) return fail(op, checked.code, checked.error);
@@ -210,18 +241,13 @@ function handleCreateProject(state, op, now) {
   nextState.projects = [...nextState.projects, project];
   const changes = emptyChanges();
   changes.put.projects = [project];
-  return {
-    ok: true,
-    op,
-    danger: false,
+  return succeed(op, {
     project,
-    result: { ok: true, type: op.type, projectId: project.id, title: project.title },
+    result: { projectId: project.id, title: project.title },
     nextState,
     changes,
     inverse: { type: 'project.delete', projectId: project.id },
-    error: null,
-    code: null,
-  };
+  });
 }
 
 function handleRenameProject(state, op, now) {
@@ -245,18 +271,13 @@ function handleRenameProject(state, op, now) {
   nextState.projects[index] = updated;
   const changes = emptyChanges();
   changes.put.projects = [updated];
-  return {
-    ok: true,
-    op,
-    danger: false,
+  return succeed(op, {
     project: updated,
-    result: { ok: true, type: op.type, projectId: updated.id, title: updated.title, previousTitle },
+    result: { projectId: updated.id, title: updated.title, previousTitle },
     nextState,
     changes,
     inverse: { type: 'project.rename', projectId: updated.id, title: previousTitle },
-    error: null,
-    code: null,
-  };
+  });
 }
 
 function handleDeleteProject(state, op) {
@@ -268,22 +289,20 @@ function handleDeleteProject(state, op) {
 
   const nextState = collectionSnapshot(state);
   const changes = emptyChanges();
-  const snapshot = { projects: [target] };
 
   nextState.projects = nextState.projects.filter(item => item?.id !== projectId);
   changes.remove.projects = [projectId];
 
+  let deletedSources = [];
   for (const name of PROJECT_COLLECTIONS) {
     if (name === 'projects') continue;
     const removed = nextState[name].filter(item => item?.projectId === projectId);
-    if (removed.length) {
-      snapshot[name] = removed;
-      changes.remove[name] = removed.map(item => item.id).filter(Boolean);
-      nextState[name] = nextState[name].filter(item => item?.projectId !== projectId);
-    }
+    if (!removed.length) continue;
+    if (name === 'sources') deletedSources = removed;
+    changes.remove[name] = removed.map(item => item.id).filter(Boolean);
+    nextState[name] = nextState[name].filter(item => item?.projectId !== projectId);
   }
 
-  const deletedSources = snapshot.sources || [];
   if (deletedSources.length) {
     const fileKeys = [];
     const sourceIds = [];
@@ -296,47 +315,13 @@ function handleDeleteProject(state, op) {
     if (sourceIds.length) changes.removeAnnotationsFor = sourceIds;
   }
 
-  return {
-    ok: true,
-    op,
+  return succeed(op, {
     danger: true,
     project: target,
-    result: { ok: true, type: op.type, projectId: target.id, title: target.title },
+    result: { projectId: target.id, title: target.title },
     nextState,
     changes,
-    inverse: { type: 'project.restore', snapshot },
-    error: null,
-    code: null,
-  };
-}
-
-function handleRestoreProject(state, op) {
-  const snapshot = op.snapshot;
-  const project = snapshot?.projects?.[0];
-  if (!project?.id) return fail(op, 'INVALID_SNAPSHOT', '缺少可恢复的项目快照');
-  const nextState = collectionSnapshot(state);
-  if (nextState.projects.some(item => item?.id === project.id)) {
-    return fail(op, 'DUPLICATE_PROJECT_ID', '项目已存在，无法恢复');
-  }
-  const changes = emptyChanges();
-  for (const name of PROJECT_COLLECTIONS) {
-    const records = Array.isArray(snapshot[name]) ? snapshot[name] : [];
-    if (!records.length) continue;
-    nextState[name] = [...nextState[name], ...records];
-    changes.put[name] = [...records];
-  }
-  return {
-    ok: true,
-    op,
-    danger: false,
-    project,
-    result: { ok: true, type: op.type, projectId: project.id, title: project.title },
-    nextState,
-    changes,
-    inverse: { type: 'project.delete', projectId: project.id },
-    error: null,
-    code: null,
-  };
+  });
 }
 
 export function applyProjectOperation(state, op, options = {}) {
@@ -351,38 +336,37 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleRenameProject(state, op, now);
     case 'project.delete':
       return handleDeleteProject(state, op);
-    case 'project.restore':
-      return handleRestoreProject(state, op);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }
 }
 
-function mergeChanges(target, addition) {
-  for (const [storeName, items] of Object.entries(addition.put || {})) {
-    if (!items?.length) continue;
-    const map = new Map((target.put[storeName] || []).map(item => [item.id ?? item.key, item]));
-    const removeSet = new Set(target.remove[storeName] || []);
-    for (const item of items) {
-      const id = item.id ?? item.key;
-      removeSet.delete(id);
-      map.set(id, item);
-    }
-    target.put[storeName] = [...map.values()];
-    if (removeSet.size) target.remove[storeName] = [...removeSet];
-    else delete target.remove[storeName];
-  }
-  for (const [storeName, ids] of Object.entries(addition.remove || {})) {
-    if (!ids?.length) continue;
-    const putMap = new Map((target.put[storeName] || []).map(item => [item.id ?? item.key, item]));
-    const removeSet = new Set(target.remove[storeName] || []);
-    for (const id of ids) {
+function reconcileStoreChanges(target, storeName, entries, isRemove) {
+  if (!entries?.length) return;
+  const putMap = new Map((target.put[storeName] || []).map(item => [item.id ?? item.key, item]));
+  const removeSet = new Set(target.remove[storeName] || []);
+  for (const entry of entries) {
+    const id = isRemove ? entry : (entry.id ?? entry.key);
+    if (isRemove) {
       putMap.delete(id);
       removeSet.add(id);
+    } else {
+      removeSet.delete(id);
+      putMap.set(id, entry);
     }
-    if (putMap.size) target.put[storeName] = [...putMap.values()];
-    else delete target.put[storeName];
-    target.remove[storeName] = [...removeSet];
+  }
+  if (putMap.size) target.put[storeName] = [...putMap.values()];
+  else delete target.put[storeName];
+  if (removeSet.size) target.remove[storeName] = [...removeSet];
+  else delete target.remove[storeName];
+}
+
+function mergeChanges(target, addition) {
+  for (const [storeName, items] of Object.entries(addition.put || {})) {
+    reconcileStoreChanges(target, storeName, items, false);
+  }
+  for (const [storeName, ids] of Object.entries(addition.remove || {})) {
+    reconcileStoreChanges(target, storeName, ids, true);
   }
   if (addition.removeAnnotationsFor?.length) {
     target.removeAnnotationsFor = [...new Set([...target.removeAnnotationsFor, ...addition.removeAnnotationsFor])];
@@ -425,8 +409,7 @@ export function applyProjectOperations(state, ops, options = {}) {
 }
 
 export function createProjectExecutor(commit) {
-  async function runOne(state, op, options = {}) {
-    const outcome = applyProjectOperation(state, op, options);
+  async function execute(state, outcome, options = {}) {
     if (!outcome.ok) {
       if (options.throwOnError !== false) throw new Error(outcome.error);
       return outcome;
@@ -438,18 +421,8 @@ export function createProjectExecutor(commit) {
     return outcome;
   }
 
-  async function runBatch(state, ops, options = {}) {
-    const outcome = applyProjectOperations(state, ops, options);
-    if (!outcome.ok) {
-      if (options.throwOnError !== false) throw new Error(outcome.error);
-      return outcome;
-    }
-    if (typeof commit === 'function') await commit(outcome.changes);
-    for (const name of PROJECT_COLLECTIONS) {
-      state[name] = outcome.nextState[name];
-    }
-    return outcome;
-  }
-
-  return { runOne, runBatch };
+  return {
+    runOne: (state, op, options = {}) => execute(state, applyProjectOperation(state, op, options), options),
+    runBatch: (state, ops, options = {}) => execute(state, applyProjectOperations(state, ops, options), options),
+  };
 }

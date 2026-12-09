@@ -905,11 +905,18 @@ html[data-ui="winui"] .view-toggle {
 }
 
 .project-card {
-  position: relative;
   display: flex;
   flex-direction: column;
+  gap: var(--sp-2);
   min-width: 0;
   padding: var(--card-pad);
+}
+
+.project-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
 }
 
 .project-card-main {
@@ -926,11 +933,6 @@ html[data-ui="winui"] .view-toggle {
 .project-card-main:focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: 4px;
-}
-
-.project-card-main .eyebrow,
-.project-card-title {
-  padding-right: 84px;
 }
 
 .project-card-title {
@@ -982,12 +984,10 @@ html[data-ui="winui"] .view-toggle {
 }
 
 .project-card-actions {
-  position: absolute;
-  top: var(--sp-3);
-  right: var(--sp-3);
   display: flex;
   align-items: center;
   gap: var(--sp-1);
+  flex: none;
 }
 
 .project-topbar {

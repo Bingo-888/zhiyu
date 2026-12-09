@@ -68,8 +68,13 @@ function projectCard(project, state) {
     ? '已完成 ' + summary.completedTasks + ' / ' + summary.totalTasks + ' 个任务点'
     : '暂无任务点';
   return '<article class="surface interactive project-card">'
-    + '<a class="project-card-main" href="#project/' + encodeURIComponent(project.id) + '">'
+    + '<div class="project-card-head">'
     + '<span class="eyebrow">学习项目</span>'
+    + '<div class="project-card-actions">'
+    + iconButton('重命名 ' + project.title, 'edit', 'data-project-action="rename" data-project-id="' + html(project.id) + '"')
+    + iconButton('删除 ' + project.title, 'trash', 'data-project-action="delete" data-project-id="' + html(project.id) + '"', 'danger-icon')
+    + '</div></div>'
+    + '<a class="project-card-main" href="#project/' + encodeURIComponent(project.id) + '">'
     + '<h2 class="project-card-title">' + html(project.title) + '</h2>'
     + '<div class="project-card-progress">'
     + progressBar(summary.percent, project.title + ' 学习进度')
@@ -79,10 +84,6 @@ function projectCard(project, state) {
     + summary.sourceCount + ' 份资料 · ' + summary.chapterCount + ' 个章节</p>'
     + '<p class="project-card-activity">最近活动：' + html(summary.lastActivityLabel) + '</p>'
     + '</a>'
-    + '<div class="project-card-actions">'
-    + iconButton('重命名 ' + project.title, 'edit', 'data-rename-project="' + html(project.id) + '"')
-    + iconButton('删除 ' + project.title, 'trash', 'data-delete-project="' + html(project.id) + '"', 'danger-icon')
-    + '</div>'
     + '</article>';
 }
 
@@ -107,16 +108,14 @@ export function projectsView(content, state, refresh) {
   for (const button of content.querySelectorAll('[data-command="create-project"]')) {
     button.onclick = () => openCreateProjectModal(state, () => refresh());
   }
-  for (const button of content.querySelectorAll('[data-rename-project]')) {
+  for (const button of content.querySelectorAll('[data-project-action]')) {
     button.onclick = () => {
-      const target = state.projects.find(item => item.id === button.dataset.renameProject);
-      openRenameProjectModal(target, state, () => refresh());
-    };
-  }
-  for (const button of content.querySelectorAll('[data-delete-project]')) {
-    button.onclick = () => {
-      const target = state.projects.find(item => item.id === button.dataset.deleteProject);
-      openDeleteProjectModal(target, state, () => refresh());
+      const target = state.projects.find(item => item.id === button.dataset.projectId);
+      if (button.dataset.projectAction === 'rename') {
+        openRenameProjectModal(target, state, () => refresh());
+      } else {
+        openDeleteProjectModal(target, state, () => refresh());
+      }
     };
   }
 }

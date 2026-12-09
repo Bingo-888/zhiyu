@@ -91,7 +91,7 @@ function render() {
 content.addEventListener('click', event => {
   const detailLink = event.target.closest('a[data-detail]');
   if (detailLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-    rememberDetailOrigin(location.hash || '#home', scrollY, detailLink.dataset.detail);
+    rememberDetailOrigin(location.hash || '#projects', scrollY, detailLink.dataset.detail);
     rememberCoverFrame(detailLink.dataset.detail, detailLink.querySelector('.cover-frame'));
   }
   const resourceLink = event.target.closest('a[href^="#resource/"]');

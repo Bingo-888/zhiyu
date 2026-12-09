@@ -50,11 +50,11 @@ function renderHomeTab(project, summary, encodedId) {
     + '</section>'
     + '<section class="section">'
     + empty(
-      '还没有学习任务',
+      '还没有任务点',
       '前往「目录」组织章节和任务点，或从「更多」进入资料、卡片与测验。',
       'toc',
       '<div class="actions">'
-        + link('前往目录', 'project/' + encodedId + '/outline', 'primary', 'arrow')
+        + link('前往目录', 'project/' + encodedId + '/outline', 'soft', 'arrow')
         + link('进入更多', 'project/' + encodedId + '/more', '', 'arrow')
         + '</div>',
     )
@@ -155,12 +155,10 @@ export function projectView(content, state, projectId, rawTab, refresh) {
         + action('删除项目', 'delete-project', 'danger', 'trash'),
     )
     + '<nav class="project-tabs segmented" aria-label="项目页签">'
-    + '<a class="button" href="#project/' + encodedId + '/home" '
-    + (topTab === 'home' ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"') + '>首页</a>'
-    + '<a class="button" href="#project/' + encodedId + '/outline" '
-    + (topTab === 'outline' ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"') + '>目录</a>'
-    + '<a class="button" href="#project/' + encodedId + '/more" '
-    + (topTab === 'more' ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"') + '>更多</a>'
+    + [['home', '首页'], ['outline', '目录'], ['more', '更多']].map(([key, label]) =>
+      '<a class="button" href="#project/' + encodedId + '/' + key + '" '
+      + (topTab === key ? 'aria-current="page" aria-pressed="true"' : 'aria-pressed="false"')
+      + '>' + label + '</a>').join('')
     + '</nav>'
     + body
     + '</div>';

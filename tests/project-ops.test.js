@@ -147,12 +147,7 @@ test('project.delete 标记为危险操作并级联清理项目数据', () => {
   assert.deepEqual(deleted.changes.remove.projects, ['p1']);
   assert.deepEqual(deleted.changes.remove.files, ['s1', 'thumb:s1']);
   assert.deepEqual(deleted.changes.removeAnnotationsFor, ['s1']);
-
-  const restored = applyProjectOperation(deleted.nextState, deleted.inverse);
-  assert.equal(restored.ok, true);
-  assert.equal(restored.nextState.projects.length, 2);
-  assert.equal(restored.nextState.chapters.length, 2);
-  assert.equal(restored.nextState.sources.length, 2);
+  assert.equal(deleted.inverse, null);
 
   const missing = applyProjectOperation(state, { type: 'project.delete', projectId: 'unknown' });
   assert.equal(missing.ok, false);
@@ -217,8 +212,14 @@ test('项目摘要计算进度百分比、最近活动时间与排序', () => {
     chapters: [{ id: 'c1', projectId: 'active', title: '一' }],
     sources: [{ id: 's1', projectId: 'active', title: '讲义' }],
     taskPoints: [
-      { id: 't1', projectId: 'active', chapterId: 'c1', completedAt: now - 120_000 },
+      { id: 't1', projectId: 'active', chapterId: 'c1', completedAt: now - 600_000 },
       { id: 't2', projectId: 'active', chapterId: 'c1', completedAt: null },
+    ],
+    messages: [
+      { id: 'm1', projectId: 'active', createdAt: now - 120_000 },
+    ],
+    attempts: [
+      { id: 'a1', projectId: 'old', submittedAt: now - 300_000 },
     ],
   });
 
@@ -232,5 +233,6 @@ test('项目摘要计算进度百分比、最近活动时间与排序', () => {
   assert.equal(summary.sourceCount, 1);
   assert.equal(summary.chapterCount, 1);
   assert.equal(summary.lastActivityLabel, '2 分钟前');
+  assert.equal(projectSummary(sorted[1], state, now).lastActivityLabel, '5 分钟前');
   assert.equal(formatActivityTime(now - 20_000, now), '刚刚');
 });

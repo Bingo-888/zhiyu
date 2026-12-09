@@ -21,13 +21,8 @@ const STORE_SCHEMA = {
 
 const database = new Promise((resolve, reject) => {
   const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-  request.onupgradeneeded = event => {
+  request.onupgradeneeded = () => {
     const db = request.result;
-    if (event.oldVersion > 0 && event.oldVersion < DATABASE_VERSION) {
-      for (const name of [...db.objectStoreNames]) {
-        db.deleteObjectStore(name);
-      }
-    }
     for (const [name, config] of Object.entries(STORE_SCHEMA)) {
       const store = db.objectStoreNames.contains(name)
         ? request.transaction.objectStore(name)
