@@ -71,6 +71,18 @@ test('PDF：页码范围校验，越界、过多页和类型不符都会在执�
   rejection(pdf, { locator: { kind: 'chapter', chapter: '第一章' } }, /页码范围/);
 });
 
+test('PDF：页数优先用资料记录，缺页范围返回可读错误', () => {
+  const metaPdf = { id: 'pdf-meta', projectId: 'p1', title: '讲义', kind: 'pdf', meta: { pages: 3 } };
+  rejection(metaPdf, { locator: { kind: 'pages', start: 1, end: 4 } }, /页数/);
+
+  const content = { pages: [{ page: 1, text: '第一页文字' }] };
+  const { request } = normalizeReadRequest(metaPdf, { locator: { kind: 'pages', start: 2, end: 3 } });
+  const result = readSourceText(metaPdf, content, request);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'READ_RANGE_NOT_FOUND');
+  assert.match(result.error, /第 2–3 页/);
+});
+
 test('电子书：按章节读取返回章节定位', () => {
   const content = {
     sections: [
@@ -136,17 +148,6 @@ test('视频：按时间段读取字幕并返回时间定位', () => {
   assert.equal(result.chapter, null);
 });
 
-test('视频：按百分比读取字幕时换算成时间范围', () => {
-  const content = {
-    cues: [{ start: 30, end: 33, text: '中间' }, { start: 90, end: 93, text: '后面' }],
-    transcript: '',
-  };
-  const result = read(video, content, { locator: { kind: 'percent', start: 0, end: 10 } });
-  assert.equal(result.ok, true);
-  assert.equal(result.label, '00:00–01:00');
-  assert.equal(result.text, '[00:30] 中间');
-});
-
 test('视频：没有字幕或逐字稿时明确拒绝，不自动转写', () => {
   const { request } = normalizeReadRequest(video, { locator: { kind: 'time', start: 0, end: 60 } });
   const result = readSourceText(video, { cues: [], transcript: '' }, request);
@@ -155,28 +156,27 @@ test('视频：没有字幕或逐字稿时明确拒绝，不自动转写', () =>
   assert.match(result.error, /没有已导入的字幕或逐字稿/);
   assert.match(result.error, /不会自动转写/);
 
-  rejection({ ...video, duration: 0 },
-    { locator: { kind: 'percent', start: 0, end: 10 } }, /时长/);
   rejection(video, { locator: { kind: 'time', start: 0, end: 601 } }, /时长/);
-  rejection(video, { locator: { kind: 'percent', start: 0, end: 101 } }, /百分比/);
-  rejection(video, { locator: { kind: 'pages', start: 1, end: 2 } }, /时间|百分比/);
+  rejection(video, { locator: { kind: 'percent', start: 0, end: 10 } }, /时间/);
+  rejection(video, { locator: { kind: 'pages', start: 1, end: 2 } }, /时间/);
 });
 
-test('视频：没有字幕时回退到逐字稿，按时间前缀筛选', () => {
+test('视频：没有字幕时回退到逐字稿，按时间前缀筛选并合并续行', () => {
   const transcribed = {
     cues: [],
-    transcript: ['[00:05] 第一段', '[00:45] 第二段', '[02:00] 第三段'].join('\n'),
+    transcript: ['[00:05] 第一段', '第一段的续行', '[00:45] 第二段', '[02:00] 第三段'].join('\n'),
   };
   const result = read(video, transcribed, { locator: { kind: 'time', start: 0, end: 60 } });
   assert.equal(result.ok, true);
-  assert.equal(result.text, '[00:05] 第一段\n[00:45] 第二段');
+  assert.equal(result.text, '[00:05] 第一段 第一段的续行\n[00:45] 第二段');
   assert.equal(result.label, '00:00–01:00');
 
-  // 没有时间轴的逐字稿无法定位，返回全文并说明。
+  // 没有时间轴的逐字稿无法定位，返回全文并说明，不能冒充成请求的时间范围。
   const plain = read(video, { cues: [], transcript: '整段逐字稿。' },
     { locator: { kind: 'time', start: 0, end: 60 } });
   assert.equal(plain.ok, true);
   assert.equal(plain.text, '整段逐字稿。');
+  assert.equal(plain.label, '逐字稿');
   assert.match(plain.notice, /没有时间轴/);
 });
 

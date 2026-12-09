@@ -6,8 +6,9 @@
  * 有没有文字由 src/source-reading.js 统一判断并给出明确提示。
  */
 
-import { get } from './store.js';
-import { readSourceText } from './source-reading.js';
+import { get } from '../store.js';
+import { readSourceText } from '../source-reading.js';
+import { flattenToc } from './toc.js';
 
 const MAX_CACHED_DOCUMENTS = 3;
 const pdfDocuments = new Map();
@@ -89,21 +90,10 @@ async function loadPdfContent(source, locator) {
   return { pages };
 }
 
-function flattenToc(items, depth = 0, output = []) {
-  if (!Array.isArray(items)) return output;
-  for (const item of items) {
-    if (!item) continue;
-    const label = String(item.label || item.title || '').replace(/\s+/g, ' ').trim();
-    output.push({ href: item.href || item.url || '', label, depth });
-    flattenToc(item.subitems || item.items, depth + 1, output);
-  }
-  return output;
-}
-
 function bookDocument(source) {
   return cacheDocument(bookDocuments, source.id, async () => {
     const file = await readFile(source);
-    const { makeBook } = await import('../vendor/foliate/view.js');
+    const { makeBook } = await import('../../vendor/foliate/view.js');
     const book = await makeBook(file);
     if (!book) throw new Error('无法解析电子书格式');
     return book;

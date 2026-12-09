@@ -7,8 +7,13 @@
  * 没有文字层或字幕时明确拒绝：0.5.0 不自动转写，也不做 OCR。
  */
 
-import { MAX_BOOK_CHAPTER_LENGTH, formatSeconds } from './outline.js';
-import { timeLabel } from './subtitles.js';
+import {
+  MAX_BOOK_CHAPTER_LENGTH,
+  formatSeconds,
+  normalizeLocator,
+  parseTimeInput,
+} from './outline.js';
+import { subtitleTranscript, timeLabel } from './subtitles.js';
 
 export const MAX_READ_CHARS = 6000;
 export const MAX_READ_PAGES = 12;
@@ -25,10 +30,6 @@ function textOf(value) {
 
 function fail(code, error) {
   return { ok: false, code, error };
-}
-
-function roundOne(value) {
-  return Math.round(value * 10) / 10;
 }
 
 function normalizeText(raw) {
@@ -54,64 +55,34 @@ function acceptRequest(source, locator, offset) {
 }
 
 function pdfLocator(source, locator) {
-  const start = Math.round(Number(locator.start));
-  const end = Math.round(Number(locator.end));
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start) {
-    return fail('INVALID_RANGE', '页码范围无效，起始页需从 1 开始且结束页不小于起始页');
-  }
-  const pageCount = Number(source.pageCount);
-  if (Number.isFinite(pageCount) && pageCount > 0 && end > pageCount) {
-    return fail('INVALID_RANGE', '结束页不能超过资料页数 ' + pageCount);
-  }
-  if (end - start + 1 > MAX_READ_PAGES) {
+  const checked = normalizeLocator(source, locator);
+  if (!checked.ok) return checked;
+  if (checked.locator.end - checked.locator.start + 1 > MAX_READ_PAGES) {
     return fail('RANGE_TOO_LARGE', '一次最多读取 ' + MAX_READ_PAGES + ' 页，请分批读取');
   }
-  return { ok: true, locator: { kind: 'pages', start, end } };
+  return checked;
 }
 
-function bookLocator(locator) {
-  if (locator.kind === 'chapter') {
-    const chapter = textOf(locator.chapter).trim();
-    if (!chapter) return fail('INVALID_RANGE', '请填写电子书章节');
-    if (chapter.length > MAX_BOOK_CHAPTER_LENGTH) {
-      return fail('INVALID_RANGE', '电子书章节不能超过 ' + MAX_BOOK_CHAPTER_LENGTH + ' 个字');
-    }
-    return { ok: true, locator: { kind: 'chapter', chapter } };
-  }
+function bookLocator(source, locator) {
   if (locator.kind === 'cfi') {
     const cfi = textOf(locator.cfi).trim();
     if (!cfi) return fail('INVALID_RANGE', '请填写电子书 CFI 定位');
     if (cfi.length > MAX_READ_CFI_LENGTH) return fail('INVALID_RANGE', 'CFI 定位过长');
     return { ok: true, locator: { kind: 'cfi', cfi } };
   }
-  return fail('RANGE_KIND_MISMATCH', '电子书资料需按章节或 CFI 读取');
+  const checked = normalizeLocator(source, locator);
+  if (!checked.ok) {
+    // 章节范围之外的定位（例如页码）对电子书没有意义，给出专门的提示。
+    return checked.code === 'RANGE_KIND_MISMATCH'
+      ? fail('RANGE_KIND_MISMATCH', '电子书资料需按章节或 CFI 读取')
+      : checked;
+  }
+  return checked;
 }
 
 function videoLocator(source, locator) {
-  const duration = Number(source.duration);
-  if (locator.kind === 'time') {
-    const start = roundOne(Number(locator.start));
-    const end = roundOne(Number(locator.end));
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
-      return fail('INVALID_RANGE', '视频时间范围无效，结束时间需大于开始时间');
-    }
-    if (Number.isFinite(duration) && duration > 0 && end > duration + 0.5) {
-      return fail('INVALID_RANGE', '结束时间不能超过视频时长 ' + formatSeconds(duration));
-    }
-    return { ok: true, locator: { kind: 'time', start, end } };
-  }
-  if (locator.kind === 'percent') {
-    const start = roundOne(Number(locator.start));
-    const end = roundOne(Number(locator.end));
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > 100 || end <= start) {
-      return fail('INVALID_RANGE', '视频百分比范围需在 0–100 之间，且结束大于开始');
-    }
-    if (!Number.isFinite(duration) || duration <= 0) {
-      return fail('INVALID_RANGE', '资料还没有时长，无法按百分比读取，请改用时间范围');
-    }
-    return { ok: true, locator: { kind: 'percent', start, end } };
-  }
-  return fail('RANGE_KIND_MISMATCH', '视频资料需按时间或百分比读取');
+  if (locator.kind !== 'time') return fail('RANGE_KIND_MISMATCH', '视频资料需按时间范围读取');
+  return normalizeLocator(source, locator);
 }
 
 /**
@@ -137,7 +108,7 @@ export function normalizeReadRequest(source, raw) {
 
   const checked = source.kind === 'pdf'
     ? pdfLocator(source, locator)
-    : source.kind === 'book' ? bookLocator(locator) : videoLocator(source, locator);
+    : source.kind === 'book' ? bookLocator(source, locator) : videoLocator(source, locator);
   if (!checked.ok) return checked;
   return acceptRequest(source, checked.locator, offset.offset);
 }
@@ -152,9 +123,19 @@ function pdfContent(source, content, locator) {
     const page = Math.round(Number(row?.page));
     if (Number.isFinite(page)) pages.set(page, normalizeText(row?.text));
   }
+  // 只返回提取到的页，避免资料页数未知时把不存在的页码当成空白页。
+  const available = [];
+  for (let page = locator.start; page <= locator.end; page += 1) {
+    if (pages.has(page)) available.push(page);
+  }
+  if (!available.length) {
+    return fail('READ_RANGE_NOT_FOUND',
+      '「' + textOf(source.title) + '」没有' + pageLabel(locator.start, locator.end)
+      + '，可能页数信息不完整或尚未打开过这份资料。');
+  }
   const blocks = [];
   let hasText = false;
-  for (let page = locator.start; page <= locator.end; page += 1) {
+  for (const page of available) {
     const text = pages.get(page) || '';
     if (text) hasText = true;
     blocks.push('[第 ' + page + ' 页]\n' + (text || '（本页没有文字层）'));
@@ -254,30 +235,9 @@ function bookContent(source, content, locator) {
   };
 }
 
-function parseTimeLabel(raw) {
-  const parts = String(raw).split(':').map(Number);
-  if (!parts.length || parts.some(part => !Number.isFinite(part))) return Number.NaN;
-  return parts.reduce((total, part) => total * 60 + part, 0);
-}
-
-function cueLine(cue) {
-  return '[' + timeLabel(cue.start) + '] ' + cue.text.replace(/\s*\n\s*/g, ' ').trim();
-}
-
 function videoContent(source, content, locator) {
-  const duration = Number(source.duration);
-  let start;
-  let end;
-  if (locator.kind === 'time') {
-    start = locator.start;
-    end = locator.end;
-  } else {
-    if (!Number.isFinite(duration) || duration <= 0) {
-      return fail('INVALID_RANGE', '资料还没有时长，无法按百分比读取');
-    }
-    start = roundOne(duration * locator.start / 100);
-    end = roundOne(duration * locator.end / 100);
-  }
+  const start = locator.start;
+  const end = locator.end;
   const label = formatSeconds(start) + '–' + formatSeconds(end);
   const cues = asArray(content?.cues)
     .map(cue => ({
@@ -293,7 +253,7 @@ function videoContent(source, content, locator) {
     if (!selected.length) {
       return fail('READ_RANGE_EMPTY', '该时间段内没有字幕或逐字稿（' + label + '）');
     }
-    return { ok: true, text: selected.map(cueLine).join('\n'), label, chapter: null };
+    return { ok: true, text: subtitleTranscript(selected), label, chapter: null };
   }
 
   const transcript = normalizeText(content?.transcript);
@@ -302,21 +262,27 @@ function videoContent(source, content, locator) {
       '「' + textOf(source.title) + '」没有已导入的字幕或逐字稿，AI 无法读取；'
       + '不会自动转写，请先导入 SRT/VTT 字幕或逐字稿。');
   }
-  const lines = transcript.split('\n').map(line => line.trim()).filter(Boolean);
-  const stamped = lines.map(line => {
+  // 逐字稿按 "[时:分:秒]" 行分块；块内的续行跟随该时间点。
+  const blocks = [];
+  let current = null;
+  for (const line of transcript.split('\n').map(item => item.trim()).filter(Boolean)) {
     const match = /^\[([\d:]+)\]\s*(.*)$/.exec(line);
-    if (!match) return null;
-    const at = parseTimeLabel(match[1]);
-    return Number.isFinite(at) ? { at, text: match[2] || line } : null;
-  });
-  if (stamped.every(Boolean)) {
-    const selected = stamped.filter(row => row.at >= start && row.at <= end);
+    const at = match ? parseTimeInput(match[1]) : Number.NaN;
+    if (Number.isFinite(at)) {
+      current = { at, lines: [match[2] || line] };
+      blocks.push(current);
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  if (blocks.length) {
+    const selected = blocks.filter(block => block.at >= start && block.at <= end);
     if (!selected.length) {
       return fail('READ_RANGE_EMPTY', '该时间段内没有字幕或逐字稿（' + label + '）');
     }
     return {
       ok: true,
-      text: selected.map(row => '[' + timeLabel(row.at) + '] ' + row.text).join('\n'),
+      text: selected.map(block => '[' + timeLabel(block.at) + '] ' + block.lines.join(' ')).join('\n'),
       label,
       chapter: null,
     };
@@ -324,7 +290,7 @@ function videoContent(source, content, locator) {
   return {
     ok: true,
     text: transcript,
-    label,
+    label: '逐字稿',
     chapter: null,
     notice: '逐字稿没有时间轴，无法按时间段截取，已返回全部文字。',
   };

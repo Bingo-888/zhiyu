@@ -19,6 +19,7 @@ import {
   HIGHLIGHT_COLORS, annotationColor, createAnnotation, findBookmark,
   groupAnnotations, normalizeAnnotation, sortAnnotations,
 } from './annotations.js';
+import { flattenToc } from './toc.js';
 
 const NAV_TABS = Object.freeze([
   { id: 'toc', label: '目录' },
@@ -54,18 +55,6 @@ function button(label, className = 'button small', glyph = '') {
   if (glyph) node.innerHTML = icon(glyph);
   if (label) node.append(document.createTextNode(label));
   return node;
-}
-
-function flattenToc(items, depth = 0, output = []) {
-  if (!Array.isArray(items)) return output;
-  for (const item of items) {
-    if (!item) continue;
-    const href = item.href || item.url || '';
-    const label = clean(item.label || item.title || '未命名章节', 240);
-    output.push({ href, label, depth });
-    flattenToc(item.subitems || item.items, depth + 1, output);
-  }
-  return output;
 }
 
 function readRootPalette() {

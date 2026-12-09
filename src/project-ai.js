@@ -19,10 +19,12 @@ import {
 import { isDangerousOperation } from './project-ops.js';
 import { newMessage } from './conversations.js';
 import { chatMessagesRequest, responseText } from './ai.js';
-import { normalizeReadRequest } from './source-reading.js';
+import { normalizeReadRequest, MAX_READ_PAGES, MAX_READ_CHARS } from './source-reading.js';
 
 export const MAX_OPERATIONS_PER_ROUND = 8;
 export const MAX_ASSISTANT_ROUNDS = 6;
+// 一次对话轮次最多回填给模型的资料文字量，避免连续读取撑爆上下文。
+export const MAX_READ_CHARS_PER_TURN = MAX_READ_CHARS * 4;
 // 模型输出不合规时先要求修复一次；仍失败就把可读错误交给用户，不写项目。
 export const MAX_REPAIR_ATTEMPTS = 1;
 // 一轮操作超出上限时单独要求模型分批，不占用修复次数。
@@ -129,8 +131,8 @@ export const ASSISTANT_OPERATIONS = {
     fields: { sourceId: 'id', locator: 'locator', offset: 'offset' },
     required: ['sourceId', 'locator'],
     hint: 'sourceId：资料 id。locator 按资料类型：PDF {kind:"pages",start,end}'
-      + '（一次最多 12 页）；电子书 {kind:"chapter",chapter} 或 {kind:"cfi",cfi}；'
-      + '视频 {kind:"time",start,end}（秒）或 {kind:"percent",start,end}。'
+      + '（一次最多 ' + MAX_READ_PAGES + ' 页）；电子书 {kind:"chapter",chapter} 或 {kind:"cfi",cfi}；'
+      + '视频 {kind:"time",start,end}（秒）。'
       + 'offset：长内容被截断后继续读取时，用上一次结果里的 nextOffset。',
     example: {
       type: 'source.read',
@@ -531,7 +533,13 @@ export function buildChatMessages(history, { limit = MAX_HISTORY_MESSAGES } = {}
   // Anthropic 要求对话从用户消息开始：截断窗口落在助手消息时向后让一条。
   while (recent.length && recent[0].role === 'assistant') recent = recent.slice(1);
   const messages = [];
-  for (const message of recent) {
+  // 只回放最近一次读取的文字，更早的读取保留摘要，避免上下文无限增长。
+  let lastReadIndex = -1;
+  recent.forEach((message, index) => {
+    if (message.role === 'assistant'
+      && asArray(message.results).some(result => textOf(result?.text))) lastReadIndex = index;
+  });
+  for (const [position, message] of recent.entries()) {
     if (message.role === 'user') {
       const content = textOf(message.text).trim();
       if (content) messages.push({ role: 'user', content });
@@ -545,11 +553,12 @@ export function buildChatMessages(history, { limit = MAX_HISTORY_MESSAGES } = {}
     if (content) messages.push({ role: 'assistant', content });
     const results = asArray(message.results);
     if (results.length) {
+      const replayText = position === lastReadIndex;
       messages.push({
         role: 'user',
         content: '项目操作执行结果（应用自动回填）：\n'
           + results.map((result, index) => (index + 1) + '. ' + textOf(result?.message)
-            + (textOf(result?.text) ? '\n' + textOf(result.text) : '')).join('\n'),
+            + (replayText && textOf(result?.text) ? '\n' + textOf(result.text) : '')).join('\n'),
       });
     }
   }
@@ -648,8 +657,10 @@ async function executeRead(read, op) {
   return outcome;
 }
 
-/** 顺序执行一批操作；一个失败后其余标记为未执行，结果全部回填给模型。 */
-async function executeBatch(operations, { state, execute, read, now, offset = 0 }) {
+/** 顺序执行一批操作；一个写入失败后其余标记为未执行，结果全部回填给模型。 */
+async function executeBatch(operations, {
+  state, execute, read, readBudget, now, offset = 0,
+}) {
   const results = [];
   let stopped = false;
   for (const [position, op] of operations.entries()) {
@@ -669,10 +680,21 @@ async function executeBatch(operations, { state, execute, read, now, offset = 0 
     let outcome;
     try {
       if (op.type === 'source.read') {
-        outcome = await executeRead(read, op);
-        if (outcome.ok) {
-          const source = asArray(state?.sources).find(item => item?.id === op.sourceId);
-          outcome = { ...outcome, sourceId: op.sourceId, sourceTitle: textOf(source?.title) };
+        if (readBudget && readBudget.remaining <= 0) {
+          outcome = {
+            ok: false,
+            code: 'READ_LIMIT',
+            error: '本轮读取的文字已达上限，请先基于已读内容回答，下一轮再继续读取',
+          };
+        } else {
+          outcome = await executeRead(read, op);
+          if (outcome.ok) {
+            const source = sourceInProject(state, op.projectId, op.sourceId);
+            outcome = { ...outcome, sourceId: op.sourceId, sourceTitle: textOf(source?.title) };
+            if (readBudget) {
+              readBudget.remaining -= Number(outcome.chars) || textOf(outcome.text).length;
+            }
+          }
         }
       } else {
         outcome = await execute(state, op, { now: now(), throwOnError: false });
@@ -682,7 +704,8 @@ async function executeBatch(operations, { state, execute, read, now, offset = 0 
     }
     const result = summarizeOperation(op, outcome, index);
     results.push(result);
-    if (!result.ok) stopped = true;
+    // 读取失败只影响这次读取本身；写入失败仍然中止同一批后面的写入。
+    if (!result.ok && op.type !== 'source.read') stopped = true;
   }
   return results;
 }
@@ -737,6 +760,7 @@ export async function runAssistantTurn({
   let repairs = 0;
   let batchRequests = 0;
   let rounds = 0;
+  const readBudget = { remaining: MAX_READ_CHARS_PER_TURN };
 
   const persist = async fields => {
     const message = newMessage({
@@ -787,7 +811,9 @@ export async function runAssistantTurn({
       if (dangerIndex !== -1) {
         // 危险操作之前的普通操作直接执行；确认卡只暂停从危险操作开始的这一批。
         const head = operations.slice(0, dangerIndex);
-        const results = head.length ? await executeBatch(head, { state, execute, read, now }) : [];
+        const results = head.length ? await executeBatch(head, {
+          state, execute, read, readBudget, now,
+        }) : [];
         const message = await persist({
           role: 'assistant', text: reply, operations, results,
           status: 'pending', pendingFrom: dangerIndex,
@@ -795,7 +821,9 @@ export async function runAssistantTurn({
         return { status: 'pending', message, messages: created };
       }
     }
-    const results = await executeBatch(operations, { state, execute, read, now });
+    const results = await executeBatch(operations, {
+      state, execute, read, readBudget, now,
+    });
     await persist({ role: 'assistant', text: reply, operations, results, status: 'done' });
   }
   return { status: 'limit', messages: created };
@@ -821,8 +849,10 @@ export async function resumeAssistantTurn({
   requireFunction(record, '消息保存器');
   const from = pendingFromOf(message);
   const head = asArray(message.results);
+  const used = head.reduce((total, result) => total + textOf(result?.text).length, 0);
+  const readBudget = { remaining: Math.max(0, MAX_READ_CHARS_PER_TURN - used) };
   const tail = await executeBatch(asArray(message.operations).slice(from), {
-    state, execute, read, now, offset: from,
+    state, execute, read, readBudget, now, offset: from,
   });
   const updated = {
     ...message, results: [...head, ...tail], status: 'done', pendingFrom: 0,

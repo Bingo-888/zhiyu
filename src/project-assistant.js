@@ -21,7 +21,7 @@ import {
   nextMessageSeq, touchConversation,
 } from './conversations.js';
 import { executeProjectOperation } from './project-store.js';
-import { readProjectSource } from './source-text.js';
+import { readProjectSource } from './reader/source-text.js';
 
 const openProjects = new Set();
 const activeConversations = new Map();

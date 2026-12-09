@@ -5,6 +5,7 @@ import {
   MAX_ASSISTANT_ROUNDS,
   MAX_BATCH_ATTEMPTS,
   MAX_OPERATIONS_PER_ROUND,
+  MAX_READ_CHARS_PER_TURN,
   MAX_REPAIR_ATTEMPTS,
   buildChatMessages,
   cancelPendingTurn,
@@ -214,6 +215,29 @@ test('上下文过长时截断，模型历史保留操作结果并跳过无效�
   assert.equal(messages[2].role, 'user');
   assert.match(messages[2].content, /创建章节成功/);
   assert.equal(messages.length, 3, '无效回复不进入模型上下文');
+});
+
+test('模型历史只回放最近一次读取的文字，更早的读取保留摘要', () => {
+  const messages = buildChatMessages([
+    { id: 'm1', role: 'user', text: '读第一章', createdAt: 1 },
+    {
+      id: 'm2', role: 'assistant', text: '读好了', createdAt: 2,
+      operations: [{ type: 'source.read' }],
+      results: [{ ok: true, message: '已读取「书」第一章', text: '旧的读取文字' }],
+    },
+    { id: 'm3', role: 'user', text: '再读第二章', createdAt: 3 },
+    {
+      id: 'm4', role: 'assistant', text: '也读好了', createdAt: 4,
+      operations: [{ type: 'source.read' }],
+      results: [{ ok: true, message: '已读取「书」第二章', text: '新的读取文字' }],
+    },
+    { id: 'm5', role: 'user', text: '总结一下', createdAt: 5 },
+    { id: 'm6', role: 'assistant', text: '结论', createdAt: 6, operations: [] },
+  ]);
+  const joined = messages.map(message => message.content).join('\n');
+  assert.doesNotMatch(joined, /旧的读取文字/, '更早的读取文字不再进入模型上下文');
+  assert.match(joined, /新的读取文字/);
+  assert.match(joined, /已读取「书」第一章/);
 });
 
 test('模型历史从用户消息开始，避免 Anthropic 拒绝 assistant 开头的对话', () => {
@@ -679,12 +703,13 @@ test('对话循环：source.read 读取资料并把文字回填给模型，不�
   assert.match(feedback.content, /行列式定义/);
 });
 
-test('对话循环：读取失败或没有读取能力时作为结果回填，模型仍可继续', async () => {
+test('对话循环：读取失败或没有读取能力时作为结果回填，不阻塞同批写入', async () => {
   const fixture = loopFixture({
     replies: [
-      assistantReply('读扫描件', [{
-        type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 },
-      }]),
+      assistantReply('读扫描件再建章', [
+        { type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+        { type: 'chapter.create', id: 'ch-scan', title: '继续建章' },
+      ]),
       assistantReply('这份 PDF 没有文字层，请先识别文字。', []),
     ],
   });
@@ -697,6 +722,8 @@ test('对话循环：读取失败或没有读取能力时作为结果回填，�
   assert.equal(result.status, 'done');
   assert.equal(fixture.recorded[0].results[0].ok, false);
   assert.match(fixture.recorded[0].results[0].message, /没有文字层/);
+  assert.equal(fixture.recorded[0].results[1].ok, true, '读取失败不应阻止同一批里的写入');
+  assert.ok(fixture.state.chapters.some(chapter => chapter.id === 'ch-scan'));
   assert.match(fixture.requests[1].body.messages.at(-1).content, /没有文字层/);
 
   const noReader = loopFixture({
@@ -711,6 +738,28 @@ test('对话循环：读取失败或没有读取能力时作为结果回填，�
   assert.equal(fallback.status, 'done');
   assert.equal(noReader.recorded[0].results[0].ok, false);
   assert.match(noReader.recorded[0].results[0].message, /无法读取/);
+});
+
+test('对话循环：同一轮读取的文字总量有上限，超出的读取被拒绝', async () => {
+  const operations = Array.from({ length: 5 }, () => ({
+    type: 'source.read', sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 1 },
+  }));
+  const fixture = loopFixture({
+    replies: [assistantReply('连续读取', operations), assistantReply('先总结已读内容。', [])],
+  });
+  const chunk = 'x'.repeat(MAX_READ_CHARS_PER_TURN / 4);
+  const result = await runAssistantTurn({
+    ...fixture.options,
+    read: async () => ({
+      ok: true, text: chunk, label: '第 1 页', chars: chunk.length,
+      totalChars: chunk.length, truncated: false, nextOffset: null,
+    }),
+  });
+  assert.equal(result.status, 'done');
+  const results = fixture.recorded[0].results;
+  assert.deepEqual(results.slice(0, 4).map(item => item.ok), [true, true, true, true]);
+  assert.equal(results[4].ok, false);
+  assert.match(results[4].message, /本轮|上限/);
 });
 
 test('对话循环：读取和写入按模型给出的顺序执行，结果索引连续', async () => {

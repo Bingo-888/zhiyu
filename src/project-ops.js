@@ -35,6 +35,7 @@ export const OPERATION_SPECS = {
   'project.delete': { danger: true, label: '删除项目' },
   'source.create': { danger: false, label: '导入资料' },
   'source.progress': { danger: false, label: '更新资料进度' },
+  'source.read': { danger: false, label: '读取资料' },
   'source.remove': { danger: true, label: '移除资料' },
   'chapter.create': { danger: false, label: '创建章节' },
   // 跨父章节移动会改变学习顺序，按危险操作处理；同级上移/下移不是。

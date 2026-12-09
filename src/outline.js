@@ -240,19 +240,18 @@ function fail(code, error) {
   return { ok: false, code, error };
 }
 
-export function normalizeMaterial(source, raw) {
+/**
+ * 校验资料内的定位范围：视频时间/百分比、PDF 页码、电子书章节。
+ * 任务点的完成范围和 AI 的资料读取共用这一套规则，错误文案保持一致。
+ */
+export function normalizeLocator(source, locator) {
   if (!source || typeof source !== 'object' || typeof source.id !== 'string' || !source.id) {
-    return fail('SOURCE_NOT_FOUND', '找不到任务点引用的资料');
+    return fail('SOURCE_NOT_FOUND', '找不到指定的资料');
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return fail('INVALID_MATERIAL', '请选择任务点引用的资料');
-  }
-  const locator = raw.locator;
   if (!locator || typeof locator !== 'object' || Array.isArray(locator)) {
-    return fail('INVALID_MATERIAL', '请设置任务点的资料范围');
+    return fail('INVALID_RANGE', '请设置资料范围');
   }
   const kind = source.kind;
-  let normalized;
   if (kind === 'video') {
     if (locator.kind === 'time') {
       const start = roundOne(Number(locator.start));
@@ -260,47 +259,62 @@ export function normalizeMaterial(source, raw) {
       if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
         return fail('INVALID_RANGE', '视频时间范围无效，结束时间需大于开始时间');
       }
-      const duration = Number(source.duration);
-      if (Number.isFinite(duration) && duration > 0 && end > duration + 0.5) {
+      const duration = Number(source.duration) || Number(source.meta?.duration) || 0;
+      if (duration > 0 && end > duration + 0.5) {
         return fail('INVALID_RANGE', '结束时间不能超过视频时长 ' + formatSeconds(duration));
       }
-      normalized = { kind: 'time', start, end };
-    } else if (locator.kind === 'percent') {
+      return { ok: true, locator: { kind: 'time', start, end } };
+    }
+    if (locator.kind === 'percent') {
       const start = roundOne(Number(locator.start));
       const end = roundOne(Number(locator.end));
       if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > 100 || end <= start) {
         return fail('INVALID_RANGE', '视频百分比范围需在 0–100 之间，且结束大于开始');
       }
-      normalized = { kind: 'percent', start, end };
-    } else {
-      return fail('RANGE_KIND_MISMATCH', '视频任务点需设置时间或百分比范围');
+      return { ok: true, locator: { kind: 'percent', start, end } };
     }
-  } else if (kind === 'pdf') {
-    if (locator.kind !== 'pages') return fail('RANGE_KIND_MISMATCH', 'PDF 任务点需设置页码范围');
+    return fail('RANGE_KIND_MISMATCH', '视频资料需设置时间或百分比范围');
+  }
+  if (kind === 'pdf') {
+    if (locator.kind !== 'pages') return fail('RANGE_KIND_MISMATCH', 'PDF 资料需设置页码范围');
     const start = Math.round(Number(locator.start));
     const end = Math.round(Number(locator.end));
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start) {
       return fail('INVALID_RANGE', '页码范围无效，起始页需从 1 开始且结束页不小于起始页');
     }
-    const pageCount = Number(source.pageCount);
-    if (Number.isFinite(pageCount) && pageCount > 0 && end > pageCount) {
+    const pageCount = Number(source.pageCount) || Number(source.meta?.pages) || 0;
+    if (pageCount > 0 && end > pageCount) {
       return fail('INVALID_RANGE', '结束页不能超过资料页数 ' + pageCount);
     }
-    normalized = { kind: 'pages', start, end };
-  } else if (kind === 'book') {
-    if (locator.kind !== 'chapter') return fail('RANGE_KIND_MISMATCH', '电子书任务点需设置章节');
+    return { ok: true, locator: { kind: 'pages', start, end } };
+  }
+  if (kind === 'book') {
+    if (locator.kind !== 'chapter') return fail('RANGE_KIND_MISMATCH', '电子书资料需设置章节');
     const chapter = typeof locator.chapter === 'string' ? locator.chapter.trim() : '';
     if (!chapter) return fail('INVALID_RANGE', '请填写电子书章节');
     if (chapter.length > MAX_BOOK_CHAPTER_LENGTH) {
       return fail('INVALID_RANGE', '电子书章节不能超过 ' + MAX_BOOK_CHAPTER_LENGTH + ' 个字');
     }
-    normalized = { kind: 'chapter', chapter };
-  } else {
-    return fail('UNSUPPORTED_SOURCE_KIND', '不支持的资料类型');
+    return { ok: true, locator: { kind: 'chapter', chapter } };
   }
+  return fail('UNSUPPORTED_SOURCE_KIND', '不支持的资料类型');
+}
+
+export function normalizeMaterial(source, raw) {
+  if (!source || typeof source !== 'object' || typeof source.id !== 'string' || !source.id) {
+    return fail('SOURCE_NOT_FOUND', '找不到任务点引用的资料');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return fail('INVALID_MATERIAL', '请选择任务点引用的资料');
+  }
+  if (!raw.locator || typeof raw.locator !== 'object' || Array.isArray(raw.locator)) {
+    return fail('INVALID_MATERIAL', '请设置任务点的资料范围');
+  }
+  const checked = normalizeLocator(source, raw.locator);
+  if (!checked.ok) return checked;
 
   const provided = raw.target && typeof raw.target === 'object' ? Number(raw.target.percent) : Number.NaN;
-  const targetPercent = Number.isFinite(provided) ? Math.round(provided) : (kind === 'video' ? 90 : 100);
+  const targetPercent = Number.isFinite(provided) ? Math.round(provided) : (source.kind === 'video' ? 90 : 100);
   if (!Number.isFinite(targetPercent) || targetPercent < 1 || targetPercent > 100) {
     return fail('INVALID_TARGET', '完成标准需在 1–100 之间');
   }
@@ -308,7 +322,7 @@ export function normalizeMaterial(source, raw) {
     ok: true,
     material: {
       sourceId: source.id,
-      locator: normalized,
+      locator: checked.locator,
       target: { percent: targetPercent },
     },
   };
