@@ -47,6 +47,16 @@
   --cover-badge-bg: rgba(17, 17, 17, .62);
   --cover-badge-fg: #ffffff;
   --skeleton-shine: rgba(255, 255, 255, .62);
+
+  --preview-light-bg: #f5f3f7;
+  --preview-light-rail: #e6e0ee;
+  --preview-light-bar: #5b4b8a;
+  --preview-light-card: #ffffff;
+  --preview-light-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+  --preview-dark-bg: #18171c;
+  --preview-dark-rail: #27242e;
+  --preview-dark-bar: #8fd3ff;
+  --preview-dark-card: #2c2a33;
 }
 
 /* --------------------------------------------------------------------------
@@ -461,6 +471,9 @@ html[data-ui="winui"] {
   --cover-radius: var(--radius-card);
   --cover-shadow: 0 2px 6px rgba(0, 0, 0, .10);
   --badge-radius: var(--radius-sm);
+
+  --storage-covers: #0f766e;
+  --storage-other: rgba(0, 0, 0, .28);
 }
 
 /* WinUI dark overrides for the 0.4.0 surface tokens. Raw brushes are above;
@@ -478,6 +491,9 @@ html[data-ui="winui"][data-mode="dark"] {
 
   --cover-shadow: 0 2px 6px rgba(0, 0, 0, .34);
   --skeleton-shine: rgba(255, 255, 255, .16);
+
+  --storage-covers: #4fd1c5;
+  --storage-other: rgba(255, 255, 255, .30);
 }
 
 /* --------------------------------------------------------------------------
@@ -645,6 +661,9 @@ html[data-ui="md3"] {
   --cover-radius: var(--radius-card);
   --cover-shadow: 0 4px 12px rgba(0, 0, 0, .14);
   --badge-radius: var(--radius-pill);
+
+  --storage-covers: var(--md-tertiary);
+  --storage-other: var(--md-outline);
 }
 
 /* MD3 dark overrides for hardcoded 0.4.0 surface values. */
@@ -661,4 +680,7 @@ html[data-ui="md3"][data-mode="dark"] {
 
   --cover-shadow: 0 4px 14px rgba(0, 0, 0, .48);
   --skeleton-shine: rgba(255, 255, 255, .15);
+
+  --storage-covers: var(--md-tertiary);
+  --storage-other: var(--md-outline);
 }

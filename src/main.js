@@ -4,6 +4,7 @@ import { heading, html, icon, notice, report } from './ui.js';
 import { resourceView } from './resource-view.js';
 import { importProjectSources } from './project-sources.js';
 import { settingsView } from './studio.js';
+import { getSettingsCategory } from './settings-model.js';
 import { projectsView } from './projects-view.js';
 import { projectView } from './project-view.js';
 import { prefillAssistant } from './project-assistant.js';
@@ -66,11 +67,14 @@ function render() {
   const readingResource = isReaderKind(resource?.kind);
   const immersive = route === 'reader' || (route === 'resource' && readingResource);
   document.body.classList.toggle('reader-active', immersive);
+  const settingsCategory = route === 'settings' ? getSettingsCategory(id) : null;
   document.title = route === 'reader'
     ? '阅读 · 知屿'
     : route === 'project'
       ? (project?.title ? project.title + ' · 知屿' : '项目 · 知屿')
-      : route === 'settings' ? '设置 · 知屿' : '知屿';
+      : route === 'settings'
+        ? (settingsCategory ? settingsCategory.title + ' · 设置 · 知屿' : '设置 · 知屿')
+        : '知屿';
   const parent = route === 'settings' ? 'settings' : 'projects';
   for (const link of nav.querySelectorAll('a')) {
     if (link.hash === '#' + parent) link.setAttribute('aria-current', 'page');
@@ -89,7 +93,7 @@ function render() {
     case 'reader':
       resourceView(content, state, id, signal, { readerWindow: true }).catch(report);
       break;
-    case 'settings': settingsView(content, state, render, signal); break;
+    case 'settings': settingsView(content, state, render, signal, id); break;
     default: projectsView(content, state, render);
   }
 }

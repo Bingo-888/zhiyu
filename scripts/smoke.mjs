@@ -1315,9 +1315,53 @@ async function browse(page, destination) {
   await page.getByRole('link', { name: '目录', exact: true }).click();
   assert.equal(await page.locator('.outline-task-point.is-complete').count(), 2, '目录页应显示两个已完成任务点');
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
+  await page.locator('[data-settings-category="reading"]').click();
+  await page.locator('[data-settings-panel="reading"]').waitFor();
   assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'kai');
   assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), String(fontSize));
   assert.equal(await page.locator('.reader-settings-form [name=layout]').inputValue(), 'scroll');
+  // 新控件交互并自动保存：切换对齐方式与拖动字号滑块，等待自动保存完成并验证 IndexedDB 落盘。
+  await page.locator('.reader-settings-form [data-reading-align="start"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+  await page.locator('.reader-settings-form [name=lineHeight]').evaluate(input => {
+    input.value = '1.9';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForFunction(() =>
+    document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+  const savedReader = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 5);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const value = await new Promise((resolve, reject) => {
+      const request = db.transaction('settings').objectStore('settings').get('reader');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return value;
+  });
+  assert.equal(savedReader?.global?.textAlign, 'start', '分段控件应立即自动保存对齐方式');
+  assert.equal(savedReader?.global?.lineHeight, 1.9, '滑块防抖后应自动保存行高');
+  if (destination === 'browser') {
+    // 跨断点缩放：从宽屏切到窄屏再切回宽屏，保留当前分类且状态不回退。
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.locator('.settings-subpage[data-settings-panel="reading"]').waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.settings-layout [data-settings-panel="reading"]').waitFor();
+    // 恢复默认偏好：二次确认后重置全局电子书与 PDF 默认值。
+    await page.getByRole('button', { name: '恢复默认偏好', exact: true }).click();
+    const resetDialog = page.getByRole('dialog');
+    await resetDialog.getByRole('button', { name: '恢复默认', exact: true }).click();
+    await resetDialog.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'serif');
+    assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), '18');
+    assert.equal(await page.locator('.reader-settings-form [name=lineHeight]').inputValue(), '1.75');
+    assert.equal(await page.locator('.reader-settings-form [name=textAlign]').inputValue(), 'justify');
+  }
   if (destination === 'browser') {
     await page.setViewportSize({ width: 375, height: 812 });
     readerPage = await openSourceReader(/电子书测试/, 'book');
@@ -1542,7 +1586,8 @@ async function browse(page, destination) {
 
   // 项目 AI 助手：配置假模型 → 对话创建章节 → 刷新后对话与目录仍在 → 新建/改名/切换/删除对话。
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
-  await heading('设置').waitFor();
+  await page.locator('[data-settings-category="models"]').click();
+  await page.locator('[data-settings-panel="models"]').waitFor();
   await page.getByRole('button', { name: '添加 API', exact: true }).click();
   const apiDialog = page.getByRole('dialog');
   await apiDialog.getByLabel('名称', { exact: true }).fill('冒烟模型');
@@ -2098,8 +2143,8 @@ async function browse(page, destination) {
 
   // 设置页存储用量与删除结果一致，并能清理已删除项目遗留的残留数据。
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
-  await heading('设置').waitFor();
-  await page.locator('.storage-stats').waitFor();
+  await page.locator('[data-settings-category="storage"]').click();
+  await page.locator('[data-settings-panel="storage"] .storage-stats').waitFor();
   const storageText = await page.locator('.storage-card').textContent();
   assert.match(storageText, /1 个项目 · 0 个章节 · 0 个任务点/, '存储用量应反映删除结果');
   assert.match(storageText, /没有发现已删除项目遗留的数据/, '正常删除后不应有残留数据');
@@ -2138,8 +2183,7 @@ async function browse(page, destination) {
     db.close();
   });
   await page.reload();
-  await heading('设置').waitFor();
-  await page.locator('.storage-residue').waitFor();
+  await page.locator('[data-settings-panel="storage"] .storage-residue').waitFor();
   assert.match(await page.locator('.storage-residue').textContent(), /7 项残留数据/,
     '设置页应统计已删除项目遗留的残留数据');
   await page.getByRole('button', { name: '清理残留', exact: true }).click();
