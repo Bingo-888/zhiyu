@@ -33,11 +33,13 @@ function snapshot(overrides = {}) {
         id: 'q1', projectId: 'p1', taskPointId: 't1', title: '保留测验',
         questions: [{ id: 'qq1' }, { id: 'qq2' }],
         submissions: [{ id: 'sub1' }],
+        attemptCount: 25,
       },
       {
         id: 'q-old', projectId: 'gone', taskPointId: 't-old', title: '残留测验',
         questions: [{ id: 'qq-old' }],
         submissions: [{ id: 'sub-old' }],
+        attemptCount: 30,
       },
     ],
     conversations: [
@@ -71,33 +73,51 @@ function snapshot(overrides = {}) {
   };
 }
 
-test('storageOrphans 找出已删项目、悬空父级与孤立文件', () => {
+test('storageOrphans 只清理已删除项目的记录与失去归属的文件', () => {
   const orphans = storageOrphans(snapshot());
   assert.deepEqual(orphans.chapters, ['c-old', 'c-child']);
-  assert.deepEqual(orphans.taskPoints, ['t-old', 't-dangling']);
+  assert.deepEqual(orphans.taskPoints, ['t-old']);
   assert.deepEqual(orphans.sources, ['s-old']);
   assert.deepEqual(orphans.decks, ['d-old']);
-  assert.deepEqual(orphans.cards, ['card-old', 'card-dangling']);
+  assert.deepEqual(orphans.cards, ['card-old']);
   assert.deepEqual(orphans.quizzes, ['q-old']);
   assert.deepEqual(orphans.conversations, ['conv-old']);
-  assert.deepEqual(orphans.messages, ['m-old', 'm-dangling']);
+  assert.deepEqual(orphans.messages, ['m-old']);
   assert.deepEqual(orphans.annotations, ['a-old', 'a-gone']);
   assert.deepEqual(orphans.files, ['s-old', 'thumb:s-old', 'orphan-file', 'thumb:missing']);
   assert.deepEqual(orphans.counts, {
     sources: 1,
     chapters: 2,
-    taskPoints: 2,
+    taskPoints: 1,
     decks: 1,
-    cards: 2,
+    cards: 1,
     quizzes: 1,
     conversations: 1,
-    messages: 2,
+    messages: 1,
     annotations: 2,
     files: 4,
   });
-  assert.equal(orphans.total, 18);
+  assert.equal(orphans.total, 15);
   // 残留文件 88 B 加上残留资料自己的文件与封面 520 B。
   assert.equal(orphans.bytes, 608);
+});
+
+test('storageOrphans 不清理仍在项目内的悬空记录与成环章节', () => {
+  const orphans = storageOrphans({
+    projects: [{ id: 'p1' }],
+    chapters: [
+      { id: 'a', projectId: 'p1', parentId: 'b' },
+      { id: 'b', projectId: 'p1', parentId: 'a' },
+    ],
+    taskPoints: [{ id: 't', projectId: 'p1', chapterId: 'missing' }],
+    decks: [{ id: 'd', projectId: 'p1', taskPointId: 'missing' }],
+    cards: [{ id: 'c', projectId: 'p1', deckId: 'missing' }],
+    quizzes: [{ id: 'q', projectId: 'p1', taskPointId: 'missing' }],
+    conversations: [{ id: 'conv', projectId: 'p1' }],
+    messages: [{ id: 'm', projectId: 'p1', conversationId: 'missing' }],
+  });
+  assert.equal(orphans.total, 0);
+  assert.equal(orphans.bytes, 0);
 });
 
 test('storageOrphans 对健康数据返回空结果且不误删独立资料库', () => {
@@ -118,42 +138,33 @@ test('storageOrphans 对健康数据返回空结果且不误删独立资料库',
   assert.deepEqual(orphans.files, []);
 });
 
-test('storageOrphans 不会在章节父子成环时死循环', () => {
-  const orphans = storageOrphans({
-    projects: [],
-    chapters: [
-      { id: 'a', projectId: 'gone', parentId: 'b' },
-      { id: 'b', projectId: 'gone', parentId: 'a' },
-    ],
-  });
-  assert.deepEqual(orphans.chapters, ['a', 'b']);
-});
-
-test('storageSummary 汇总用量、分类文件与记录数量', () => {
+test('storageSummary 只统计现存项目的用量、文件与记录', () => {
   const summary = storageSummary(snapshot());
   assert.equal(summary.usageBytes, 5000);
   assert.equal(summary.quotaBytes, 100000);
   assert.equal(summary.measuredBytes, 3718);
-  assert.deepEqual(summary.files.sources, { count: 2, bytes: 1500 });
-  assert.deepEqual(summary.files.covers, { count: 3, bytes: 130 });
+  assert.deepEqual(summary.files.sources, { count: 1, bytes: 1000 });
+  assert.deepEqual(summary.files.covers, { count: 2, bytes: 110 });
   assert.deepEqual(summary.files.library, { count: 1, bytes: 2000 });
-  assert.deepEqual(summary.files.orphans, { count: 2, bytes: 88 });
+  assert.deepEqual(summary.files.orphans, { count: 4, bytes: 608 });
+  assert.equal(summary.files.orphans.bytes, summary.orphans.bytes,
+    '“可清理”字节应与未归属文件桶一致');
   assert.deepEqual(summary.counts, {
     projects: 1,
-    chapters: 3,
-    taskPoints: 3,
-    sources: 2,
-    decks: 2,
-    cards: 3,
-    quizzes: 2,
-    questions: 3,
-    attempts: 2,
-    conversations: 2,
-    messages: 3,
-    annotations: 4,
+    chapters: 1,
+    taskPoints: 2,
+    sources: 1,
+    decks: 1,
+    cards: 2,
+    quizzes: 1,
+    questions: 2,
+    attempts: 25,
+    conversations: 1,
+    messages: 2,
+    annotations: 2,
     resources: 1,
   });
-  assert.equal(summary.orphans.total, 18);
+  assert.equal(summary.orphans.total, 15);
 });
 
 test('storageSummary 在没有存储估算接口时回退到已测量字节', () => {
@@ -168,12 +179,12 @@ test('cleanupChanges 生成删除残留记录、文件与标注的变更', () =>
     remove: {
       sources: ['s-old'],
       chapters: ['c-old', 'c-child'],
-      taskPoints: ['t-old', 't-dangling'],
+      taskPoints: ['t-old'],
       decks: ['d-old'],
-      cards: ['card-old', 'card-dangling'],
+      cards: ['card-old'],
       quizzes: ['q-old'],
       conversations: ['conv-old'],
-      messages: ['m-old', 'm-dangling'],
+      messages: ['m-old'],
       annotations: ['a-old', 'a-gone'],
       files: ['s-old', 'thumb:s-old', 'orphan-file', 'thumb:missing'],
     },

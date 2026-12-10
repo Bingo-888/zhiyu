@@ -11,6 +11,7 @@ import {
 import { formatTaskProgress, projectSummary, sortProjects } from './project-summary.js';
 import { dueCards } from './cards.js';
 import { cardsOfProject } from './decks.js';
+import { quizScoreSummary } from './quizzes.js';
 import { executeProjectOperation } from './project-store.js';
 
 export function openCreateProjectModal(state, onCreated) {
@@ -63,8 +64,7 @@ function projectDeletionSummary(project, state) {
     quizzes: quizzes.length,
     questions: quizzes.reduce((sum, quiz) =>
       sum + (Array.isArray(quiz?.questions) ? quiz.questions.length : 0), 0),
-    attempts: quizzes.reduce((sum, quiz) =>
-      sum + (Array.isArray(quiz?.submissions) ? quiz.submissions.length : 0), 0),
+    attempts: quizzes.reduce((sum, quiz) => sum + quizScoreSummary(quiz).attemptCount, 0),
     conversations: ofProject('conversations').length,
     messages: ofProject('messages').length,
   };
@@ -97,7 +97,8 @@ export function openDeleteProjectModal(project, state, onDeleted) {
       + '<label class="check"><input type="checkbox" name="acknowledge">'
       + ' 我已知晓，删除后无法恢复</label>',
     '确认删除',
-    async () => {
+    async values => {
+      if (!values.has('acknowledge')) throw new Error('请先勾选「我已知晓，删除后无法恢复」');
       await executeProjectOperation(state, {
         type: 'project.delete',
         projectId: project.id,

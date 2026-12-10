@@ -116,7 +116,7 @@ export async function importProjectSources(files, state, projectId) {
 export function openRemoveSourceModal(source, state, refresh) {
   if (!source) return;
   const references = sourceReferences(state, source.id);
-  const names = references.map(item => String(item?.title || '').trim()).filter(Boolean);
+  const names = references.map(item => String(item?.title || '').trim() || '未命名任务点');
   modal(
     '移除资料',
     '<p>确定从当前项目移除 <strong>' + html(source.title) + '</strong> 吗？</p>'

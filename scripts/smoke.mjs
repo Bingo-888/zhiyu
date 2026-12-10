@@ -2084,6 +2084,11 @@ async function browse(page, destination) {
     '删除后项目列表不应再有该项目');
   assert.equal(await page.getByRole('link', { name: new RegExp(secondProjectName) }).count(), 1,
     '删除一个项目不应影响其他项目');
+  await page.evaluate(() => { location.hash = 'home'; });
+  await page.waitForFunction(() => location.hash === '#home'
+    && document.querySelector('#content h1')?.textContent?.trim() === '项目');
+  assert.equal(await page.getByRole('link', { name: new RegExp(renamedProjectName) }).count(), 0,
+    '首页也不应显示已删除项目');
 
   const afterDelete = await readProjectStores();
   assert.equal(afterDelete.projects.length, 1, '删除后应只剩另一个项目');

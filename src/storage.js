@@ -2,9 +2,12 @@
  * IndexedDB 存储用量与残留数据（DOM-free，可在 Node 里单测）。
  *
  * 项目删除由项目操作层一次事务级联完成；这里提供设置页需要的第二道保险：
- * 找出不属于任何现存项目、或父级已消失的记录，以及没有归属记录的文件。
+ * 只找出项目记录已不存在的数据，以及没有归属记录的文件与标注。项目内
+ * 仍在使用的记录（即使父级缺失）不在这里清理，避免误删用户可见的内容。
  * 这里只描述“哪些数据可以清理”，真正写入仍走 `store.js` 的 `commitChanges`。
  */
+
+import { quizScoreSummary } from './quizzes.js';
 
 const ORPHAN_COLLECTIONS = [
   'sources', 'chapters', 'taskPoints', 'decks', 'cards', 'quizzes',
@@ -51,98 +54,32 @@ function fileOwner(key, sourceIds, resourceIds) {
   return sourceIds.has(key) || resourceIds.has(key) ? key : '';
 }
 
+function recordsOfDeletedProjects(snapshot, name, projectIds) {
+  return asArray(snapshot[name])
+    .filter(record => !projectIds.has(record?.projectId))
+    .map(recordId).filter(Boolean);
+}
+
 /**
- * 找出可以清理的残留数据。返回按存储集合分组的 id 列表，以及清理后会释放的
- * 文件字节数（只统计能读出大小的文件记录）。
+ * 找出可以清理的残留数据：只处理项目已不存在的记录，以及失去归属的文件和
+ * 标注。返回按存储集合分组的 id 列表，以及清理后会释放的文件字节数
+ * （只统计能读出大小的文件记录）。
  */
 export function storageOrphans(snapshot = {}) {
   const projectIds = new Set(idList(snapshot.projects));
-  const chapterList = asArray(snapshot.chapters);
-  const chapterById = new Map();
-  for (const chapter of chapterList) {
-    const id = recordId(chapter);
-    if (id && !chapterById.has(id)) chapterById.set(id, chapter);
-  }
-
-  const chapterStatus = new Map();
-  function isOrphanChapter(id, trail = new Set()) {
-    if (!id) return true;
-    if (chapterStatus.has(id)) return chapterStatus.get(id);
-    const chapter = chapterById.get(id);
-    if (!chapter || !projectIds.has(chapter.projectId)) {
-      chapterStatus.set(id, true);
-      return true;
-    }
-    const parentId = chapter.parentId ?? null;
-    if (!parentId) {
-      chapterStatus.set(id, false);
-      return false;
-    }
-    if (trail.has(parentId)) {
-      chapterStatus.set(id, true);
-      return true;
-    }
-    const parentOrphan = isOrphanChapter(parentId, new Set(trail).add(id));
-    chapterStatus.set(id, parentOrphan);
-    return parentOrphan;
-  }
-
-  const chapters = chapterList.filter(chapter => isOrphanChapter(recordId(chapter)))
-    .map(recordId).filter(Boolean);
-  const orphanChapterIds = new Set(chapters);
-
-  const taskPointList = asArray(snapshot.taskPoints);
-  const taskPoints = taskPointList.filter(taskPoint => !projectIds.has(taskPoint?.projectId)
-    || !chapterById.has(taskPoint?.chapterId)
-    || orphanChapterIds.has(taskPoint?.chapterId))
-    .map(recordId).filter(Boolean);
-  const orphanTaskPointIds = new Set(taskPoints);
-  const taskPointIds = new Set(idList(taskPointList));
-
-  const deckList = asArray(snapshot.decks);
-  const deckById = new Map();
-  for (const deck of deckList) {
-    const id = recordId(deck);
-    if (id && !deckById.has(id)) deckById.set(id, deck);
-  }
-  const decks = deckList.filter(deck => !projectIds.has(deck?.projectId)
-    || (deck?.taskPointId && (!taskPointIds.has(deck.taskPointId)
-      || orphanTaskPointIds.has(deck.taskPointId))))
-    .map(recordId).filter(Boolean);
-  const orphanDeckIds = new Set(decks);
-
-  const quizList = asArray(snapshot.quizzes);
-  const quizzes = quizList.filter(quiz => !projectIds.has(quiz?.projectId)
-    || (quiz?.taskPointId && (!taskPointIds.has(quiz.taskPointId)
-      || orphanTaskPointIds.has(quiz.taskPointId))))
-    .map(recordId).filter(Boolean);
-
-  const cards = asArray(snapshot.cards).filter(card => !projectIds.has(card?.projectId)
-    || !deckById.has(card?.deckId)
-    || orphanDeckIds.has(card?.deckId))
-    .map(recordId).filter(Boolean);
-
-  const conversationList = asArray(snapshot.conversations);
-  const conversationById = new Map();
-  for (const conversation of conversationList) {
-    const id = recordId(conversation);
-    if (id && !conversationById.has(id)) conversationById.set(id, conversation);
-  }
-  const conversations = conversationList.filter(conversation => !projectIds.has(conversation?.projectId))
-    .map(recordId).filter(Boolean);
-  const orphanConversationIds = new Set(conversations);
-
-  const messages = asArray(snapshot.messages).filter(message => !projectIds.has(message?.projectId)
-    || !conversationById.has(message?.conversationId)
-    || orphanConversationIds.has(message?.conversationId))
-    .map(recordId).filter(Boolean);
-
   const sourceList = asArray(snapshot.sources);
-  const sources = sourceList.filter(source => !projectIds.has(source?.projectId))
-    .map(recordId).filter(Boolean);
+  const sources = recordsOfDeletedProjects(snapshot, 'sources', projectIds);
   const orphanSourceIds = new Set(sources);
   const sourceIds = new Set(idList(sourceList));
   const resourceIds = new Set(idList(snapshot.resources));
+
+  const chapters = recordsOfDeletedProjects(snapshot, 'chapters', projectIds);
+  const taskPoints = recordsOfDeletedProjects(snapshot, 'taskPoints', projectIds);
+  const decks = recordsOfDeletedProjects(snapshot, 'decks', projectIds);
+  const cards = recordsOfDeletedProjects(snapshot, 'cards', projectIds);
+  const quizzes = recordsOfDeletedProjects(snapshot, 'quizzes', projectIds);
+  const conversations = recordsOfDeletedProjects(snapshot, 'conversations', projectIds);
+  const messages = recordsOfDeletedProjects(snapshot, 'messages', projectIds);
 
   const annotations = asArray(snapshot.annotations).filter(annotation => {
     const owner = typeof annotation?.resourceId === 'string' ? annotation.resourceId : '';
@@ -157,13 +94,8 @@ export function storageOrphans(snapshot = {}) {
     const key = typeof file?.key === 'string' ? file.key : '';
     if (!key) continue;
     const owner = fileOwner(key, sourceIds, resourceIds);
-    if (!owner) {
-      files.push(key);
-      bytes += byteSize(file);
-      continue;
-    }
-    // 记录还在、但它所属的项目已删除：文件也一并清理。
-    if (orphanSourceIds.has(owner)) {
+    // 没有归属记录，或归属的资料属于已删除项目：文件一并清理。
+    if (!owner || orphanSourceIds.has(owner)) {
       files.push(key);
       bytes += byteSize(file);
     }
@@ -200,11 +132,15 @@ export function storageOrphans(snapshot = {}) {
 
 /**
  * 设置页展示的存储用量：估算用量/配额、文件分类和各类记录数量。
- * 没有 `navigator.storage.estimate()` 结果时回退到已测量到的文件字节。
+ * 记录与文件只统计仍属于现存项目的部分；残留数据单独报告，避免“已用空间”
+ * 与可清理数量互相矛盾。没有 `navigator.storage.estimate()` 时回退到已测量字节。
  */
 export function storageSummary(snapshot = {}) {
   const orphans = storageOrphans(snapshot);
-  const sourceIds = new Set(idList(snapshot.sources));
+  const projectIds = new Set(idList(snapshot.projects));
+  const liveSources = asArray(snapshot.sources)
+    .filter(source => projectIds.has(source?.projectId));
+  const liveSourceIds = new Set(idList(liveSources));
   const resourceIds = new Set(idList(snapshot.resources));
   const files = emptyBuckets();
   let measuredBytes = 0;
@@ -213,27 +149,29 @@ export function storageSummary(snapshot = {}) {
     if (!key) continue;
     const size = byteSize(file);
     measuredBytes += size;
-    const owner = fileOwner(key, sourceIds, resourceIds);
+    const owner = fileOwner(key, liveSourceIds, resourceIds);
     if (!owner) addBucket(files.orphans, size);
     else if (key.startsWith(THUMB_PREFIX)) addBucket(files.covers, size);
-    else if (sourceIds.has(key)) addBucket(files.sources, size);
+    else if (liveSourceIds.has(key)) addBucket(files.sources, size);
     else addBucket(files.library, size);
   }
 
-  const quizzes = asArray(snapshot.quizzes);
+  const live = name => asArray(snapshot[name])
+    .filter(record => projectIds.has(record?.projectId));
+  const quizzes = live('quizzes');
   const counts = {
     projects: asArray(snapshot.projects).length,
-    chapters: asArray(snapshot.chapters).length,
-    taskPoints: asArray(snapshot.taskPoints).length,
-    sources: asArray(snapshot.sources).length,
-    decks: asArray(snapshot.decks).length,
-    cards: asArray(snapshot.cards).length,
+    chapters: live('chapters').length,
+    taskPoints: live('taskPoints').length,
+    sources: liveSources.length,
+    decks: live('decks').length,
+    cards: live('cards').length,
     quizzes: quizzes.length,
     questions: quizzes.reduce((sum, quiz) => sum + asArray(quiz?.questions).length, 0),
-    attempts: quizzes.reduce((sum, quiz) => sum + asArray(quiz?.submissions).length, 0),
-    conversations: asArray(snapshot.conversations).length,
-    messages: asArray(snapshot.messages).length,
-    annotations: asArray(snapshot.annotations).length,
+    attempts: quizzes.reduce((sum, quiz) => sum + quizScoreSummary(quiz).attemptCount, 0),
+    conversations: live('conversations').length,
+    messages: live('messages').length,
+    annotations: asArray(snapshot.annotations).length - orphans.annotations.length,
     resources: asArray(snapshot.resources).length,
   };
 
