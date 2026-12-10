@@ -116,11 +116,14 @@ export async function importProjectSources(files, state, projectId) {
 export function openRemoveSourceModal(source, state, refresh) {
   if (!source) return;
   const references = sourceReferences(state, source.id);
+  const names = references.map(item => String(item?.title || '').trim()).filter(Boolean);
   modal(
     '移除资料',
     '<p>确定从当前项目移除 <strong>' + html(source.title) + '</strong> 吗？</p>'
-    + (references.length
-      ? '<p class="error-text">该资料被 ' + references.length + ' 个任务点引用，移除后这些任务点将失去资料。</p>'
+    + (names.length
+      ? '<p class="error-text">该资料被 ' + names.length + ' 个任务点引用，移除后这些任务点会失去资料：</p>'
+        + '<ul class="reference-list">' + names.map(name => '<li>' + html(name) + '</li>').join('') + '</ul>'
+        + '<p class="muted smaller">取消会保留资料；继续移除后，这些任务点仍保留在目录中，但不再有可打开的资料。</p>'
       : '')
     + '<p class="muted smaller">将删除项目内的文件副本、封面、标注和阅读进度，原始文件仍在原位置。</p>',
     '移除',

@@ -148,6 +148,7 @@ async function browse(page, destination) {
   });
   const heading = label => page.getByRole('heading', { name: label, exact: true });
   const projectName = '线性代数学习项目';
+  const renamedProjectName = '线性代数学习项目（改）';
   const secondProjectName = '第二个项目';
   async function createProject(name) {
     await page.getByRole('navigation').getByRole('link', { name: '项目' }).click();
@@ -167,6 +168,26 @@ async function browse(page, destination) {
     await page.getByRole('link', { name: '更多', exact: true }).click();
     await page.locator('.more-card[href$="/sources"]').click();
     await page.locator('.project-sources').waitFor();
+  }
+  // 读取项目集合的原始记录，用于断言级联删除与残留清理写入了 IndexedDB。
+  async function readProjectStores() {
+    return page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('zhiyu', 4);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const names = ['projects', 'chapters', 'taskPoints', 'sources', 'decks', 'cards',
+        'quizzes', 'conversations', 'messages', 'annotations', 'files'];
+      const readAll = store => new Promise((resolve, reject) => {
+        const request = db.transaction(store).objectStore(store).getAll();
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+      });
+      const entries = await Promise.all(names.map(async name => [name, await readAll(name)]));
+      db.close();
+      return Object.fromEntries(entries);
+    });
   }
   async function openSourceReader(name, kind, project = projectName) {
     await openProjectSources(project);
@@ -2036,6 +2057,124 @@ async function browse(page, destination) {
   await heading(projectName).waitFor();
   await page.locator('.outline-title', { hasText: '第四章 线性变换' }).waitFor();
 
+  // 项目设置：改名并查看统计；删除前需要勾选二次确认，删除后列表、刷新和存储用量一致。
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const projectSettings = page.getByRole('dialog');
+  await projectSettings.locator('.stat-grid').waitFor();
+  const statsText = await projectSettings.locator('.stat-grid').textContent();
+  assert.match(statsText, /份资料/, '项目设置应显示资料统计');
+  assert.match(statsText, /个任务点/, '项目设置应显示任务点统计');
+  await projectSettings.getByLabel('项目名称', { exact: true }).fill(renamedProjectName);
+  await projectSettings.getByRole('button', { name: '保存', exact: true }).click();
+  await projectSettings.waitFor({ state: 'hidden' });
+  await heading(renamedProjectName).waitFor();
+
+  await page.getByRole('button', { name: '删除项目', exact: true }).click();
+  const deleteProjectDialog = page.getByRole('dialog');
+  const confirmDelete = deleteProjectDialog.getByRole('button', { name: '确认删除', exact: true });
+  await confirmDelete.waitFor();
+  assert.equal(await confirmDelete.isDisabled(), true, '未勾选二次确认时不能删除项目');
+  assert.match(await deleteProjectDialog.textContent(), /资料/,
+    '删除确认应列出会被级联清理的数据');
+  await deleteProjectDialog.locator('input[name="acknowledge"]').check();
+  await confirmDelete.click();
+  await deleteProjectDialog.waitFor({ state: 'hidden' });
+  await heading('项目').waitFor();
+  assert.equal(await page.getByRole('link', { name: new RegExp(renamedProjectName) }).count(), 0,
+    '删除后项目列表不应再有该项目');
+  assert.equal(await page.getByRole('link', { name: new RegExp(secondProjectName) }).count(), 1,
+    '删除一个项目不应影响其他项目');
+
+  const afterDelete = await readProjectStores();
+  assert.equal(afterDelete.projects.length, 1, '删除后应只剩另一个项目');
+  for (const name of ['chapters', 'taskPoints', 'sources', 'decks', 'cards', 'quizzes',
+    'conversations', 'messages', 'annotations', 'files']) {
+    assert.equal(afterDelete[name].length, 0, '删除项目后 ' + name + ' 不应有残留');
+  }
+  await page.reload();
+  await heading('项目').waitFor();
+  assert.equal(await page.getByRole('link', { name: new RegExp(renamedProjectName) }).count(), 0,
+    '刷新后已删除的项目不应回来');
+
+  // 设置页存储用量与删除结果一致，并能清理已删除项目遗留的残留数据。
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
+  await heading('设置').waitFor();
+  await page.locator('.storage-stats').waitFor();
+  const storageText = await page.locator('.storage-card').textContent();
+  assert.match(storageText, /1 个项目 · 0 个章节 · 0 个任务点/, '存储用量应反映删除结果');
+  assert.match(storageText, /没有发现已删除项目遗留的数据/, '正常删除后不应有残留数据');
+
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 4);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(
+        ['sources', 'files', 'annotations', 'chapters', 'conversations', 'messages'], 'readwrite');
+      transaction.objectStore('sources').put({
+        id: 'ghost-source', projectId: 'ghost-project', title: '幽灵资料', kind: 'pdf',
+        filename: 'ghost.pdf', size: 1024, created: 1, updatedAt: 1,
+      }, 'ghost-source');
+      transaction.objectStore('files').put(new Blob(['ghost']), 'ghost-source');
+      transaction.objectStore('files').put(new Blob(['thumb']), 'thumb:ghost-source');
+      transaction.objectStore('annotations').put({
+        id: 'ghost-annotation', resourceId: 'ghost-source', type: 'bookmark',
+      }, 'ghost-annotation');
+      transaction.objectStore('chapters').put({
+        id: 'ghost-chapter', projectId: 'ghost-project', title: '幽灵章节',
+      }, 'ghost-chapter');
+      transaction.objectStore('conversations').put({
+        id: 'ghost-conversation', projectId: 'ghost-project', title: '幽灵对话',
+      }, 'ghost-conversation');
+      transaction.objectStore('messages').put({
+        id: 'ghost-message', projectId: 'ghost-project', conversationId: 'ghost-conversation',
+        role: 'user', text: '旧项目的消息', seq: 1,
+      }, 'ghost-message');
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await heading('设置').waitFor();
+  await page.locator('.storage-residue').waitFor();
+  assert.match(await page.locator('.storage-residue').textContent(), /7 项残留数据/,
+    '设置页应统计已删除项目遗留的残留数据');
+  await page.getByRole('button', { name: '清理残留', exact: true }).click();
+  const cleanupDialog = page.getByRole('dialog');
+  await cleanupDialog.getByRole('button', { name: '清理', exact: true }).click();
+  await cleanupDialog.waitFor({ state: 'hidden' });
+  await page.getByText('没有发现已删除项目遗留的数据').waitFor();
+  const cleaned = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 4);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const read = (store, key) => new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const result = {
+      source: await read('sources', 'ghost-source'),
+      file: await read('files', 'ghost-source'),
+      thumb: await read('files', 'thumb:ghost-source'),
+      annotation: await read('annotations', 'ghost-annotation'),
+      chapter: await read('chapters', 'ghost-chapter'),
+      conversation: await read('conversations', 'ghost-conversation'),
+      message: await read('messages', 'ghost-message'),
+    };
+    db.close();
+    return Object.fromEntries(Object.entries(result).map(([key, value]) => [key, value === undefined]));
+  });
+  assert.deepEqual(cleaned, {
+    source: true, file: true, thumb: true, annotation: true,
+    chapter: true, conversation: true, message: true,
+  }, '清理残留应删除记录、文件、标注、章节、对话与消息');
+
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
@@ -2043,7 +2182,7 @@ async function browse(page, destination) {
     + 'generating an outline from selected sources with skipped scanned PDF and conversation management, '
     + 'AI generating a deck with deduplicated, cited cards that can be edited and deleted, '
     + 'AI generating a quiz with single/multiple/boolean questions that can be edited, deleted and answered, '
-    + 'project permission modes with persisted default and delete confirm/cancel, one-step undo, '
+    + 'project settings rename/stats, delete confirm/cascade/refresh, storage usage/cleanup, one-step undo, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }
 

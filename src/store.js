@@ -183,3 +183,44 @@ export function commitChanges(changes) {
     }
   });
 }
+
+// 设置页统计用：一次只读事务读出项目集合与文件大小，避免逐个 store 往返。
+const STORAGE_STORES = [
+  'projects', 'chapters', 'taskPoints', 'sources', 'decks', 'cards', 'quizzes',
+  'conversations', 'messages', 'resources', 'annotations', 'files',
+];
+
+export function readStorageUsage() {
+  return transact(STORAGE_STORES, 'readonly', stores => {
+    const records = {};
+    for (const name of STORAGE_STORES) {
+      if (name === 'files') continue;
+      const request = stores[name].getAll();
+      // transact 在事务完成后才读取 result，这里先占位即可。
+      request.onsuccess = () => { records[name] = Array.isArray(request.result) ? request.result : []; };
+    }
+    const files = [];
+    const cursorRequest = stores.files.openCursor();
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      files.push({ key: String(cursor.key), size: Number(cursor.value?.size) || 0 });
+      cursor.continue();
+    };
+    // records 与 files 在事务进行中被填入，事务完成后 transact 才读取这个对象。
+    return { result: { records, files } };
+  }).then(async ({ records, files }) => ({
+    ...records,
+    files,
+    // 浏览器/Electron/Android WebView 可能没有 estimate，交给 storage.js 回退。
+    estimate: await storageEstimate(),
+  }));
+}
+
+async function storageEstimate() {
+  try {
+    return await navigator.storage?.estimate?.() || null;
+  } catch {
+    return null;
+  }
+}

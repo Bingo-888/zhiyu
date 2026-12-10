@@ -5,7 +5,10 @@ import {
 } from './appearance.js';
 import { requestProvider } from './provider.js';
 import { createCard } from './cards.js';
-import { put, putCards } from './store.js';
+import { commitChanges, put, putCards, readStorageUsage } from './store.js';
+import { loadProjectWorkspace } from './project-store.js';
+import { formatSize } from './library-state.js';
+import { cleanupChanges, storageSummary } from './storage.js';
 import {
   DEFAULT_PDF_SETTINGS, READER_COLUMN_GAP, READER_FONTS, READER_FONT_SIZE,
   READER_LETTER_SPACING, READER_LAYOUTS, READER_LINE_HEIGHT, READER_MARGIN,
@@ -17,7 +20,89 @@ function sectionIcon(glyph) {
   return '<span class="tile sm">' + icon(glyph) + '</span>';
 }
 
-export function settingsView(content, state, refresh) {
+const STORAGE_ORPHAN_LABELS = [
+  ['sources', '资料'],
+  ['chapters', '章节'],
+  ['taskPoints', '任务点'],
+  ['decks', '牌组'],
+  ['cards', '卡片'],
+  ['quizzes', '测验'],
+  ['conversations', '对话'],
+  ['messages', '消息'],
+  ['annotations', '标注'],
+  ['files', '文件'],
+];
+
+function sizeText(bytes) {
+  return Number(bytes) > 0 ? formatSize(bytes) : '0 B';
+}
+
+function orphanBreakdown(orphans) {
+  return STORAGE_ORPHAN_LABELS
+    .filter(([key]) => Number(orphans?.counts?.[key]) > 0)
+    .map(([key, label]) => '<li>' + label + ' ' + orphans.counts[key] + ' 项</li>')
+    .join('');
+}
+
+function storageMarkup(summary) {
+  const { counts, files, orphans } = summary;
+  const stats = '<dl class="stat-grid storage-stats">'
+    + '<div class="stat"><dt>项目资料</dt><dd>' + counts.sources + ' 份 · ' + sizeText(files.sources.bytes) + '</dd></div>'
+    + '<div class="stat"><dt>封面缩略图</dt><dd>' + files.covers.count + ' 张 · '
+    + sizeText(files.covers.bytes) + '</dd></div>'
+    + (counts.resources
+      ? '<div class="stat"><dt>独立资料库</dt><dd>' + counts.resources + ' 份 · '
+        + sizeText(files.library.bytes) + '</dd></div>'
+      : '')
+    + '<div class="stat"><dt>学习记录</dt><dd>' + counts.projects + ' 个项目 · '
+    + counts.chapters + ' 个章节 · ' + counts.taskPoints + ' 个任务点</dd></div>'
+    + '<div class="stat"><dt>卡片与测验</dt><dd>' + counts.cards + ' 张卡片 · '
+    + counts.questions + ' 道题 · ' + counts.attempts + ' 次作答</dd></div>'
+    + '<div class="stat"><dt>AI 对话</dt><dd>' + counts.conversations + ' 条对话 · '
+    + counts.messages + ' 条消息</dd></div>'
+    + '<div class="stat"><dt>阅读标注</dt><dd>' + counts.annotations + ' 条</dd></div>'
+    + '</dl>';
+  const residue = orphans.total > 0
+    ? '<div class="storage-residue">'
+      + '<p class="error-text">发现 ' + orphans.total + ' 项残留数据'
+      + (orphans.bytes > 0 ? '，清理后可释放约 ' + sizeText(orphans.bytes) : '')
+      + '。</p>'
+      + '<ul class="storage-orphan-list">' + orphanBreakdown(orphans) + '</ul>'
+      + action('清理残留', 'cleanup-storage', 'danger small', 'trash')
+      + '</div>'
+    : '<p class="muted smaller">没有发现已删除项目遗留的数据。</p>';
+  return '<p class="storage-total"><strong>' + sizeText(summary.usageBytes)
+    + '</strong><span class="muted smaller">已用空间</span>'
+    + (summary.quotaBytes > 0
+      ? '<span class="muted smaller">估算总量 ' + formatSize(summary.quotaBytes) + '</span>'
+      : '')
+    + '</p>'
+    + stats
+    + residue;
+}
+
+function bindStorageActions(root, summary, state, refresh) {
+  const button = root.querySelector('[data-command="cleanup-storage"]');
+  if (!button) return;
+  button.onclick = () => modal(
+    '清理存储残留',
+    '<p>将删除以下不属于任何现存项目的数据：</p>'
+      + '<ul class="storage-orphan-list">' + orphanBreakdown(summary.orphans) + '</ul>'
+      + '<p class="muted smaller">只清理残留记录、旧文件与失去归属的标注，现有项目的资料、卡片与对话不受影响。</p>',
+    '清理',
+    async () => {
+      const changes = cleanupChanges(summary.orphans);
+      await commitChanges(changes);
+      // 清理可能删掉别的页面还在引用的悬空记录，重新载入工作区让内存状态与存储一致。
+      Object.assign(state, await loadProjectWorkspace());
+      notice('已清理 ' + summary.orphans.total + ' 项残留数据');
+      refresh();
+    },
+    { danger: true },
+  );
+}
+
+export function settingsView(content, state, refresh, signal) {
   const reader = normalizeReaderStore(state.reader);
   const global = reader.global;
   const pdf = reader.pdf;
@@ -79,6 +164,12 @@ export function settingsView(content, state, refresh) {
       + '</small></button><button class="button danger small" type="button" data-remove="' + html(profile.id)
       + '">移除</button></div>').join('')
       : '<p class="muted">还没有配置 API。添加接口后，即可用 AI 总结资料或生成卡片。</p>') + '</section>'
+    + '<section class="surface padded settings-card storage-card">'
+    + '<div class="section-title"><div class="section-heading">' + sectionIcon('library')
+    + '<div><h2>本地存储</h2><p>资料、卡片、测验与对话都保存在本机的 IndexedDB。'
+    + '这里显示存储用量，并可清理已删除项目留下的残留数据。</p></div></div></div>'
+    + '<div data-storage-body aria-live="polite"><p class="muted smaller">正在统计存储用量…</p></div>'
+    + '</section>'
     + '<p class="settings-footer smaller"><a href="./OPEN-SOURCE-LICENSES.txt" download>开源许可证</a></p>'
     + '</div>';
   const appearanceModes = content.querySelector('.appearance-modes');
@@ -159,6 +250,20 @@ export function settingsView(content, state, refresh) {
         refresh();
         notice('已移除接口');
       });
+  }
+
+  const storageBody = content.querySelector('[data-storage-body]');
+  if (storageBody) {
+    readStorageUsage().then(usage => {
+      if (signal?.aborted || !storageBody.isConnected) return;
+      const summary = storageSummary(usage);
+      storageBody.innerHTML = storageMarkup(summary);
+      bindStorageActions(storageBody, summary, state, refresh);
+    }).catch(error => {
+      if (signal?.aborted || !storageBody.isConnected) return;
+      storageBody.innerHTML = '<p class="error-text" role="alert">'
+        + html(error.message || '无法读取存储用量') + '</p>';
+    });
   }
 }
 

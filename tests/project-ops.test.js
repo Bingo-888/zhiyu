@@ -549,9 +549,34 @@ test('project.delete 标记为危险操作并级联清理项目数据', () => {
       { id: 's1', projectId: 'p1', title: '教材.pdf' },
       { id: 's2', projectId: 'p2', title: '保留教材.pdf' },
     ],
-    decks: [{ id: 'd1', projectId: 'p1', title: '牌组 1' }],
-    cards: [{ id: 'c1', projectId: 'p1', front: 'Q', back: 'A' }],
-    quizzes: [{ id: 'q1', projectId: 'p1', title: '测验 1' }],
+    decks: [
+      { id: 'd1', projectId: 'p1', taskPointId: 'tp1', title: '牌组 1' },
+      { id: 'd2', projectId: 'p2', taskPointId: 'tp2', title: '保留牌组' },
+    ],
+    cards: [
+      { id: 'c1', projectId: 'p1', deckId: 'd1', front: 'Q', back: 'A' },
+      { id: 'c2', projectId: 'p2', deckId: 'd2', front: 'Q2', back: 'A2' },
+    ],
+    quizzes: [
+      {
+        id: 'q1', projectId: 'p1', taskPointId: 'tp1', title: '测验 1',
+        questions: [{ id: 'qq1', prompt: '题干', answer: [0] }],
+        submissions: [{ id: 'sub1', score: 1, total: 1 }],
+      },
+      {
+        id: 'q2', projectId: 'p2', taskPointId: 'tp2', title: '保留测验',
+        questions: [{ id: 'qq2', prompt: '题干 2', answer: [0] }],
+        submissions: [{ id: 'sub2', score: 1, total: 1 }],
+      },
+    ],
+    conversations: [
+      { id: 'conv1', projectId: 'p1', title: '项目一对话' },
+      { id: 'conv2', projectId: 'p2', title: '保留对话' },
+    ],
+    messages: [
+      { id: 'msg1', projectId: 'p1', conversationId: 'conv1', role: 'user', text: '生成目录' },
+      { id: 'msg2', projectId: 'p2', conversationId: 'conv2', role: 'user', text: '保留消息' },
+    ],
   });
 
   assert.equal(isDangerousOperation({ type: 'project.delete', projectId: 'p1' }), true);
@@ -564,10 +589,23 @@ test('project.delete 标记为危险操作并级联清理项目数据', () => {
   assert.deepEqual(deleted.nextState.chapters.map(c => c.id), ['ch2']);
   assert.deepEqual(deleted.nextState.taskPoints.map(t => t.id), ['tp2']);
   assert.deepEqual(deleted.nextState.sources.map(s => s.id), ['s2']);
-  assert.deepEqual(deleted.nextState.decks, []);
-  assert.deepEqual(deleted.nextState.cards, []);
-  assert.deepEqual(deleted.nextState.quizzes, []);
+  assert.deepEqual(deleted.nextState.decks.map(d => d.id), ['d2']);
+  assert.deepEqual(deleted.nextState.cards.map(c => c.id), ['c2']);
+  assert.deepEqual(deleted.nextState.quizzes.map(q => q.id), ['q2']);
+  assert.deepEqual(deleted.nextState.conversations.map(c => c.id), ['conv2']);
+  assert.deepEqual(deleted.nextState.messages.map(m => m.id), ['msg2']);
+  assert.equal(deleted.nextState.quizzes.some(quiz =>
+    (quiz.submissions || []).some(submission => submission.id === 'sub1')), false,
+  '删除项目应连同测验作答记录一起清理');
   assert.deepEqual(deleted.changes.remove.projects, ['p1']);
+  assert.deepEqual(deleted.changes.remove.chapters, ['ch1']);
+  assert.deepEqual(deleted.changes.remove.taskPoints, ['tp1']);
+  assert.deepEqual(deleted.changes.remove.sources, ['s1']);
+  assert.deepEqual(deleted.changes.remove.decks, ['d1']);
+  assert.deepEqual(deleted.changes.remove.cards, ['c1']);
+  assert.deepEqual(deleted.changes.remove.quizzes, ['q1']);
+  assert.deepEqual(deleted.changes.remove.conversations, ['conv1']);
+  assert.deepEqual(deleted.changes.remove.messages, ['msg1']);
   assert.deepEqual(deleted.changes.remove.files, ['s1', 'thumb:s1']);
   assert.deepEqual(deleted.changes.removeAnnotationsFor, ['s1']);
 

@@ -483,7 +483,8 @@ html[data-ui="winui"] .view-toggle {
   line-height: var(--lh-body-sm);
 }
 
-.detail-stats {
+.detail-stats,
+.stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
@@ -493,23 +494,33 @@ html[data-ui="winui"] .view-toggle {
   background: var(--surface-2);
 }
 
-.detail-stat {
+.detail-stat,
+.stat {
   min-width: 0;
 }
 
-.detail-stat dt {
+.detail-stat dt,
+.stat dt {
   color: var(--text-2);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
 }
 
-.detail-stat dd {
+.detail-stat dd,
+.stat dd {
   margin: 2px 0 0;
   color: var(--text);
   font-size: var(--fs-body);
   font-weight: var(--fw-strong);
   line-height: var(--lh-body);
   overflow-wrap: anywhere;
+}
+
+/* Stat grids inside dialogs and settings read as inset blocks, not cards. */
+dialog .stat-grid,
+.settings-card .stat-grid {
+  margin: 0;
+  background: var(--surface-2);
 }
 
 .detail-notes {
@@ -895,6 +906,55 @@ html[data-ui="winui"] .view-toggle {
 
 .api-list .row-title strong {
   font-size: var(--fs-body);
+}
+
+/* Storage usage ---------------------------------------------------------- */
+.storage-total {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.storage-total strong {
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  font-weight: var(--fw-headline);
+}
+
+.storage-residue {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+}
+
+.storage-residue .error-text {
+  margin: 0;
+}
+
+.storage-orphan-list,
+.reference-list,
+.delete-summary {
+  margin: 0;
+  padding-left: 1.25em;
+  list-style: disc;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body-sm);
+}
+
+.storage-orphan-list li + li,
+.reference-list li + li,
+.delete-summary li + li {
+  margin-top: 2px;
+}
+
+@media (max-width: 479px) {
+  /* 统计项在窄屏改为单列，避免“N 个项目 · N 个章节”被拆成竖排短行。 */
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Projects --------------------------------------------------------------- */

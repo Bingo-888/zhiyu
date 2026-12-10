@@ -713,6 +713,26 @@ async function assertHierarchy(page, matrix, route) {
     if (columns !== expected) {
       reportFailure(matrix, '设置表单列数应为 ' + expected + '，实际 ' + columns);
     }
+    const storage = await page.evaluate(() => {
+      const card = document.querySelector('#content .storage-card');
+      const grid = card?.querySelector('.storage-stats');
+      const stats = grid ? grid.querySelectorAll('.stat').length : 0;
+      const columns = grid
+        ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length
+        : 0;
+      return {
+        card: Boolean(card), stats, columns,
+        residue: Boolean(card?.querySelector('.storage-residue')),
+      };
+    });
+    if (!storage.card || storage.stats < 4) {
+      reportFailure(matrix, '设置页: 本地存储统计未显示（' + JSON.stringify(storage) + '）');
+    }
+    const expectedStats = matrix.width >= 480 ? 2 : 1;
+    if (storage.columns && storage.columns !== expectedStats) {
+      reportFailure(matrix, '设置页: 存储统计列数应为 ' + expectedStats + '，实际 ' + storage.columns);
+    }
+    if (storage.residue) reportFailure(matrix, '设置页: 种子数据不应产生残留数据');
   }
 }
 
@@ -915,6 +935,10 @@ async function auditMatrix(browser, spec) {
         const title = document.querySelector('#content h1')?.textContent?.trim();
         return title === expected && !document.getElementById('dialog')?.open;
       }, heading, { timeout: 15000 });
+      // 存储用量是异步读取的，截图前等统计网格出现。
+      if (route === 'settings') {
+        await page.locator('#content .storage-stats').waitFor({ timeout: 10000 }).catch(() => {});
+      }
       await capture(page, matrix, route);
       await assertHierarchy(page, matrix, route);
 
@@ -953,7 +977,32 @@ async function auditMatrix(browser, spec) {
     if (await page.locator('#dialog input[name="permissionMode"]:checked').getAttribute('value') !== 'confirm') {
       reportFailure(matrix, '项目设置: 默认权限模式应为逐次确认');
     }
+    if (await page.locator('#dialog .stat-grid .stat').count() < 4) {
+      reportFailure(matrix, '项目设置: 应显示项目统计');
+    }
+    if (!(await page.locator('#dialog input[name="title"]').count())) {
+      reportFailure(matrix, '项目设置: 应提供项目名称输入');
+    }
     await closeDialog(page, matrix, '项目设置');
+
+    // 删除项目：级联清单 + 二次确认，未勾选时提交按钮禁用。
+    await page.locator('#content [data-command="delete-project"]').click();
+    await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
+    await settle(page);
+    await page.screenshot({ path: join(shotsDir, matrix.label + '-project-delete-dialog.png') });
+    shotCount += 1;
+    await assertDialogBounds(page, matrix, '删除项目');
+    if (!(await page.locator('#dialog .delete-summary li').count())) {
+      reportFailure(matrix, '删除项目: 应列出被级联清理的数据');
+    }
+    if (!(await page.locator('#dialog [type="submit"]').isDisabled())) {
+      reportFailure(matrix, '删除项目: 未勾选二次确认时提交按钮应禁用');
+    }
+    await page.locator('#dialog input[name="acknowledge"]').check();
+    if (await page.locator('#dialog [type="submit"]').isDisabled()) {
+      reportFailure(matrix, '删除项目: 勾选二次确认后提交按钮应可用');
+    }
+    await closeDialog(page, matrix, '删除项目');
     await auditAppearance(page, spec, matrix);
   } catch (error) {
     reportFailure(matrix, '执行失败 ' + (error?.message || error));

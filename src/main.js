@@ -95,7 +95,7 @@ function render() {
     case 'reader':
       resourceView(content, state, id, signal, render, { immersive: true, readerWindow: true }).catch(report);
       break;
-    case 'settings': settingsView(content, state, render); break;
+    case 'settings': settingsView(content, state, render, signal); break;
     default: projectsView(content, state, render);
   }
 }
