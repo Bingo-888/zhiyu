@@ -898,6 +898,148 @@ async function browse(page, destination) {
   await page.locator('.outline-task-point.is-complete', { hasText: '阅读讲义全部' }).waitFor();
   assert.equal(await page.locator('.outline-task-point.is-complete').count(), 1, '目录页应显示已完成的任务点');
 
+  // 测验任务点：创建时自动生成测验，添加三种题型后作答、提交判分并记录成绩。
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  const quizTaskDialog = page.getByRole('dialog');
+  await quizTaskDialog.getByLabel('任务点类型').selectOption({ label: '测验' });
+  await quizTaskDialog.getByLabel('任务点名称').fill('第一章测验');
+  await quizTaskDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await quizTaskDialog.waitFor({ state: 'hidden' });
+  const quizTaskRow = page.locator('.outline-task-point', { hasText: '第一章测验' });
+  await quizTaskRow.waitFor();
+  let quizTaskText = await quizTaskRow.textContent();
+  assert.match(quizTaskText, /测验/, '测验任务点应显示类型');
+  assert.match(quizTaskText, /共 0 道题/, '新测验应显示题目数量占位');
+  assert.match(quizTaskText, /待添加题目/, '空测验应提示先添加题目');
+
+  await page.getByRole('link', { name: '更多', exact: true }).click();
+  await page.locator('.more-card[href$="/quizzes"]').click();
+  const quizGroup = page.locator('.quiz-group', { hasText: '第一章测验' });
+  await quizGroup.waitFor();
+  assert.match(await quizGroup.textContent(), /还没有题目/, '空测验应提示添加题目');
+  const questionDialog = () => page.getByRole('dialog');
+  async function openQuestionDialog() {
+    await quizGroup.getByRole('button', { name: '在「第一章测验」中添加题目', exact: true }).click();
+    return questionDialog();
+  }
+  async function submitQuestion(dialog) {
+    await dialog.getByRole('button', { name: '新增', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  }
+
+  let qDialog = await openQuestionDialog();
+  await qDialog.locator('textarea[name="prompt"]').fill('行列式的定义是什么？');
+  await qDialog.locator('[name="option0"]').fill('数表');
+  await qDialog.locator('[name="option1"]').fill('方程');
+  await qDialog.locator('[name="option2"]').fill('矩阵');
+  await qDialog.getByLabel('把选项 A 设为正确答案').check();
+  await qDialog.locator('textarea[name="explanation"]').fill('行列式是按一定顺序排列的数表。');
+  await submitQuestion(qDialog);
+
+  qDialog = await openQuestionDialog();
+  await qDialog.getByLabel('题型').selectOption({ label: '多选题' });
+  await qDialog.locator('textarea[name="prompt"]').fill('哪些是矩阵运算？');
+  await qDialog.locator('[name="option0"]').fill('加法');
+  await qDialog.locator('[name="option1"]').fill('乘法');
+  await qDialog.locator('[name="option2"]').fill('取对数');
+  await qDialog.locator('[name="option3"]').fill('开方');
+  await qDialog.getByLabel('把选项 A 设为正确答案').check();
+  await qDialog.getByLabel('把选项 B 设为正确答案').check();
+  await qDialog.locator('textarea[name="explanation"]').fill('矩阵支持加法和乘法。');
+  await submitQuestion(qDialog);
+
+  qDialog = await openQuestionDialog();
+  await qDialog.getByLabel('题型').selectOption({ label: '判断题' });
+  await qDialog.locator('textarea[name="prompt"]').fill('行列式可以按行展开。');
+  await qDialog.getByLabel('把「正确」设为正确答案').check();
+  await qDialog.locator('textarea[name="explanation"]').fill('拉普拉斯展开定理。');
+  await submitQuestion(qDialog);
+
+  await quizGroup.locator('.quiz-question-row').first().waitFor();
+  assert.equal(await quizGroup.locator('.quiz-question-row').count(), 3, '测验应保存三道题目');
+  assert.match(await quizGroup.textContent(), /单选题 1 · 多选题 1 · 判断题 1/, '测验应显示各题型数量');
+  await quizGroup.getByRole('link', { name: '开始测验', exact: true }).click();
+
+  const quizQuestions = page.locator('.quiz-question');
+  await quizQuestions.first().waitFor();
+  assert.equal(await quizQuestions.count(), 3, '作答页应显示全部题目');
+  assert.equal(await page.locator('.quiz-answer').count(), 0, '作答过程中不应显示正确答案');
+  assert.equal(await page.locator('.quiz-explanation').count(), 0, '作答过程中不应显示解析');
+  await page.getByRole('button', { name: '提交测验', exact: true }).click();
+  await page.locator('#toast').filter({ hasText: '未作答' }).waitFor();
+  assert.match(await page.locator('#toast').textContent(), /还有 3 道题未作答/);
+
+  // 第一题故意答错，第二题和第三题答对：得分 2 / 3。
+  await quizQuestions.nth(0).getByRole('radio').nth(1).check();
+  await quizQuestions.nth(1).getByRole('checkbox').nth(0).check();
+  await quizQuestions.nth(1).getByRole('checkbox').nth(1).check();
+  await quizQuestions.nth(2).getByRole('radio').nth(0).check();
+  await page.getByRole('button', { name: '提交测验', exact: true }).click();
+  await page.locator('.quiz-score').waitFor();
+  assert.match(await page.locator('.quiz-score').textContent(), /2 \/ 3 分/, '提交后应显示总分');
+  assert.match(await page.locator('.quiz-score').textContent(), /67%/, '提交后应显示得分百分比');
+  assert.equal(await page.locator('.quiz-result-question.is-wrong').count(), 1, '应逐题标记错误');
+  assert.equal(await page.locator('.quiz-result-question.is-correct').count(), 2, '应逐题标记正确');
+  assert.equal(await page.locator('.quiz-answer').count(), 3, '提交后应显示正确答案');
+  assert.equal(await page.locator('.quiz-explanation').count(), 3, '提交后应显示解析');
+  assert.match(await page.locator('.quiz-answer').first().textContent(), /数表/, '应显示第一题的正确答案');
+  assert.match(await page.locator('.quiz-explanation').first().textContent(), /按一定顺序排列的数表/);
+  assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '提交后应提示测验任务点完成');
+
+  await page.locator('.page-heading').getByRole('link', { name: '返回测验', exact: true }).click();
+  await page.locator('.quiz-group', { hasText: '第一章测验' }).waitFor();
+  assert.match(await page.locator('.quiz-group', { hasText: '第一章测验' }).textContent(),
+    /最近成绩 2 \/ 3 分/, '测验列表应显示最近成绩');
+
+  // 刷新后成绩与完成状态保持。
+  await page.reload();
+  const reloadedQuizGroup = page.locator('.quiz-group', { hasText: '第一章测验' });
+  await reloadedQuizGroup.waitFor();
+  assert.match(await reloadedQuizGroup.textContent(), /最近成绩 2 \/ 3 分/, '刷新后最近成绩应保持');
+  assert.match(await reloadedQuizGroup.textContent(), /任务点已完成/, '刷新后任务点应保持完成');
+  const storedQuizzes = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const readAll = store => new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+    const [quizzes, taskPoints] = await Promise.all([readAll('quizzes'), readAll('taskPoints')]);
+    db.close();
+    return {
+      quizzes: quizzes.map(quiz => ({
+        title: quiz.title,
+        questions: (quiz.questions || []).map(question => question.type),
+        scores: (quiz.submissions || []).map(item => item.score + '/' + item.total),
+      })),
+      completed: taskPoints.filter(item => item.title === '第一章测验')
+        .map(item => Boolean(item.completedAt)),
+    };
+  });
+  assert.deepEqual(storedQuizzes.quizzes, [{
+    title: '第一章测验',
+    questions: ['single', 'multiple', 'boolean'],
+    scores: ['2/3'],
+  }], '刷新后测验、题目与成绩应写入存储');
+  assert.deepEqual(storedQuizzes.completed, [true], '提交一次后 quiz 任务点应写入完成时间');
+
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  const completedQuizRow = page.locator('.outline-task-point', { hasText: '第一章测验' });
+  await completedQuizRow.waitFor();
+  quizTaskText = await completedQuizRow.textContent();
+  assert.match(quizTaskText, /共 3 道题/, '目录页应显示测验题目数量');
+  assert.match(quizTaskText, /最近成绩 2 \/ 3 分/, '目录页应显示最近成绩');
+  assert.match(quizTaskText, /已完成/, '提交后目录页应显示测验任务点完成');
+  await page.getByRole('button', { name: '删除任务点「第一章测验」', exact: true }).click();
+  const deleteQuizDialog = page.getByRole('dialog');
+  assert.match(await deleteQuizDialog.textContent(), /3 道题目/, '删除测验任务点前应提示会同时删除题目');
+  await deleteQuizDialog.getByRole('button', { name: '删除', exact: true }).click();
+  await page.locator('.outline-task-point', { hasText: '第一章测验' }).waitFor({ state: 'detached' });
+
   // 电子书任务点：进入下一章即视为读完本章，回到首页验证第二个任务点也自动完成。
   await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
   const bookAutoDialog = page.getByRole('dialog');

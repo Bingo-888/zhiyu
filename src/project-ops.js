@@ -23,12 +23,22 @@ import {
   validateDeckTitle,
 } from './decks.js';
 import { grades, reviewCard } from './cards.js';
+import {
+  MAX_QUIZ_QUESTIONS,
+  MAX_QUIZ_SUBMISSIONS,
+  gradeQuiz,
+  linkedQuizRecords,
+  normalizeSelection,
+  quizOfTaskPoint,
+  quizTaskPoint,
+  validateQuizQuestion,
+} from './quizzes.js';
 
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
 export const MAX_BOOK_OUTLINE_LENGTH = 500;
 export const SOURCE_KINDS = Object.freeze(['video', 'pdf', 'book']);
-export const TASK_POINT_TYPES = Object.freeze(['material', 'deck']);
+export const TASK_POINT_TYPES = Object.freeze(['material', 'deck', 'quiz']);
 
 // 项目级 AI 权限：逐次确认（默认）、自动审核、完全信任。
 export const PERMISSION_MODES = Object.freeze(['confirm', 'review', 'trust']);
@@ -44,8 +54,8 @@ export const PERMISSION_MODE_HINTS = Object.freeze({
   trust: '所有操作直接执行，不再确认或审核。',
 });
 // 一步撤销覆盖 AI 项目操作会写到的结构记录；文件与标注不进入逆操作。
-// 牌组与卡片也要可撤销：删除卡组任务点会级联它们，撤销必须一起恢复。
-export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'taskPoints', 'decks', 'cards']);
+// 牌组、卡片与测验也要可撤销：删除卡组/测验任务点会级联它们，撤销必须一起恢复。
+export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'taskPoints', 'decks', 'cards', 'quizzes']);
 export const MAX_UNDO_STEPS = 32;
 // Anki 导入一次最多写入的卡片数；更大的文件请拆分成多个牌组导入。
 export const MAX_IMPORTED_CARDS = 2000;
@@ -95,6 +105,12 @@ export const OPERATION_SPECS = {
   // 复习只推进 FSRS 调度并可能完成任务点，不修改卡片内容。
   'card.review': { danger: false, label: '复习卡片' },
   'card.delete': { danger: true, label: '删除卡片' },
+  'quiz.question.create': { danger: false, label: '新增题目' },
+  'quiz.question.update': { danger: false, label: '编辑题目' },
+  // 删除题目会丢掉题干、答案与解析，按危险操作处理。
+  'quiz.question.delete': { danger: true, label: '删除题目' },
+  // 提交测验会判分并完成任务点，不修改题目内容。
+  'quiz.submit': { danger: false, label: '提交测验' },
 };
 
 function generateId() {
@@ -756,6 +772,19 @@ function findCard(state, rawCardId, rawProjectId) {
   return { ok: true, cardId, index, card: cards[index] };
 }
 
+function findQuiz(state, rawQuizId, rawProjectId) {
+  const quizId = textId(rawQuizId);
+  if (!quizId) return { ok: false, code: 'INVALID_QUIZ_ID', error: '缺少测验标识' };
+  const quizzes = Array.isArray(state?.quizzes) ? state.quizzes : [];
+  const index = quizzes.findIndex(item => item?.id === quizId);
+  if (index === -1) return { ok: false, code: 'QUIZ_NOT_FOUND', error: '找不到指定的测验' };
+  const projectId = textId(rawProjectId);
+  if (projectId && quizzes[index].projectId !== projectId) {
+    return { ok: false, code: 'QUIZ_NOT_FOUND', error: '找不到指定的测验' };
+  }
+  return { ok: true, quizId, index, quiz: quizzes[index] };
+}
+
 function nextOrder(records) {
   return records.reduce((max, record) => Math.max(max, Number(record?.order) || 0), -1) + 1;
 }
@@ -797,6 +826,14 @@ function removeLinkedDeckRecords(nextState, changes, linked) {
     nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
     changes.remove.cards = linked.cards.map(card => card.id);
   }
+}
+
+/** 把级联删除的测验从快照和变更记录里一起移除。 */
+function removeLinkedQuizRecords(nextState, changes, quizzes) {
+  if (!quizzes.length) return;
+  const quizIds = new Set(quizzes.map(quiz => quiz.id));
+  nextState.quizzes = nextState.quizzes.filter(item => !quizIds.has(item.id));
+  changes.remove.quizzes = quizzes.map(quiz => quiz.id);
 }
 
 function handleCreateChapter(state, op, now) {
@@ -946,6 +983,7 @@ function handleDeleteChapter(state, op, now) {
   const subtreeIds = new Set(subtree);
   const removedTaskPoints = (state.taskPoints || []).filter(item => subtreeIds.has(item.chapterId));
   const linked = linkedDeckRecords(state, removedTaskPoints);
+  const linkedQuizzes = linkedQuizRecords(state, removedTaskPoints);
   const parentId = found.chapter.parentId ?? null;
   const siblings = chapterSiblings(state.chapters, found.chapter.projectId, parentId)
     .filter(item => !subtreeIds.has(item.id));
@@ -964,12 +1002,17 @@ function handleDeleteChapter(state, op, now) {
   if (reordered.length) changes.put.chapters = reordered;
   if (removedTaskPoints.length) changes.remove.taskPoints = removedTaskPoints.map(item => item.id);
   removeLinkedDeckRecords(nextState, changes, linked);
+  removeLinkedQuizRecords(nextState, changes, linkedQuizzes);
   const warnings = [];
-  if (subtree.length > 1 || removedTaskPoints.length || linked.cards.length) {
-    warnings.push('已同时删除 ' + (subtree.length - 1) + ' 个子章节、'
-      + removedTaskPoints.length + ' 个任务点'
-      + (linked.decks.length ? '、' + linked.decks.length + ' 个牌组' : '')
-      + (linked.cards.length ? ' 和 ' + linked.cards.length + ' 张卡片' : ''));
+  if (subtree.length > 1 || removedTaskPoints.length || linked.cards.length || linkedQuizzes.length) {
+    const removedParts = [
+      (subtree.length - 1) + ' 个子章节',
+      removedTaskPoints.length + ' 个任务点',
+    ];
+    if (linked.decks.length) removedParts.push(linked.decks.length + ' 个牌组');
+    if (linked.cards.length) removedParts.push(linked.cards.length + ' 张卡片');
+    if (linkedQuizzes.length) removedParts.push(linkedQuizzes.length + ' 个测验');
+    warnings.push('已同时删除 ' + removedParts.join('、'));
   }
   return succeed(op, {
     danger: true,
@@ -981,6 +1024,7 @@ function handleDeleteChapter(state, op, now) {
       removedChapters: subtree.length,
       removedTaskPoints: removedTaskPoints.length,
       removedCards: linked.cards.length,
+      removedQuizzes: linkedQuizzes.length,
     },
   });
 }
@@ -996,7 +1040,7 @@ function handleCreateTaskPoint(state, op, now) {
     ? 'material'
     : String(op.taskType).trim();
   if (!TASK_POINT_TYPES.includes(taskType)) {
-    return fail(op, 'UNSUPPORTED_TASK_TYPE', '当前版本只支持资料和牌组任务点');
+    return fail(op, 'UNSUPPORTED_TASK_TYPE', '当前版本只支持资料、牌组和测验任务点');
   }
   const checked = validateTaskPointTitle(op.title);
   if (!checked.ok) return fail(op, checked.code, checked.error);
@@ -1041,6 +1085,39 @@ function handleCreateTaskPoint(state, op, now) {
     return succeed(op, { nextState, changes, result: { taskPoint, deck } });
   }
 
+  if (taskType === 'quiz') {
+    if (Object.hasOwn(op, 'material')) {
+      return fail(op, 'INVALID_MATERIAL', '测验任务点不需要资料范围');
+    }
+    const quiz = {
+      id: generateId(),
+      projectId: found.projectId,
+      taskPointId: id,
+      title: checked.title,
+      questions: [],
+      submissions: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const taskPoint = {
+      id,
+      projectId: found.projectId,
+      chapterId: chapter.chapterId,
+      title: checked.title,
+      order: nextOrder(siblings),
+      type: 'quiz',
+      quizId: quiz.id,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    nextState.taskPoints = [...nextState.taskPoints, taskPoint];
+    nextState.quizzes = [...nextState.quizzes, quiz];
+    changes.put.taskPoints = [taskPoint];
+    changes.put.quizzes = [quiz];
+    return succeed(op, { nextState, changes, result: { taskPoint, quiz } });
+  }
+
   if (!op.material || typeof op.material !== 'object' || Array.isArray(op.material)) {
     return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料范围');
   }
@@ -1083,8 +1160,8 @@ function handleUpdateTaskPoint(state, op, now) {
   let material = found.taskPoint.material;
   let materialChanged = false;
   if (Object.hasOwn(op, 'material')) {
-    if (found.taskPoint.type === 'deck') {
-      return fail(op, 'INVALID_MATERIAL', '牌组任务点不能设置资料范围');
+    if (found.taskPoint.type !== 'material') {
+      return fail(op, 'INVALID_MATERIAL', '只有资料任务点可以设置资料范围');
     }
     if (!op.material || typeof op.material !== 'object' || Array.isArray(op.material)) {
       return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料范围');
@@ -1127,7 +1204,7 @@ function handleUpdateTaskPoint(state, op, now) {
   updated.push(taskPoint);
   nextState.taskPoints = replaceRecords(nextState.taskPoints, updated);
   changes.put.taskPoints = changedRecords(state.taskPoints, updated);
-  // 牌组任务点与牌组共用名称：改名时同步牌组，避免目录与卡片页显示不一致。
+  // 牌组、测验任务点与对应记录共用名称：改名时同步，避免目录与内容页显示不一致。
   let deck = null;
   if (titleChanged && found.taskPoint.type === 'deck') {
     const linked = deckOfTaskPoint(state.decks, found.taskPoint);
@@ -1137,12 +1214,21 @@ function handleUpdateTaskPoint(state, op, now) {
       changes.put.decks = [deck];
     }
   }
+  let quiz = null;
+  if (titleChanged && found.taskPoint.type === 'quiz') {
+    const linked = quizOfTaskPoint(state.quizzes, found.taskPoint);
+    if (linked) {
+      quiz = { ...linked, title, updatedAt: now };
+      nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
+      changes.put.quizzes = [quiz];
+    }
+  }
   return succeed(op, {
     danger: chapterChanged,
     nextState,
     changes,
     warnings: chapterChanged ? ['任务点已移动到其他章节，排序随之调整'] : [],
-    result: { taskPoint, deck },
+    result: { taskPoint, deck, quiz },
   });
 }
 
@@ -1181,6 +1267,9 @@ function handleDeleteTaskPoint(state, op, now) {
   if (!found.ok) return fail(op, found.code, found.error);
 
   const linked = linkedDeckRecords(state, [found.taskPoint]);
+  const linkedQuizzes = linkedQuizRecords(state, [found.taskPoint]);
+  const removedQuestions = linkedQuizzes.reduce((total, quiz) =>
+    total + (Array.isArray(quiz.questions) ? quiz.questions.length : 0), 0);
   const siblings = chapterTaskPoints(state.taskPoints, found.taskPoint.chapterId)
     .filter(item => item.id !== found.taskPointId);
   const renumbered = renumber(siblings, now);
@@ -1192,16 +1281,25 @@ function handleDeleteTaskPoint(state, op, now) {
   const changes = emptyChanges();
   changes.remove.taskPoints = [found.taskPointId];
   removeLinkedDeckRecords(nextState, changes, linked);
+  removeLinkedQuizRecords(nextState, changes, linkedQuizzes);
   const reordered = changedRecords(state.taskPoints, renumbered);
   if (reordered.length) changes.put.taskPoints = reordered;
+  const removedParts = [];
+  if (linked.cards.length) removedParts.push(linked.cards.length + ' 张卡片');
+  if (linkedQuizzes.length) removedParts.push(linkedQuizzes.length + ' 个测验');
   return succeed(op, {
     danger: true,
     nextState,
     changes,
-    warnings: linked.cards.length
-      ? ['已同时删除牌组和 ' + linked.cards.length + ' 张卡片']
+    warnings: removedParts.length
+      ? ['已同时删除 ' + removedParts.join('、') + '，且无法恢复']
       : [],
-    result: { taskPoint: found.taskPoint, removedCards: linked.cards.length },
+    result: {
+      taskPoint: found.taskPoint,
+      removedCards: linked.cards.length,
+      removedQuizzes: linkedQuizzes.length,
+      removedQuestions,
+    },
   });
 }
 
@@ -1509,6 +1607,147 @@ function handleDeleteCard(state, op) {
   });
 }
 
+// --- 测验 -----------------------------------------------------------------
+
+function findQuizQuestion(quiz, rawQuestionId) {
+  const questionId = textId(rawQuestionId);
+  if (!questionId) return { ok: false, code: 'INVALID_QUESTION_ID', error: '缺少题目标识' };
+  const questions = asArray(quiz?.questions);
+  const index = questions.findIndex(item => item?.id === questionId);
+  if (index === -1) return { ok: false, code: 'QUESTION_NOT_FOUND', error: '找不到指定的题目' };
+  return { ok: true, questionId, index, question: questions[index] };
+}
+
+function handleCreateQuizQuestion(state, op, now) {
+  const found = findQuiz(state, op.quizId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const checked = validateQuizQuestion(op.question);
+  if (!checked.ok) return fail(op, checked.code, checked.error);
+
+  const questions = asArray(found.quiz.questions);
+  if (questions.length >= MAX_QUIZ_QUESTIONS) {
+    return fail(op, 'QUIZ_FULL', '每个测验最多 ' + MAX_QUIZ_QUESTIONS + ' 道题');
+  }
+  const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
+  if (questions.some(item => item?.id === id)) {
+    return fail(op, 'DUPLICATE_QUESTION_ID', '题目标识已存在');
+  }
+
+  const question = { id, ...checked.question, createdAt: now, updatedAt: now };
+  const quiz = { ...found.quiz, questions: [...questions, question], updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
+  const changes = emptyChanges();
+  changes.put.quizzes = [quiz];
+  return succeed(op, { nextState, changes, result: { quiz, question } });
+}
+
+function handleUpdateQuizQuestion(state, op, now) {
+  const found = findQuiz(state, op.quizId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const target = findQuizQuestion(found.quiz, op.questionId);
+  if (!target.ok) return fail(op, target.code, target.error);
+
+  const checked = validateQuizQuestion(op.question);
+  if (!checked.ok) return fail(op, checked.code, checked.error);
+
+  // 按完整题目重建，避免改动题型后残留旧题型的 options。
+  const question = {
+    id: target.question.id,
+    ...checked.question,
+    createdAt: Number.isFinite(Number(target.question.createdAt)) ? Number(target.question.createdAt) : now,
+    updatedAt: now,
+  };
+  const questions = asArray(found.quiz.questions)
+    .map(item => (item?.id === target.questionId ? question : item));
+  const quiz = { ...found.quiz, questions, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
+  const changes = emptyChanges();
+  changes.put.quizzes = [quiz];
+  return succeed(op, { nextState, changes, result: { quiz, question } });
+}
+
+function handleDeleteQuizQuestion(state, op, now) {
+  const found = findQuiz(state, op.quizId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const target = findQuizQuestion(found.quiz, op.questionId);
+  if (!target.ok) return fail(op, target.code, target.error);
+
+  const questions = asArray(found.quiz.questions).filter(item => item?.id !== target.questionId);
+  const quiz = { ...found.quiz, questions, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
+  const changes = emptyChanges();
+  changes.put.quizzes = [quiz];
+  return succeed(op, {
+    danger: true,
+    nextState,
+    changes,
+    result: { quiz, question: target.question },
+  });
+}
+
+/**
+ * 提交测验：每题必须已作答，判分后把成绩追加到测验记录。
+ * 和牌组任务点一样，任务点在第一次提交后完成且不会回退。
+ */
+function handleSubmitQuiz(state, op, now) {
+  const found = findQuiz(state, op.quizId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const questions = asArray(found.quiz.questions).filter(question =>
+    question && typeof question === 'object' && typeof question.id === 'string');
+  if (!questions.length) return fail(op, 'EMPTY_QUIZ', '测验还没有题目，先添加题目再提交');
+
+  const answers = op.answers;
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+    return fail(op, 'INVALID_ANSWERS', '请提交每道题的答案');
+  }
+  const normalized = {};
+  let unanswered = 0;
+  for (const question of questions) {
+    const selection = normalizeSelection(question, answers[question.id]);
+    normalized[question.id] = selection;
+    if (!selection.length) unanswered += 1;
+  }
+  if (unanswered) {
+    return fail(op, 'INCOMPLETE_ANSWERS', '还有 ' + unanswered + ' 道题未作答');
+  }
+
+  const graded = gradeQuiz(found.quiz, normalized);
+  const submission = {
+    id: generateId(),
+    submittedAt: now,
+    score: graded.score,
+    total: graded.total,
+    percent: graded.percent,
+    answers: normalized,
+  };
+  const submissions = [...asArray(found.quiz.submissions), submission].slice(-MAX_QUIZ_SUBMISSIONS);
+  const quiz = { ...found.quiz, submissions, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
+  const changes = emptyChanges();
+  changes.put.quizzes = [quiz];
+
+  const taskPoint = quizTaskPoint(state, found.quiz);
+  let completed = null;
+  if (taskPoint && !taskPoint.completedAt) {
+    completed = { ...taskPoint, completedAt: now, updatedAt: now };
+    nextState.taskPoints = replaceRecords(nextState.taskPoints, [completed]);
+    changes.put.taskPoints = [completed];
+  }
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { quiz, submission, grade: graded, taskPoint: completed || taskPoint },
+  });
+}
+
 export function applyProjectOperation(state, op, options = {}) {
   if (!op || typeof op !== 'object' || typeof op.type !== 'string' || !op.type) {
     return fail(op, 'INVALID_OPERATION', '无效的项目操作');
@@ -1563,6 +1802,14 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleReviewCard(state, op, now);
     case 'card.delete':
       return handleDeleteCard(state, op);
+    case 'quiz.question.create':
+      return handleCreateQuizQuestion(state, op, now);
+    case 'quiz.question.update':
+      return handleUpdateQuizQuestion(state, op, now);
+    case 'quiz.question.delete':
+      return handleDeleteQuizQuestion(state, op, now);
+    case 'quiz.submit':
+      return handleSubmitQuiz(state, op, now);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }

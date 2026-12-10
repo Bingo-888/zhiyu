@@ -49,17 +49,18 @@ function currentRoute() {
   return [route || 'projects', decodeSegment(segment1), decodeSegment(segment2), decodeSegment(segment3)];
 }
 
-// 复习页保存着本轮进度和当前卡片；阅读器窗口的后台进度不应重新渲染它。
-function reviewingCards() {
-  const [route, , subroute] = currentRoute();
-  return route === 'project' && subroute === 'review';
+// 复习页与作答页保存着本轮进度和当前题目；阅读器窗口的后台进度不应重新渲染它们。
+function inProgressStudyPage() {
+  const [route, , subroute, detailId] = currentRoute();
+  return route === 'project'
+    && (subroute === 'review' || (subroute === 'quizzes' && Boolean(detailId)));
 }
 
 function render() {
   pageScope.abort();
   pageScope = new AbortController();
   const { signal } = pageScope;
-  const [route, id, subroute, deckId] = currentRoute();
+  const [route, id, subroute, detailId] = currentRoute();
   const resource = route === 'detail'
     ? state.resources.find(item => item.id === id)
     : findReadingRecord(state, id);
@@ -85,7 +86,7 @@ function render() {
       projectsView(content, state, render);
       break;
     case 'project':
-      projectView(content, state, id, subroute, render, deckId, signal);
+      projectView(content, state, id, subroute, render, detailId, signal);
       break;
     case 'detail': detailView(content, state, id, signal, render); break;
     case 'resource':
@@ -185,12 +186,12 @@ try {
     if (progressRenderTimer) clearTimeout(progressRenderTimer);
     progressRenderTimer = setTimeout(async () => {
       progressRenderTimer = 0;
-      if (document.body.classList.contains('reader-active') || reviewingCards()) return;
+      if (document.body.classList.contains('reader-active') || inProgressStudyPage()) return;
       if (!PROGRESS_REFRESH_ROUTES.has(currentRoute()[0])) return;
       // 阅读器窗口写入进度时也可能自动完成任务点；重新载入项目数据，
       // 让首页进度、下一个任务和最近活动反映另一个窗口的写入。
       try { Object.assign(state, await loadProjectWorkspace()); } catch (error) { report(error); }
-      if (document.body.classList.contains('reader-active') || reviewingCards()) return;
+      if (document.body.classList.contains('reader-active') || inProgressStudyPage()) return;
       if (!PROGRESS_REFRESH_ROUTES.has(currentRoute()[0])) return;
       render();
     }, 300);

@@ -11,6 +11,8 @@ import { bindProjectSources, projectSourcesSection } from './project-sources.js'
 import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
 import { bindProjectCards, projectCardsSection } from './project-cards.js';
 import { projectReviewView, reviewRoute } from './project-review.js';
+import { bindProjectQuizzes, projectQuizView, projectQuizzesSection, quizRoute } from './project-quizzes.js';
+import { formatQuizScore, quizLatestSubmission, quizOfTaskPoint, quizQuestionCounts } from './quizzes.js';
 import {
   assistantOpen, bindProjectAssistant, closeAssistant, projectAssistantPanel, toggleAssistant,
 } from './project-assistant.js';
@@ -41,7 +43,7 @@ const MORE_ENTRIES = [
     title: '测验',
     glyph: 'quiz',
     description: '参加测验、查看历史成绩与错题回顾。',
-    count: summary => summary.quizCount + ' 次测验',
+    count: summary => summary.quizCount + ' 个测验',
   },
 ];
 
@@ -115,24 +117,38 @@ function renderHomeTab(project, state, summary, encodedId) {
 function renderNextTask(state, sources, next, encodedId) {
   const taskPoint = next.taskPoint;
   const isDeck = taskPoint?.type === 'deck';
+  const isQuiz = taskPoint?.type === 'quiz';
   const deck = isDeck ? deckOfTaskPoint(state.decks, taskPoint) : null;
   const deckCardsOfTask = deck ? deckCards(state.cards, deck.id) : [];
   const deckDue = deck ? dueCards(deckCardsOfTask).length : 0;
+  const quiz = isQuiz ? quizOfTaskPoint(state.quizzes, taskPoint) : null;
+  const quizCounts = quiz ? quizQuestionCounts(quiz) : null;
+  const quizLatest = quiz ? quizLatestSubmission(quiz) : null;
   const source = sources.get(taskPoint?.material?.sourceId) || null;
   const goal = isDeck
     ? '牌组 · 共 ' + deckCardsOfTask.length + ' 张卡片'
       + (deckDue ? ' · 待复习 ' + deckDue + ' 张' : ' · 暂无到期卡片')
-    : formatMaterialGoal(source, taskPoint.material);
-  const detail = isDeck ? (deck?.title || '牌组') : (source?.title || '资料已移除');
+    : isQuiz
+      ? '测验 · 共 ' + (quizCounts?.total || 0) + ' 道题'
+        + (quizLatest ? ' · 最近成绩 ' + formatQuizScore(quizLatest) : ' · 尚未作答')
+      : formatMaterialGoal(source, taskPoint.material);
+  const detail = isDeck
+    ? (deck?.title || '牌组')
+    : isQuiz ? (quiz?.title || '测验') : (source?.title || '资料已移除');
+  const quizReady = quiz && quizCounts?.total;
   const resume = isDeck
     ? (deckDue
       ? link('前往复习', reviewRoute(taskPoint.projectId, deck.id), 'soft', 'clock')
       : link('前往卡片', 'project/' + encodedId + '/cards', 'soft', 'cards'))
-    : source
-      ? '<a class="button soft has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
-        + ' data-reader-return="#project/' + encodedId + '">'
-        + icon('arrow') + '<span class="action-label">继续学习</span></a>'
-      : link('查看目录', 'project/' + encodedId + '/outline', 'soft', 'toc');
+    : isQuiz
+      ? (quizReady
+        ? link('开始测验', quizRoute(taskPoint.projectId, quiz.id), 'soft', 'quiz')
+        : link('添加题目', 'project/' + encodedId + '/quizzes', 'soft', 'quiz'))
+      : source
+        ? '<a class="button soft has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
+          + ' data-reader-return="#project/' + encodedId + '">'
+          + icon('arrow') + '<span class="action-label">继续学习</span></a>'
+        : link('查看目录', 'project/' + encodedId + '/outline', 'soft', 'toc');
   return '<section class="surface padded project-next">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('check') + '</span>'
@@ -199,16 +215,12 @@ function renderMoreSubSection(section, project, state, encodedId) {
   } else if (section === 'cards') {
     body = projectCardsSection(project, state);
   } else {
-    body = '<section class="section">' + empty(
-      '项目内还没有测验',
-      '创建测验或由 AI 生成题目后，可在此答题、查看成绩与回顾错题。',
-      'quiz',
-    ) + '</section>';
+    body = projectQuizzesSection(project, state);
   }
   return subNav + body;
 }
 
-export function projectView(content, state, projectId, rawTab, refresh, deckId = '', signal) {
+export function projectView(content, state, projectId, rawTab, refresh, detailId = '', signal) {
   const project = state.projects.find(item => item.id === projectId);
   if (!project) {
     content.innerHTML = '<div class="page">'
@@ -222,9 +234,13 @@ export function projectView(content, state, projectId, rawTab, refresh, deckId =
     return;
   }
 
-  // 复习页是项目内的专注页面，不显示页签、项目级操作与 AI 面板，只保留返回卡片页的入口。
+  // 复习页和作答页是项目内的专注页面，不显示页签、项目级操作与 AI 面板，只保留返回入口。
   if (rawTab === 'review') {
-    projectReviewView(content, project, state, deckId, signal);
+    projectReviewView(content, project, state, detailId, signal);
+    return;
+  }
+  if (rawTab === 'quizzes' && detailId) {
+    projectQuizView(content, project, state, detailId, signal);
     return;
   }
 
@@ -299,5 +315,6 @@ export function projectView(content, state, projectId, rawTab, refresh, deckId =
   if (tab === 'sources') bindProjectSources(content, project, state, () => refresh());
   if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh());
   if (tab === 'cards') bindProjectCards(content, project, state, () => refresh());
+  if (tab === 'quizzes') bindProjectQuizzes(content, project, state, () => refresh());
   if (open) bindProjectAssistant(content, project, state, refresh);
 }

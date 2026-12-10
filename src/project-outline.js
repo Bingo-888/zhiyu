@@ -22,6 +22,12 @@ import { executeProjectOperation } from './project-store.js';
 import { chapterProgress, materialProgress } from './project-progress.js';
 import { deckOfTaskPoint, deckProgress, linkedDeckRecords } from './decks.js';
 import { dueCards } from './cards.js';
+import {
+  formatQuizScore,
+  quizLatestSubmission,
+  quizOfTaskPoint,
+  quizQuestionCounts,
+} from './quizzes.js';
 
 function sourcesOf(state, projectId) {
   return (Array.isArray(state?.sources) ? state.sources : [])
@@ -209,6 +215,29 @@ function taskPointActions(taskPoint) {
 }
 
 function taskPointMarkup(taskPoint, context) {
+  if (taskPoint.type === 'quiz') {
+    const quiz = quizOfTaskPoint(context.quizzes, taskPoint);
+    const counts = quizQuestionCounts(quiz);
+    const latest = quizLatestSubmission(quiz);
+    const goal = '共 ' + counts.total + ' 道题'
+      + (latest ? ' · 最近成绩 ' + formatQuizScore(latest) : '');
+    const stateText = taskPoint.completedAt
+      ? '已完成'
+      : counts.total ? '待作答' : '待添加题目';
+    return '<li class="outline-task-point' + (taskPoint.completedAt ? ' is-complete' : '')
+      + '" data-task-point="' + html(taskPoint.id) + '">'
+      + '<div class="outline-row">'
+      + '<span class="outline-type">' + html(taskPointTypeLabel(taskPoint.type)) + '</span>'
+      + '<div class="outline-main">'
+      + '<strong class="outline-title">' + html(taskPoint.title) + '</strong>'
+      + '<span class="outline-goal">' + html(goal) + '</span>'
+      + '</div>'
+      + '<span class="outline-state' + (taskPoint.completedAt ? ' is-done' : '') + '">'
+      + (taskPoint.completedAt ? icon('check') : '')
+      + '<span>' + html(stateText) + '</span></span>'
+      + '<div class="outline-actions">' + taskPointActions(taskPoint) + '</div>'
+      + '</div></li>';
+  }
   if (taskPoint.type === 'deck') {
     const deck = context.deckById.get(taskPoint.deckId) || null;
     const progress = deckProgress(deck, context.cards);
@@ -309,7 +338,9 @@ export function projectOutlineSection(project, state) {
     .map(deck => [deck.id, deck]));
   const cards = (Array.isArray(state?.cards) ? state.cards : [])
     .filter(card => card?.projectId === project.id);
-  const context = { sourceById, deckById, cards };
+  const quizzes = (Array.isArray(state?.quizzes) ? state.quizzes : [])
+    .filter(quiz => quiz?.projectId === project.id);
+  const context = { sourceById, deckById, cards, quizzes };
   return '<section class="section project-outline">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('toc') + '</span>'
@@ -407,14 +438,16 @@ export function openDeleteChapterModal(chapter, state, refresh) {
 export function openTaskPointModal(project, chapter, state, refresh, existing = null) {
   const sources = sourcesOf(state, project.id);
   const editing = Boolean(existing);
-  const editingType = editing ? (existing.type === 'deck' ? 'deck' : 'material') : 'material';
+  const editingType = editing
+    ? (existing.type === 'deck' || existing.type === 'quiz' ? existing.type : 'material')
+    : 'material';
   const currentSourceId = existing?.material?.sourceId;
   const referencedSource = sources.find(source => source.id === currentSourceId) || null;
   const missingSource = editingType === 'material' && Boolean(currentSourceId) && !referencedSource;
   if (missingSource) notice('该任务点引用的资料已被移除，可重新选择资料或只修改任务点信息');
-  const initialSource = editingType === 'deck'
-    ? null
-    : (editing ? referencedSource : sources[0]);
+  const initialSource = editingType === 'material'
+    ? (editing ? referencedSource : sources[0])
+    : null;
   const initialMaterial = initialSource
     ? (editing ? existing.material : defaultMaterial(initialSource))
     : null;
@@ -427,6 +460,7 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
     : '<label>任务点类型<select name="taskType">'
       + '<option value="material" selected>资料</option>'
       + '<option value="deck">牌组</option>'
+      + '<option value="quiz">测验</option>'
       + '</select></label>';
   const placeholder = editing && !initialSource
     ? (missingSource ? '资料已移除，请重新选择' : '请选择资料')
@@ -436,7 +470,7 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
       + sourceOptionsMarkup(sources, initialSource?.id || '', placeholder) + '</select></label>'
     : '';
   const sourceHint = !sources.length
-    ? '<p class="muted smaller">请先在「更多 → 资料」中导入资料，再创建资料任务点；也可以改为牌组任务点。</p>'
+    ? '<p class="muted smaller">请先在「更多 → 资料」中导入资料，再创建资料任务点；也可以改为牌组或测验任务点。</p>'
     : '';
   const missingHint = editing && editingType === 'material' && !initialSource
     ? '<p class="muted smaller">引用的资料已被移除；可先修改名称或移动到其他章节，或前往资料页重新导入资料。</p>'
@@ -444,12 +478,14 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
   const rangeBlock = initialSource
     ? rangeFieldsMarkup(initialSource, initialMaterial)
     : '<p class="muted smaller" data-range-empty>选择资料后可设置学习范围。</p>';
-  const materialFields = editingType === 'deck'
-    ? ''
-    : '<div data-material-fields>'
+  const materialFields = editingType === 'material'
+    ? '<div data-material-fields>'
       + sourceField + sourceHint + missingHint
       + '<div data-range-fields>' + rangeBlock + '</div>'
-      + '</div>';
+      + '</div>'
+    : editingType === 'quiz'
+      ? '<p class="muted smaller">测验任务点由题目组成，不引用资料；到「更多 → 测验」添加或编辑单选题、多选题和判断题。</p>'
+      : '';
 
   const content = '<label>任务点名称<input name="title" type="text" maxlength="' + MAX_TASK_POINT_TITLE_LENGTH
     + '" required autocomplete="off" value="' + html(existing?.title || '') + '"></label>'
@@ -488,6 +524,15 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
           taskType: 'deck',
         });
         notice('已创建牌组任务点，可在「更多 → 卡片」中添加卡片');
+      } else if (taskType === 'quiz') {
+        await executeProjectOperation(state, {
+          type: 'taskPoint.create',
+          projectId: project.id,
+          chapterId,
+          title,
+          taskType: 'quiz',
+        });
+        notice('已创建测验任务点，可在「更多 → 测验」中添加题目');
       } else {
         const source = sources.find(item => item.id === String(data.get('sourceId') || '')) || null;
         if (!source) throw new Error('请选择任务点引用的资料');
@@ -508,7 +553,7 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
   const materialBlock = dialog.querySelector('[data-material-fields]');
   if (typeSelect && materialBlock) {
     typeSelect.onchange = () => {
-      materialBlock.hidden = typeSelect.value === 'deck';
+      materialBlock.hidden = typeSelect.value !== 'material';
     };
   }
   const sourceSelect = dialog.querySelector('[name="sourceId"]');
@@ -529,13 +574,18 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
 
 export function openDeleteTaskPointModal(taskPoint, state, refresh) {
   const deck = taskPoint.type === 'deck' ? deckOfTaskPoint(state.decks, taskPoint) : null;
+  const quiz = taskPoint.type === 'quiz' ? quizOfTaskPoint(state.quizzes, taskPoint) : null;
   const cardCount = deck
     ? (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.deckId === deck.id).length
     : 0;
+  const questionCount = quiz && Array.isArray(quiz.questions) ? quiz.questions.length : 0;
   const consequence = deck
     ? '<p class="error-text">将同时删除牌组'
       + (cardCount ? '和 ' + cardCount + ' 张卡片' : '') + '，且无法恢复。</p>'
-    : '<p class="muted">只删除任务点本身，引用的资料会保留。</p>';
+    : quiz
+      ? '<p class="error-text">将同时删除测验'
+        + (questionCount ? '和 ' + questionCount + ' 道题目' : '') + '，且无法恢复。</p>'
+      : '<p class="muted">只删除任务点本身，引用的资料会保留。</p>';
   modal(
     '删除任务点',
     '<p>确定删除任务点 <strong>' + html(taskPoint.title) + '</strong> 吗？</p>' + consequence,
@@ -545,7 +595,8 @@ export function openDeleteTaskPointModal(taskPoint, state, refresh) {
         type: 'taskPoint.delete',
         taskPointId: taskPoint.id,
       });
-      notice(deck ? '已删除牌组任务点和对应的牌组' : '已删除任务点');
+      notice(deck ? '已删除牌组任务点和对应的牌组'
+        : quiz ? '已删除测验任务点和对应的测验' : '已删除任务点');
       refresh();
     },
     { danger: true },

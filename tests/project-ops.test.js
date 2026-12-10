@@ -319,7 +319,7 @@ test('taskPoint.create 引用资料范围并校验类型与范围', () => {
     [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'other-source', locator: { kind: 'pages', start: 1, end: 2 } } }, 'SOURCE_NOT_FOUND'],
     [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'pdf1', locator: { kind: 'chapter', chapter: '一' } } }, 'RANGE_KIND_MISMATCH'],
     [{ chapterId: 'ch1', title: '任务', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 0, end: 2 } } }, 'INVALID_RANGE'],
-    [{ chapterId: 'ch1', title: '任务', taskType: 'quiz' }, 'UNSUPPORTED_TASK_TYPE'],
+    [{ chapterId: 'ch1', title: '任务', taskType: 'essay' }, 'UNSUPPORTED_TASK_TYPE'],
     [{ chapterId: 'ch1', title: '任务', taskType: 'deck', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }, 'INVALID_MATERIAL'],
     [{ chapterId: 'ch1', title: '  ', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }, 'INVALID_TITLE'],
   ];

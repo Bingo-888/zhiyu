@@ -93,7 +93,7 @@ test('taskPoint.create 创建牌组任务点时自动生成同名牌组', () => 
   assert.equal(material.nextState.decks.length, 0, '资料任务点不应生成牌组');
 
   const unsupported = applyProjectOperation(deckState(), {
-    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', taskType: 'quiz', title: '测验',
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', taskType: 'essay', title: '测验',
   }, { now: 2000 });
   assert.equal(unsupported.ok, false);
   assert.equal(unsupported.code, 'UNSUPPORTED_TASK_TYPE');
