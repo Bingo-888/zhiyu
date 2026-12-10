@@ -20,6 +20,7 @@ import {
 } from './outline.js';
 import { executeProjectOperation } from './project-store.js';
 import { chapterProgress, materialProgress } from './project-progress.js';
+import { deckProgress } from './decks.js';
 
 function sourcesOf(state, projectId) {
   return (Array.isArray(state?.sources) ? state.sources : [])
@@ -35,6 +36,11 @@ function chapterOf(state, chapterId) {
 function taskPointOf(state, taskPointId) {
   return (Array.isArray(state?.taskPoints) ? state.taskPoints : [])
     .find(taskPoint => taskPoint?.id === taskPointId) || null;
+}
+
+function deckOfTaskPoint(state, taskPoint) {
+  return (Array.isArray(state?.decks) ? state.decks : [])
+    .find(deck => deck?.taskPointId === taskPoint?.id || deck?.id === taskPoint?.deckId) || null;
 }
 
 function indentedTitle(depth, title) {
@@ -206,8 +212,29 @@ function taskPointActions(taskPoint) {
       'data-delete-task-point="' + html(taskPoint.id) + '"', 'danger-icon');
 }
 
-function taskPointMarkup(taskPoint, sourceById) {
-  const source = sourceById.get(taskPoint?.material?.sourceId) || null;
+function taskPointMarkup(taskPoint, context) {
+  if (taskPoint.type === 'deck') {
+    const deck = context.deckById.get(taskPoint.deckId) || null;
+    const progress = deckProgress(deck, context.cards);
+    const goal = '共 ' + progress.total + ' 张卡片'
+      + (progress.reviewed ? ' · 已复习 ' + progress.reviewed + ' 张' : '');
+    const stateText = taskPoint.completedAt ? '已完成' : '待接入复习';
+    return '<li class="outline-task-point' + (taskPoint.completedAt ? ' is-complete' : '')
+      + '" data-task-point="' + html(taskPoint.id) + '">'
+      + '<div class="outline-row">'
+      + '<span class="outline-type">' + html(taskPointTypeLabel(taskPoint.type)) + '</span>'
+      + '<div class="outline-main">'
+      + '<strong class="outline-title">' + html(taskPoint.title) + '</strong>'
+      + '<span class="outline-goal">' + html(goal) + '</span>'
+      + '</div>'
+      + '<span class="outline-state' + (taskPoint.completedAt ? ' is-done' : '') + '"'
+      + (taskPoint.completedAt ? '' : ' title="复习功能将在后续版本接入"') + '>'
+      + (taskPoint.completedAt ? icon('check') : '')
+      + '<span>' + html(stateText) + '</span></span>'
+      + '<div class="outline-actions">' + taskPointActions(taskPoint) + '</div>'
+      + '</div></li>';
+  }
+  const source = context.sourceById.get(taskPoint?.material?.sourceId) || null;
   const sourceTitle = source?.title || '资料已移除';
   const goal = formatMaterialGoal(source, taskPoint.material);
   const progress = materialProgress(taskPoint, source);
@@ -231,7 +258,7 @@ function taskPointMarkup(taskPoint, sourceById) {
     + '</div></li>';
 }
 
-function chapterMarkup(node, path, sourceById, state) {
+function chapterMarkup(node, path, context, state) {
   const { chapter, children, taskPoints } = node;
   const progress = chapterProgress(state, chapter.id);
   const meta = progress.total
@@ -248,12 +275,12 @@ function chapterMarkup(node, path, sourceById, state) {
     + '</div>'
     + (taskPoints.length
       ? '<ul class="outline-task-points" aria-label="「' + html(chapter.title) + '」的任务点">'
-        + taskPoints.map(taskPoint => taskPointMarkup(taskPoint, sourceById)).join('')
+        + taskPoints.map(taskPoint => taskPointMarkup(taskPoint, context)).join('')
         + '</ul>'
       : '')
     + (children.length
       ? '<ol class="outline-children" aria-label="「' + html(chapter.title) + '」的子章节">'
-        + children.map((child, index) => chapterMarkup(child, [...path, index + 1], sourceById, state)).join('')
+        + children.map((child, index) => chapterMarkup(child, [...path, index + 1], context, state)).join('')
         + '</ol>'
       : '')
     + '</li>';
@@ -277,6 +304,12 @@ export function projectOutlineSection(project, state) {
       + '</section>';
   }
   const sourceById = new Map(sourcesOf(state, project.id).map(source => [source.id, source]));
+  const deckById = new Map((Array.isArray(state?.decks) ? state.decks : [])
+    .filter(deck => deck?.projectId === project.id)
+    .map(deck => [deck.id, deck]));
+  const cards = (Array.isArray(state?.cards) ? state.cards : [])
+    .filter(card => card?.projectId === project.id);
+  const context = { sourceById, deckById, cards };
   return '<section class="section project-outline">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('toc') + '</span>'
@@ -284,7 +317,7 @@ export function projectOutlineSection(project, state) {
     + stats.taskPointCount + ' 个任务点，按学习顺序排列。</p></div>'
     + '</div></div>'
     + '<div class="outline-board surface"><ol class="outline-tree">'
-    + tree.map((node, index) => chapterMarkup(node, [index + 1], sourceById, state)).join('')
+    + tree.map((node, index) => chapterMarkup(node, [index + 1], context, state)).join('')
     + '</ol></div>'
     + '</section>';
 }
@@ -340,9 +373,15 @@ export function openDeleteChapterModal(chapter, state, refresh) {
   const descendants = chapterDescendantIds(state.chapters, chapter.id);
   const subtree = new Set([chapter.id, ...descendants]);
   const taskCount = (state.taskPoints || []).filter(item => subtree.has(item.chapterId)).length;
-  const consequence = descendants.length || taskCount
-    ? '<p class="error-text">将同时删除 ' + descendants.length + ' 个子章节和 '
-      + taskCount + ' 个任务点，且无法恢复。</p>'
+  const deckIds = new Set((state?.decks || [])
+    .filter(deck => subtree.has((state.taskPoints || []).find(tp => tp?.id === deck?.taskPointId)?.chapterId))
+    .map(deck => deck.id));
+  const cardCount = (state?.cards || []).filter(card => deckIds.has(card?.deckId)).length;
+  const consequence = descendants.length || taskCount || cardCount
+    ? '<p class="error-text">将同时删除 ' + descendants.length + ' 个子章节、'
+      + taskCount + ' 个任务点'
+      + (cardCount ? '和 ' + cardCount + ' 张卡片' : '')
+      + '，且无法恢复。</p>'
     : '<p class="muted">删除后无法恢复。</p>';
   modal(
     '删除章节',
@@ -354,7 +393,7 @@ export function openDeleteChapterModal(chapter, state, refresh) {
         chapterId: chapter.id,
       });
       notice(outcome.removedChapters > 1 || outcome.removedTaskPoints
-        ? '已删除章节及其子章节和任务点'
+        ? '已删除章节及其子章节、任务点和卡片'
         : '已删除章节');
       refresh();
     },
@@ -365,20 +404,27 @@ export function openDeleteChapterModal(chapter, state, refresh) {
 export function openTaskPointModal(project, chapter, state, refresh, existing = null) {
   const sources = sourcesOf(state, project.id);
   const editing = Boolean(existing);
-  if (!sources.length && !editing) {
-    notice('请先在「更多 → 资料」中导入资料，再添加任务点');
-    return;
-  }
+  const editingType = editing ? (existing.type === 'deck' ? 'deck' : 'material') : 'material';
   const currentSourceId = existing?.material?.sourceId;
   const referencedSource = sources.find(source => source.id === currentSourceId) || null;
-  const missingSource = editing && Boolean(currentSourceId) && !referencedSource;
+  const missingSource = editingType === 'material' && Boolean(currentSourceId) && !referencedSource;
   if (missingSource) notice('该任务点引用的资料已被移除，可重新选择资料或只修改任务点信息');
-  const initialSource = editing ? referencedSource : sources[0];
-  const initialMaterial = editing ? existing.material : defaultMaterial(initialSource);
+  const initialSource = editingType === 'deck'
+    ? null
+    : (editing ? referencedSource : sources[0]);
+  const initialMaterial = initialSource
+    ? (editing ? existing.material : defaultMaterial(initialSource))
+    : null;
   const chapters = flatChapters(state, project.id);
   const selectedChapterId = editing ? existing.chapterId : chapter.id;
   const chapterField = '<label>所属章节<select name="chapterId">'
     + chapterOptionsMarkup(chapters, selectedChapterId) + '</select></label>';
+  const typeField = editing
+    ? ''
+    : '<label>任务点类型<select name="taskType">'
+      + '<option value="material"' + (editingType === 'material' ? ' selected' : '') + '>资料</option>'
+      + '<option value="deck"' + (editingType === 'deck' ? ' selected' : '') + '>牌组</option>'
+      + '</select></label>';
   const placeholder = editing && !initialSource
     ? (missingSource ? '资料已移除，请重新选择' : '请选择资料')
     : '';
@@ -386,46 +432,68 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
     ? '<label>引用资料<select name="sourceId">'
       + sourceOptionsMarkup(sources, initialSource?.id || '', placeholder) + '</select></label>'
     : '';
-  const sourceControls = sourceField
-    ? '<div class="form-two">' + chapterField + sourceField + '</div>'
-    : chapterField
-      + '<p class="muted smaller">引用的资料已被移除；可先修改名称或移动到其他章节，或前往资料页重新导入资料。</p>';
+  const sourceHint = !sources.length
+    ? '<p class="muted smaller">请先在「更多 → 资料」中导入资料，再创建资料任务点；也可以改为牌组任务点。</p>'
+    : '';
+  const missingHint = editing && editingType === 'material' && !initialSource
+    ? '<p class="muted smaller">引用的资料已被移除；可先修改名称或移动到其他章节，或前往资料页重新导入资料。</p>'
+    : '';
   const rangeBlock = initialSource
     ? rangeFieldsMarkup(initialSource, initialMaterial)
     : '<p class="muted smaller" data-range-empty>选择资料后可设置学习范围。</p>';
+  const materialFields = editingType === 'deck'
+    ? ''
+    : '<div data-material-fields>'
+      + sourceField + sourceHint + missingHint
+      + '<div data-range-fields>' + rangeBlock + '</div>'
+      + '</div>';
 
   const content = '<label>任务点名称<input name="title" type="text" maxlength="' + MAX_TASK_POINT_TITLE_LENGTH
     + '" required autocomplete="off" value="' + html(existing?.title || '') + '"></label>'
-    + sourceControls
-    + '<div data-range-fields>' + rangeBlock + '</div>';
+    + typeField
+    + chapterField
+    + materialFields;
 
   modal(editing ? '编辑任务点' : '新建任务点', content, editing ? '保存' : '创建',
     async data => {
       const title = String(data.get('title') || '').trim();
       const chapterId = String(data.get('chapterId') || '');
       if (!chapterOf(state, chapterId)) throw new Error('请选择任务点所属章节');
-      const source = sources.find(item => item.id === String(data.get('sourceId') || '')) || null;
-      const material = source ? materialFromForm(data, source) : null;
+      const taskType = editing ? editingType : String(data.get('taskType') || 'material');
       if (editing) {
         const op = { type: 'taskPoint.update', taskPointId: existing.id };
         if (title !== existing.title) op.title = title;
         if (chapterId !== existing.chapterId) op.chapterId = chapterId;
-        if (material && (source.id !== currentSourceId
-          || JSON.stringify(material) !== JSON.stringify(existing.material))) {
-          op.material = material;
+        if (taskType === 'material') {
+          const source = sources.find(item => item.id === String(data.get('sourceId') || '')) || null;
+          const material = source ? materialFromForm(data, source) : null;
+          if (material && (source.id !== currentSourceId
+            || JSON.stringify(material) !== JSON.stringify(existing.material))) {
+            op.material = material;
+          }
         }
         if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'chapterId')
           && !Object.hasOwn(op, 'material')) return;
         const outcome = await executeProjectOperation(state, op);
         notice(outcome.warnings[0] || '已保存任务点');
+      } else if (taskType === 'deck') {
+        await executeProjectOperation(state, {
+          type: 'taskPoint.create',
+          projectId: project.id,
+          chapterId,
+          title,
+          taskType: 'deck',
+        });
+        notice('已创建牌组任务点，可在「更多 → 卡片」中添加卡片');
       } else {
+        const source = sources.find(item => item.id === String(data.get('sourceId') || '')) || null;
         if (!source) throw new Error('请选择任务点引用的资料');
         await executeProjectOperation(state, {
           type: 'taskPoint.create',
           projectId: project.id,
           chapterId,
           title,
-          material,
+          material: materialFromForm(data, source),
         });
         notice('已创建任务点');
       }
@@ -433,6 +501,13 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
     });
 
   const dialog = document.getElementById('dialog');
+  const typeSelect = dialog.querySelector('[name="taskType"]');
+  const materialBlock = dialog.querySelector('[data-material-fields]');
+  if (typeSelect && materialBlock) {
+    typeSelect.onchange = () => {
+      materialBlock.hidden = typeSelect.value === 'deck';
+    };
+  }
   const sourceSelect = dialog.querySelector('[name="sourceId"]');
   const rangeContainer = dialog.querySelector('[data-range-fields]');
   if (sourceSelect && rangeContainer) {
@@ -450,17 +525,23 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
 }
 
 export function openDeleteTaskPointModal(taskPoint, state, refresh) {
+  const deck = taskPoint.type === 'deck' ? deckOfTaskPoint(state, taskPoint) : null;
+  const cardCount = deck
+    ? (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.deckId === deck.id).length
+    : 0;
   modal(
     '删除任务点',
     '<p>确定删除任务点 <strong>' + html(taskPoint.title) + '</strong> 吗？</p>'
-    + '<p class="muted">只删除任务点本身，引用的资料会保留。</p>',
+    + (cardCount
+      ? '<p class="error-text">将同时删除牌组和 ' + cardCount + ' 张卡片，且无法恢复。</p>'
+      : '<p class="muted">只删除任务点本身，引用的资料会保留。</p>'),
     '删除',
     async () => {
       await executeProjectOperation(state, {
         type: 'taskPoint.delete',
         taskPointId: taskPoint.id,
       });
-      notice('已删除任务点');
+      notice(cardCount ? '已删除牌组任务点和对应的卡片' : '已删除任务点');
       refresh();
     },
     { danger: true },

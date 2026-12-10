@@ -11,11 +11,17 @@ import {
   validateTaskPointTitle,
 } from './outline.js';
 import { materialProgress, MAX_BOOK_OUTLINE_DEPTH } from './project-progress.js';
+import {
+  emptyCardSchedule,
+  validateCardText,
+  validateDeckTitle,
+} from './decks.js';
 
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
 export const MAX_BOOK_OUTLINE_LENGTH = 500;
 export const SOURCE_KINDS = Object.freeze(['video', 'pdf', 'book']);
+export const TASK_POINT_TYPES = Object.freeze(['material', 'deck']);
 
 // 项目级 AI 权限：逐次确认（默认）、自动审核、完全信任。
 export const PERMISSION_MODES = Object.freeze(['confirm', 'review', 'trust']);
@@ -30,8 +36,9 @@ export const PERMISSION_MODE_HINTS = Object.freeze({
   review: '每批操作先由一次独立的模型调用审核，通过后才执行，被拒绝时显示原因。',
   trust: '所有操作直接执行，不再确认或审核。',
 });
-// 一步撤销只覆盖 AI 项目操作今天能写到的结构记录；文件与标注不进入逆操作。
-export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'taskPoints']);
+// 一步撤销覆盖 AI 项目操作会写到的结构记录；文件与标注不进入逆操作。
+// 牌组与卡片也要可撤销：删除卡组任务点会级联它们，撤销必须一起恢复。
+export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'taskPoints', 'decks', 'cards']);
 export const MAX_UNDO_STEPS = 32;
 
 export const PROJECT_COLLECTIONS = [
@@ -67,6 +74,13 @@ export const OPERATION_SPECS = {
   'taskPoint.update': { danger: op => Boolean(op) && Object.hasOwn(op, 'chapterId'), label: '编辑任务点' },
   'taskPoint.move': { danger: false, label: '调整任务点顺序' },
   'taskPoint.delete': { danger: true, label: '删除任务点' },
+  'deck.rename': { danger: false, label: '重命名牌组' },
+  // 删除牌组会带走卡片和对应的 deck 任务点，按危险操作处理。
+  'deck.delete': { danger: true, label: '删除牌组' },
+  'card.create': { danger: false, label: '新增卡片' },
+  'card.update': { danger: false, label: '编辑卡片' },
+  'card.suspend': { danger: false, label: '暂停或恢复卡片' },
+  'card.delete': { danger: true, label: '删除卡片' },
 };
 
 function generateId() {
@@ -702,6 +716,53 @@ function findTaskPoint(state, rawTaskPointId, rawProjectId) {
   return { ok: true, taskPointId, index, taskPoint: taskPoints[index] };
 }
 
+function findDeck(state, rawDeckId, rawProjectId) {
+  const deckId = textId(rawDeckId);
+  if (!deckId) return { ok: false, code: 'INVALID_DECK_ID', error: '缺少牌组标识' };
+  const decks = Array.isArray(state?.decks) ? state.decks : [];
+  const index = decks.findIndex(item => item?.id === deckId);
+  if (index === -1) return { ok: false, code: 'DECK_NOT_FOUND', error: '找不到指定的牌组' };
+  const projectId = textId(rawProjectId);
+  if (projectId && decks[index].projectId !== projectId) {
+    return { ok: false, code: 'DECK_NOT_FOUND', error: '找不到指定的牌组' };
+  }
+  return { ok: true, deckId, index, deck: decks[index] };
+}
+
+function findCard(state, rawCardId, rawProjectId) {
+  const cardId = textId(rawCardId);
+  if (!cardId) return { ok: false, code: 'INVALID_CARD_ID', error: '缺少卡片标识' };
+  const cards = Array.isArray(state?.cards) ? state.cards : [];
+  const index = cards.findIndex(item => item?.id === cardId);
+  if (index === -1) return { ok: false, code: 'CARD_NOT_FOUND', error: '找不到指定的卡片' };
+  const projectId = textId(rawProjectId);
+  if (projectId && cards[index].projectId !== projectId) {
+    return { ok: false, code: 'CARD_NOT_FOUND', error: '找不到指定的卡片' };
+  }
+  return { ok: true, cardId, index, card: cards[index] };
+}
+
+/** 任务点对应的牌组：优先按 taskPointId，旧记录回落到 deckId。 */
+function deckOfTaskPoint(state, taskPoint) {
+  if (!taskPoint) return null;
+  const decks = Array.isArray(state?.decks) ? state.decks : [];
+  return decks.find(deck => deck?.taskPointId === taskPoint.id)
+    || decks.find(deck => deck?.id === taskPoint.deckId)
+    || null;
+}
+
+/** 一组任务点对应的牌组与卡片，供删除任务点/章节时级联清理。 */
+function linkedDeckRecords(state, taskPoints) {
+  const taskPointIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.id).filter(Boolean));
+  if (!taskPointIds.size) return { decks: [], cards: [] };
+  const linkedDeckIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.deckId).filter(Boolean));
+  const decks = asArray(state?.decks).filter(deck =>
+    taskPointIds.has(deck?.taskPointId) || linkedDeckIds.has(deck?.id));
+  const deckIds = new Set(decks.map(deck => deck?.id).filter(Boolean));
+  const cards = asArray(state?.cards).filter(card => deckIds.has(card?.deckId));
+  return { decks, cards };
+}
+
 function nextOrder(records) {
   return records.reduce((max, record) => Math.max(max, Number(record?.order) || 0), -1) + 1;
 }
@@ -877,6 +938,7 @@ function handleDeleteChapter(state, op, now) {
   const subtree = [found.chapterId, ...chapterDescendantIds(state.chapters, found.chapterId)];
   const subtreeIds = new Set(subtree);
   const removedTaskPoints = (state.taskPoints || []).filter(item => subtreeIds.has(item.chapterId));
+  const linked = linkedDeckRecords(state, removedTaskPoints);
   const parentId = found.chapter.parentId ?? null;
   const siblings = chapterSiblings(state.chapters, found.chapter.projectId, parentId)
     .filter(item => !subtreeIds.has(item.id));
@@ -888,16 +950,28 @@ function handleDeleteChapter(state, op, now) {
     renumbered,
   );
   nextState.taskPoints = nextState.taskPoints.filter(item => !subtreeIds.has(item.chapterId));
+  if (linked.decks.length) {
+    const deckIds = new Set(linked.decks.map(deck => deck.id));
+    nextState.decks = nextState.decks.filter(item => !deckIds.has(item.id));
+  }
+  if (linked.cards.length) {
+    const cardIds = new Set(linked.cards.map(card => card.id));
+    nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
+  }
 
   const changes = emptyChanges();
   changes.remove.chapters = subtree;
   const reordered = changedRecords(state.chapters, renumbered);
   if (reordered.length) changes.put.chapters = reordered;
   if (removedTaskPoints.length) changes.remove.taskPoints = removedTaskPoints.map(item => item.id);
+  if (linked.decks.length) changes.remove.decks = linked.decks.map(item => item.id);
+  if (linked.cards.length) changes.remove.cards = linked.cards.map(item => item.id);
   const warnings = [];
-  if (subtree.length > 1 || removedTaskPoints.length) {
-    warnings.push('已同时删除 ' + (subtree.length - 1) + ' 个子章节和 '
-      + removedTaskPoints.length + ' 个任务点');
+  if (subtree.length > 1 || removedTaskPoints.length || linked.cards.length) {
+    warnings.push('已同时删除 ' + (subtree.length - 1) + ' 个子章节、'
+      + removedTaskPoints.length + ' 个任务点'
+      + (linked.decks.length ? '、' + linked.decks.length + ' 个牌组' : '')
+      + (linked.cards.length ? ' 和 ' + linked.cards.length + ' 张卡片' : ''));
   }
   return succeed(op, {
     danger: true,
@@ -908,6 +982,7 @@ function handleDeleteChapter(state, op, now) {
       chapter: found.chapter,
       removedChapters: subtree.length,
       removedTaskPoints: removedTaskPoints.length,
+      removedCards: linked.cards.length,
     },
   });
 }
@@ -919,11 +994,54 @@ function handleCreateTaskPoint(state, op, now) {
   const chapter = findChapter(state, op.chapterId, found.projectId);
   if (!chapter.ok) return fail(op, chapter.code, chapter.error);
 
-  if (op.taskType && op.taskType !== 'material') {
-    return fail(op, 'UNSUPPORTED_TASK_TYPE', '当前版本只支持资料任务点');
+  const taskType = op.taskType === undefined || op.taskType === null || op.taskType === ''
+    ? 'material'
+    : String(op.taskType).trim();
+  if (!TASK_POINT_TYPES.includes(taskType)) {
+    return fail(op, 'UNSUPPORTED_TASK_TYPE', '当前版本只支持资料和牌组任务点');
   }
   const checked = validateTaskPointTitle(op.title);
   if (!checked.ok) return fail(op, checked.code, checked.error);
+
+  const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
+  if ((state.taskPoints || []).some(item => item?.id === id)) {
+    return fail(op, 'DUPLICATE_TASK_POINT_ID', '任务点标识已存在');
+  }
+
+  const siblings = chapterTaskPoints(state.taskPoints, chapter.chapterId);
+  const nextState = collectionSnapshot(state);
+  const changes = emptyChanges();
+
+  if (taskType === 'deck') {
+    if (Object.hasOwn(op, 'material')) {
+      return fail(op, 'INVALID_MATERIAL', '牌组任务点不需要资料范围');
+    }
+    const deck = {
+      id: generateId(),
+      projectId: found.projectId,
+      taskPointId: id,
+      title: checked.title,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const taskPoint = {
+      id,
+      projectId: found.projectId,
+      chapterId: chapter.chapterId,
+      title: checked.title,
+      order: nextOrder(siblings),
+      type: 'deck',
+      deckId: deck.id,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    nextState.taskPoints = [...nextState.taskPoints, taskPoint];
+    nextState.decks = [...nextState.decks, deck];
+    changes.put.taskPoints = [taskPoint];
+    changes.put.decks = [deck];
+    return succeed(op, { nextState, changes, result: { taskPoint, deck } });
+  }
 
   if (!op.material || typeof op.material !== 'object' || Array.isArray(op.material)) {
     return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料范围');
@@ -933,12 +1051,6 @@ function handleCreateTaskPoint(state, op, now) {
   const normalized = normalizeMaterial(source.source, op.material);
   if (!normalized.ok) return fail(op, normalized.code, normalized.error);
 
-  const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
-  if ((state.taskPoints || []).some(item => item?.id === id)) {
-    return fail(op, 'DUPLICATE_TASK_POINT_ID', '任务点标识已存在');
-  }
-
-  const siblings = chapterTaskPoints(state.taskPoints, chapter.chapterId);
   const taskPoint = {
     id,
     projectId: found.projectId,
@@ -951,9 +1063,7 @@ function handleCreateTaskPoint(state, op, now) {
     createdAt: now,
     updatedAt: now,
   };
-  const nextState = collectionSnapshot(state);
   nextState.taskPoints = [...nextState.taskPoints, taskPoint];
-  const changes = emptyChanges();
   changes.put.taskPoints = [taskPoint];
   return succeed(op, { nextState, changes, result: { taskPoint } });
 }
@@ -975,6 +1085,9 @@ function handleUpdateTaskPoint(state, op, now) {
   let material = found.taskPoint.material;
   let materialChanged = false;
   if (Object.hasOwn(op, 'material')) {
+    if (found.taskPoint.type === 'deck') {
+      return fail(op, 'INVALID_MATERIAL', '牌组任务点不能设置资料范围');
+    }
     if (!op.material || typeof op.material !== 'object' || Array.isArray(op.material)) {
       return fail(op, 'INVALID_MATERIAL', '请选择任务点引用的资料范围');
     }
@@ -1016,12 +1129,22 @@ function handleUpdateTaskPoint(state, op, now) {
   updated.push(taskPoint);
   nextState.taskPoints = replaceRecords(nextState.taskPoints, updated);
   changes.put.taskPoints = changedRecords(state.taskPoints, updated);
+  // 牌组任务点与牌组共用名称：改名时同步牌组，避免目录与卡片页显示不一致。
+  let deck = null;
+  if (titleChanged && found.taskPoint.type === 'deck') {
+    const linked = deckOfTaskPoint(state, found.taskPoint);
+    if (linked) {
+      deck = { ...linked, title, updatedAt: now };
+      nextState.decks = replaceRecords(nextState.decks, [deck]);
+      changes.put.decks = [deck];
+    }
+  }
   return succeed(op, {
     danger: chapterChanged,
     nextState,
     changes,
     warnings: chapterChanged ? ['任务点已移动到其他章节，排序随之调整'] : [],
-    result: { taskPoint },
+    result: { taskPoint, deck },
   });
 }
 
@@ -1059,6 +1182,7 @@ function handleDeleteTaskPoint(state, op, now) {
   const found = findTaskPoint(state, op.taskPointId);
   if (!found.ok) return fail(op, found.code, found.error);
 
+  const linked = linkedDeckRecords(state, [found.taskPoint]);
   const siblings = chapterTaskPoints(state.taskPoints, found.taskPoint.chapterId)
     .filter(item => item.id !== found.taskPointId);
   const renumbered = renumber(siblings, now);
@@ -1067,15 +1191,208 @@ function handleDeleteTaskPoint(state, op, now) {
     nextState.taskPoints.filter(item => item.id !== found.taskPointId),
     renumbered,
   );
+  if (linked.decks.length) {
+    const deckIds = new Set(linked.decks.map(deck => deck.id));
+    nextState.decks = nextState.decks.filter(item => !deckIds.has(item.id));
+  }
+  if (linked.cards.length) {
+    const cardIds = new Set(linked.cards.map(card => card.id));
+    nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
+  }
   const changes = emptyChanges();
   changes.remove.taskPoints = [found.taskPointId];
+  if (linked.decks.length) changes.remove.decks = linked.decks.map(item => item.id);
+  if (linked.cards.length) changes.remove.cards = linked.cards.map(item => item.id);
   const reordered = changedRecords(state.taskPoints, renumbered);
   if (reordered.length) changes.put.taskPoints = reordered;
   return succeed(op, {
     danger: true,
     nextState,
     changes,
-    result: { taskPoint: found.taskPoint },
+    warnings: linked.cards.length
+      ? ['已同时删除牌组和 ' + linked.cards.length + ' 张卡片']
+      : [],
+    result: { taskPoint: found.taskPoint, removedCards: linked.cards.length },
+  });
+}
+
+// --- 牌组与卡片 -----------------------------------------------------------
+
+function handleRenameDeck(state, op, now) {
+  const found = findDeck(state, op.deckId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const checked = validateDeckTitle(op.title);
+  if (!checked.ok) return fail(op, checked.code, checked.error);
+
+  const deck = { ...found.deck, title: checked.title, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.decks = replaceRecords(nextState.decks, [deck]);
+  const changes = emptyChanges();
+  changes.put.decks = [deck];
+
+  // 牌组任务点与牌组共用名称，改名时一起更新。
+  const taskPoints = Array.isArray(state?.taskPoints) ? state.taskPoints : [];
+  const taskPoint = taskPoints.find(item =>
+    item?.type === 'deck' && (item.id === found.deck.taskPointId || item.deckId === found.deckId));
+  let updatedTaskPoint = null;
+  if (taskPoint) {
+    updatedTaskPoint = { ...taskPoint, title: checked.title, updatedAt: now };
+    nextState.taskPoints = replaceRecords(nextState.taskPoints, [updatedTaskPoint]);
+    changes.put.taskPoints = [updatedTaskPoint];
+  }
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { deck, taskPoint: updatedTaskPoint },
+  });
+}
+
+function handleDeleteDeck(state, op, now) {
+  const found = findDeck(state, op.deckId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const taskPoints = Array.isArray(state?.taskPoints) ? state.taskPoints : [];
+  const taskPoint = taskPoints.find(item =>
+    item?.type === 'deck' && (item.id === found.deck.taskPointId || item.deckId === found.deckId)) || null;
+  const cards = asArray(state?.cards).filter(card => card?.deckId === found.deckId);
+
+  const nextState = collectionSnapshot(state);
+  nextState.decks = nextState.decks.filter(item => item?.id !== found.deckId);
+  const changes = emptyChanges();
+  changes.remove.decks = [found.deckId];
+  if (cards.length) {
+    const cardIds = new Set(cards.map(card => card.id));
+    nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
+    changes.remove.cards = cards.map(card => card.id);
+  }
+
+  let reordered = [];
+  if (taskPoint) {
+    nextState.taskPoints = nextState.taskPoints.filter(item => item.id !== taskPoint.id);
+    changes.remove.taskPoints = [taskPoint.id];
+    const siblings = chapterTaskPoints(state.taskPoints, taskPoint.chapterId)
+      .filter(item => item.id !== taskPoint.id);
+    reordered = changedRecords(state.taskPoints, renumber(siblings, now));
+    if (reordered.length) {
+      nextState.taskPoints = replaceRecords(nextState.taskPoints, renumber(siblings, now));
+      changes.put.taskPoints = reordered;
+    }
+  }
+
+  const removedParts = [];
+  if (taskPoint && cards.length) {
+    removedParts.push('目录中的牌组任务点和 ' + cards.length + ' 张卡片');
+  } else if (taskPoint) {
+    removedParts.push('目录中的牌组任务点');
+  } else if (cards.length) {
+    removedParts.push(cards.length + ' 张卡片');
+  }
+  return succeed(op, {
+    danger: true,
+    nextState,
+    changes,
+    warnings: removedParts.length ? ['已同时删除' + removedParts.join('、') + '，且无法恢复'] : [],
+    result: { deck: found.deck, taskPoint, removedCards: cards.length },
+  });
+}
+
+function handleCreateCard(state, op, now) {
+  const found = findDeck(state, op.deckId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const front = validateCardText(op.front, '正面');
+  if (!front.ok) return fail(op, front.code, front.error);
+  const back = validateCardText(op.back, '背面');
+  if (!back.ok) return fail(op, back.code, back.error);
+
+  const id = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : generateId();
+  if (asArray(state?.cards).some(item => item?.id === id)) {
+    return fail(op, 'DUPLICATE_CARD_ID', '卡片标识已存在');
+  }
+
+  const card = {
+    id,
+    projectId: found.deck.projectId,
+    deckId: found.deckId,
+    front: front.text,
+    back: back.text,
+    suspended: false,
+    schedule: emptyCardSchedule(now),
+    reviews: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const deck = { ...found.deck, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.cards = [...nextState.cards, card];
+  nextState.decks = replaceRecords(nextState.decks, [deck]);
+  const changes = emptyChanges();
+  changes.put.cards = [card];
+  changes.put.decks = [deck];
+  return succeed(op, { nextState, changes, result: { card, deck } });
+}
+
+function handleUpdateCard(state, op, now) {
+  const found = findCard(state, op.cardId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  let front = found.card.front;
+  let back = found.card.back;
+  let changed = false;
+  if (Object.hasOwn(op, 'front')) {
+    const checked = validateCardText(op.front, '正面');
+    if (!checked.ok) return fail(op, checked.code, checked.error);
+    changed = changed || checked.text !== front;
+    front = checked.text;
+  }
+  if (Object.hasOwn(op, 'back')) {
+    const checked = validateCardText(op.back, '背面');
+    if (!checked.ok) return fail(op, checked.code, checked.error);
+    changed = changed || checked.text !== back;
+    back = checked.text;
+  }
+  if (!changed) return fail(op, 'NO_CHANGE', '没有需要保存的修改');
+
+  const card = { ...found.card, front, back, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.cards = replaceRecords(nextState.cards, [card]);
+  const changes = emptyChanges();
+  changes.put.cards = [card];
+  return succeed(op, { nextState, changes, result: { card } });
+}
+
+function handleSuspendCard(state, op, now) {
+  const found = findCard(state, op.cardId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  if (typeof op.suspended !== 'boolean') {
+    return fail(op, 'INVALID_SUSPENDED', '卡片暂停状态无效');
+  }
+  if (Boolean(found.card.suspended) === op.suspended) {
+    return fail(op, 'NO_CHANGE', '卡片已经处于这个状态');
+  }
+  const card = { ...found.card, suspended: op.suspended, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.cards = replaceRecords(nextState.cards, [card]);
+  const changes = emptyChanges();
+  changes.put.cards = [card];
+  return succeed(op, { nextState, changes, result: { card } });
+}
+
+function handleDeleteCard(state, op) {
+  const found = findCard(state, op.cardId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const nextState = collectionSnapshot(state);
+  nextState.cards = nextState.cards.filter(item => item?.id !== found.cardId);
+  const changes = emptyChanges();
+  changes.remove.cards = [found.cardId];
+  return succeed(op, {
+    danger: true,
+    nextState,
+    changes,
+    result: { card: found.card },
   });
 }
 
@@ -1117,6 +1434,18 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleMoveTaskPoint(state, op, now);
     case 'taskPoint.delete':
       return handleDeleteTaskPoint(state, op, now);
+    case 'deck.rename':
+      return handleRenameDeck(state, op, now);
+    case 'deck.delete':
+      return handleDeleteDeck(state, op, now);
+    case 'card.create':
+      return handleCreateCard(state, op, now);
+    case 'card.update':
+      return handleUpdateCard(state, op, now);
+    case 'card.suspend':
+      return handleSuspendCard(state, op, now);
+    case 'card.delete':
+      return handleDeleteCard(state, op);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }

@@ -1260,6 +1260,56 @@ html[data-ui="winui"] .view-toggle {
   }
 }
 
+/* 项目牌组与卡片 --------------------------------------------------------- */
+.deck-board {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.deck-group {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.deck-group > .section-title {
+  margin: 0;
+}
+
+.card-list {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inset);
+  background: var(--surface-2);
+}
+
+.card-row .row-title {
+  cursor: default;
+}
+
+.card-row .row-title strong,
+.card-row .row-title small {
+  white-space: pre-wrap;
+}
+
+.card-row .row-title:hover strong {
+  color: var(--text);
+}
+
+.card-state {
+  white-space: nowrap;
+}
+
+.card-state[data-due="suspended"] {
+  color: var(--text-3);
+}
+
+@media (max-width: 639px) {
+  .deck-group > .section-title {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+}
+
 .more-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

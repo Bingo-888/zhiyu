@@ -8,6 +8,7 @@ import { dueCards } from './cards.js';
 import { openDeleteProjectModal, openProjectSettingsModal, openRenameProjectModal } from './projects-view.js';
 import { bindProjectSources, projectSourcesSection } from './project-sources.js';
 import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
+import { bindProjectCards, projectCardsSection } from './project-cards.js';
 import {
   assistantOpen, bindProjectAssistant, closeAssistant, projectAssistantPanel, toggleAssistant,
 } from './project-assistant.js';
@@ -181,11 +182,7 @@ function renderMoreSubSection(section, project, state, encodedId) {
   if (section === 'sources') {
     body = projectSourcesSection(project, state);
   } else if (section === 'cards') {
-    body = '<section class="section">' + empty(
-      '项目内还没有抽认卡',
-      '建立牌组或导入 Anki 卡片后，可在此管理并按间隔重复调度复习。',
-      'cards',
-    ) + '</section>';
+    body = projectCardsSection(project, state);
   } else {
     body = '<section class="section">' + empty(
       '项目内还没有测验',
@@ -226,12 +223,14 @@ export function projectView(content, state, projectId, rawTab, refresh) {
 
   const open = assistantOpen(project.id);
 
-  // 资料页的主操作是上传，目录页的主操作是新建章节；其余页签的主操作仍是项目级管理。
+  // 资料页的主操作是上传，目录页的主操作是新建章节，卡片页是新增卡片；其余页签的主操作仍是项目级管理。
   const headerActions = (tab === 'sources'
     ? action('上传资料', 'import', 'primary', 'upload', 'data-project="' + html(project.id) + '"')
     : tab === 'outline'
       ? action('新建章节', 'create-chapter', 'primary', 'plus')
-      : '')
+      : tab === 'cards'
+        ? action('新增卡片', 'create-card', 'primary', 'plus')
+        : '')
     + action('AI 助手', 'toggle-assistant', open ? 'soft' : '', 'ai',
       'aria-pressed="' + open + '" aria-controls="project-assistant"')
     + action('项目设置', 'project-settings', '', 'settings')
@@ -275,5 +274,6 @@ export function projectView(content, state, projectId, rawTab, refresh) {
   }
   if (tab === 'sources') bindProjectSources(content, project, state, () => refresh());
   if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh());
+  if (tab === 'cards') bindProjectCards(content, project, state, () => refresh());
   if (open) bindProjectAssistant(content, project, state, refresh);
 }

@@ -97,7 +97,13 @@ const cards = [
   createCard('矩阵可对角化的充分条件是什么？', 'n 阶矩阵有 n 个线性无关的特征向量。', '线性代数'),
   createCard('间隔复习的核心原理是什么？', '在即将遗忘时复习，以延长记忆保持时间。', '学习科学'),
   createCard('主动回忆为何有效？', '从记忆中提取信息比重复阅读更能强化记忆痕迹。', '学习科学'),
-];
+].map((card, index) => ({
+  ...card,
+  projectId: 'audit-project',
+  deckId: 'audit-deck1',
+  createdAt: now - (4 - index) * day,
+  updatedAt: now - day,
+}));
 cards[0].schedule.due = new Date(now - 2 * day).toISOString();
 cards[1].schedule.due = new Date(now - 3 * hour).toISOString();
 cards[2].schedule.due = new Date(now + 2 * day).toISOString();
@@ -172,6 +178,17 @@ const seedPayload = {
           target: { percent: 100 },
         },
         completedAt: null, createdAt: now - 2 * day, updatedAt: now - day,
+      }],
+      ['audit-tp4', {
+        id: 'audit-tp4', projectId: 'audit-project', chapterId: 'audit-ch1',
+        title: '第一、二章词汇', order: 1, type: 'deck', deckId: 'audit-deck1',
+        completedAt: null, createdAt: now - 2 * day, updatedAt: now - day,
+      }],
+    ],
+    decks: [
+      ['audit-deck1', {
+        id: 'audit-deck1', projectId: 'audit-project', taskPointId: 'audit-tp4',
+        title: '第一、二章词汇', createdAt: now - 2 * day, updatedAt: now - day,
       }],
     ],
     resources: resources.map(resource => [resource.id, {
@@ -564,11 +581,24 @@ async function assertHierarchy(page, matrix, route) {
         .map(node => node.textContent || ''),
     }));
     if (outline.chapters !== 4) reportFailure(matrix, '目录页应渲染 4 个章节，实际 ' + outline.chapters);
-    if (outline.taskPoints !== 3) reportFailure(matrix, '目录页应渲染 3 个任务点，实际 ' + outline.taskPoints);
+    if (outline.taskPoints !== 4) reportFailure(matrix, '目录页应渲染 4 个任务点，实际 ' + outline.taskPoints);
     if (!outline.levels.includes(3)) reportFailure(matrix, '目录页应包含三级章节');
     if (!outline.goals.some(text => /第 1–2 页/.test(text))) reportFailure(matrix, '任务点应显示资料范围');
     const completedTasks = await page.locator('#content .outline-task-point.is-complete').count();
     if (completedTasks !== 1) reportFailure(matrix, '目录页应标记已完成的任务点，实际 ' + completedTasks);
+  }
+  if (route === 'project/audit-project/cards') {
+    const decks = await page.evaluate(() => ({
+      groups: document.querySelectorAll('#content .deck-group').length,
+      cards: document.querySelectorAll('#content .card-row').length,
+      states: [...document.querySelectorAll('#content .card-row .card-state')]
+        .map(node => node.textContent || ''),
+    }));
+    if (decks.groups !== 1) reportFailure(matrix, '卡片页应按牌组分组，实际 ' + decks.groups + ' 个牌组');
+    if (decks.cards !== 4) reportFailure(matrix, '卡片页应列出 4 张卡片，实际 ' + decks.cards);
+    if (!decks.states.some(text => /新卡片|待复习|未到期|已暂停/.test(text))) {
+      reportFailure(matrix, '卡片行应显示到期状态');
+    }
   }
   if (route.startsWith('detail/')) {
     const detail = await page.evaluate(() => {

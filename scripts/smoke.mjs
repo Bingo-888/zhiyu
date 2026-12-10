@@ -536,6 +536,67 @@ async function browse(page, destination) {
   await page.locator('.outline-title', { hasText: '一、二阶行列式' }).waitFor({ state: 'detached' });
   assert.equal((await readOutline()).chapters.length, 2, '删除章节后目录应少一级');
 
+  // 牌组任务点：创建时自动生成牌组，卡片页可以加卡片并在刷新后保留。
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  const deckDialog = page.getByRole('dialog');
+  await deckDialog.getByLabel('任务点类型').selectOption({ label: '牌组' });
+  await deckDialog.getByLabel('任务点名称').fill('第一章词汇');
+  await deckDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await deckDialog.waitFor({ state: 'hidden' });
+  const deckRow = page.locator('.outline-task-point', { hasText: '第一章词汇' });
+  await deckRow.waitFor();
+  const deckRowText = await deckRow.textContent();
+  assert.match(deckRowText, /牌组/, '牌组任务点应显示类型');
+  assert.match(deckRowText, /共 0 张卡片/, '新牌组应显示卡片数量占位');
+  assert.match(deckRowText, /待接入复习/, '牌组任务点应显示完成状态占位');
+
+  await page.getByRole('link', { name: '更多', exact: true }).click();
+  await page.locator('.more-card[href$="/cards"]').click();
+  const deckGroup = page.locator('.deck-group', { hasText: '第一章词汇' });
+  await deckGroup.waitFor();
+  assert.match(await deckGroup.textContent(), /共 0 张卡片/);
+  await deckGroup.getByRole('button', { name: '新增卡片', exact: true }).click();
+  const cardDialog = page.getByRole('dialog');
+  await cardDialog.getByLabel('正面').fill('什么是行列式？');
+  await cardDialog.getByLabel('背面').fill('按一定顺序排列的数表');
+  await cardDialog.getByRole('button', { name: '新增', exact: true }).click();
+  await cardDialog.waitFor({ state: 'hidden' });
+  const cardRow = page.locator('.card-row', { hasText: '什么是行列式？' });
+  await cardRow.waitFor();
+  const cardText = await cardRow.textContent();
+  assert.match(cardText, /按一定顺序排列的数表/, '卡片应显示背面');
+  assert.match(cardText, /新卡片/, '新卡片应显示到期状态占位');
+
+  await page.reload();
+  await page.locator('.card-row', { hasText: '什么是行列式？' }).waitFor();
+  const cards = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 4);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const readAll = store => new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+    const [decks, cards] = await Promise.all([readAll('decks'), readAll('cards')]);
+    db.close();
+    return { decks: decks.map(item => item.title), cards: cards.map(item => item.front) };
+  });
+  assert.deepEqual(cards.decks, ['第一章词汇'], '刷新后牌组应仍然存在');
+  assert.deepEqual(cards.cards, ['什么是行列式？'], '刷新后卡片应仍然存在');
+
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  const updatedDeckRow = page.locator('.outline-task-point', { hasText: '第一章词汇' });
+  await updatedDeckRow.waitFor();
+  assert.match(await updatedDeckRow.textContent(), /共 1 张卡片/, '牌组任务点应显示卡片数量');
+  await page.getByRole('button', { name: '删除任务点「第一章词汇」', exact: true }).click();
+  const deleteDeckDialog = page.getByRole('dialog');
+  assert.match(await deleteDeckDialog.textContent(), /1 张卡片/, '删除牌组任务点前应提示会同时删除卡片');
+  await deleteDeckDialog.getByRole('button', { name: '删除', exact: true }).click();
+  await page.locator('.outline-task-point', { hasText: '第一章词汇' }).waitFor({ state: 'detached' });
+
   // 任务完成与项目首页：建一个覆盖 PDF 两页的任务点，读到第 2 页后应自动完成。
   await page.getByRole('button', { name: '在「第一节 定义（改）」下新建任务点', exact: true }).click();
   const autoDialog = page.getByRole('dialog');

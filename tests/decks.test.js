@@ -1,0 +1,337 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MAX_CARD_TEXT_LENGTH,
+  MAX_DECK_TITLE_LENGTH,
+  cardDueLabel,
+  cardDueState,
+  deckCards,
+  deckProgress,
+  sortDecks,
+  validateCardText,
+  validateDeckTitle,
+} from '../src/decks.js';
+import {
+  applyProjectOperation,
+  inverseProjectChanges,
+  isDangerousOperation,
+} from '../src/project-ops.js';
+
+function deckState(overrides = {}) {
+  return {
+    projects: [{ id: 'p1', title: '项目一', permissionMode: 'confirm', createdAt: 1000, updatedAt: 1000 }],
+    chapters: [
+      { id: 'ch1', projectId: 'p1', parentId: null, title: '第一章', order: 0, createdAt: 1000, updatedAt: 1000 },
+      { id: 'ch2', projectId: 'p1', parentId: null, title: '第二章', order: 1, createdAt: 1000, updatedAt: 1000 },
+    ],
+    taskPoints: [],
+    sources: [],
+    decks: [],
+    cards: [],
+    quizzes: [],
+    conversations: [],
+    messages: [],
+    ...overrides,
+  };
+}
+
+function createDeckTaskPoint(state, { chapterId = 'ch1', title = '第一章单词', now = 2000 } = {}) {
+  const outcome = applyProjectOperation(state, {
+    type: 'taskPoint.create', projectId: 'p1', chapterId, taskType: 'deck', title,
+  }, { now });
+  assert.equal(outcome.ok, true, outcome.error);
+  return outcome;
+}
+
+function addCard(state, deckId, { front = '正面', back = '背面', now = 3000 } = {}) {
+  const outcome = applyProjectOperation(state, {
+    type: 'card.create', deckId, front, back,
+  }, { now });
+  assert.equal(outcome.ok, true, outcome.error);
+  return outcome;
+}
+
+test('taskPoint.create 创建牌组任务点时自动生成同名牌组', () => {
+  const created = createDeckTaskPoint(deckState());
+  assert.equal(created.danger, false);
+  assert.equal(created.taskPoint.type, 'deck');
+  assert.equal(created.taskPoint.title, '第一章单词');
+  assert.equal(created.taskPoint.chapterId, 'ch1');
+  assert.equal(created.taskPoint.completedAt, null);
+  assert.equal(created.taskPoint.material, undefined);
+  assert.equal(created.taskPoint.createdAt, 2000);
+  assert.equal(created.deck.projectId, 'p1');
+  assert.equal(created.deck.title, '第一章单词');
+  assert.equal(created.deck.taskPointId, created.taskPoint.id);
+  assert.equal(created.taskPoint.deckId, created.deck.id);
+  assert.deepEqual(created.changes.put.decks, [created.deck]);
+  assert.deepEqual(created.changes.put.taskPoints, [created.taskPoint]);
+  assert.deepEqual(created.nextState.decks, [created.deck]);
+  assert.deepEqual(created.nextState.taskPoints, [created.taskPoint]);
+
+  // 资料任务点仍然按原来的规则创建，不生成牌组。
+  const materialState = deckState({
+    sources: [{
+      id: 'pdf1', projectId: 'p1', kind: 'pdf', title: '讲义', filename: 'a.pdf',
+      size: 10, pageCount: 20, created: 1000, updatedAt: 1000,
+    }],
+  });
+  const material = applyProjectOperation(materialState, {
+    type: 'taskPoint.create',
+    projectId: 'p1',
+    chapterId: 'ch1',
+    title: '阅读讲义',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 }, target: { percent: 100 } },
+  }, { now: 2000 });
+  assert.equal(material.ok, true);
+  assert.equal(material.taskPoint.type, 'material');
+  assert.equal(material.taskPoint.deckId, undefined);
+  assert.equal(material.deck, undefined);
+  assert.equal(material.nextState.decks.length, 0, '资料任务点不应生成牌组');
+
+  const unsupported = applyProjectOperation(deckState(), {
+    type: 'taskPoint.create', projectId: 'p1', chapterId: 'ch1', taskType: 'quiz', title: '测验',
+  }, { now: 2000 });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.code, 'UNSUPPORTED_TASK_TYPE');
+});
+
+test('deck.rename 同步牌组与牌组任务点的名称，并拒绝空名称', () => {
+  const created = createDeckTaskPoint(deckState());
+  const renamed = applyProjectOperation(created.nextState, {
+    type: 'deck.rename', deckId: created.deck.id, title: '  核心词汇  ',
+  }, { now: 4000 });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.deck.title, '核心词汇');
+  assert.equal(renamed.deck.updatedAt, 4000);
+  assert.equal(renamed.taskPoint.title, '核心词汇');
+  assert.equal(renamed.taskPoint.updatedAt, 4000);
+  assert.deepEqual(renamed.changes.put.decks, [renamed.deck]);
+  assert.deepEqual(renamed.changes.put.taskPoints, [renamed.taskPoint]);
+
+  for (const [op, code] of [
+    [{ type: 'deck.rename', deckId: created.deck.id, title: '   ' }, 'INVALID_TITLE'],
+    [{ type: 'deck.rename', deckId: created.deck.id, title: 'x'.repeat(MAX_DECK_TITLE_LENGTH + 1) }, 'INVALID_TITLE'],
+    [{ type: 'deck.rename', deckId: 'missing', title: '新名称' }, 'DECK_NOT_FOUND'],
+  ]) {
+    const outcome = applyProjectOperation(created.nextState, op, { now: 5000 });
+    assert.equal(outcome.ok, false, code);
+    assert.equal(outcome.code, code);
+  }
+});
+
+test('deck.rename 与 deck.delete 的标题校验与危险标记', () => {
+  const created = createDeckTaskPoint(deckState());
+  assert.equal(isDangerousOperation({ type: 'deck.rename', deckId: created.deck.id, title: 'x' }), false);
+  assert.equal(isDangerousOperation({ type: 'deck.delete', deckId: created.deck.id }), true);
+  assert.equal(validateDeckTitle('  ').code, 'INVALID_TITLE');
+  assert.equal(validateDeckTitle(' 正常名称 ').title, '正常名称');
+});
+
+test('deck.delete 级联删除牌组、卡片和任务点，并保留同章节其他任务点顺序', () => {
+  const created = createDeckTaskPoint(deckState());
+  const firstCard = addCard(created.nextState, created.deck.id, { front: '一', back: '1' });
+  const secondCard = addCard(firstCard.nextState, created.deck.id, { front: '二', back: '2' });
+  const base = secondCard.nextState;
+  const withSibling = {
+    ...base,
+    sources: [{
+      id: 'pdf1', projectId: 'p1', kind: 'pdf', title: '讲义', filename: 'a.pdf',
+      size: 10, pageCount: 20, created: 1000, updatedAt: 1000,
+    }],
+  };
+  const siblingState = applyProjectOperation(withSibling, {
+    type: 'taskPoint.create',
+    projectId: 'p1',
+    chapterId: 'ch1',
+    title: '阅读讲义',
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+  }, { now: 3500 });
+  assert.equal(siblingState.ok, true, siblingState.error);
+
+  const deleted = applyProjectOperation(siblingState.nextState, {
+    type: 'deck.delete', deckId: created.deck.id,
+  }, { now: 5000 });
+  assert.equal(deleted.ok, true);
+  assert.equal(deleted.danger, true);
+  assert.deepEqual(deleted.changes.remove.decks, [created.deck.id]);
+  assert.deepEqual(deleted.changes.remove.cards.slice().sort(), [firstCard.card.id, secondCard.card.id].sort());
+  assert.deepEqual(deleted.changes.remove.taskPoints, [created.taskPoint.id]);
+  assert.match(deleted.warnings[0], /2 张卡片/);
+  assert.equal(deleted.removedCards, 2);
+  assert.equal(deleted.nextState.decks.length, 0);
+  assert.equal(deleted.nextState.cards.length, 0);
+  assert.deepEqual(deleted.nextState.taskPoints.map(item => item.type), ['material']);
+  assert.equal(deleted.nextState.taskPoints[0].order, 0, '删除后同级任务点应重新排序');
+});
+
+test('card.create 校验正反面、生成 FSRS 初始调度并归属牌组', () => {
+  const created = createDeckTaskPoint(deckState());
+  const added = addCard(created.nextState, created.deck.id, { front: '  什么是行列式？  ', back: '  一个数表  ' });
+  assert.equal(added.danger, false);
+  assert.equal(added.card.front, '什么是行列式？');
+  assert.equal(added.card.back, '一个数表');
+  assert.equal(added.card.projectId, 'p1');
+  assert.equal(added.card.deckId, created.deck.id);
+  assert.equal(added.card.suspended, false);
+  assert.equal(added.card.schedule.state, 0);
+  assert.equal(new Date(added.card.schedule.due).getTime(), 3000);
+  assert.deepEqual(added.card.reviews, []);
+  assert.equal(added.card.createdAt, 3000);
+  assert.deepEqual(added.changes.put.cards, [added.card]);
+
+  const state = added.nextState;
+  for (const [op, code] of [
+    [{ type: 'card.create', deckId: created.deck.id, front: '   ', back: '背面' }, 'INVALID_CARD_TEXT'],
+    [{ type: 'card.create', deckId: created.deck.id, front: '正面', back: '' }, 'INVALID_CARD_TEXT'],
+    [{ type: 'card.create', deckId: created.deck.id, front: 'x'.repeat(MAX_CARD_TEXT_LENGTH + 1), back: '背面' }, 'INVALID_CARD_TEXT'],
+    [{ type: 'card.create', deckId: 'missing', front: '正面', back: '背面' }, 'DECK_NOT_FOUND'],
+    [{ type: 'card.create', deckId: created.deck.id, id: added.card.id, front: '正面', back: '背面' }, 'DUPLICATE_CARD_ID'],
+  ]) {
+    const outcome = applyProjectOperation(state, op, { now: 4000 });
+    assert.equal(outcome.ok, false, code);
+    assert.equal(outcome.code, code);
+  }
+  assert.equal(validateCardText('  ', '正面').error, '请填写卡片正面');
+});
+
+test('card.update 修改正反面，card.suspend 暂停与恢复，card.delete 需要确认', () => {
+  const created = createDeckTaskPoint(deckState());
+  const added = addCard(created.nextState, created.deck.id);
+  const card = added.card;
+
+  const updated = applyProjectOperation(added.nextState, {
+    type: 'card.update', cardId: card.id, front: '新正面', back: '新背面',
+  }, { now: 4000 });
+  assert.equal(updated.ok, true);
+  assert.equal(updated.card.front, '新正面');
+  assert.equal(updated.card.back, '新背面');
+  assert.equal(updated.card.updatedAt, 4000);
+  assert.deepEqual(updated.changes.put.cards, [updated.card]);
+
+  const noChange = applyProjectOperation(added.nextState, { type: 'card.update', cardId: card.id }, { now: 4000 });
+  assert.equal(noChange.code, 'NO_CHANGE');
+
+  const suspended = applyProjectOperation(added.nextState, {
+    type: 'card.suspend', cardId: card.id, suspended: true,
+  }, { now: 5000 });
+  assert.equal(suspended.ok, true);
+  assert.equal(suspended.card.suspended, true);
+  assert.equal(suspended.card.updatedAt, 5000);
+  const resumed = applyProjectOperation(suspended.nextState, {
+    type: 'card.suspend', cardId: card.id, suspended: false,
+  }, { now: 6000 });
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.card.suspended, false);
+
+  const invalid = applyProjectOperation(added.nextState, {
+    type: 'card.suspend', cardId: card.id, suspended: 'yes',
+  }, { now: 5000 });
+  assert.equal(invalid.code, 'INVALID_SUSPENDED');
+
+  assert.equal(isDangerousOperation({ type: 'card.delete', cardId: card.id }), true);
+  const deleted = applyProjectOperation(added.nextState, { type: 'card.delete', cardId: card.id }, { now: 6000 });
+  assert.equal(deleted.ok, true);
+  assert.equal(deleted.danger, true);
+  assert.deepEqual(deleted.changes.remove.cards, [card.id]);
+  assert.deepEqual(deleted.nextState.cards, []);
+  assert.equal(applyProjectOperation(added.nextState, { type: 'card.delete', cardId: 'missing' }).code, 'CARD_NOT_FOUND');
+});
+
+test('taskPoint.update 同步牌组名称，牌组任务点不能设置资料范围', () => {
+  const created = createDeckTaskPoint(deckState());
+  const renamed = applyProjectOperation(created.nextState, {
+    type: 'taskPoint.update', taskPointId: created.taskPoint.id, title: '统计词汇',
+  }, { now: 4000 });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.taskPoint.title, '统计词汇');
+  assert.equal(renamed.deck.title, '统计词汇');
+  assert.deepEqual(renamed.changes.put.decks, [renamed.deck]);
+
+  const invalid = applyProjectOperation(created.nextState, {
+    type: 'taskPoint.update',
+    taskPointId: created.taskPoint.id,
+    material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+  }, { now: 4000 });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.code, 'INVALID_MATERIAL');
+});
+
+test('删除任务点或章节时级联删除对应牌组与卡片', () => {  const created = createDeckTaskPoint(deckState());
+  const added = addCard(created.nextState, created.deck.id);
+  const removedTaskPoint = applyProjectOperation(added.nextState, {
+    type: 'taskPoint.delete', taskPointId: created.taskPoint.id,
+  }, { now: 4000 });
+  assert.equal(removedTaskPoint.ok, true);
+  assert.deepEqual(removedTaskPoint.changes.remove.decks, [created.deck.id]);
+  assert.deepEqual(removedTaskPoint.changes.remove.cards, [added.card.id]);
+  assert.equal(removedTaskPoint.removedCards, 1);
+
+  const removedChapter = applyProjectOperation(added.nextState, {
+    type: 'chapter.delete', chapterId: 'ch1',
+  }, { now: 5000 });
+  assert.equal(removedChapter.ok, true);
+  assert.deepEqual(removedChapter.changes.remove.decks, [created.deck.id]);
+  assert.deepEqual(removedChapter.changes.remove.cards, [added.card.id]);
+  assert.equal(removedChapter.removedCards, 1);
+  assert.match(removedChapter.warnings[0], /牌组|卡片/);
+});
+
+test('project.undo 随级联删除一起恢复牌组与卡片', () => {
+  const created = createDeckTaskPoint(deckState());
+  const added = addCard(created.nextState, created.deck.id);
+  const removed = applyProjectOperation(added.nextState, {
+    type: 'taskPoint.delete', taskPointId: created.taskPoint.id,
+  }, { now: 5000 });
+  const undo = inverseProjectChanges(added.nextState, removed.changes);
+  const restored = applyProjectOperation(removed.nextState, {
+    type: 'project.undo', projectId: 'p1', steps: [undo],
+  }, { now: 6000 });
+  assert.equal(restored.ok, true, restored.error);
+  assert.deepEqual(restored.nextState.decks, [added.deck]);
+  assert.deepEqual(restored.nextState.cards, [added.card]);
+  assert.deepEqual(restored.nextState.taskPoints, [created.taskPoint]);
+});
+
+function sampleCard(overrides = {}) {
+  return {
+    id: 'c1', projectId: 'p1', deckId: 'd1', front: '正面', back: '背面',
+    suspended: false, reviews: [], schedule: { state: 0, due: '2026-01-01T00:00:00.000Z' },
+    createdAt: 1000, updatedAt: 1000,
+    ...overrides,
+  };
+}
+
+test('牌组与卡片列表辅助：稳定排序、到期状态与复习进度', () => {
+  const decks = sortDecks([
+    { id: 'd2', title: '乙', createdAt: 2000 },
+    { id: 'd1', title: '甲', createdAt: 1000 },
+    { id: 'd3', title: '丙', createdAt: 2000 },
+  ]);
+  assert.deepEqual(decks.map(deck => deck.id), ['d1', 'd2', 'd3']);
+
+  const cards = deckCards([
+    sampleCard({ id: 'c3', createdAt: 3000 }),
+    sampleCard({ id: 'c1', createdAt: 1000 }),
+    sampleCard({ id: 'c2', createdAt: 2000, deckId: 'd2' }),
+  ], 'd1');
+  assert.deepEqual(cards.map(card => card.id), ['c1', 'c3']);
+
+  const now = new Date('2026-06-01T00:00:00.000Z');
+  assert.equal(cardDueState(sampleCard(), now), 'new');
+  assert.equal(cardDueLabel(sampleCard(), now), '新卡片');
+  assert.equal(cardDueState(sampleCard({ reviews: [{ rating: 3 }], schedule: { state: 2, due: '2026-05-01T00:00:00.000Z' } }), now), 'due');
+  assert.equal(cardDueLabel(sampleCard({ reviews: [{ rating: 3 }], schedule: { state: 2, due: '2026-05-01T00:00:00.000Z' } }), now), '待复习');
+  assert.equal(cardDueState(sampleCard({ reviews: [{ rating: 3 }], schedule: { state: 2, due: '2026-07-01T00:00:00.000Z' } }), now), 'later');
+  assert.equal(cardDueLabel(sampleCard({ reviews: [{ rating: 3 }], schedule: { state: 2, due: '2026-07-01T00:00:00.000Z' } }), now), '未到期');
+  assert.equal(cardDueState(sampleCard({ suspended: true }), now), 'suspended');
+  assert.equal(cardDueLabel(sampleCard({ suspended: true }), now), '已暂停');
+
+  const cardsOfDeck = [
+    sampleCard({ id: 'a', reviews: [{ rating: 3 }] }),
+    sampleCard({ id: 'b' }),
+    sampleCard({ id: 'c', reviews: [{ rating: 2 }] }),
+  ];
+  assert.deepEqual(deckProgress({ id: 'd1' }, cardsOfDeck), { total: 3, reviewed: 2, percent: 67 });
+  assert.deepEqual(deckProgress({ id: 'd1' }, []), { total: 0, reviewed: 0, percent: 0 });
+});
