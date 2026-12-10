@@ -1303,7 +1303,7 @@ html[data-ui="winui"] .view-toggle {
   color: var(--text-3);
 }
 
-@media (max-width: 639px) {
+@media (max-width: 640px) {
   .deck-group > .section-title {
     flex-wrap: wrap;
     align-items: flex-start;

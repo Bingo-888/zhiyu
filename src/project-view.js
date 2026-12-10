@@ -5,6 +5,7 @@ import { formatActivityTime, formatTaskProgress, projectSummary } from './projec
 import { nextIncompleteTask, recentActivity } from './project-progress.js';
 import { formatMaterialGoal } from './outline.js';
 import { dueCards } from './cards.js';
+import { deckCards, deckOfTaskPoint } from './decks.js';
 import { openDeleteProjectModal, openProjectSettingsModal, openRenameProjectModal } from './projects-view.js';
 import { bindProjectSources, projectSourcesSection } from './project-sources.js';
 import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
@@ -97,7 +98,7 @@ function renderHomeTab(project, state, summary, encodedId) {
   }
 
   const nextSection = next
-    ? renderNextTask(sources, next, encodedId)
+    ? renderNextTask(state, sources, next, encodedId)
     : '<section class="surface padded project-next is-complete">'
       + '<div class="section-title"><div class="section-heading">'
       + '<span class="tile sm">' + icon('check') + '</span>'
@@ -110,22 +111,31 @@ function renderHomeTab(project, state, summary, encodedId) {
   return progressSection + nextSection + activitySection;
 }
 
-function renderNextTask(sources, next, encodedId) {
-  const source = sources.get(next.taskPoint?.material?.sourceId) || null;
-  const goal = formatMaterialGoal(source, next.taskPoint.material);
-  const resume = source
-    ? '<a class="button soft has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
-      + ' data-reader-return="#project/' + encodedId + '">'
-      + icon('arrow') + '<span class="action-label">继续学习</span></a>'
-    : link('查看目录', 'project/' + encodedId + '/outline', 'soft', 'toc');
+function renderNextTask(state, sources, next, encodedId) {
+  const taskPoint = next.taskPoint;
+  const isDeck = taskPoint?.type === 'deck';
+  const deck = isDeck ? deckOfTaskPoint(state.decks, taskPoint) : null;
+  const deckCount = deck ? deckCards(state.cards, deck.id).length : 0;
+  const source = sources.get(taskPoint?.material?.sourceId) || null;
+  const goal = isDeck
+    ? '牌组 · 共 ' + deckCount + ' 张卡片（复习功能后续接入）'
+    : formatMaterialGoal(source, taskPoint.material);
+  const detail = isDeck ? (deck?.title || '牌组') : (source?.title || '资料已移除');
+  const resume = isDeck
+    ? link('前往卡片', 'project/' + encodedId + '/cards', 'soft', 'cards')
+    : source
+      ? '<a class="button soft has-icon" href="#resource/' + encodeURIComponent(source.id) + '"'
+        + ' data-reader-return="#project/' + encodedId + '">'
+        + icon('arrow') + '<span class="action-label">继续学习</span></a>'
+      : link('查看目录', 'project/' + encodedId + '/outline', 'soft', 'toc');
   return '<section class="surface padded project-next">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('check') + '</span>'
     + '<div><h2>下一个任务</h2><p>' + html(next.path.join(' › ')) + '</p></div>'
     + '</div>' + link('查看目录', 'project/' + encodedId + '/outline', 'ghost small', 'toc') + '</div>'
     + '<div class="next-task">'
-    + '<strong class="next-task-title">' + html(next.taskPoint.title) + '</strong>'
-    + '<p class="muted">' + html((source?.title || '资料已移除') + ' · ' + goal) + '</p>'
+    + '<strong class="next-task-title">' + html(taskPoint.title) + '</strong>'
+    + '<p class="muted">' + html(detail + ' · ' + goal) + '</p>'
     + '</div>'
     + '<div class="actions">' + resume + '</div>'
     + '</section>';

@@ -20,7 +20,7 @@ import {
 } from './outline.js';
 import { executeProjectOperation } from './project-store.js';
 import { chapterProgress, materialProgress } from './project-progress.js';
-import { deckProgress } from './decks.js';
+import { deckOfTaskPoint, deckProgress, linkedDeckRecords } from './decks.js';
 
 function sourcesOf(state, projectId) {
   return (Array.isArray(state?.sources) ? state.sources : [])
@@ -36,11 +36,6 @@ function chapterOf(state, chapterId) {
 function taskPointOf(state, taskPointId) {
   return (Array.isArray(state?.taskPoints) ? state.taskPoints : [])
     .find(taskPoint => taskPoint?.id === taskPointId) || null;
-}
-
-function deckOfTaskPoint(state, taskPoint) {
-  return (Array.isArray(state?.decks) ? state.decks : [])
-    .find(deck => deck?.taskPointId === taskPoint?.id || deck?.id === taskPoint?.deckId) || null;
 }
 
 function indentedTitle(depth, title) {
@@ -372,16 +367,15 @@ export function openChapterModal(project, state, refresh, { parent = null, chapt
 export function openDeleteChapterModal(chapter, state, refresh) {
   const descendants = chapterDescendantIds(state.chapters, chapter.id);
   const subtree = new Set([chapter.id, ...descendants]);
-  const taskCount = (state.taskPoints || []).filter(item => subtree.has(item.chapterId)).length;
-  const deckIds = new Set((state?.decks || [])
-    .filter(deck => subtree.has((state.taskPoints || []).find(tp => tp?.id === deck?.taskPointId)?.chapterId))
-    .map(deck => deck.id));
-  const cardCount = (state?.cards || []).filter(card => deckIds.has(card?.deckId)).length;
-  const consequence = descendants.length || taskCount || cardCount
-    ? '<p class="error-text">将同时删除 ' + descendants.length + ' 个子章节、'
-      + taskCount + ' 个任务点'
-      + (cardCount ? '和 ' + cardCount + ' 张卡片' : '')
-      + '，且无法恢复。</p>'
+  const removedTaskPoints = (state.taskPoints || []).filter(item => subtree.has(item.chapterId));
+  const linked = linkedDeckRecords(state, removedTaskPoints);
+  const consequenceParts = [];
+  if (descendants.length) consequenceParts.push(descendants.length + ' 个子章节');
+  if (removedTaskPoints.length) consequenceParts.push(removedTaskPoints.length + ' 个任务点');
+  if (linked.decks.length) consequenceParts.push(linked.decks.length + ' 个牌组');
+  if (linked.cards.length) consequenceParts.push(linked.cards.length + ' 张卡片');
+  const consequence = consequenceParts.length
+    ? '<p class="error-text">将同时删除 ' + consequenceParts.join('、') + '，且无法恢复。</p>'
     : '<p class="muted">删除后无法恢复。</p>';
   modal(
     '删除章节',
@@ -392,8 +386,12 @@ export function openDeleteChapterModal(chapter, state, refresh) {
         type: 'chapter.delete',
         chapterId: chapter.id,
       });
-      notice(outcome.removedChapters > 1 || outcome.removedTaskPoints
-        ? '已删除章节及其子章节、任务点和卡片'
+      const removedParts = [];
+      if (outcome.removedChapters > 1) removedParts.push('子章节');
+      if (outcome.removedTaskPoints) removedParts.push('任务点');
+      if (outcome.removedCards) removedParts.push('卡片');
+      notice(removedParts.length
+        ? '已删除章节及其' + removedParts.join('、')
         : '已删除章节');
       refresh();
     },
@@ -422,8 +420,8 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
   const typeField = editing
     ? ''
     : '<label>任务点类型<select name="taskType">'
-      + '<option value="material"' + (editingType === 'material' ? ' selected' : '') + '>资料</option>'
-      + '<option value="deck"' + (editingType === 'deck' ? ' selected' : '') + '>牌组</option>'
+      + '<option value="material" selected>资料</option>'
+      + '<option value="deck">牌组</option>'
       + '</select></label>';
   const placeholder = editing && !initialSource
     ? (missingSource ? '资料已移除，请重新选择' : '请选择资料')
@@ -525,23 +523,24 @@ export function openTaskPointModal(project, chapter, state, refresh, existing = 
 }
 
 export function openDeleteTaskPointModal(taskPoint, state, refresh) {
-  const deck = taskPoint.type === 'deck' ? deckOfTaskPoint(state, taskPoint) : null;
+  const deck = taskPoint.type === 'deck' ? deckOfTaskPoint(state.decks, taskPoint) : null;
   const cardCount = deck
     ? (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.deckId === deck.id).length
     : 0;
+  const consequence = deck
+    ? '<p class="error-text">将同时删除牌组'
+      + (cardCount ? '和 ' + cardCount + ' 张卡片' : '') + '，且无法恢复。</p>'
+    : '<p class="muted">只删除任务点本身，引用的资料会保留。</p>';
   modal(
     '删除任务点',
-    '<p>确定删除任务点 <strong>' + html(taskPoint.title) + '</strong> 吗？</p>'
-    + (cardCount
-      ? '<p class="error-text">将同时删除牌组和 ' + cardCount + ' 张卡片，且无法恢复。</p>'
-      : '<p class="muted">只删除任务点本身，引用的资料会保留。</p>'),
+    '<p>确定删除任务点 <strong>' + html(taskPoint.title) + '</strong> 吗？</p>' + consequence,
     '删除',
     async () => {
       await executeProjectOperation(state, {
         type: 'taskPoint.delete',
         taskPointId: taskPoint.id,
       });
-      notice(cardCount ? '已删除牌组任务点和对应的卡片' : '已删除任务点');
+      notice(deck ? '已删除牌组任务点和对应的牌组' : '已删除任务点');
       refresh();
     },
     { danger: true },

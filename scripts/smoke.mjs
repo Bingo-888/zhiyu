@@ -550,12 +550,19 @@ async function browse(page, destination) {
   assert.match(deckRowText, /共 0 张卡片/, '新牌组应显示卡片数量占位');
   assert.match(deckRowText, /待接入复习/, '牌组任务点应显示完成状态占位');
 
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  const nextTaskCard = page.locator('.project-next');
+  await nextTaskCard.waitFor();
+  assert.match(await nextTaskCard.textContent(), /牌组 · 共 0 张卡片/, '下一个任务应显示牌组占位');
+  assert.equal(await nextTaskCard.getByRole('link', { name: '前往卡片', exact: true }).count(), 1,
+    '牌组任务点的下一个任务应进入卡片页');
+
   await page.getByRole('link', { name: '更多', exact: true }).click();
   await page.locator('.more-card[href$="/cards"]').click();
   const deckGroup = page.locator('.deck-group', { hasText: '第一章词汇' });
   await deckGroup.waitFor();
   assert.match(await deckGroup.textContent(), /共 0 张卡片/);
-  await deckGroup.getByRole('button', { name: '新增卡片', exact: true }).click();
+  await deckGroup.getByRole('button', { name: '在「第一章词汇」中新增卡片', exact: true }).click();
   const cardDialog = page.getByRole('dialog');
   await cardDialog.getByLabel('正面').fill('什么是行列式？');
   await cardDialog.getByLabel('背面').fill('按一定顺序排列的数表');

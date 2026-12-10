@@ -1,5 +1,5 @@
 import {
-  action, empty, html, icon, iconButton, link, modal, notice, report,
+  empty, html, icon, iconButton, link, modal, notice, report,
 } from './ui.js';
 import { executeProjectOperation } from './project-store.js';
 import {
@@ -11,6 +11,7 @@ import {
   deckProgress,
   sortDecks,
 } from './decks.js';
+import { dueCards } from './cards.js';
 
 function cardsOf(state, projectId) {
   return (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.projectId === projectId);
@@ -48,26 +49,28 @@ function cardRow(card) {
     + '</div>';
 }
 
-function deckGroup(deck, state) {
-  const cards = deckCards(cardsOf(state, deck.projectId), deck.id);
-  const progress = deckProgress(deck, cards);
-  const suspended = cards.filter(card => card.suspended).length;
+function deckGroup(deck, cards) {
+  const deckCardList = deckCards(cards, deck.id);
+  const progress = deckProgress(deck, deckCardList);
+  const suspended = deckCardList.filter(card => card.suspended).length;
   const meta = '共 ' + progress.total + ' 张卡片'
     + (progress.reviewed ? ' · 已复习 ' + progress.reviewed + ' 张' : '')
     + (suspended ? ' · 已暂停 ' + suspended + ' 张' : '');
+  const label = shortText(deck.title);
   return '<section class="surface padded deck-group" data-deck="' + html(deck.id) + '">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('cards') + '</span>'
     + '<div><h2>' + html(deck.title) + '</h2><p>' + html(meta) + '</p></div>'
     + '</div><div class="actions">'
-    + action('新增卡片', 'create-card', 'soft small', 'plus', 'data-deck="' + html(deck.id) + '"')
-    + iconButton('重命名牌组「' + shortText(deck.title) + '」', 'edit',
+    + iconButton('在「' + label + '」中新增卡片', 'plus',
+      'data-command="create-card" data-deck="' + html(deck.id) + '"')
+    + iconButton('重命名牌组「' + label + '」', 'edit',
       'data-rename-deck="' + html(deck.id) + '"')
-    + iconButton('删除牌组「' + shortText(deck.title) + '」', 'trash',
+    + iconButton('删除牌组「' + label + '」', 'trash',
       'data-delete-deck="' + html(deck.id) + '"', 'danger-icon')
     + '</div></div>'
-    + (cards.length
-      ? '<div class="card-list">' + cards.map(cardRow).join('') + '</div>'
+    + (deckCardList.length
+      ? '<div class="card-list">' + deckCardList.map(cardRow).join('') + '</div>'
       : '<p class="muted smaller">这个牌组还没有卡片，点击「新增卡片」填写正面与背面。</p>')
     + '</section>';
 }
@@ -85,7 +88,7 @@ export function projectCardsSection(project, state) {
       )
       + '</section>';
   }
-  const due = cards.filter(card => cardDueState(card) === 'due').length;
+  const due = dueCards(cards).length;
   const summary = '共 ' + decks.length + ' 个牌组 · ' + cards.length + ' 张卡片'
     + (due ? ' · 待复习 ' + due + ' 张' : '') + '，复习功能即将接入。';
   return '<section class="section project-cards">'
@@ -93,7 +96,7 @@ export function projectCardsSection(project, state) {
     + '<span class="tile sm">' + icon('cards') + '</span>'
     + '<div><h2>项目牌组</h2><p>' + html(summary) + '</p></div>'
     + '</div></div>'
-    + '<div class="deck-board">' + decks.map(deck => deckGroup(deck, state)).join('') + '</div>'
+    + '<div class="deck-board">' + decks.map(deck => deckGroup(deck, cards)).join('') + '</div>'
     + '</section>';
 }
 

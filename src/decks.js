@@ -79,6 +79,27 @@ export function deckCards(cards, deckId) {
       || String(a.id).localeCompare(String(b.id)));
 }
 
+/** 任务点对应的牌组：优先按 taskPointId，旧记录回落到 taskPoint.deckId。 */
+export function deckOfTaskPoint(decks, taskPoint) {
+  if (!taskPoint) return null;
+  const list = asArray(decks);
+  return list.find(deck => deck?.taskPointId === taskPoint.id)
+    || list.find(deck => deck?.id === taskPoint.deckId)
+    || null;
+}
+
+/** 一组任务点对应的牌组与卡片，供删除任务点/章节时级联清理。 */
+export function linkedDeckRecords(state, taskPoints) {
+  const taskPointIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.id).filter(Boolean));
+  if (!taskPointIds.size) return { decks: [], cards: [] };
+  const linkedDeckIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.deckId).filter(Boolean));
+  const decks = asArray(state?.decks).filter(deck =>
+    taskPointIds.has(deck?.taskPointId) || linkedDeckIds.has(deck?.id));
+  const deckIds = new Set(decks.map(deck => deck?.id).filter(Boolean));
+  const cards = asArray(state?.cards).filter(card => deckIds.has(card?.deckId));
+  return { decks, cards };
+}
+
 /** 至少复习过一次的卡片（复习记录来自 FSRS 日志）。 */
 export function isCardReviewed(card) {
   return asArray(card?.reviews).length > 0;

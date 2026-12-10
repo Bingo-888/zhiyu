@@ -12,7 +12,9 @@ import {
 } from './outline.js';
 import { materialProgress, MAX_BOOK_OUTLINE_DEPTH } from './project-progress.js';
 import {
+  deckOfTaskPoint,
   emptyCardSchedule,
+  linkedDeckRecords,
   validateCardText,
   validateDeckTitle,
 } from './decks.js';
@@ -742,27 +744,6 @@ function findCard(state, rawCardId, rawProjectId) {
   return { ok: true, cardId, index, card: cards[index] };
 }
 
-/** 任务点对应的牌组：优先按 taskPointId，旧记录回落到 deckId。 */
-function deckOfTaskPoint(state, taskPoint) {
-  if (!taskPoint) return null;
-  const decks = Array.isArray(state?.decks) ? state.decks : [];
-  return decks.find(deck => deck?.taskPointId === taskPoint.id)
-    || decks.find(deck => deck?.id === taskPoint.deckId)
-    || null;
-}
-
-/** 一组任务点对应的牌组与卡片，供删除任务点/章节时级联清理。 */
-function linkedDeckRecords(state, taskPoints) {
-  const taskPointIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.id).filter(Boolean));
-  if (!taskPointIds.size) return { decks: [], cards: [] };
-  const linkedDeckIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.deckId).filter(Boolean));
-  const decks = asArray(state?.decks).filter(deck =>
-    taskPointIds.has(deck?.taskPointId) || linkedDeckIds.has(deck?.id));
-  const deckIds = new Set(decks.map(deck => deck?.id).filter(Boolean));
-  const cards = asArray(state?.cards).filter(card => deckIds.has(card?.deckId));
-  return { decks, cards };
-}
-
 function nextOrder(records) {
   return records.reduce((max, record) => Math.max(max, Number(record?.order) || 0), -1) + 1;
 }
@@ -790,6 +771,20 @@ function changedRecords(original, updated) {
       || before.title !== record.title || before.material !== record.material
       || before.parentId !== record.parentId || before.chapterId !== record.chapterId;
   });
+}
+
+/** 把级联删除的牌组与卡片从快照和变更记录里一起移除。 */
+function removeLinkedDeckRecords(nextState, changes, linked) {
+  if (linked.decks.length) {
+    const deckIds = new Set(linked.decks.map(deck => deck.id));
+    nextState.decks = nextState.decks.filter(item => !deckIds.has(item.id));
+    changes.remove.decks = linked.decks.map(deck => deck.id);
+  }
+  if (linked.cards.length) {
+    const cardIds = new Set(linked.cards.map(card => card.id));
+    nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
+    changes.remove.cards = linked.cards.map(card => card.id);
+  }
 }
 
 function handleCreateChapter(state, op, now) {
@@ -950,22 +945,13 @@ function handleDeleteChapter(state, op, now) {
     renumbered,
   );
   nextState.taskPoints = nextState.taskPoints.filter(item => !subtreeIds.has(item.chapterId));
-  if (linked.decks.length) {
-    const deckIds = new Set(linked.decks.map(deck => deck.id));
-    nextState.decks = nextState.decks.filter(item => !deckIds.has(item.id));
-  }
-  if (linked.cards.length) {
-    const cardIds = new Set(linked.cards.map(card => card.id));
-    nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
-  }
 
   const changes = emptyChanges();
   changes.remove.chapters = subtree;
   const reordered = changedRecords(state.chapters, renumbered);
   if (reordered.length) changes.put.chapters = reordered;
   if (removedTaskPoints.length) changes.remove.taskPoints = removedTaskPoints.map(item => item.id);
-  if (linked.decks.length) changes.remove.decks = linked.decks.map(item => item.id);
-  if (linked.cards.length) changes.remove.cards = linked.cards.map(item => item.id);
+  removeLinkedDeckRecords(nextState, changes, linked);
   const warnings = [];
   if (subtree.length > 1 || removedTaskPoints.length || linked.cards.length) {
     warnings.push('已同时删除 ' + (subtree.length - 1) + ' 个子章节、'
@@ -1132,7 +1118,7 @@ function handleUpdateTaskPoint(state, op, now) {
   // 牌组任务点与牌组共用名称：改名时同步牌组，避免目录与卡片页显示不一致。
   let deck = null;
   if (titleChanged && found.taskPoint.type === 'deck') {
-    const linked = deckOfTaskPoint(state, found.taskPoint);
+    const linked = deckOfTaskPoint(state.decks, found.taskPoint);
     if (linked) {
       deck = { ...linked, title, updatedAt: now };
       nextState.decks = replaceRecords(nextState.decks, [deck]);
@@ -1191,18 +1177,9 @@ function handleDeleteTaskPoint(state, op, now) {
     nextState.taskPoints.filter(item => item.id !== found.taskPointId),
     renumbered,
   );
-  if (linked.decks.length) {
-    const deckIds = new Set(linked.decks.map(deck => deck.id));
-    nextState.decks = nextState.decks.filter(item => !deckIds.has(item.id));
-  }
-  if (linked.cards.length) {
-    const cardIds = new Set(linked.cards.map(card => card.id));
-    nextState.cards = nextState.cards.filter(item => !cardIds.has(item.id));
-  }
   const changes = emptyChanges();
   changes.remove.taskPoints = [found.taskPointId];
-  if (linked.decks.length) changes.remove.decks = linked.decks.map(item => item.id);
-  if (linked.cards.length) changes.remove.cards = linked.cards.map(item => item.id);
+  removeLinkedDeckRecords(nextState, changes, linked);
   const reordered = changedRecords(state.taskPoints, renumbered);
   if (reordered.length) changes.put.taskPoints = reordered;
   return succeed(op, {
@@ -1273,9 +1250,10 @@ function handleDeleteDeck(state, op, now) {
     changes.remove.taskPoints = [taskPoint.id];
     const siblings = chapterTaskPoints(state.taskPoints, taskPoint.chapterId)
       .filter(item => item.id !== taskPoint.id);
-    reordered = changedRecords(state.taskPoints, renumber(siblings, now));
+    const renumbered = renumber(siblings, now);
+    reordered = changedRecords(state.taskPoints, renumbered);
     if (reordered.length) {
-      nextState.taskPoints = replaceRecords(nextState.taskPoints, renumber(siblings, now));
+      nextState.taskPoints = replaceRecords(nextState.taskPoints, renumbered);
       changes.put.taskPoints = reordered;
     }
   }
@@ -1292,7 +1270,7 @@ function handleDeleteDeck(state, op, now) {
     danger: true,
     nextState,
     changes,
-    warnings: removedParts.length ? ['已同时删除' + removedParts.join('、') + '，且无法恢复'] : [],
+    warnings: removedParts.length ? ['已同时删除 ' + removedParts.join('、') + '，且无法恢复'] : [],
     result: { deck: found.deck, taskPoint, removedCards: cards.length },
   });
 }
