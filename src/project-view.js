@@ -42,7 +42,7 @@ const MORE_ENTRIES = [
     id: 'quizzes',
     title: '测验',
     glyph: 'quiz',
-    description: '参加测验、查看历史成绩与错题回顾。',
+    description: '参加测验，提交后查看分数、正确答案与解析。',
     count: summary => summary.quizCount + ' 个测验',
   },
 ];

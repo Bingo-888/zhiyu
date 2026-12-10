@@ -12,15 +12,15 @@ import {
   QUESTION_TYPES,
   QUESTION_TYPE_LABELS,
   formatQuizScore,
+  questionOptionLabel,
   questionOptions,
   questionTypeLabel,
+  optionLetter,
   quizLatestSubmission,
   quizQuestionCounts,
   quizTaskPoint,
   selectionLabel,
 } from './quizzes.js';
-
-const ANSWER_LETTERS = 'ABCD';
 
 export function quizRoute(projectId, quizId = '') {
   return 'project/' + encodeURIComponent(projectId) + '/quizzes'
@@ -53,14 +53,6 @@ function chapterTitle(state, taskPoint) {
     .find(chapter => chapter?.id === taskPoint?.chapterId)?.title || '';
 }
 
-/** 题目列表里的答案摘要：判断题显示「正确/错误」，其余显示选项字母。 */
-function answerLabel(question) {
-  if (question.type === 'boolean') {
-    return questionOptions(question)[Number(question.answer?.[0])] || '';
-  }
-  return selectionLabel(question.answer);
-}
-
 function questionTypeSummary(counts) {
   const parts = [];
   for (const type of QUESTION_TYPES) {
@@ -74,7 +66,7 @@ function questionRow(quiz, question, index) {
   return '<div class="row quiz-question-row" data-question="' + html(question.id) + '">'
     + '<span class="row-title">'
     + '<strong>' + html(label + ' · ' + questionTypeLabel(question.type)) + '</strong>'
-    + '<small>' + html(shortText(question.prompt, 60)) + ' · 答案：' + html(answerLabel(question)) + '</small>'
+    + '<small>' + html(shortText(question.prompt, 60)) + '</small>'
     + '</span>'
     + '<div class="row-actions">'
     + iconButton('编辑' + label, 'edit',
@@ -99,7 +91,7 @@ function quizGroup(quiz, state, project) {
     + '<span class="tile sm">' + icon('quiz') + '</span>'
     + '<div><h2>' + html(quiz.title || '测验') + '</h2><p>' + html(metaParts.join(' · ')) + '</p></div>'
     + '</div><div class="actions">'
-    + (counts.total ? link('开始测验', quizRoute(project.id, quiz.id), 'small primary', 'quiz') : '')
+    + (counts.total ? link('开始测验', quizRoute(project.id, quiz.id), 'small soft', 'quiz') : '')
     + iconButton('在「' + label + '」中添加题目', 'plus',
       'data-add-question="' + html(quiz.id) + '"')
     + '</div></div>'
@@ -142,12 +134,10 @@ export function projectQuizzesSection(project, state) {
 function optionMarkup(question, optionIndex, text) {
   const type = question.type;
   const inputType = type === 'multiple' ? 'checkbox' : 'radio';
-  const label = type === 'boolean'
-    ? (optionIndex === 0 ? '√' : '×')
-    : (ANSWER_LETTERS[optionIndex] || String(optionIndex + 1));
   return '<label class="quiz-option">'
     + '<input type="' + inputType + '" name="q-' + html(question.id) + '" value="' + optionIndex + '">'
-    + '<span class="quiz-option-label" aria-hidden="true">' + html(label) + '</span>'
+    + '<span class="quiz-option-label" aria-hidden="true">'
+    + html(questionOptionLabel(question, optionIndex)) + '</span>'
     + '<span class="quiz-option-text">' + html(text) + '</span>'
     + '</label>';
 }
@@ -171,13 +161,11 @@ function resultQuestionMarkup(questionResult, index) {
   const readonly = choices.map((text, optionIndex) => {
     const correct = questionResult.answer.includes(optionIndex);
     const selected = questionResult.selected.includes(optionIndex);
-    const label = questionResult.type === 'boolean'
-      ? (optionIndex === 0 ? '√' : '×')
-      : (ANSWER_LETTERS[optionIndex] || String(optionIndex + 1));
     return '<li class="quiz-option is-readonly'
       + (correct ? ' is-correct-option' : '')
       + (selected ? ' is-selected-option' : '') + '">'
-      + '<span class="quiz-option-label" aria-hidden="true">' + html(label) + '</span>'
+      + '<span class="quiz-option-label" aria-hidden="true">'
+      + html(questionOptionLabel(questionResult, optionIndex)) + '</span>'
       + '<span class="quiz-option-text">' + html(text) + '</span>'
       + (correct ? '<span class="quiz-option-tag">正确答案</span>' : '')
       + (selected ? '<span class="quiz-option-tag">你的选择</span>' : '')
@@ -236,7 +224,9 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
 
   function renderAnswering() {
     const counts = quizQuestionCounts(quiz);
-    const detail = questionTypeSummary(counts) + ' · 全部作答后提交';
+    const detail = questionTypeSummary(counts)
+      + (counts.multiple ? ' · 多选题全部选对才得分' : '')
+      + ' · 全部作答后提交';
     content.innerHTML = '<div class="page study-page quiz-page">'
       + heading(quiz.title || '测验', detail, '', back)
       + '<div class="quiz-board">'
@@ -331,7 +321,7 @@ function optionSlotsMarkup(type, question, preserved = []) {
   const selected = question?.answer || [];
   const rows = [];
   for (let index = 0; index < MAX_QUIZ_OPTIONS; index += 1) {
-    const letter = ANSWER_LETTERS[index];
+    const letter = optionLetter(index);
     rows.push('<div class="quiz-option-input-row">'
       + '<label class="quiz-answer-toggle">'
       + '<input type="' + inputType + '" name="answer" value="' + index
@@ -358,7 +348,8 @@ function booleanAnswerMarkup(question) {
       + '<input type="radio" name="answer" value="' + index
       + '" aria-label="把「' + label + '」设为正确答案"'
       + (selected.includes(index) ? ' checked' : '') + '>'
-      + '<span class="quiz-option-label" aria-hidden="true">' + (index === 0 ? '√' : '×') + '</span>'
+      + '<span class="quiz-option-label" aria-hidden="true">'
+      + html(questionOptionLabel({ type: 'boolean' }, index)) + '</span>'
       + '<span class="quiz-option-text">' + label + '</span>'
       + '</label>').join('')
     + '</div></fieldset>';
@@ -465,17 +456,14 @@ function openDeleteQuestionModal(quiz, question, index, state, refresh) {
 export function bindProjectQuizzes(root, project, state, refresh) {
   if (!root) return;
   const quizzes = quizzesOf(state, project.id);
-  const findQuestion = quizId => {
-    const quiz = quizzes.find(item => item.id === quizId) || null;
-    return quiz;
-  };
+  const findQuizById = quizId => quizzes.find(item => item.id === quizId) || null;
   for (const button of root.querySelectorAll('[data-add-question]')) {
-    const quiz = findQuestion(button.dataset.addQuestion);
+    const quiz = findQuizById(button.dataset.addQuestion);
     if (quiz) button.onclick = () => openQuestionModal(project, state, refresh, { quiz });
   }
   for (const button of root.querySelectorAll('[data-edit-question]')) {
     button.onclick = () => {
-      const quiz = findQuestion(button.dataset.quiz);
+      const quiz = findQuizById(button.dataset.quiz);
       const index = quiz ? questionList(quiz).findIndex(item => item.id === button.dataset.editQuestion) : -1;
       if (quiz && index >= 0) {
         openQuestionModal(project, state, refresh, { quiz, question: questionList(quiz)[index], index });
@@ -484,7 +472,7 @@ export function bindProjectQuizzes(root, project, state, refresh) {
   }
   for (const button of root.querySelectorAll('[data-delete-question]')) {
     button.onclick = () => {
-      const quiz = findQuestion(button.dataset.quiz);
+      const quiz = findQuizById(button.dataset.quiz);
       const index = quiz ? questionList(quiz).findIndex(item => item.id === button.dataset.deleteQuestion) : -1;
       if (quiz && index >= 0) {
         openDeleteQuestionModal(quiz, questionList(quiz)[index], index, state, refresh);

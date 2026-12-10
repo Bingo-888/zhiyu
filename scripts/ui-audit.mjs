@@ -184,6 +184,11 @@ const seedPayload = {
         title: '第一、二章词汇', order: 1, type: 'deck', deckId: 'audit-deck1',
         completedAt: null, createdAt: now - 2 * day, updatedAt: now - day,
       }],
+      ['audit-tp5', {
+        id: 'audit-tp5', projectId: 'audit-project', chapterId: 'audit-ch1',
+        title: '第一章测验', order: 2, type: 'quiz', quizId: 'audit-quiz1',
+        completedAt: null, createdAt: now - day, updatedAt: now - hour,
+      }],
     ],
     decks: [
       ['audit-deck1', {
@@ -210,6 +215,36 @@ const seedPayload = {
       ['thumb:audit-source-video', { __cover: coverSvg('特征值', '#1d4ed8', '#0f172a', 640, 360) }],
     ],
     cards: cards.map(card => [card.id, card]),
+    quizzes: [
+      ['audit-quiz1', {
+        id: 'audit-quiz1', projectId: 'audit-project', taskPointId: 'audit-tp5',
+        title: '第一章测验',
+        questions: [
+          {
+            id: 'audit-q1', type: 'single', prompt: '行列式的定义是什么？',
+            options: ['数表', '方程', '矩阵'], answer: [0],
+            explanation: '行列式是按一定顺序排列的数表。',
+            createdAt: now - day, updatedAt: now - day,
+          },
+          {
+            id: 'audit-q2', type: 'multiple', prompt: '哪些是矩阵运算？',
+            options: ['加法', '乘法', '取对数'], answer: [0, 1],
+            explanation: '矩阵支持加法和乘法。',
+            createdAt: now - day, updatedAt: now - day,
+          },
+          {
+            id: 'audit-q3', type: 'boolean', prompt: '行列式可以按行展开。',
+            answer: [0], explanation: '拉普拉斯展开定理。',
+            createdAt: now - day, updatedAt: now - day,
+          },
+        ],
+        submissions: [{
+          id: 'audit-sub1', submittedAt: now - hour, score: 2, total: 3, percent: 67,
+          answers: { 'audit-q1': [0], 'audit-q2': [0], 'audit-q3': [1] },
+        }],
+        createdAt: now - day, updatedAt: now - hour,
+      }],
+    ],
     conversations: [
       ['audit-conv-1', {
         id: 'audit-conv-1', projectId: 'audit-project', title: '按讲义整理目录',
@@ -394,6 +429,7 @@ const routes = [
   ['project/audit-project/cards', '线性代数学习项目'],
   ['project/audit-project/review', '复习到期卡片'],
   ['project/audit-project/quizzes', '线性代数学习项目'],
+  ['project/audit-project/quizzes/audit-quiz1', '第一章测验'],
   ['detail/audit-book', '人类简史：从动物到上帝'],
   ['detail/audit-video', '线性代数第 3 讲：特征值与特征向量'],
   ['settings', '设置'],
@@ -582,11 +618,27 @@ async function assertHierarchy(page, matrix, route) {
         .map(node => node.textContent || ''),
     }));
     if (outline.chapters !== 4) reportFailure(matrix, '目录页应渲染 4 个章节，实际 ' + outline.chapters);
-    if (outline.taskPoints !== 4) reportFailure(matrix, '目录页应渲染 4 个任务点，实际 ' + outline.taskPoints);
+    if (outline.taskPoints !== 5) reportFailure(matrix, '目录页应渲染 5 个任务点，实际 ' + outline.taskPoints);
     if (!outline.levels.includes(3)) reportFailure(matrix, '目录页应包含三级章节');
     if (!outline.goals.some(text => /第 1–2 页/.test(text))) reportFailure(matrix, '任务点应显示资料范围');
+    if (!outline.goals.some(text => /共 3 道题/.test(text))) reportFailure(matrix, '测验任务点应显示题目数量');
     const completedTasks = await page.locator('#content .outline-task-point.is-complete').count();
     if (completedTasks !== 1) reportFailure(matrix, '目录页应标记已完成的任务点，实际 ' + completedTasks);
+  }
+  if (route === 'project/audit-project/quizzes') {
+    const quizPage = await page.evaluate(() => ({
+      groups: document.querySelectorAll('#content .quiz-group').length,
+      rows: document.querySelectorAll('#content .quiz-question-row').length,
+    }));
+    if (quizPage.groups !== 1) reportFailure(matrix, '测验页应列出 1 个测验，实际 ' + quizPage.groups);
+    if (quizPage.rows !== 3) reportFailure(matrix, '测验页应列出 3 道题目，实际 ' + quizPage.rows);
+  }
+  if (route === 'project/audit-project/quizzes/audit-quiz1') {
+    const leaked = await page.locator('#content .quiz-answer, #content .quiz-explanation').count();
+    if (leaked) reportFailure(matrix, '作答页在提交前不应显示答案或解析');
+    if (!(await page.locator('#content .quiz-submit [data-command="submit-quiz"]').count())) {
+      reportFailure(matrix, '作答页缺少提交测验按钮');
+    }
   }
   if (route === 'project/audit-project/review') {
     const progress = await page.locator('#content .study-progress .progress').count();
@@ -1970,7 +2022,7 @@ console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
   .map(spec => spec.ui + '-' + spec.mode + '-' + spec.width + 'x' + spec.height).join(', '));
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
-  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、项目列表与项目壳页签/进度/下一个任务/最近活动/更多网格、目录页已完成任务点标记、'
+  + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、项目列表与项目壳页签/进度/下一个任务/最近活动/更多网格、目录页已完成任务点标记、测验页题目列表与作答页答案隐藏、'
   + '详情页媒体比例/统计/主操作首屏、设置表单列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'

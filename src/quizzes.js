@@ -75,13 +75,22 @@ export function normalizeSelection(question, raw) {
   return selected.length ? [selected[0]] : [];
 }
 
-const ANSWER_LABELS = 'ABCDEF';
+const ANSWER_LETTERS = 'ABCDEF';
+
+/** 选项下标转显示字母（A、B、C…），判断题另有符号，见 questionOptionLabel。 */
+export function optionLetter(index) {
+  return ANSWER_LETTERS[index] ?? String(Number(index) + 1);
+}
+
+/** 选项在界面上的短标签：判断题用 √/×，其余用字母。 */
+export function questionOptionLabel(question, index) {
+  if (question?.type === 'boolean') return index === 0 ? '√' : '×';
+  return optionLetter(index);
+}
 
 /** 选项下标转显示字母，供结果与错题回顾使用。 */
 export function selectionLabel(selection) {
-  return asArray(selection)
-    .map(index => ANSWER_LABELS[index] ?? String(Number(index) + 1))
-    .join('、');
+  return asArray(selection).map(optionLetter).join('、');
 }
 
 export function isQuestionCorrect(question, selection) {
