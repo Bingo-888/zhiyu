@@ -26,6 +26,11 @@ function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
+/** 题干判重用的归一化文本：忽略空白差异和大小写，避免同一道题重复入库。 */
+export function quizQuestionSignature(question) {
+  return String(question?.prompt ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 function fail(code, error) {
   return { ok: false, code, error };
 }

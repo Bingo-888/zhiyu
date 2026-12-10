@@ -18,7 +18,7 @@ import {
   runAssistantTurn,
   validateAssistantOperations,
 } from '../src/project-ai.js';
-import { MAX_GENERATED_CARDS, createProjectExecutor } from '../src/project-ops.js';
+import { MAX_GENERATED_CARDS, MAX_GENERATED_QUESTIONS, createProjectExecutor } from '../src/project-ops.js';
 import { lastUndoableMessage } from '../src/conversations.js';
 
 function baseState() {
@@ -60,6 +60,7 @@ function baseState() {
     ],
     decks: [],
     cards: [],
+    quizzes: [],
     conversations: [],
     messages: [],
   };
@@ -84,6 +85,20 @@ function deckState() {
     id: 'card1', projectId: 'p1', deckId: 'deck1', front: '已有卡片', back: '已有内容',
     suspended: false, reviews: [], schedule: { state: 0, due: '2026-01-01T00:00:00.000Z' },
     createdAt: 1, updatedAt: 1,
+  }];
+  return state;
+}
+
+/** 在 baseState 上补一个测验任务点和空测验，供生成题目使用。 */
+function quizState() {
+  const state = baseState();
+  state.taskPoints.push({
+    id: 'tp-quiz', projectId: 'p1', chapterId: 'ch1', title: '第一章测验', order: 1, type: 'quiz',
+    quizId: 'quiz1', completedAt: null, createdAt: 1, updatedAt: 1,
+  });
+  state.quizzes = [{
+    id: 'quiz1', projectId: 'p1', taskPointId: 'tp-quiz', title: '第一章测验',
+    questions: [], submissions: [], createdAt: 1, updatedAt: 1,
   }];
   return state;
 }
@@ -324,7 +339,7 @@ test('校验操作：可以为章节创建牌组任务点，牌组任务点不�
       type: 'taskPoint.create', chapterId: 'ch1', title: '牌组', taskType: 'deck',
       material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
     }], /不需要资料|资料范围/],
-    [[{ type: 'taskPoint.create', chapterId: 'ch1', title: '任务', taskType: 'quiz' }], /material|deck|资料/],
+    [[{ type: 'taskPoint.create', chapterId: 'ch1', title: '任务', taskType: 'lecture' }], /taskType/],
     [[{ type: 'taskPoint.create', chapterId: 'missing', title: '任务', taskType: 'deck' }], /章节/],
   ];
   for (const [operations, pattern] of rejects) {
@@ -395,6 +410,95 @@ test('校验操作：生成卡片只接受牌组任务点，并且每张卡片�
       cards: [{ front: '一', back: '二', basis: '第 1 页' }],
     },
   ], state), /找不到/);
+});
+
+test('校验操作：可以创建测验任务点并批量生成题目，题目必须完整', () => {
+  const [quizTaskPoint] = validate([{
+    type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-quiz-new', taskType: 'quiz', title: '第一章测验',
+  }]);
+  assert.deepEqual(quizTaskPoint, {
+    type: 'taskPoint.create',
+    projectId: 'p1',
+    chapterId: 'ch1',
+    id: 'tp-quiz-new',
+    taskType: 'quiz',
+    title: '第一章测验',
+  });
+
+  const state = quizState();
+  const [operation] = validate([{
+    type: 'quiz.createMany',
+    taskPointId: 'tp-quiz',
+    questions: [
+      {
+        type: 'single',
+        prompt: '  二次型的标准形是什么？ ',
+        options: ['只含平方项', '含交叉项'],
+        answer: [0],
+        explanation: ' 标准形只含平方项。 ',
+      },
+      {
+        type: 'multiple',
+        prompt: '二次型矩阵有哪些性质？',
+        options: ['对称', '可逆', '对角'],
+        answer: [0, 2],
+        explanation: '二次型矩阵是对称矩阵。',
+      },
+      { type: 'boolean', prompt: '二次型矩阵一定对称。', answer: true, explanation: '总可写成对称形式。' },
+    ],
+  }], state);
+  assert.deepEqual(operation, {
+    type: 'quiz.createMany',
+    taskPointId: 'tp-quiz',
+    questions: [
+      {
+        type: 'single',
+        prompt: '二次型的标准形是什么？',
+        options: ['只含平方项', '含交叉项'],
+        answer: [0],
+        explanation: '标准形只含平方项。',
+      },
+      {
+        type: 'multiple',
+        prompt: '二次型矩阵有哪些性质？',
+        options: ['对称', '可逆', '对角'],
+        answer: [0, 2],
+        explanation: '二次型矩阵是对称矩阵。',
+      },
+      { type: 'boolean', prompt: '二次型矩阵一定对称。', answer: [0], explanation: '总可写成对称形式。' },
+    ],
+  });
+
+  const valid = { type: 'single', prompt: '题目', options: ['甲', '乙'], answer: [0], explanation: '解析' };
+  const rejects = [
+    [[{ type: 'taskPoint.create', chapterId: 'ch1', title: '测验', taskType: 'quiz', material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } } }], /不需要资料|资料范围/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz' }], /缺少字段|questions/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [] }], /题目/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp1', questions: [valid] }], /测验任务点/],
+    [[{ type: 'quiz.createMany', taskPointId: 'missing', questions: [valid] }], /找不到/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, answer: [] }] }], /答案/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, explanation: ' ' }] }], /解析/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, prompt: '' }] }], /题干/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, type: 'essay' }] }], /题型/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, answer: [0, 1] }] }], /单选题/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, type: 'multiple', answer: [0] }] }], /多选题/],
+    [[{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...valid, hint: '多余' }] }], /不支持的字段/],
+    [[{
+      type: 'quiz.createMany',
+      taskPointId: 'tp-quiz',
+      questions: Array.from({ length: MAX_GENERATED_QUESTIONS + 1 }, (_, index) => ({ ...valid, prompt: '题目 ' + index })),
+    }], /最多/],
+  ];
+  for (const [operations, pattern] of rejects) {
+    assert.throws(() => validate(operations, state), pattern, JSON.stringify(operations).slice(0, 160));
+  }
+
+  // 同一批里先建测验任务点，再为它生成题目。
+  const batch = validate([
+    { type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-quiz-same', taskType: 'quiz', title: '同批测验' },
+    { type: 'quiz.createMany', taskPointId: 'tp-quiz-same', questions: [valid] },
+  ], state);
+  assert.equal(batch.length, 2);
 });
 
 test('项目上下文包含资料、章节和任务点的 id，且不泄露其他项目', () => {
@@ -480,7 +584,7 @@ test('操作目录覆盖章节与任务点的创建和修改', () => {
     'project.rename',
     'chapter.create', 'chapter.update', 'chapter.move', 'chapter.delete',
     'taskPoint.create', 'taskPoint.update', 'taskPoint.move', 'taskPoint.delete',
-    'card.createMany',
+    'card.createMany', 'quiz.createMany',
   ]) {
     assert.ok(ASSISTANT_OPERATIONS[type], type);
     assert.ok(ASSISTANT_OPERATIONS[type].label);
@@ -538,6 +642,30 @@ test('项目上下文列出牌组任务点的卡片数量，便于模型选择�
   assert.match(context, /第一章词汇/);
   assert.match(context, /tp-deck/);
   assert.match(context, /共 1 张卡片/);
+});
+
+test('系统提示要求生成测验前读取资料，并写清题型、答案和解析', () => {
+  const prompt = assistantSystemPrompt(projectContext(baseState(), 'p1'));
+  assert.match(prompt, /quiz\.createMany/);
+  assert.match(prompt, /taskType 为 quiz|quiz（测验任务点）/);
+  assert.match(prompt, /单选/);
+  assert.match(prompt, /多选/);
+  assert.match(prompt, /判断/);
+  assert.match(prompt, /答案/);
+  assert.match(prompt, /解析/);
+  assert.match(prompt, /生成测验题目之前，先用 source\.read 读取/, '有资料时先读取再出题');
+  assert.match(prompt, /题目数量/);
+});
+
+test('项目上下文列出测验任务点的题目数量，便于模型决定补题还是新建测验', () => {
+  const state = quizState();
+  state.quizzes[0].questions = [
+    { id: 'q1', type: 'single', prompt: '题目一', options: ['甲', '乙'], answer: [0], explanation: '解析' },
+  ];
+  const context = projectContext(state, 'p1');
+  assert.match(context, /第一章测验/);
+  assert.match(context, /tp-quiz/);
+  assert.match(context, /共 1 道题/);
 });
 
 // --- 对话循环 -------------------------------------------------------------
@@ -683,6 +811,62 @@ test('对话循环：先建牌组任务点再生成卡片，结果里显示牌�
   assert.match(fixture.requests[2].body.messages.at(-1).content, /第一章词汇/);
   assert.ok(fixture.recorded[1].undo.steps.some(step => step.put.decks));
   assert.ok(fixture.recorded[1].undo.steps.some(step => step.remove.cards));
+});
+
+test('对话循环：创建测验任务点并生成三种题型，结果里显示题目数量', async () => {
+  const state = baseState();
+  const single = {
+    type: 'single',
+    prompt: '行列式的定义是什么？',
+    options: ['数表', '方程', '矩阵'],
+    answer: [0],
+    explanation: '行列式是按一定顺序排列的数表。',
+  };
+  const multiple = {
+    type: 'multiple',
+    prompt: '哪些是矩阵运算？',
+    options: ['加法', '乘法', '取对数'],
+    answer: [0, 1],
+    explanation: '矩阵支持加法和乘法。',
+  };
+  const boolean = { type: 'boolean', prompt: '行列式可以按行展开。', answer: true, explanation: '拉普拉斯展开定理。' };
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('先建「第一章测验」。', [{
+        type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-quiz-new', taskType: 'quiz', title: '第一章测验',
+      }]),
+      assistantReply('生成三道题。', [{
+        type: 'quiz.createMany',
+        taskPointId: 'tp-quiz-new',
+        questions: [single, multiple, boolean, { ...single, explanation: '重复题干' }],
+      }]),
+      assistantReply('测验已经写入项目。', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3);
+  const taskPoint = state.taskPoints.find(item => item.id === 'tp-quiz-new');
+  assert.equal(taskPoint.type, 'quiz');
+  const quiz = state.quizzes.find(item => item.taskPointId === 'tp-quiz-new');
+  assert.deepEqual(quiz.questions.map(item => item.type), ['single', 'multiple', 'boolean']);
+  assert.equal(quiz.questions[0].prompt, '行列式的定义是什么？');
+
+  assert.match(fixture.recorded[0].results[0].message, /测验任务点「第一章测验」/);
+  assert.match(fixture.recorded[0].results[0].message, /任务点 id: tp-quiz-new/);
+  const quizResult = fixture.recorded[1].results[0];
+  assert.equal(quizResult.ok, true);
+  assert.match(quizResult.message, /第一章测验/, '对话里显示测验名称');
+  assert.match(quizResult.message, /新增 3 道题/, '对话里显示新增题目数量');
+  assert.match(quizResult.message, /单选 1 道/);
+  assert.match(quizResult.message, /多选 1 道/);
+  assert.match(quizResult.message, /判断 1 道/);
+  assert.match(quizResult.message, /跳过 1 道重复题目/);
+  // 模型在下一轮能看到生成结果；整条测验记录的逆操作可以整批撤销。
+  assert.match(fixture.requests[2].body.messages.at(-1).content, /新增 3 道题/);
+  assert.ok(fixture.recorded[1].undo.steps.some(step => step.put.quizzes));
 });
 
 test('对话循环：同一批操作里可以先建牌组任务点再写入卡片', async () => {
@@ -1082,6 +1266,73 @@ test('对话循环：完全信任模式下 AI 直接生成牌组和卡片', asyn
   const result = await runAssistantTurn(fixture.options);
   assert.equal(result.status, 'done');
   assert.equal(fixture.state.cards.length, 1);
+  assert.equal(fixture.recorded[0].review, null);
+});
+
+test('对话循环：逐次确认模式下生成测验题目直接执行，不出确认卡', async () => {
+  const state = baseState();
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('建测验并生成题目', [
+        { type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-quiz-confirm', taskType: 'quiz', title: '确认模式测验' },
+        {
+          type: 'quiz.createMany',
+          taskPointId: 'tp-quiz-confirm',
+          questions: [{ type: 'boolean', prompt: '行列式可以按行展开。', answer: true, explanation: '拉普拉斯展开定理。' }],
+        },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done', '新增测验和题目不需要确认');
+  assert.equal(fixture.recorded[0].status, 'done');
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.ok), [true, true]);
+  const quiz = state.quizzes.find(item => item.taskPointId === 'tp-quiz-confirm');
+  assert.equal(quiz.questions.length, 1);
+});
+
+test('对话循环：自动审核拒绝时不写入 AI 生成的测验题目', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('生成测验', [{
+        type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-quiz-review', taskType: 'quiz', title: '审核测验',
+      }, {
+        type: 'quiz.createMany',
+        taskPointId: 'tp-quiz-review',
+        questions: [{ type: 'boolean', prompt: '行列式可以按行展开。', answer: true, explanation: '拉普拉斯展开定理。' }],
+      }]),
+      reviewReply(false, '用户没有要求生成测验'),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'rejected');
+  assert.equal(fixture.executed.length, 0, '审核拒绝时不能写入测验任务点或题目');
+  assert.equal(fixture.state.quizzes.length, 0);
+  assert.equal(fixture.state.taskPoints.some(item => item.id === 'tp-quiz-review'), false);
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.code), ['REVIEW_REJECTED', 'REVIEW_REJECTED']);
+});
+
+test('对话循环：完全信任模式下 AI 直接生成测验题目', async () => {
+  const fixture = loopFixture({
+    state: withPermission('trust'),
+    replies: [
+      assistantReply('生成测验', [{
+        type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-quiz-trust', taskType: 'quiz', title: '信任测验',
+      }, {
+        type: 'quiz.createMany',
+        taskPointId: 'tp-quiz-trust',
+        questions: [{ type: 'boolean', prompt: '行列式可以按行展开。', answer: true, explanation: '拉普拉斯展开定理。' }],
+      }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  const quiz = fixture.state.quizzes.find(item => item.taskPointId === 'tp-quiz-trust');
+  assert.equal(quiz.questions.length, 1);
   assert.equal(fixture.recorded[0].review, null);
 });
 

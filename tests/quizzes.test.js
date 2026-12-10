@@ -547,6 +547,109 @@ test('quiz.question.create 拒绝超过题目数量上限', () => {
   assert.equal(outcome.code, 'QUIZ_FULL');
 });
 
+test('quiz.createMany 为测验任务点批量写入三种题型，题干重复的题目被跳过', () => {
+  const created = createQuizTaskPoint(quizState());
+  const outcome = applyProjectOperation(created.nextState, {
+    type: 'quiz.createMany',
+    taskPointId: created.taskPoint.id,
+    questions: [
+      {
+        type: 'single',
+        prompt: '  二次型的标准形是什么？ ',
+        options: ['只含平方项', '含交叉项'],
+        answer: [0],
+        explanation: '标准形只含平方项。',
+      },
+      {
+        type: 'multiple',
+        prompt: '二次型矩阵有哪些性质？',
+        options: ['对称', '可逆', '对角'],
+        answer: [0, 2],
+        explanation: '二次型矩阵是对称矩阵。',
+      },
+      {
+        type: 'boolean',
+        prompt: '二次型矩阵一定对称。',
+        answer: true,
+        explanation: '二次型总可以写成对称矩阵的形式。',
+      },
+      // 与第一题题干相同：应跳过，不会重复入库。
+      {
+        type: 'single',
+        prompt: '二次型的标准形是什么？',
+        options: ['只含平方项', '含交叉项'],
+        answer: [0],
+        explanation: '重复题目。',
+      },
+    ],
+  }, { now: 4000 });
+
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(outcome.danger, false);
+  assert.equal(outcome.skipped, 1);
+  assert.equal(outcome.quiz.questions.length, 3);
+  assert.deepEqual(outcome.quiz.questions.map(item => item.type), ['single', 'multiple', 'boolean']);
+  assert.equal(outcome.quiz.questions[0].prompt, '二次型的标准形是什么？');
+  assert.deepEqual(outcome.quiz.questions[2].answer, [0]);
+  assert.equal(outcome.quiz.questions[0].createdAt, 4000);
+  assert.equal(outcome.quiz.updatedAt, 4000);
+  assert.equal(outcome.taskPoint.id, created.taskPoint.id);
+  assert.deepEqual(outcome.changes.put.quizzes, [outcome.quiz]);
+  assert.equal(outcome.nextState.quizzes[0].questions.length, 3);
+
+  // 整条测验记录进入逆操作，最近一批可以一步撤销。
+  const undo = inverseProjectChanges(created.nextState, outcome.changes);
+  assert.deepEqual(undo.put.quizzes, [created.quiz]);
+});
+
+test('quiz.createMany 拒绝非法题目、非测验任务点和超出题目上限的批次', () => {
+  const created = createQuizTaskPoint(quizState());
+  const taskPointId = created.taskPoint.id;
+  const valid = {
+    type: 'single',
+    prompt: '题目',
+    options: ['甲', '乙'],
+    answer: [0],
+    explanation: '解析',
+  };
+
+  const rejects = [
+    [{ type: 'quiz.createMany', taskPointId, questions: [] }, 'INVALID_QUESTIONS'],
+    [{ type: 'quiz.createMany', taskPointId: 'missing', questions: [valid] }, 'TASK_POINT_NOT_FOUND'],
+    [{ type: 'quiz.createMany', taskPointId, questions: [{ ...valid, answer: [] }] }, 'INVALID_ANSWER'],
+    [{ type: 'quiz.createMany', taskPointId, questions: [{ ...valid, explanation: ' ' }] }, 'INVALID_EXPLANATION'],
+    [{ type: 'quiz.createMany', taskPointId, questions: [{ ...valid, type: 'essay' }] }, 'INVALID_QUESTION_TYPE'],
+    [{
+      type: 'quiz.createMany',
+      taskPointId,
+      questions: Array.from({ length: 21 }, (_, index) => ({ ...valid, prompt: '题目 ' + index })),
+    }, 'TOO_MANY_QUESTIONS'],
+  ];
+  for (const [op, code] of rejects) {
+    const outcome = applyProjectOperation(created.nextState, op, { now: 4000 });
+    assert.equal(outcome.ok, false, JSON.stringify(op).slice(0, 120));
+    assert.equal(outcome.code, code, JSON.stringify(op).slice(0, 120) + ' → ' + outcome.code);
+  }
+
+  // 同一个测验放不下更多题目时明确拒绝，并说明还能添加多少道。
+  const full = {
+    ...created.nextState,
+    quizzes: [{
+      ...created.quiz,
+      questions: Array.from({ length: 50 }, (_, index) => ({
+        id: 'q' + index, type: 'single', prompt: '已有 ' + index, options: ['甲', '乙'],
+        answer: [0], explanation: '解析',
+      })),
+    }],
+  };
+  const overflow = applyProjectOperation(full, {
+    type: 'quiz.createMany', taskPointId, questions: [valid],
+  }, { now: 4000 });
+  assert.equal(overflow.ok, false);
+  assert.equal(overflow.code, 'QUIZ_FULL');
+  assert.match(overflow.error, /最多/);
+});
+
 test('quiz.submit 判分、记录成绩并完成任务点', () => {
   const created = createQuizTaskPoint(quizState());
   const quizId = created.quiz.id;

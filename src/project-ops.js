@@ -31,6 +31,7 @@ import {
   linkedQuizRecords,
   normalizeSelection,
   quizOfTaskPoint,
+  quizQuestionSignature,
   quizScoreSummary,
   quizSubmissions,
   quizTaskPoint,
@@ -66,6 +67,8 @@ export const MAX_UNDO_STEPS = 32;
 export const MAX_IMPORTED_CARDS = 2000;
 // AI 一次最多生成的卡片数；更多内容请拆成多批，方便用户逐批核对。
 export const MAX_GENERATED_CARDS = 50;
+// AI 一次最多生成的测验题目数；题目更长，批次比卡片更小。
+export const MAX_GENERATED_QUESTIONS = 20;
 const MAX_CARD_TAGS = 20;
 const MAX_ANKI_KEY_LENGTH = 300;
 
@@ -115,6 +118,8 @@ export const OPERATION_SPECS = {
   'card.delete': { danger: true, label: '删除卡片' },
   'quiz.question.create': { danger: false, label: '新增题目' },
   'quiz.question.update': { danger: false, label: '编辑题目' },
+  // AI 为测验任务点批量生成题目；题目本身仍按单题校验，答案或解析缺失会整批拒绝。
+  'quiz.createMany': { danger: false, label: '生成测验题目' },
   // 删除题目会丢掉题干、答案与解析，按危险操作处理。
   'quiz.question.delete': { danger: true, label: '删除题目' },
   // 提交测验会判分并完成任务点，不修改题目内容。
@@ -1758,6 +1763,69 @@ function handleCreateQuizQuestion(state, op, now) {
   return succeed(op, { nextState, changes, result: { quiz, question } });
 }
 
+/**
+ * 为测验任务点批量写入 AI 生成的题目：每题都必须通过单题校验（题干、选项、
+ * 正确答案与解析齐全），题干相同的题目会被跳过，测验总题目数不超过上限。
+ */
+function handleCreateManyQuizQuestions(state, op, now) {
+  const found = findTaskPoint(state, op.taskPointId);
+  if (!found.ok) return fail(op, found.code, found.error);
+  if (found.taskPoint.type !== 'quiz') {
+    return fail(op, 'INVALID_TASK_POINT_TYPE', '只有测验任务点可以生成题目');
+  }
+  const quiz = quizOfTaskPoint(state.quizzes, found.taskPoint);
+  if (!quiz) return fail(op, 'QUIZ_NOT_FOUND', '找不到任务点对应的测验');
+  if (!Array.isArray(op.questions) || !op.questions.length) {
+    return fail(op, 'INVALID_QUESTIONS', '没有可新增的题目');
+  }
+  if (op.questions.length > MAX_GENERATED_QUESTIONS) {
+    return fail(op, 'TOO_MANY_QUESTIONS', '一次最多生成 ' + MAX_GENERATED_QUESTIONS + ' 道题，请分批生成');
+  }
+
+  const questions = asArray(quiz.questions);
+  const signatures = new Set(questions.map(quizQuestionSignature));
+  const created = [];
+  let skipped = 0;
+  for (const raw of op.questions) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return fail(op, 'INVALID_QUESTIONS', '题目内容无效');
+    }
+    const checked = validateQuizQuestion(raw);
+    if (!checked.ok) return fail(op, checked.code, checked.error);
+    const signature = quizQuestionSignature(checked.question);
+    if (signatures.has(signature)) {
+      skipped += 1;
+      continue;
+    }
+    signatures.add(signature);
+    created.push({ id: generateId(), ...checked.question, createdAt: now, updatedAt: now });
+  }
+  if (questions.length + created.length > MAX_QUIZ_QUESTIONS) {
+    return fail(op, 'QUIZ_FULL',
+      '每个测验最多 ' + MAX_QUIZ_QUESTIONS + ' 道题，还能添加 '
+        + Math.max(0, MAX_QUIZ_QUESTIONS - questions.length) + ' 道');
+  }
+
+  const nextState = collectionSnapshot(state);
+  const changes = emptyChanges();
+  // 全部重复时仍然成功：模型能看出这次没有新增题目，界面也不会报错。
+  if (!created.length) {
+    return succeed(op, {
+      nextState,
+      changes,
+      result: { quiz, taskPoint: found.taskPoint, questions: created, skipped },
+    });
+  }
+  const updated = { ...quiz, questions: [...questions, ...created], updatedAt: now };
+  nextState.quizzes = replaceRecords(nextState.quizzes, [updated]);
+  changes.put.quizzes = [updated];
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { quiz: updated, taskPoint: found.taskPoint, questions: created, skipped },
+  });
+}
+
 function handleUpdateQuizQuestion(state, op, now) {
   const found = findQuiz(state, op.quizId);
   if (!found.ok) return fail(op, found.code, found.error);
@@ -2000,6 +2068,8 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleDeleteCard(state, op);
     case 'quiz.question.create':
       return handleCreateQuizQuestion(state, op, now);
+    case 'quiz.createMany':
+      return handleCreateManyQuizQuestions(state, op, now);
     case 'quiz.question.update':
       return handleUpdateQuizQuestion(state, op, now);
     case 'quiz.question.delete':

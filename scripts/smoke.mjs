@@ -1730,6 +1730,73 @@ async function browse(page, destination) {
   assert.equal(await assistant.locator('.assistant-confirm').count(), 0,
     '逐次确认模式下新增牌组和卡片直接执行，不需要确认');
 
+  // AI 生成测验：为新建章节建测验任务点，再批量写入单选、多选和判断题；
+  // 题目直接入库，对话里显示题目数量与题型分布，重复题干被跳过。
+  mockAi.replies.push(JSON.stringify({
+    reply: '先建「第六章 二次型」和它的测验。',
+    operations: [
+      { type: 'chapter.create', id: 'ai-quiz-ch', title: '第六章 二次型' },
+      {
+        type: 'taskPoint.create',
+        chapterId: 'ai-quiz-ch',
+        id: 'ai-quiz-tp',
+        taskType: 'quiz',
+        title: '第六章测验',
+      },
+    ],
+  }));
+  mockAi.replies.push(JSON.stringify({
+    reply: '为「第六章测验」生成了 3 道题（单选 1、多选 1、判断 1），另有 1 道重复题目已跳过。',
+    operations: [{
+      type: 'quiz.createMany',
+      taskPointId: 'ai-quiz-tp',
+      questions: [
+        {
+          type: 'single',
+          prompt: '二次型的标准形是什么？',
+          options: ['只含平方项的二次型', '含交叉项的二次型', '一次多项式'],
+          answer: [0],
+          explanation: '标准形只含平方项。',
+        },
+        {
+          type: 'multiple',
+          prompt: '下列哪些是二次型的矩阵？',
+          options: ['对称矩阵', '对角矩阵', '上三角矩阵'],
+          answer: [0, 1],
+          explanation: '二次型的矩阵是对称矩阵，对角矩阵是对称矩阵的特例。',
+        },
+        {
+          type: 'boolean',
+          prompt: '二次型的矩阵一定是对称矩阵。',
+          answer: true,
+          explanation: '二次型总可以写成对称矩阵的形式。',
+        },
+        {
+          type: 'single',
+          prompt: '二次型的标准形是什么？',
+          options: ['只含平方项的二次型', '含交叉项的二次型'],
+          answer: [0],
+          explanation: '重复题干。',
+        },
+      ],
+    }],
+  }));
+  mockAi.replies.push(JSON.stringify({ reply: '测验已经写入项目。', operations: [] }));
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('为第六章生成一个小测验');
+  await assistant.getByRole('button', { name: '发送', exact: true }).click();
+  await assistantThread.getByText('测验已经写入项目。').waitFor();
+  const quizGenerateResult = assistant.locator('.assistant-operation.is-ok', { hasText: '生成测验题目' });
+  await quizGenerateResult.waitFor();
+  const quizGenerateText = await quizGenerateResult.textContent();
+  assert.match(quizGenerateText, /第六章测验/, '对话里应显示测验名称');
+  assert.match(quizGenerateText, /新增 3 道题/, '对话里应显示新增题目数量');
+  assert.match(quizGenerateText, /单选 1 道/, '对话里应显示单选题数量');
+  assert.match(quizGenerateText, /多选 1 道/, '对话里应显示多选题数量');
+  assert.match(quizGenerateText, /判断 1 道/, '对话里应显示判断题数量');
+  assert.match(quizGenerateText, /跳过 1 道重复题目/, '题干重复的题目应被跳过');
+  assert.equal(await assistant.locator('.assistant-confirm').count(), 0,
+    '逐次确认模式下新增测验和题目直接执行，不需要确认');
+
   await assistant.getByRole('button', { name: '关闭 AI 学习助手' }).click();
   await assistant.waitFor({ state: 'hidden' });
 
@@ -1760,6 +1827,35 @@ async function browse(page, destination) {
   await secondCardRow.waitFor({ state: 'detached' });
   assert.match(await aiDeckGroup.textContent(), /共 1 张卡片/, '删除后牌组卡片数量应减少');
 
+  // 测验页：AI 生成的题目直接入库，三种题型齐全，可以作答并提交判分。
+  await page.getByRole('navigation', { name: '项目页签' })
+    .getByRole('link', { name: '更多', exact: true }).click();
+  await page.locator('.more-card[href$="/quizzes"]').click();
+  const aiQuizGroup = page.locator('.quiz-group', { hasText: '第六章测验' });
+  await aiQuizGroup.waitFor();
+  assert.match(await aiQuizGroup.textContent(), /单选题 1 · 多选题 1 · 判断题 1/,
+    'AI 生成的题目应写入测验，且三种题型齐全');
+  await aiQuizGroup.getByRole('link', { name: '开始测验', exact: true }).click();
+  const aiQuizQuestions = page.locator('.quiz-question');
+  await aiQuizQuestions.first().waitFor();
+  assert.equal(await aiQuizQuestions.count(), 3, '作答页应显示 AI 生成的 3 道题');
+  assert.equal(await page.locator('.quiz-answer').count(), 0, '作答过程中不应显示 AI 生成的正确答案');
+  assert.equal(await page.locator('.quiz-explanation').count(), 0, '作答过程中不应显示 AI 生成的解析');
+  await aiQuizQuestions.nth(0).getByRole('radio').nth(0).check();
+  await aiQuizQuestions.nth(1).getByRole('checkbox').nth(0).check();
+  await aiQuizQuestions.nth(1).getByRole('checkbox').nth(1).check();
+  await aiQuizQuestions.nth(2).getByRole('radio').nth(0).check();
+  await page.getByRole('button', { name: '提交测验', exact: true }).click();
+  await page.locator('.quiz-score').waitFor();
+  assert.match(await page.locator('.quiz-score').textContent(), /3 \/ 3 分/,
+    '提交 AI 生成的测验后应判分');
+  assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '提交后测验任务点应完成');
+  await page.locator('.page-heading').getByRole('link', { name: '返回测验', exact: true }).click();
+  const finishedAiQuizGroup = page.locator('.quiz-group', { hasText: '第六章测验' });
+  await finishedAiQuizGroup.waitFor();
+  assert.match(await finishedAiQuizGroup.textContent(), /最近成绩 3 \/ 3 分/,
+    '完成的 AI 测验应显示最近成绩');
+
   await page.getByRole('link', { name: '目录', exact: true }).click();
   await page.locator('.outline-title', { hasText: '第三章 向量空间' }).waitFor();
   await page.locator('.outline-children .outline-title', { hasText: '第一节 线性相关' }).waitFor();
@@ -1768,6 +1864,10 @@ async function browse(page, destination) {
   await generatedTask.waitFor();
   assert.match(await generatedTask.textContent(), /阅读第 1–2 页/, 'AI 创建的任务点应带资料范围');
   assert.match(await generatedTask.textContent(), /读到范围末尾/, 'AI 创建的任务点应带完成标准');
+  const generatedQuizTask = page.locator('.outline-task-point', { hasText: '第六章测验' });
+  await generatedQuizTask.waitFor();
+  assert.match(await generatedQuizTask.textContent(), /共 3 道题/, '目录页应显示 AI 生成测验的题目数量');
+  assert.match(await generatedQuizTask.textContent(), /已完成/, '提交后 AI 生成的测验任务点应完成');
 
   // 刷新后对话、消息和 AI 创建的目录都还在。
   await page.reload();
@@ -1791,6 +1891,31 @@ async function browse(page, destination) {
   assert.equal(generatedCards.length, 1, '刷新后 AI 生成且保留下来的卡片应仍在存储里');
   assert.equal(generatedCards[0].basis, '章节标题：第五章 特征值（已核对）',
     '刷新后卡片被修正过的依据应仍然保留');
+  // AI 生成的测验题目与成绩也持久化在 IndexedDB 里。
+  const storedAiQuiz = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhiyu', 4);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const quizzes = await new Promise((resolve, reject) => {
+      const request = db.transaction('quizzes').objectStore('quizzes').getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return quizzes.map(quiz => ({
+      title: quiz.title,
+      types: (quiz.questions || []).map(question => question.type),
+      explanations: (quiz.questions || []).map(question => question.explanation),
+      scores: (quiz.submissions || []).map(item => item.score + '/' + item.total),
+    }));
+  });
+  const generatedQuiz = storedAiQuiz.find(quiz => quiz.title === '第六章测验');
+  assert.deepEqual(generatedQuiz?.types, ['single', 'multiple', 'boolean'],
+    '刷新后 AI 生成的三种题型应仍在存储里');
+  assert.ok(generatedQuiz.explanations.every(Boolean), 'AI 生成的题目应保存解析');
+  assert.deepEqual(generatedQuiz.scores, ['3/3'], 'AI 生成的测验提交后应保存成绩');
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   await assistant.waitFor({ state: 'visible' });
   await assistantThread.getByText('按讲义把目录拆成两章').waitFor();
@@ -1896,6 +2021,7 @@ async function browse(page, destination) {
     + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles, '
     + 'generating an outline from selected sources with skipped scanned PDF and conversation management, '
     + 'AI generating a deck with deduplicated, cited cards that can be edited and deleted, '
+    + 'AI generating a quiz with deduplicated single/multiple/boolean questions that can be answered, '
     + 'project permission modes with persisted default and delete confirm/cancel, one-step undo, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }

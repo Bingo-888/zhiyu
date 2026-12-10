@@ -19,11 +19,13 @@ import {
 import {
   DEFAULT_PERMISSION_MODE,
   MAX_GENERATED_CARDS,
+  MAX_GENERATED_QUESTIONS,
   isDangerousOperation,
   normalizePermissionMode,
   projectPermissionMode,
 } from './project-ops.js';
 import { deckCards, deckOfTaskPoint, validateCardBasis, validateCardText } from './decks.js';
+import { quizOfTaskPoint, quizQuestionCounts, validateQuizQuestion } from './quizzes.js';
 import { MAX_REVIEW_REASON_LENGTH, newMessage } from './conversations.js';
 import { chatMessagesRequest, responseText } from './ai.js';
 import { normalizeReadRequest, MAX_READ_PAGES, MAX_READ_CHARS } from './source-reading.js';
@@ -102,11 +104,12 @@ export const ASSISTANT_OPERATIONS = {
     label: '创建任务点',
     fields: { id: 'id', chapterId: 'id', title: 'string', taskType: 'taskType', material: 'material' },
     required: ['chapterId', 'title'],
-    hint: 'chapterId：所属章节 id；taskType：material（默认，资料任务点）或 deck（牌组任务点，'
-      + '会自动生成同名牌组）；资料任务点必须给 material：{sourceId, locator, target}。'
+    hint: 'chapterId：所属章节 id；taskType：material（默认，资料任务点）、deck（牌组任务点，'
+      + '会自动生成同名牌组）或 quiz（测验任务点，会自动生成空测验）；资料任务点必须给 material：'
+      + '{sourceId, locator, target}。'
       + 'locator 按资料类型：视频 {kind:"time",start,end}（秒）或 {kind:"percent",start,end}；'
       + 'PDF {kind:"pages",start,end}；电子书 {kind:"chapter",chapter}。'
-      + 'target.percent 是完成标准（视频默认 90，PDF/电子书默认 100）。牌组任务点不需要 material。',
+      + 'target.percent 是完成标准（视频默认 90，PDF/电子书默认 100）。牌组和测验任务点不需要 material。',
     example: {
       type: 'taskPoint.create',
       chapterId: '<章节 id>',
@@ -128,6 +131,31 @@ export const ASSISTANT_OPERATIONS = {
       cards: [
         { front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' },
         { front: '行列式互换两行会怎样？', back: '符号变为相反数', basis: '第 3 页' },
+      ],
+    },
+  },
+  'quiz.createMany': {
+    label: '生成测验题目',
+    fields: { taskPointId: 'id', questions: 'questions' },
+    required: ['taskPointId', 'questions'],
+    hint: 'taskPointId：测验任务点的 id（taskType 为 quiz 的任务点）；questions：题目数组，每题 '
+      + '{type, prompt, options, answer, explanation}。type 为 single（单选）、multiple（多选）或 '
+      + 'boolean（判断）；prompt 题干、explanation 解析必填；options 是 2–4 个不重复的选项'
+      + '（判断题不用给）；answer 是正确选项的下标（从 0 开始）数组，单选和判断只能有一个，'
+      + '多选至少两个，判断题也可以用 true/false 表示「正确/错误」。一次最多 '
+      + MAX_GENERATED_QUESTIONS + ' 道题，题干相同的题目会被跳过。',
+    example: {
+      type: 'quiz.createMany',
+      taskPointId: '<测验任务点 id>',
+      questions: [
+        {
+          type: 'single',
+          prompt: '行列式的定义是什么？',
+          options: ['按一定顺序排列的数表', '一组方程', '一个矩阵'],
+          answer: [0],
+          explanation: '行列式是按一定顺序排列的数表。',
+        },
+        { type: 'boolean', prompt: '行列式互换两行会变号。', answer: true, explanation: '互换两行时行列式变号。' },
       ],
     },
   },
@@ -312,8 +340,9 @@ function readField(index, type, field, kind, value) {
     return offset;
   }
   if (kind === 'taskType') {
-    if (value !== 'material' && value !== 'deck') {
-      throw invalidOperation(index, type, 'taskType 只能是 material（资料任务点）或 deck（牌组任务点）');
+    if (value !== 'material' && value !== 'deck' && value !== 'quiz') {
+      throw invalidOperation(index, type,
+        'taskType 只能是 material（资料任务点）、deck（牌组任务点）或 quiz（测验任务点）');
     }
     return value;
   }
@@ -347,6 +376,32 @@ function readField(index, type, field, kind, value) {
     }
     return cards;
   }
+  if (kind === 'questions') {
+    if (!Array.isArray(value) || !value.length) {
+      throw invalidOperation(index, type, '字段「' + field + '」需为至少一道题目的数组');
+    }
+    if (value.length > MAX_GENERATED_QUESTIONS) {
+      throw invalidOperation(index, type,
+        '一次最多生成 ' + MAX_GENERATED_QUESTIONS + ' 道题，请分批返回');
+    }
+    const questions = [];
+    for (const [position, raw] of value.entries()) {
+      const prefix = '第 ' + (position + 1) + ' 道题';
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw invalidOperation(index, type, prefix + '必须是包含 type、prompt、answer、explanation 的对象');
+      }
+      for (const key of Object.keys(raw)) {
+        if (!['type', 'prompt', 'options', 'answer', 'explanation'].includes(key)) {
+          throw invalidOperation(index, type, prefix + '包含不支持的字段「' + key + '」');
+        }
+      }
+      // 题目复用单题校验：题型、题干、选项、答案和解析缺一不可，错误整批拒绝入库。
+      const checked = validateQuizQuestion(raw);
+      if (!checked.ok) throw invalidOperation(index, type, prefix + '：' + checked.error);
+      questions.push(checked.question);
+    }
+    return questions;
+  }
   throw invalidOperation(index, type, '字段「' + field + '」的类型不受支持');
 }
 
@@ -378,6 +433,8 @@ export function validateAssistantOperations(rawOperations, {
   const createdIds = new Set();
   // 同一批里刚建的牌组任务点，可以在后面的 card.createMany 里立刻使用。
   const createdDeckTaskPoints = new Set();
+  // 同一批里刚建的测验任务点，可以在后面的 quiz.createMany 里立刻使用。
+  const createdQuizTaskPoints = new Set();
   const operations = [];
   // 「按资料生成目录」只允许使用用户勾选的资料；普通对话不传这个范围。
   const allowedSourceIds = Array.isArray(sourceIds) && sourceIds.length
@@ -504,6 +561,12 @@ export function validateAssistantOperations(rawOperations, {
           throw invalidOperation(index, type, '牌组任务点不需要资料范围，请去掉 material');
         }
         if (op.id) createdDeckTaskPoints.add(op.id);
+      } else if (op.taskType === 'quiz') {
+        // 测验任务点会自动生成空测验，同样不能带资料范围。
+        if (Object.hasOwn(op, 'material')) {
+          throw invalidOperation(index, type, '测验任务点不需要资料范围，请去掉 material');
+        }
+        if (op.id) createdQuizTaskPoints.add(op.id);
       } else {
         if (!Object.hasOwn(op, 'material')) {
           throw invalidOperation(index, type, '资料任务点需要 material：引用的资料和范围');
@@ -560,6 +623,16 @@ export function validateAssistantOperations(rawOperations, {
         throw invalidOperation(index, type,
           '「' + textOf(taskPoint.title) + '」不是牌组任务点，只有牌组任务点可以生成卡片');
       }
+    } else if (type === 'quiz.createMany') {
+      const taskPoint = taskPointInProject(state, projectId, op.taskPointId);
+      if (!taskPoint && !createdQuizTaskPoints.has(op.taskPointId)) {
+        throw invalidOperation(index, type,
+          '找不到测验任务点「' + op.taskPointId + '」，请先用 taskPoint.create 创建 taskType 为 quiz 的任务点');
+      }
+      if (taskPoint && taskPoint.type !== 'quiz') {
+        throw invalidOperation(index, type,
+          '「' + textOf(taskPoint.title) + '」不是测验任务点，只有测验任务点可以生成题目');
+      }
     }
 
     operations.push(op);
@@ -608,10 +681,13 @@ function outlineLines(state, projectId) {
         const cardCount = taskPoint?.type === 'deck'
           ? deckCards(state?.cards, deckOfTaskPoint(state?.decks, taskPoint)?.id).length
           : 0;
+        const quiz = taskPoint?.type === 'quiz' ? quizOfTaskPoint(state?.quizzes, taskPoint) : null;
+        const questionCount = quiz ? quizQuestionCounts(quiz).total : 0;
         lines.push('   - 任务点 ' + (taskIndex + 1) + '「' + textOf(taskPoint?.title) + '」［任务点 id: '
           + textOf(taskPoint?.id) + '］类型：' + taskPointTypeLabel(taskPoint?.type)
           + (goal ? '；资料：' + textOf(source?.title || '资料已移除') + ' · ' + goal : '')
           + (taskPoint?.type === 'deck' ? '；共 ' + cardCount + ' 张卡片' : '')
+          + (taskPoint?.type === 'quiz' ? '；共 ' + questionCount + ' 道题' : '')
           + (taskPoint?.completedAt ? '；已完成' : ''));
       });
       walk(asArray(node.children), path);
@@ -705,7 +781,8 @@ export function assistantSystemPrompt(context, permissionMode = DEFAULT_PERMISSI
     + '- 删除、跨父章节移动等危险操作不要重复发送已执行的部分。\n'
     + '- 学习目录最多三级章节；资料任务点必须引用项目内的资料，'
     + '并写明资料范围和完成标准（视频默认 90%，PDF/电子书默认 100%）；'
-    + '牌组任务点（taskType 为 deck）不需要资料范围，会自动生成同名牌组。\n'
+    + '牌组任务点（taskType 为 deck）和测验任务点（taskType 为 quiz）不需要资料范围，'
+    + '会自动生成同名牌组或空测验。\n'
     + '- 用户要求生成或重新整理学习目录时，' + OUTLINE_READ_RULE + '\n'
     + '- ' + OUTLINE_SKIP_RULE + '\n'
     + '- ' + OUTLINE_SUMMARY_RULE + '\n'
@@ -718,6 +795,12 @@ export function assistantSystemPrompt(context, permissionMode = DEFAULT_PERMISSI
     + '没有可读文本时可以按章节标题或任务点名称生成，但 basis 要写「章节标题：…」或「任务点：…」，'
     + '并在回复里说明没有可读文本。不要编造资料里没有的内容作为依据。\n'
     + '- 重复的卡片会被自动跳过；完成后在回复里说明牌组名称、新增卡片数量和跳过的重复卡片数量。\n'
+    + '- 用户要求生成测验时：先用 taskPoint.create 创建 taskType 为 quiz 的测验任务点'
+    + '（目录里已有合适的测验任务点就直接使用，不要重复创建），再用 quiz.createMany 写入题目'
+    + '（同一批里可以先建任务点再写入）。题目可以是单选、多选或判断题，每道题都要有题干、'
+    + '正确答案和解析；多选题至少两个正确答案，判断题用 true/false 表示「正确/错误」。\n'
+    + '- 生成测验题目之前，先用 source.read 读取章节里资料任务点引用的资料，再依据读到的内容出题；'
+    + '不要编造资料里没有的内容。完成后在回复里说明测验名称、题目数量和题型分布。\n'
     + '- 需要引用资料原文时，先用 source.read 读取对应的页、章节或时间段，再基于返回的文字回答；'
     + '回复里要写明页码、章节或时间点（例如「第 2 页」「第一章」「00:04」）。\n'
     + '- 长资料会分块返回；需要更多内容时用上一轮结果里的 nextOffset 作为 offset 继续读取。\n'
@@ -839,9 +922,13 @@ function describeOutcome(op, outcome) {
     case 'taskPoint.create': {
       const title = textOf(outcome.taskPoint?.title);
       const id = textOf(outcome.taskPoint?.id);
-      return outcome.taskPoint?.type === 'deck'
-        ? '牌组任务点「' + title + '」（任务点 id: ' + id + '，牌组 id: ' + textOf(outcome.deck?.id) + '）'
-        : '任务点「' + title + '」（id: ' + id + '）';
+      if (outcome.taskPoint?.type === 'deck') {
+        return '牌组任务点「' + title + '」（任务点 id: ' + id + '，牌组 id: ' + textOf(outcome.deck?.id) + '）';
+      }
+      if (outcome.taskPoint?.type === 'quiz') {
+        return '测验任务点「' + title + '」（任务点 id: ' + id + '，测验 id: ' + textOf(outcome.quiz?.id) + '）';
+      }
+      return '任务点「' + title + '」（id: ' + id + '）';
     }
     case 'taskPoint.update':
     case 'taskPoint.move':
@@ -854,6 +941,18 @@ function describeOutcome(op, outcome) {
       const skipped = Number(outcome.skipped) || 0;
       return '牌组「' + deck + '」新增 ' + added + ' 张卡片'
         + (skipped ? '，跳过 ' + skipped + ' 张重复卡片' : '');
+    }
+    case 'quiz.createMany': {
+      const title = textOf(outcome.quiz?.title) || textOf(outcome.taskPoint?.title) || '未知测验';
+      const added = asArray(outcome.questions).length;
+      const skipped = Number(outcome.skipped) || 0;
+      const counts = quizQuestionCounts({ questions: outcome.questions });
+      const types = [
+        [counts.single, '单选'], [counts.multiple, '多选'], [counts.boolean, '判断'],
+      ].filter(([count]) => count > 0).map(([count, label]) => label + ' ' + count + ' 道');
+      return '测验「' + title + '」新增 ' + added + ' 道题'
+        + (types.length ? '（' + types.join('、') + '）' : '')
+        + (skipped ? '，跳过 ' + skipped + ' 道重复题目' : '');
     }
     default:
       return '';
