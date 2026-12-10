@@ -95,12 +95,6 @@ export function progressBar(value, label) {
     + '" aria-valuetext="' + percent + '%"><span style="width: ' + percent + '%"></span></span>';
 }
 
-export function searchField(label, placeholder, value = '') {
-  return '<div class="search-field">' + icon('search')
-    + '<input type="search" aria-label="' + html(label) + '" placeholder="' + html(placeholder)
-    + '" value="' + html(value) + '"></div>';
-}
-
 let noticeTimer;
 export function notice(message, error = false) {
   const toast = document.getElementById('toast');

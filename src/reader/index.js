@@ -3,7 +3,7 @@
  *
  * export async function mountReader(container, resource, handlers, signal)
  *
- * handlers 与 src/library.js 的 reader 契约一致：
+ * handlers 与 src/resource-view.js 的 reader 契约一致：
  * { update, study, reader, close }。
  *
  * - 从 IndexedDB 的 files store 读取本地文件；缺失时直接进入错误态。
@@ -49,14 +49,14 @@ export async function mountReader(container, resource, handlers = {}, signal) {
         result = close ? close() : null;
       } catch (error) {
         console.error('关闭阅读器失败', error);
-        location.hash = 'library';
+        location.hash = 'projects';
         return;
       }
       Promise.resolve(result).then(closed => {
-        if (!closed) location.hash = 'library';
+        if (!closed) location.hash = 'projects';
       }).catch(error => {
         console.error('关闭阅读器失败', error);
-        location.hash = 'library';
+        location.hash = 'projects';
       });
     },
   });

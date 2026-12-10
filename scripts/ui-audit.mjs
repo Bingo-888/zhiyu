@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 import { createCard } from '../src/cards.js';
 
-const shotsDir = resolve('.slim/deepwork/ui-refresh-0.4.1/shots');
+const shotsDir = resolve('.slim/deepwork/ui-refresh-0.5.0/shots');
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -35,34 +35,6 @@ const server = createServer(async (request, response) => {
 const now = Date.now();
 const hour = 3600000;
 const day = 86400000;
-const resources = [
-  {
-    id: 'audit-video', kind: 'video', title: '线性代数第 3 讲：特征值与特征向量',
-    filename: 'linear-algebra-03.mp4', size: 48234496, collection: '学习',
-    created: now - 40 * day, lastOpened: now - 2 * hour,
-    duration: 2712, position: 1180, rate: 1,
-    meta: { author: '数学公共课教研组', description: '从特征多项式讲到对角化与几何意义。' },
-  },
-  {
-    id: 'audit-pdf', kind: 'pdf', title: '深度学习实践指南',
-    filename: 'deep-learning-practice.pdf', size: 15728640, collection: '阅读',
-    created: now - 25 * day, lastOpened: now - 1 * day,
-    position: 12, percent: 18, pageCount: 64,
-    meta: { author: '实践教研组', description: '从张量运算到训练循环的实践路线。' },
-  },
-  {
-    id: 'audit-book', kind: 'book', title: '人类简史：从动物到上帝',
-    filename: 'sapiens.epub', size: 3145728, collection: '阅读',
-    created: now - 12 * day, lastOpened: now - 5 * hour,
-    percent: 37, position: 'epubcfi(/6/14!/4/2/2)', pageCount: 420,
-    meta: { author: '尤瓦尔·赫拉利', description: '从认知革命、农业革命到科学革命，重述人类共同的历史。' },
-  },
-  {
-    id: 'audit-nocover', kind: 'book', title: '暂无封面的读书笔记',
-    filename: 'notes.epub', size: 81920, collection: '',
-    created: now - 60 * day, thumbState: 'failed', pageCount: 0,
-  },
-];
 
 const sources = [
   {
@@ -112,7 +84,7 @@ cards[3].schedule.due = new Date(now + 6 * day).toISOString();
 cards[0].basis = '第 3 页';
 
 const seedPayload = {
-  version: 4,
+  version: 5,
   stores: {
     projects: [],
     chapters: [['projectId', 'projectId', { unique: false }]],
@@ -123,7 +95,6 @@ const seedPayload = {
     quizzes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]],
     conversations: [['projectId', 'projectId', { unique: false }]],
     messages: [['projectId', 'projectId', { unique: false }], ['conversationId', 'conversationId', { unique: false }]],
-    resources: [],
     files: [],
     settings: [],
     annotations: [['resourceId', 'resourceId', { unique: false }]],
@@ -198,20 +169,12 @@ const seedPayload = {
         title: '第一、二章词汇', createdAt: now - 2 * day, updatedAt: now - day,
       }],
     ],
-    resources: resources.map(resource => [resource.id, {
-      ...resource,
-      thumb: resource.id !== 'audit-nocover',
-      thumbState: resource.thumbState || 'ready',
-    }]),
     sources: sources.map(source => [source.id, {
       ...source,
       thumb: true,
       thumbState: 'ready',
     }]),
     files: [
-      ['thumb:audit-video', { __cover: coverSvg('线性代数', '#1d4ed8', '#0f172a', 640, 360) }],
-      ['thumb:audit-pdf', { __cover: coverSvg('深度学习', '#b3261e', '#633b48') }],
-      ['thumb:audit-book', { __cover: coverSvg('人类简史', '#7d5260', '#2b2930') }],
       ['thumb:audit-source-pdf', { __cover: coverSvg('讲义', '#0f766e', '#134e4a') }],
       ['thumb:audit-source-book', { __cover: coverSvg('人类简史', '#7d5260', '#2b2930') }],
       ['thumb:audit-source-video', { __cover: coverSvg('特征值', '#1d4ed8', '#0f172a', 640, 360) }],
@@ -432,8 +395,6 @@ const routes = [
   ['project/audit-project/review', '复习到期卡片'],
   ['project/audit-project/quizzes', '线性代数学习项目'],
   ['project/audit-project/quizzes/audit-quiz1', '第一章测验'],
-  ['detail/audit-book', '人类简史：从动物到上帝'],
-  ['detail/audit-video', '线性代数第 3 讲：特征值与特征向量'],
   ['settings', '设置'],
 ];
 
@@ -672,37 +633,6 @@ async function assertHierarchy(page, matrix, route) {
       reportFailure(matrix, 'AI 生成的卡片应显示依据行，实际 ' + JSON.stringify(decks.basis));
     }
   }
-  if (route.startsWith('detail/')) {
-    const detail = await page.evaluate(() => {
-      const media = document.querySelector('#content .detail-cover');
-      const box = media?.getBoundingClientRect();
-      const grid = document.querySelector('#content .detail-grid');
-      const cta = document.querySelector('#content .detail-actions [data-command="open"]')?.getBoundingClientRect();
-      return {
-        page: Boolean(document.querySelector('#content .detail-page')),
-        aspect: box && box.height ? box.width / box.height : 0,
-        columns: grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
-        stats: document.querySelectorAll('#content .detail-stat').length,
-        cta: cta ? { top: cta.top, bottom: cta.bottom, width: cta.width, height: cta.height } : null,
-        viewport: { width: innerWidth, height: innerHeight },
-      };
-    });
-    const video = route.includes('video');
-    if (!detail.page) reportFailure(matrix, '详情页缺少 .detail-page');
-    if (Math.abs(detail.aspect - (video ? 16 / 9 : 2 / 3)) > 0.03) {
-      reportFailure(matrix, '详情页媒体比例不正确 ' + detail.aspect.toFixed(3));
-    }
-    const expected = matrix.width >= 900 ? 2 : 1;
-    if (detail.columns !== expected) {
-      reportFailure(matrix, '详情页列数应为 ' + expected + '，实际 ' + detail.columns);
-    }
-    if (detail.stats < 8) reportFailure(matrix, '详情页统计项不足，实际 ' + detail.stats);
-    if (!detail.cta || detail.cta.height < 32 || detail.cta.width < 80) {
-      reportFailure(matrix, '详情页主操作过小或缺失');
-    } else if (detail.cta.top < 0 || detail.cta.bottom > detail.viewport.height) {
-      reportFailure(matrix, '详情页主操作不在首屏内');
-    }
-  }
   if (route === 'settings') {
     const columns = await page.evaluate(() => {
       const grid = document.querySelector('#content .reader-settings-form .form-three');
@@ -929,7 +859,7 @@ async function auditMatrix(browser, spec) {
     await assertLayout(page, spec, matrix);
     for (const [route, heading] of routes) {
       await page.evaluate(hash => { location.hash = hash; }, route);
-      // #home keeps the same heading, so wait for the hash render + page-in.
+      // 每次路由都重新渲染；等页面标题与对话框都稳定后再截图。
       await page.waitForTimeout(60);
       await page.waitForFunction(expected => {
         const title = document.querySelector('#content h1')?.textContent?.trim();
@@ -1912,15 +1842,20 @@ async function auditReaderMatrix(browser, spec) {
     await page.goto(spec.base + '/?ui=' + spec.ui + '&mode=' + spec.mode, { waitUntil: 'load' });
     await page.locator('#content h1').waitFor({ timeout: 15000 });
 
+    // 0.5.0 起资料只存在于项目内：先进入项目资料页，再把阅读器样本上传为项目资料。
+    await page.evaluate(() => { location.hash = 'project/audit-project/sources'; });
+    await page.waitForFunction(() =>
+      document.querySelector('#content h1')?.textContent?.trim() === '线性代数学习项目',
+    null, { timeout: 15000 });
     await page.setInputFiles('#import-file', readerFixtures);
     await page.waitForFunction(() => /已导入/.test(document.getElementById('toast')?.textContent || ''),
       null, { timeout: 20000 });
     const ids = await page.evaluate(() => new Promise((resolveIds, rejectIds) => {
-      const req = indexedDB.open('zhiyu', 4);
+      const req = indexedDB.open('zhiyu', 5);
       req.onsuccess = () => {
         const db = req.result;
-        const tx = db.transaction('resources', 'readonly');
-        const getAll = tx.objectStore('resources').getAll();
+        const tx = db.transaction('sources', 'readonly');
+        const getAll = tx.objectStore('sources').getAll();
         getAll.onsuccess = () => {
           const found = {};
           for (const item of getAll.result || []) {
@@ -2079,7 +2014,7 @@ console.log('扩展阅读矩阵: ' + readerMatrices.filter(isExtendedReader)
 console.log('外观交互: md3-light, md3-dark, winui-light, winui-dark');
 console.log('断言: 空提示隐藏、导航布局（<600 底部栏 / ≥600 80px 导轨）、横向溢出、'
   + '页面/章节/卡片字号层级、卡片圆角与背景分层、页头操作在视口内、项目列表与项目壳页签/进度/下一个任务/最近活动/更多网格、目录页已完成任务点标记、测验页题目列表与作答页答案隐藏、'
-  + '详情页媒体比例/统计/主操作首屏、设置表单列数、对话框视口边界');
+  + '设置表单列数、对话框视口边界');
 console.log('阅读断言: 侧栏隐藏、铺满视口、无横向溢出、PDF 连续/单页占位与画布宽度、EPUB 文字、深浅纸面、'
   + '设置切换与跨页实时同步、顶栏显隐（点击/边缘）、目录与设置面板（视口/模态或 docked/最后操作/再次关闭）、'
   + '主题与字号即时生效、书内搜索、原生/伪全屏（顶栏隐藏、退出按钮命中、翻页可点）、损坏 PDF 错误提示');

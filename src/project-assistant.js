@@ -22,7 +22,7 @@ import {
   nextMessageSeq, touchConversation,
 } from './conversations.js';
 import { PERMISSION_MODE_LABELS, projectPermissionMode } from './project-ops.js';
-import { kindLabel } from './library-state.js';
+import { kindLabel } from './resource-state.js';
 import { projectSources } from './project-sources.js';
 import { executeProjectOperation } from './project-store.js';
 import { readProjectSource } from './reader/source-text.js';
@@ -52,6 +52,17 @@ export function toggleAssistant(projectId) {
     return;
   }
   openProjects.add(projectId);
+  focusRequested = true;
+}
+
+/**
+ * 打开助手面板并把一段文字放进输入框草稿；用户仍可修改后再发送。
+ * 阅读器的「AI 学习」把选中的摘录送到这里。
+ */
+export function prefillAssistant(projectId, text) {
+  if (typeof projectId !== 'string' || !projectId) return;
+  openProjects.add(projectId);
+  drafts.set(projectId, String(text || ''));
   focusRequested = true;
 }
 

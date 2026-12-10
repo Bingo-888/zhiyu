@@ -35,15 +35,6 @@ html[data-ui="md3"][data-mode="dark"] .segmented .button:is([aria-pressed="true"
   --btn-hover-bg: var(--md-secondary-container);
 }
 
-html[data-ui="md3"] .search-field input[type="search"] {
-  border-radius: var(--radius-pill);
-  padding-left: 52px;
-}
-
-html[data-ui="md3"] .search-field > .icon {
-  left: 18px;
-}
-
 /* CSS-only ripple: a soft circular state layer on press. */
 html[data-ui="md3"] .button::after {
   content: "";

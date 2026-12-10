@@ -69,23 +69,6 @@ html[data-ui="winui"] .icon-button {
   border-radius: 4px;
 }
 
-html[data-ui="winui"] .icon-button.cover-more {
-  border-radius: 50%;
-}
-
-html[data-ui="winui"] .search-field input[type="search"] {
-  padding-left: 36px;
-}
-
-html[data-ui="winui"] .search-field > .icon {
-  left: 10px;
-}
-
-html[data-ui="winui"] .search-field > .icon svg {
-  width: 16px;
-  height: 16px;
-}
-
 html[data-ui="winui"] .segmented {
   border-radius: 4px;
   padding: 2px;

@@ -41,17 +41,16 @@ function emptyBuckets() {
   return {
     sources: { count: 0, bytes: 0 },
     covers: { count: 0, bytes: 0 },
-    library: { count: 0, bytes: 0 },
     orphans: { count: 0, bytes: 0 },
   };
 }
 
-function fileOwner(key, sourceIds, resourceIds) {
+function fileOwner(key, sourceIds) {
   if (key.startsWith(THUMB_PREFIX)) {
     const owner = key.slice(THUMB_PREFIX.length);
-    return sourceIds.has(owner) || resourceIds.has(owner) ? owner : '';
+    return sourceIds.has(owner) ? owner : '';
   }
-  return sourceIds.has(key) || resourceIds.has(key) ? key : '';
+  return sourceIds.has(key) ? key : '';
 }
 
 function recordsOfDeletedProjects(snapshot, name, projectIds) {
@@ -71,7 +70,6 @@ export function storageOrphans(snapshot = {}) {
   const sources = recordsOfDeletedProjects(snapshot, 'sources', projectIds);
   const orphanSourceIds = new Set(sources);
   const sourceIds = new Set(idList(sourceList));
-  const resourceIds = new Set(idList(snapshot.resources));
 
   const chapters = recordsOfDeletedProjects(snapshot, 'chapters', projectIds);
   const taskPoints = recordsOfDeletedProjects(snapshot, 'taskPoints', projectIds);
@@ -84,7 +82,6 @@ export function storageOrphans(snapshot = {}) {
   const annotations = asArray(snapshot.annotations).filter(annotation => {
     const owner = typeof annotation?.resourceId === 'string' ? annotation.resourceId : '';
     if (!owner) return true;
-    if (resourceIds.has(owner)) return false;
     return !sourceIds.has(owner) || orphanSourceIds.has(owner);
   }).map(recordId).filter(Boolean);
 
@@ -93,7 +90,7 @@ export function storageOrphans(snapshot = {}) {
   for (const file of asArray(snapshot.files)) {
     const key = typeof file?.key === 'string' ? file.key : '';
     if (!key) continue;
-    const owner = fileOwner(key, sourceIds, resourceIds);
+    const owner = fileOwner(key, sourceIds);
     // 没有归属记录，或归属的资料属于已删除项目：文件一并清理。
     if (!owner || orphanSourceIds.has(owner)) {
       files.push(key);
@@ -141,7 +138,6 @@ export function storageSummary(snapshot = {}) {
   const liveSources = asArray(snapshot.sources)
     .filter(source => projectIds.has(source?.projectId));
   const liveSourceIds = new Set(idList(liveSources));
-  const resourceIds = new Set(idList(snapshot.resources));
   const files = emptyBuckets();
   let measuredBytes = 0;
   for (const file of asArray(snapshot.files)) {
@@ -149,11 +145,10 @@ export function storageSummary(snapshot = {}) {
     if (!key) continue;
     const size = byteSize(file);
     measuredBytes += size;
-    const owner = fileOwner(key, liveSourceIds, resourceIds);
+    const owner = fileOwner(key, liveSourceIds);
     if (!owner) addBucket(files.orphans, size);
     else if (key.startsWith(THUMB_PREFIX)) addBucket(files.covers, size);
-    else if (liveSourceIds.has(key)) addBucket(files.sources, size);
-    else addBucket(files.library, size);
+    else addBucket(files.sources, size);
   }
 
   const live = name => asArray(snapshot[name])
@@ -172,7 +167,6 @@ export function storageSummary(snapshot = {}) {
     conversations: live('conversations').length,
     messages: live('messages').length,
     annotations: asArray(snapshot.annotations).length - orphans.annotations.length,
-    resources: asArray(snapshot.resources).length,
   };
 
   const usage = Number(snapshot.estimate?.usage);

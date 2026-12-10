@@ -173,7 +173,7 @@ async function browse(page, destination) {
   async function readProjectStores() {
     return page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('zhiyu', 4);
+        const request = indexedDB.open('zhiyu', 5);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
@@ -447,7 +447,7 @@ async function browse(page, destination) {
       return image && image.naturalWidth > 0;
     }, kind, { timeout: 30000 });
   }
-  // 刷新后资料仍在：项目资料写入 sources 存储，而不是旧全局资料库。
+  // 刷新后资料仍在：项目资料写入 sources 存储。
   await page.reload();
   await page.locator('.source-row').first().waitFor();
   assert.equal(await page.locator('.source-row').count(), files.length, '刷新后资料应仍然存在');
@@ -511,7 +511,7 @@ async function browse(page, destination) {
 
   const readOutline = () => page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -599,7 +599,7 @@ async function browse(page, destination) {
   await page.locator('.card-row', { hasText: '什么是行列式？' }).waitFor();
   const cards = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1458,7 +1458,7 @@ async function browse(page, destination) {
 
   const copies = await page.evaluate(async names => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1483,7 +1483,7 @@ async function browse(page, destination) {
 
   const annotations = await page.evaluate(async ({ firstId, secondId }) => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1507,7 +1507,7 @@ async function browse(page, destination) {
   await page.getByText('项目内还没有资料').waitFor();
   const cleared = await page.evaluate(async sourceId => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1584,7 +1584,7 @@ async function browse(page, destination) {
   // AI 读取资料：PDF 按页、EPUB 按章节、视频按时间段；读取到的文字回填给模型。
   const projectSources = await page.evaluate(async title => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1917,7 +1917,7 @@ async function browse(page, destination) {
   // AI 生成的卡片与依据也持久化在 IndexedDB 里。
   const storedAiCards = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1936,7 +1936,7 @@ async function browse(page, destination) {
   // AI 生成的测验题目与成绩也持久化在 IndexedDB 里。
   const storedAiQuiz = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -2084,11 +2084,6 @@ async function browse(page, destination) {
     '删除后项目列表不应再有该项目');
   assert.equal(await page.getByRole('link', { name: new RegExp(secondProjectName) }).count(), 1,
     '删除一个项目不应影响其他项目');
-  await page.evaluate(() => { location.hash = 'home'; });
-  await page.waitForFunction(() => location.hash === '#home'
-    && document.querySelector('#content h1')?.textContent?.trim() === '项目');
-  assert.equal(await page.getByRole('link', { name: new RegExp(renamedProjectName) }).count(), 0,
-    '首页也不应显示已删除项目');
 
   const afterDelete = await readProjectStores();
   assert.equal(afterDelete.projects.length, 1, '删除后应只剩另一个项目');
@@ -2111,7 +2106,7 @@ async function browse(page, destination) {
 
   await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -2154,7 +2149,7 @@ async function browse(page, destination) {
   await page.getByText('没有发现已删除项目遗留的数据').waitFor();
   const cleaned = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('zhiyu', 4);
+      const request = indexedDB.open('zhiyu', 5);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

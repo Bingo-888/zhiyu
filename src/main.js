@@ -1,20 +1,20 @@
 import './style.css';
-import { get, list } from './store.js';
+import { get } from './store.js';
 import { heading, html, icon, notice, report } from './ui.js';
-import { importResources, resourceView } from './library.js';
+import { resourceView } from './resource-view.js';
 import { importProjectSources } from './project-sources.js';
 import { settingsView } from './studio.js';
 import { projectsView } from './projects-view.js';
 import { projectView } from './project-view.js';
+import { prefillAssistant } from './project-assistant.js';
 import { loadProjectWorkspace } from './project-store.js';
 import { normalizeReaderStore, watchReaderSettings } from './reader-preferences.js';
 import { watchReaderProgress } from './reader/progress.js';
+import { watchAssistantDraft } from './assistant-draft.js';
 import { canOpenReaderWindow, openReaderWindow } from './platform.js';
 import { initAppearance } from './appearance.js';
-import { detailView } from './detail-view.js';
-import { consumeScrollRestore, rememberDetailOrigin, setReaderReturn } from './navigation.js';
-import { rememberCoverFrame } from './cover-transition.js';
-import { findReadingRecord, isReaderKind } from './library-state.js';
+import { setReaderReturn } from './navigation.js';
+import { findReadingRecord, isReaderKind } from './resource-state.js';
 
 const content = document.getElementById('content');
 const nav = document.getElementById('navigation');
@@ -24,7 +24,7 @@ const routes = [
   ['settings', '设置', 'settings'],
 ];
 // 阅读进度可能改变项目任务点完成状态，这些路由需要在别的窗口上报后重新载入。
-const PROGRESS_REFRESH_ROUTES = new Set(['projects', 'project', 'detail']);
+const PROGRESS_REFRESH_ROUTES = new Set(['projects', 'project']);
 
 nav.innerHTML = routes.map(([id, name, glyph]) =>
   '<a class="nav-link" href="#' + id + '" title="' + html(name) + '">'
@@ -33,8 +33,8 @@ nav.innerHTML = routes.map(([id, name, glyph]) =>
 const state = {
   projects: [], chapters: [], taskPoints: [], sources: [], decks: [],
   cards: [], quizzes: [], conversations: [], messages: [],
-  resources: [], profiles: [], notes: [],
-  reader: normalizeReaderStore(), filters: { query: '', type: 'all', group: '' },
+  profiles: [],
+  reader: normalizeReaderStore(),
 };
 let pageScope = new AbortController();
 let progressRenderTimer = 0;
@@ -61,9 +61,7 @@ function render() {
   pageScope = new AbortController();
   const { signal } = pageScope;
   const [route, id, subroute, detailId] = currentRoute();
-  const resource = route === 'detail'
-    ? state.resources.find(item => item.id === id)
-    : findReadingRecord(state, id);
+  const resource = findReadingRecord(state, id);
   const project = state.projects.find(item => item.id === id);
   const readingResource = isReaderKind(resource?.kind);
   const immersive = route === 'reader' || (route === 'resource' && readingResource);
@@ -72,9 +70,7 @@ function render() {
     ? '阅读 · 知屿'
     : route === 'project'
       ? (project?.title ? project.title + ' · 知屿' : '项目 · 知屿')
-      : route === 'detail'
-        ? (resource?.title ? resource.title + ' · 知屿' : '资料 · 知屿')
-        : route === 'settings' ? '设置 · 知屿' : '知屿';
+      : route === 'settings' ? '设置 · 知屿' : '知屿';
   const parent = route === 'settings' ? 'settings' : 'projects';
   for (const link of nav.querySelectorAll('a')) {
     if (link.hash === '#' + parent) link.setAttribute('aria-current', 'page');
@@ -82,18 +78,16 @@ function render() {
   }
   switch (route) {
     case 'projects':
-    case 'home':
       projectsView(content, state, render);
       break;
     case 'project':
       projectView(content, state, id, subroute, render, detailId, signal);
       break;
-    case 'detail': detailView(content, state, id, signal, render); break;
     case 'resource':
-      resourceView(content, state, id, signal, render, { immersive: readingResource }).catch(report);
+      resourceView(content, state, id, signal).catch(report);
       break;
     case 'reader':
-      resourceView(content, state, id, signal, render, { immersive: true, readerWindow: true }).catch(report);
+      resourceView(content, state, id, signal, { readerWindow: true }).catch(report);
       break;
     case 'settings': settingsView(content, state, render, signal); break;
     default: projectsView(content, state, render);
@@ -101,11 +95,6 @@ function render() {
 }
 
 content.addEventListener('click', event => {
-  const detailLink = event.target.closest('a[data-detail]');
-  if (detailLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-    rememberDetailOrigin(location.hash || '#projects', scrollY, detailLink.dataset.detail);
-    rememberCoverFrame(detailLink.dataset.detail, detailLink.querySelector('.cover-frame'));
-  }
   const resourceLink = event.target.closest('a[href^="#resource/"]');
   if (resourceLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
     const id = decodeURIComponent(resourceLink.hash.slice('#resource/'.length));
@@ -137,18 +126,21 @@ resourcesInput.addEventListener('change', async () => {
   delete resourcesInput.dataset.project;
   resourcesInput.value = '';
   if (!files.length || importing) return;
+  if (!projectId) {
+    notice('资料要导入项目：请先从项目进入「更多 → 资料」', true);
+    return;
+  }
   importing = true;
-  notice(projectId ? '正在导入项目资料…' : '正在导入本地资料…');
+  notice('正在导入项目资料…');
   try {
-    if (projectId) await importProjectSources(files, state, projectId);
-    else await importResources(files, state);
+    await importProjectSources(files, state, projectId);
     render();
   } catch (error) { report(error); }
   finally { importing = false; }
 });
 
 // 平台文件选择器（Android）直接给 input 赋文件，不会经过按钮点击；此时按当前
-// 路由判断导入目标，避免把项目资料写进旧全局资料库。
+// 路由判断导入目标，只允许写进当前项目的资料页。
 function projectImportTarget() {
   const [route, id, subroute] = currentRoute();
   if (route !== 'project' || subroute !== 'sources') return '';
@@ -164,17 +156,25 @@ skipLink.addEventListener('click', event => {
 try { await initAppearance(); } catch { /* appearance must never block the app */ }
 
 try {
-  const [workspace, resources, profiles, notes, reader] = await Promise.all([
-    loadProjectWorkspace(), list('resources'), get('settings', 'profiles'), get('settings', 'notes'),
-    get('settings', 'reader'),
+  const [workspace, profiles, reader] = await Promise.all([
+    loadProjectWorkspace(), get('settings', 'profiles'), get('settings', 'reader'),
   ]);
   Object.assign(state, workspace, {
-    resources, profiles: profiles || [], notes: notes || [],
+    profiles: profiles || [],
     reader: normalizeReaderStore(reader),
   });
   watchReaderSettings(settings => {
     state.reader = settings;
     if (currentRoute()[0] === 'settings') render();
+  });
+  // 阅读器窗口的「AI 学习」把摘录作为草稿发给主窗口：切到对应项目并打开助手面板。
+  watchAssistantDraft(draft => {
+    if (currentRoute()[0] === 'reader') return;
+    if (!state.projects.some(project => project.id === draft.projectId)) return;
+    prefillAssistant(draft.projectId, draft.text);
+    const target = '#project/' + encodeURIComponent(draft.projectId);
+    if (location.hash === target) render();
+    else location.hash = target;
   });
   watchReaderProgress(entry => {
     const resource = findReadingRecord(state, entry.id);
@@ -200,11 +200,8 @@ try {
   addEventListener('hashchange', () => {
     const dialog = document.getElementById('dialog');
     if (dialog.open) dialog.close();
-    const target = location.hash || '#projects';
-    const restore = consumeScrollRestore(target);
-    if (restore === null) scrollTo(0, 0);
+    scrollTo(0, 0);
     render();
-    if (restore !== null) requestAnimationFrame(() => scrollTo(0, restore));
     if (!document.body.classList.contains('reader-active')) content.focus({ preventScroll: true });
   });
 } catch (error) {

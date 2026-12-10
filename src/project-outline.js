@@ -1,7 +1,7 @@
 import {
   action, empty, html, icon, iconButton, link, modal, notice, report,
 } from './ui.js';
-import { kindLabel } from './library-state.js';
+import { kindLabel } from './resource-state.js';
 import {
   MAX_BOOK_CHAPTER_LENGTH,
   MAX_CHAPTER_DEPTH,

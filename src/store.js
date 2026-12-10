@@ -1,5 +1,6 @@
 const DATABASE_NAME = 'zhiyu';
-const DATABASE_VERSION = 4;
+// 0.5.0 是破坏性重构：旧的全局资料库 resources store 已移除，v5 只保留项目集合。
+const DATABASE_VERSION = 5;
 const STORE_SCHEMA = {
   projects: {},
   chapters: { indexes: [['projectId', 'projectId', { unique: false }]] },
@@ -15,7 +16,6 @@ const STORE_SCHEMA = {
       ['conversationId', 'conversationId', { unique: false }],
     ],
   },
-  resources: {},
   files: {},
   settings: {},
   annotations: { indexes: [['resourceId', 'resourceId', { unique: false }]] },
@@ -23,8 +23,12 @@ const STORE_SCHEMA = {
 
 const database = new Promise((resolve, reject) => {
   const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-  request.onupgradeneeded = () => {
+  request.onupgradeneeded = event => {
     const db = request.result;
+    // 0.5.0 是破坏性重构：检测到旧库时按新 schema 重建，旧数据不保留。
+    if (Number(event.oldVersion) > 0 && Number(event.oldVersion) < DATABASE_VERSION) {
+      for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name);
+    }
     for (const [name, config] of Object.entries(STORE_SCHEMA)) {
       const store = db.objectStoreNames.contains(name)
         ? request.transaction.objectStore(name)
@@ -57,27 +61,13 @@ export const get = (name, id) => transact([name], 'readonly', stores => stores[n
 export const put = (name, id, value) => transact([name], 'readwrite', stores => stores[name].put(value, id));
 export const remove = (name, id) => transact([name], 'readwrite', stores => stores[name].delete(id));
 
-export function putCards(cards) {
-  return transact(['cards'], 'readwrite', stores => {
-    for (const card of cards) stores.cards.put(card, card.id);
-  });
-}
-
-export function storeResource(resource, file) {
-  return transact(['files', 'resources'], 'readwrite', stores => {
-    stores.files.put(file, resource.id);
-    stores.resources.put(resource, resource.id);
-  });
-}
-
-export function storeCover(record, blob, storeName = 'resources') {
-  const name = storeName === 'sources' ? 'sources' : 'resources';
-  return transact(['files', name], 'readwrite', stores => {
+export function storeCover(record, blob) {
+  return transact(['files', 'sources'], 'readwrite', stores => {
     stores.files.put(blob, 'thumb:' + record.id);
     // Covers are generated asynchronously; merge into the latest stored record so
     // a slow cover job cannot roll back reading progress written in the meantime.
     // A record removed mid-generation must stay removed (and drop the orphan thumb).
-    const request = stores[name].get(record.id);
+    const request = stores.sources.get(record.id);
     request.onsuccess = () => {
       const current = request.result;
       if (!current || typeof current !== 'object') {
@@ -87,22 +77,21 @@ export function storeCover(record, blob, storeName = 'resources') {
       current.thumb = record.thumb ?? true;
       current.thumbState = record.thumbState ?? 'ready';
       if (record.meta) current.meta = { ...(current.meta || {}), ...record.meta };
-      stores[name].put(current, record.id);
+      stores.sources.put(current, record.id);
     };
   });
 }
 
-export function patchRecord(record, patch, storeName = 'resources') {
+export function patchRecord(record, patch) {
   if (!record || typeof record.id !== 'string' || !record.id) {
     return Promise.reject(new Error('资料缺少 id'));
   }
-  const name = storeName === 'sources' ? 'sources' : 'resources';
-  return transact([name], 'readwrite', stores => {
-    const request = stores[name].get(record.id);
+  return transact(['sources'], 'readwrite', stores => {
+    const request = stores.sources.get(record.id);
     request.onsuccess = () => {
       const current = request.result;
       if (!current || typeof current !== 'object') return;
-      stores[name].put({ ...current, ...patch }, record.id);
+      stores.sources.put({ ...current, ...patch }, record.id);
     };
   });
 }
@@ -115,15 +104,6 @@ function deleteAnnotationsIn(stores, resourceId) {
     cursor.delete();
     cursor.continue();
   };
-}
-
-export function removeResource(id) {
-  return transact(['files', 'resources', 'annotations'], 'readwrite', stores => {
-    stores.files.delete(id);
-    stores.files.delete('thumb:' + id);
-    stores.resources.delete(id);
-    deleteAnnotationsIn(stores, id);
-  });
 }
 
 // `transact` only exposes object stores. The index-based helpers below keep the
@@ -187,7 +167,7 @@ export function commitChanges(changes) {
 // 设置页统计用：一次只读事务读出项目集合与文件大小，避免逐个 store 往返。
 const STORAGE_STORES = [
   'projects', 'chapters', 'taskPoints', 'sources', 'decks', 'cards', 'quizzes',
-  'conversations', 'messages', 'resources', 'annotations', 'files',
+  'conversations', 'messages', 'annotations', 'files',
 ];
 
 export function readStorageUsage() {

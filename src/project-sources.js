@@ -2,7 +2,7 @@ import {
   action, empty, html, icon, iconButton, modal, notice, progressBar,
 } from './ui.js';
 import { kindOf } from './media.js';
-import { formatSize, kindLabel } from './library-state.js';
+import { formatSize, kindLabel } from './resource-state.js';
 import { resourceProgress } from './resource-progress.js';
 import { coverMarkup, hydrateCovers } from './cover-view.js';
 import { ensureCover, forgetCover } from './covers.js';
@@ -63,7 +63,7 @@ export function projectSourcesSection(project, state) {
 export function bindProjectSources(root, project, state, refresh) {
   if (!root) return;
   const sources = projectSources(state, project.id);
-  hydrateCovers(root, sources, { store: 'sources' });
+  hydrateCovers(root, sources);
   for (const button of root.querySelectorAll('[data-remove-source]')) {
     button.onclick = () => {
       const source = sources.find(item => item.id === button.dataset.removeSource);
@@ -97,7 +97,7 @@ export async function importProjectSources(files, state, projectId) {
       }, { file });
       existing.push(outcome.source);
       added += 1;
-      ensureCover(outcome.source, file, { store: 'sources' }).catch(() => {});
+      ensureCover(outcome.source, file).catch(() => {});
     } catch (error) {
       failed += 1;
       lastError = error;

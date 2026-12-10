@@ -51,10 +51,8 @@ function snapshot(overrides = {}) {
       { id: 'm-old', projectId: 'gone', conversationId: 'conv-old' },
       { id: 'm-dangling', projectId: 'p1', conversationId: 'missing' },
     ],
-    resources: [{ id: 'r1', title: '独立资料库文件' }],
     annotations: [
       { id: 'a1', resourceId: 's1' },
-      { id: 'a2', resourceId: 'r1' },
       { id: 'a-old', resourceId: 's-old' },
       { id: 'a-gone', resourceId: 'missing' },
     ],
@@ -63,8 +61,6 @@ function snapshot(overrides = {}) {
       { key: 'thumb:s1', size: 50 },
       { key: 's-old', size: 500 },
       { key: 'thumb:s-old', size: 20 },
-      { key: 'r1', size: 2000 },
-      { key: 'thumb:r1', size: 60 },
       { key: 'orphan-file', size: 77 },
       { key: 'thumb:missing', size: 11 },
     ],
@@ -120,7 +116,7 @@ test('storageOrphans 不清理仍在项目内的悬空记录与成环章节', ()
   assert.equal(orphans.bytes, 0);
 });
 
-test('storageOrphans 对健康数据返回空结果且不误删独立资料库', () => {
+test('storageOrphans 对健康数据返回空结果', () => {
   const orphans = storageOrphans(snapshot({
     chapters: [{ id: 'c1', projectId: 'p1', parentId: null }],
     taskPoints: [{ id: 't1', projectId: 'p1', chapterId: 'c1' }],
@@ -130,8 +126,8 @@ test('storageOrphans 对健康数据返回空结果且不误删独立资料库',
     quizzes: [{ id: 'q1', projectId: 'p1', taskPointId: 't1' }],
     conversations: [{ id: 'conv1', projectId: 'p1' }],
     messages: [{ id: 'm1', projectId: 'p1', conversationId: 'conv1' }],
-    annotations: [{ id: 'a1', resourceId: 'r1' }],
-    files: [{ key: 's1', size: 1000 }, { key: 'r1', size: 2000 }],
+    annotations: [{ id: 'a1', resourceId: 's1' }],
+    files: [{ key: 's1', size: 1000 }, { key: 'thumb:s1', size: 50 }],
   }));
   assert.equal(orphans.total, 0);
   assert.equal(orphans.bytes, 0);
@@ -142,10 +138,9 @@ test('storageSummary 只统计现存项目的用量、文件与记录', () => {
   const summary = storageSummary(snapshot());
   assert.equal(summary.usageBytes, 5000);
   assert.equal(summary.quotaBytes, 100000);
-  assert.equal(summary.measuredBytes, 3718);
+  assert.equal(summary.measuredBytes, 1658);
   assert.deepEqual(summary.files.sources, { count: 1, bytes: 1000 });
-  assert.deepEqual(summary.files.covers, { count: 2, bytes: 110 });
-  assert.deepEqual(summary.files.library, { count: 1, bytes: 2000 });
+  assert.deepEqual(summary.files.covers, { count: 1, bytes: 50 });
   assert.deepEqual(summary.files.orphans, { count: 4, bytes: 608 });
   assert.equal(summary.files.orphans.bytes, summary.orphans.bytes,
     '“可清理”字节应与未归属文件桶一致');
@@ -161,15 +156,14 @@ test('storageSummary 只统计现存项目的用量、文件与记录', () => {
     attempts: 25,
     conversations: 1,
     messages: 2,
-    annotations: 2,
-    resources: 1,
+    annotations: 1,
   });
   assert.equal(summary.orphans.total, 15);
 });
 
 test('storageSummary 在没有存储估算接口时回退到已测量字节', () => {
   const summary = storageSummary(snapshot({ estimate: null }));
-  assert.equal(summary.usageBytes, 3718);
+  assert.equal(summary.usageBytes, 1658);
   assert.equal(summary.quotaBytes, 0);
 });
 
