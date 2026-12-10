@@ -6,7 +6,9 @@ import {
   cardDueLabel,
   cardDueState,
   deckCards,
+  deckComplete,
   deckProgress,
+  nextDueCard,
   sortDecks,
   validateCardText,
   validateDeckTitle,
@@ -16,6 +18,7 @@ import {
   inverseProjectChanges,
   isDangerousOperation,
 } from '../src/project-ops.js';
+import { chapterProgress, projectProgress } from '../src/project-progress.js';
 
 function deckState(overrides = {}) {
   return {
@@ -334,4 +337,126 @@ test('牌组与卡片列表辅助：稳定排序、到期状态与复习进度',
   ];
   assert.deepEqual(deckProgress({ id: 'd1' }, cardsOfDeck), { total: 3, reviewed: 2, percent: 67 });
   assert.deepEqual(deckProgress({ id: 'd1' }, []), { total: 0, reviewed: 0, percent: 0 });
+});
+
+test('deckComplete 只在牌组至少有一张卡片且全部复习过时为真', () => {
+  const deck = { id: 'd1' };
+  const reviewed = sampleCard({ id: 'a', reviews: [{ rating: 3 }] });
+  const fresh = sampleCard({ id: 'b' });
+  const suspendedReviewed = sampleCard({ id: 'c', suspended: true, reviews: [{ rating: 2 }] });
+
+  assert.equal(deckComplete(deck, [reviewed]), true);
+  assert.equal(deckComplete(deck, [reviewed, suspendedReviewed]), true, '暂停的卡片只要复习过也算完成');
+  assert.equal(deckComplete(deck, [reviewed, fresh]), false);
+  assert.equal(deckComplete(deck, []), false, '空牌组不应判定为完成');
+  assert.equal(deckComplete(deck, [sampleCard({ id: 'other', deckId: 'd2', reviews: [{ rating: 3 }] })]), false,
+    '只统计所属牌组的卡片');
+});
+
+test('card.review 使用 FSRS 四档评分并记录复习历史', () => {
+  const created = createDeckTaskPoint(deckState());
+  const first = addCard(created.nextState, created.deck.id, { front: '一', back: '1', now: 3000 });
+  const second = addCard(first.nextState, created.deck.id, { front: '二', back: '2', now: 3500 });
+  const state = second.nextState;
+  assert.equal(isDangerousOperation({ type: 'card.review', cardId: first.card.id, rating: 3 }), false);
+
+  const reviewed = applyProjectOperation(state, {
+    type: 'card.review', cardId: first.card.id, rating: 3,
+  }, { now: 5000 });
+  assert.equal(reviewed.ok, true, reviewed.error);
+  assert.equal(reviewed.danger, false);
+  assert.equal(reviewed.card.reviews.length, 1);
+  assert.equal(reviewed.card.reviews[0].rating, 3);
+  assert.equal(new Date(reviewed.card.reviews[0].review).getTime(), 5000);
+  assert.equal(reviewed.card.schedule.reps, 1);
+  assert.equal(reviewed.card.updatedAt, 5000);
+  assert.deepEqual(reviewed.changes.put.cards, [reviewed.card]);
+  assert.equal(reviewed.changes.put.taskPoints, undefined, '只复习了一张卡片时任务点尚未完成');
+
+  // 四档评分都写入复习历史，下一次评分继续累加。
+  const secondReview = applyProjectOperation(reviewed.nextState, {
+    type: 'card.review', cardId: first.card.id, rating: 4,
+  }, { now: 6000 });
+  assert.equal(secondReview.ok, true, secondReview.error);
+  assert.deepEqual(secondReview.card.reviews.map(log => log.rating), [3, 4]);
+  assert.equal(secondReview.card.schedule.reps, 2);
+
+  for (const [op, code] of [
+    [{ type: 'card.review', cardId: first.card.id, rating: 0 }, 'INVALID_RATING'],
+    [{ type: 'card.review', cardId: first.card.id, rating: 5 }, 'INVALID_RATING'],
+    [{ type: 'card.review', cardId: first.card.id }, 'INVALID_RATING'],
+    [{ type: 'card.review', cardId: 'missing', rating: 3 }, 'CARD_NOT_FOUND'],
+  ]) {
+    const outcome = applyProjectOperation(state, op, { now: 7000 });
+    assert.equal(outcome.ok, false, code);
+    assert.equal(outcome.code, code);
+  }
+});
+
+test('card.review 在牌组所有卡片复习后完成 deck 任务点并计入项目进度', () => {
+  const created = createDeckTaskPoint(deckState());
+  const first = addCard(created.nextState, created.deck.id, { front: '一', back: '1', now: 3000 });
+  const second = addCard(first.nextState, created.deck.id, { front: '二', back: '2', now: 3500 });
+  const state = second.nextState;
+  assert.deepEqual(projectProgress(state, 'p1'), { total: 1, completed: 0, percent: 0 });
+  assert.deepEqual(chapterProgress(state, 'ch1'), { total: 1, completed: 0, percent: 0 },
+    'deck 任务点应计入章节进度');
+
+  const firstReview = applyProjectOperation(state, {
+    type: 'card.review', cardId: first.card.id, rating: 3,
+  }, { now: 5000 });
+  const partial = firstReview.nextState.taskPoints.find(item => item.id === created.taskPoint.id);
+  assert.equal(partial.completedAt, null, '还有未复习的卡片时不能完成任务点');
+  assert.deepEqual(projectProgress(firstReview.nextState, 'p1'), { total: 1, completed: 0, percent: 0 });
+
+  const finalReview = applyProjectOperation(firstReview.nextState, {
+    type: 'card.review', cardId: second.card.id, rating: 2,
+  }, { now: 6000 });
+  assert.equal(finalReview.ok, true, finalReview.error);
+  assert.equal(finalReview.taskPoint.id, created.taskPoint.id);
+  assert.equal(finalReview.taskPoint.completedAt, 6000);
+  assert.equal(finalReview.taskPoint.updatedAt, 6000);
+  assert.deepEqual(finalReview.changes.put.taskPoints, [finalReview.taskPoint]);
+  assert.equal(
+    finalReview.nextState.taskPoints.find(item => item.id === created.taskPoint.id).completedAt,
+    6000,
+  );
+  assert.deepEqual(projectProgress(finalReview.nextState, 'p1'), { total: 1, completed: 1, percent: 100 });
+  assert.deepEqual(chapterProgress(finalReview.nextState, 'ch1'), { total: 1, completed: 1, percent: 100 });
+
+  // 已完成的任务点不会因为再次复习而回退完成时间。
+  const again = applyProjectOperation(finalReview.nextState, {
+    type: 'card.review', cardId: first.card.id, rating: 4,
+  }, { now: 7000 });
+  assert.equal(again.ok, true, again.error);
+  assert.equal(again.taskPoint, null);
+  assert.equal(
+    again.nextState.taskPoints.find(item => item.id === created.taskPoint.id).completedAt,
+    6000,
+  );
+});
+
+test('card.review 拒绝已暂停的卡片', () => {
+  const created = createDeckTaskPoint(deckState());
+  const added = addCard(created.nextState, created.deck.id);
+  const suspended = applyProjectOperation(added.nextState, {
+    type: 'card.suspend', cardId: added.card.id, suspended: true,
+  }, { now: 4000 });
+  const outcome = applyProjectOperation(suspended.nextState, {
+    type: 'card.review', cardId: added.card.id, rating: 3,
+  }, { now: 5000 });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.code, 'CARD_SUSPENDED');
+});
+
+test('nextDueCard 返回未暂停卡片中最早到期的卡片', () => {
+  const later = sampleCard({ id: 'later', schedule: { state: 2, due: '2026-07-01T00:00:00.000Z' } });
+  const sooner = sampleCard({ id: 'sooner', schedule: { state: 2, due: '2026-06-03T00:00:00.000Z' } });
+  const suspended = sampleCard({
+    id: 'suspended', suspended: true, schedule: { state: 2, due: '2026-06-02T00:00:00.000Z' },
+  });
+  assert.equal(nextDueCard([later, sooner, suspended], 'd1')?.id, 'sooner');
+  assert.equal(nextDueCard([suspended], 'd1'), null);
+  assert.equal(nextDueCard([], 'd1'), null);
+  assert.equal(nextDueCard([later], 'd2'), null, '只统计所属牌组的卡片');
 });

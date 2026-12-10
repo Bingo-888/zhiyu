@@ -548,7 +548,7 @@ async function browse(page, destination) {
   const deckRowText = await deckRow.textContent();
   assert.match(deckRowText, /牌组/, '牌组任务点应显示类型');
   assert.match(deckRowText, /共 0 张卡片/, '新牌组应显示卡片数量占位');
-  assert.match(deckRowText, /待接入复习/, '牌组任务点应显示完成状态占位');
+  assert.match(deckRowText, /待添加卡片/, '空牌组任务点应提示先添加卡片');
 
   await page.getByRole('link', { name: '首页', exact: true }).click();
   const nextTaskCard = page.locator('.project-next');
@@ -594,10 +594,34 @@ async function browse(page, destination) {
   assert.deepEqual(cards.decks, ['第一章词汇'], '刷新后牌组应仍然存在');
   assert.deepEqual(cards.cards, ['什么是行列式？'], '刷新后卡片应仍然存在');
 
+  // 项目内复习：四档评分写入复习历史，牌组内全部卡片复习后完成任务点。
+  await page.getByRole('link', { name: '复习 1 张', exact: true }).click();
+  await page.locator('.flashcard').waitFor();
+  assert.match(await page.locator('.flashcard .question').textContent(), /什么是行列式？/);
+  assert.equal(await page.locator('.flashcard .answer').count(), 0, '答案应在评分前隐藏');
+  await page.getByRole('button', { name: '显示答案', exact: true }).click();
+  assert.match(await page.locator('.flashcard .answer').textContent(), /按一定顺序排列的数表/);
+  await page.getByRole('button', { name: /^良好/ }).click();
+  await page.getByText('本轮复习完成').waitFor();
+  assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '复习完成后应提示牌组任务点完成');
+  await page.locator('.page-heading').getByRole('link', { name: '返回卡片', exact: true }).click();
+  const reviewedRow = page.locator('.card-row', { hasText: '什么是行列式？' });
+  await reviewedRow.waitFor();
+  assert.match(await reviewedRow.textContent(), /未到期/, '复习后卡片应按 FSRS 安排到未来');
+
   await page.getByRole('link', { name: '目录', exact: true }).click();
   const updatedDeckRow = page.locator('.outline-task-point', { hasText: '第一章词汇' });
   await updatedDeckRow.waitFor();
   assert.match(await updatedDeckRow.textContent(), /共 1 张卡片/, '牌组任务点应显示卡片数量');
+  assert.match(await updatedDeckRow.textContent(), /已完成/, '复习后牌组任务点应完成');
+
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  await page.locator('.project-summary-card').waitFor();
+  assert.match(await page.locator('.project-summary-card').textContent(), /已完成 1 \/ 1 个任务点/,
+    '项目进度应包含 deck 任务点');
+  assert.match(await page.locator('.project-next').textContent(), /全部任务已完成/);
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await page.locator('.outline-task-point', { hasText: '第一章词汇' }).waitFor();
   await page.getByRole('button', { name: '删除任务点「第一章词汇」', exact: true }).click();
   const deleteDeckDialog = page.getByRole('dialog');
   assert.match(await deleteDeckDialog.textContent(), /1 张卡片/, '删除牌组任务点前应提示会同时删除卡片');

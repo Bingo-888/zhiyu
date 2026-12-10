@@ -45,15 +45,21 @@ function decodeSegment(segment) {
 }
 
 function currentRoute() {
-  const [route, segment1, segment2] = location.hash.slice(1).split('/');
-  return [route || 'projects', decodeSegment(segment1), decodeSegment(segment2)];
+  const [route, segment1, segment2, segment3] = location.hash.slice(1).split('/');
+  return [route || 'projects', decodeSegment(segment1), decodeSegment(segment2), decodeSegment(segment3)];
+}
+
+// 复习页保存着本轮进度和当前卡片；阅读器窗口的后台进度不应重新渲染它。
+function reviewingCards() {
+  const [route, , subroute] = currentRoute();
+  return route === 'project' && subroute === 'review';
 }
 
 function render() {
   pageScope.abort();
   pageScope = new AbortController();
   const { signal } = pageScope;
-  const [route, id, subroute] = currentRoute();
+  const [route, id, subroute, deckId] = currentRoute();
   const resource = route === 'detail'
     ? state.resources.find(item => item.id === id)
     : findReadingRecord(state, id);
@@ -79,7 +85,7 @@ function render() {
       projectsView(content, state, render);
       break;
     case 'project':
-      projectView(content, state, id, subroute, render);
+      projectView(content, state, id, subroute, render, deckId);
       break;
     case 'detail': detailView(content, state, id, signal, render); break;
     case 'resource':
@@ -179,12 +185,12 @@ try {
     if (progressRenderTimer) clearTimeout(progressRenderTimer);
     progressRenderTimer = setTimeout(async () => {
       progressRenderTimer = 0;
-      if (document.body.classList.contains('reader-active')) return;
+      if (document.body.classList.contains('reader-active') || reviewingCards()) return;
       if (!PROGRESS_REFRESH_ROUTES.has(currentRoute()[0])) return;
       // 阅读器窗口写入进度时也可能自动完成任务点；重新载入项目数据，
       // 让首页进度、下一个任务和最近活动反映另一个窗口的写入。
       try { Object.assign(state, await loadProjectWorkspace()); } catch (error) { report(error); }
-      if (document.body.classList.contains('reader-active')) return;
+      if (document.body.classList.contains('reader-active') || reviewingCards()) return;
       if (!PROGRESS_REFRESH_ROUTES.has(currentRoute()[0])) return;
       render();
     }, 300);

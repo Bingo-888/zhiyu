@@ -1308,6 +1308,36 @@ html[data-ui="winui"] .view-toggle {
     flex-wrap: wrap;
     align-items: flex-start;
   }
+
+  /* 卡片页摘要旁的导入/导出/新增操作在窄屏收成图标，避免撑出横向滚动。 */
+  .project-cards > .section-title {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .project-cards > .section-title > .actions {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .project-cards > .section-title > .actions .button.has-icon:not(.primary) {
+    width: var(--control-h);
+    padding: 0;
+    gap: 0;
+  }
+
+  .project-cards > .section-title > .actions .button.has-icon:not(.primary) .action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 .more-grid {

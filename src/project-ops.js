@@ -12,12 +12,16 @@ import {
 } from './outline.js';
 import { materialProgress, MAX_BOOK_OUTLINE_DEPTH } from './project-progress.js';
 import {
+  deckComplete,
   deckOfTaskPoint,
   emptyCardSchedule,
   linkedDeckRecords,
+  normalizeCardSchedule,
+  normalizeReviewLogs,
   validateCardText,
   validateDeckTitle,
 } from './decks.js';
+import { grades, reviewCard } from './cards.js';
 
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
@@ -42,6 +46,10 @@ export const PERMISSION_MODE_HINTS = Object.freeze({
 // 牌组与卡片也要可撤销：删除卡组任务点会级联它们，撤销必须一起恢复。
 export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'taskPoints', 'decks', 'cards']);
 export const MAX_UNDO_STEPS = 32;
+// Anki 导入一次最多写入的卡片数；更大的文件请拆分成多个牌组导入。
+export const MAX_IMPORTED_CARDS = 2000;
+const MAX_CARD_TAGS = 20;
+const MAX_ANKI_KEY_LENGTH = 300;
 
 export const PROJECT_COLLECTIONS = [
   'projects',
@@ -80,8 +88,11 @@ export const OPERATION_SPECS = {
   // 删除牌组会带走卡片和对应的 deck 任务点，按危险操作处理。
   'deck.delete': { danger: true, label: '删除牌组' },
   'card.create': { danger: false, label: '新增卡片' },
+  'card.import': { danger: false, label: '导入卡片' },
   'card.update': { danger: false, label: '编辑卡片' },
   'card.suspend': { danger: false, label: '暂停或恢复卡片' },
+  // 复习只推进 FSRS 调度并可能完成任务点，不修改卡片内容。
+  'card.review': { danger: false, label: '复习卡片' },
   'card.delete': { danger: true, label: '删除卡片' },
 };
 
@@ -1308,7 +1319,8 @@ function handleCreateCard(state, op, now) {
   const changes = emptyChanges();
   changes.put.cards = [card];
   changes.put.decks = [deck];
-  return succeed(op, { nextState, changes, result: { card, deck } });
+  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
+  return succeed(op, { nextState, changes, result: { card, deck, taskPoint } });
 }
 
 function handleUpdateCard(state, op, now) {
@@ -1358,7 +1370,143 @@ function handleSuspendCard(state, op, now) {
   return succeed(op, { nextState, changes, result: { card } });
 }
 
-function handleDeleteCard(state, op) {
+/** 牌组对应的 deck 任务点；牌组和任务点互相引用，任一方向缺失时回落到另一个方向。 */
+function deckTaskPointOf(state, deck) {
+  return asArray(state?.taskPoints).find(item =>
+    item?.type === 'deck' && (item.id === deck?.taskPointId || item.deckId === deck?.id)) || null;
+}
+
+/**
+ * 按当前牌组内容同步 deck 任务点的完成状态：牌组内所有卡片都复习过就完成，
+ * 新导入/新增的未复习卡片会让已完成的任务点重新打开。复习、新增、导入和删除
+ * 卡片共用这条规则；返回本次实际改变的任务点（没有变化时为 null）。
+ */
+function syncDeckTaskPoint(state, deck, nextState, changes, now) {
+  if (!deck) return null;
+  const taskPoint = deckTaskPointOf(state, deck);
+  if (!taskPoint) return null;
+  const complete = deckComplete(deck, nextState.cards);
+  if (Boolean(taskPoint.completedAt) === complete) return null;
+  const updated = {
+    ...taskPoint,
+    completedAt: complete ? now : null,
+    updatedAt: now,
+  };
+  nextState.taskPoints = replaceRecords(nextState.taskPoints, [updated]);
+  changes.put.taskPoints = [updated];
+  return updated;
+}
+
+function handleReviewCard(state, op, now) {
+  const found = findCard(state, op.cardId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const rating = Number(op.rating);
+  if (!grades.some(([grade]) => grade === rating)) {
+    return fail(op, 'INVALID_RATING', '请选择 1–4 档 FSRS 评分');
+  }
+  if (found.card.suspended) {
+    return fail(op, 'CARD_SUSPENDED', '卡片已暂停，无法复习');
+  }
+
+  // FSRS 日志一起写回卡片：复习历史是牌组完成判定和 Anki 往返的依据。
+  const card = { ...reviewCard(found.card, rating, new Date(now)), updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.cards = replaceRecords(nextState.cards, [card]);
+  const changes = emptyChanges();
+  changes.put.cards = [card];
+
+  const deck = asArray(state?.decks).find(item => item?.id === card.deckId) || null;
+  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { card, deck, taskPoint },
+  });
+}
+
+/** 把导入载荷变成一条项目卡片记录；外部字段全部归一化，避免写入非法调度。 */
+function importedCardRecord(raw, { projectId, deckId, now }) {
+  const front = validateCardText(raw.front, '正面');
+  if (!front.ok) return front;
+  const back = validateCardText(raw.back, '背面');
+  if (!back.ok) return back;
+  if (raw.suspended !== undefined && typeof raw.suspended !== 'boolean') {
+    return { ok: false, code: 'INVALID_IMPORT', error: '卡片暂停状态无效' };
+  }
+  let tags;
+  if (raw.tags !== undefined) {
+    if (!Array.isArray(raw.tags) || raw.tags.some(tag => typeof tag !== 'string')) {
+      return { ok: false, code: 'INVALID_IMPORT', error: '卡片标签格式无效' };
+    }
+    tags = raw.tags.map(tag => tag.trim()).filter(Boolean).slice(0, MAX_CARD_TAGS);
+  }
+  let ankiKey;
+  if (raw.ankiKey !== undefined) {
+    if (typeof raw.ankiKey !== 'string') {
+      return { ok: false, code: 'INVALID_IMPORT', error: 'Anki 卡片标识格式无效' };
+    }
+    ankiKey = raw.ankiKey.trim().slice(0, MAX_ANKI_KEY_LENGTH);
+  }
+  return {
+    ok: true,
+    card: {
+      id: generateId(),
+      projectId,
+      deckId,
+      front: front.text,
+      back: back.text,
+      suspended: raw.suspended === true,
+      schedule: normalizeCardSchedule(raw.schedule, now),
+      reviews: normalizeReviewLogs(raw.reviews),
+      ...(ankiKey ? { ankiKey } : {}),
+      ...(tags && tags.length ? { tags } : {}),
+      createdAt: now,
+      updatedAt: now,
+    },
+  };
+}
+
+function handleImportCards(state, op, now) {
+  const found = findDeck(state, op.deckId);
+  if (!found.ok) return fail(op, found.code, found.error);
+  if (!Array.isArray(op.cards) || !op.cards.length) {
+    return fail(op, 'INVALID_IMPORT', '没有可导入的卡片');
+  }
+  if (op.cards.length > MAX_IMPORTED_CARDS) {
+    return fail(op, 'IMPORT_TOO_LARGE', '一次最多导入 ' + MAX_IMPORTED_CARDS + ' 张卡片');
+  }
+
+  const created = [];
+  for (const raw of op.cards) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return fail(op, 'INVALID_IMPORT', '导入内容无效');
+    }
+    const record = importedCardRecord(raw, {
+      projectId: found.deck.projectId,
+      deckId: found.deckId,
+      now,
+    });
+    if (!record.ok) return fail(op, record.code, record.error);
+    created.push(record.card);
+  }
+
+  const deck = { ...found.deck, updatedAt: now };
+  const nextState = collectionSnapshot(state);
+  nextState.cards = [...nextState.cards, ...created];
+  nextState.decks = replaceRecords(nextState.decks, [deck]);
+  const changes = emptyChanges();
+  changes.put.cards = created;
+  changes.put.decks = [deck];
+  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { deck, cards: created, taskPoint },
+  });
+}
+
+function handleDeleteCard(state, op, now) {
   const found = findCard(state, op.cardId);
   if (!found.ok) return fail(op, found.code, found.error);
 
@@ -1366,11 +1514,13 @@ function handleDeleteCard(state, op) {
   nextState.cards = nextState.cards.filter(item => item?.id !== found.cardId);
   const changes = emptyChanges();
   changes.remove.cards = [found.cardId];
+  const deck = asArray(state?.decks).find(item => item?.id === found.card.deckId) || null;
+  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
   return succeed(op, {
     danger: true,
     nextState,
     changes,
-    result: { card: found.card },
+    result: { card: found.card, taskPoint },
   });
 }
 
@@ -1418,12 +1568,16 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleDeleteDeck(state, op, now);
     case 'card.create':
       return handleCreateCard(state, op, now);
+    case 'card.import':
+      return handleImportCards(state, op, now);
     case 'card.update':
       return handleUpdateCard(state, op, now);
     case 'card.suspend':
       return handleSuspendCard(state, op, now);
+    case 'card.review':
+      return handleReviewCard(state, op, now);
     case 'card.delete':
-      return handleDeleteCard(state, op);
+      return handleDeleteCard(state, op, now);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }

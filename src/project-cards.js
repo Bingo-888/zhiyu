@@ -1,5 +1,5 @@
 import {
-  empty, html, icon, iconButton, link, modal, notice, report,
+  action, empty, html, icon, iconButton, link, modal, notice, options, report,
 } from './ui.js';
 import { executeProjectOperation } from './project-store.js';
 import {
@@ -12,6 +12,11 @@ import {
   sortDecks,
 } from './decks.js';
 import { dueCards } from './cards.js';
+import { flatChapters } from './outline.js';
+import { exportApkg, importApkg, readAnkiText, writeAnkiText } from './anki.js';
+import { exportableProjectCards, importedProjectCards } from './project-anki.js';
+import { saveFile } from './platform.js';
+import { reviewRoute } from './project-review.js';
 
 function cardsOf(state, projectId) {
   return (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.projectId === projectId);
@@ -49,11 +54,13 @@ function cardRow(card) {
     + '</div>';
 }
 
-function deckGroup(deck, cards) {
+function deckGroup(deck, cards, project) {
   const deckCardList = deckCards(cards, deck.id);
   const progress = deckProgress(deck, deckCardList);
+  const due = dueCards(deckCardList).length;
   const suspended = deckCardList.filter(card => card.suspended).length;
   const meta = '共 ' + progress.total + ' 张卡片'
+    + (due ? ' · 待复习 ' + due + ' 张' : '')
     + (progress.reviewed ? ' · 已复习 ' + progress.reviewed + ' 张' : '')
     + (suspended ? ' · 已暂停 ' + suspended + ' 张' : '');
   const label = shortText(deck.title);
@@ -62,6 +69,7 @@ function deckGroup(deck, cards) {
     + '<span class="tile sm">' + icon('cards') + '</span>'
     + '<div><h2>' + html(deck.title) + '</h2><p>' + html(meta) + '</p></div>'
     + '</div><div class="actions">'
+    + (due ? link('复习 ' + due + ' 张', reviewRoute(project.id, deck.id), 'small soft', 'clock') : '')
     + iconButton('在「' + label + '」中新增卡片', 'plus',
       'data-command="create-card" data-deck="' + html(deck.id) + '"')
     + iconButton('重命名牌组「' + label + '」', 'edit',
@@ -71,7 +79,7 @@ function deckGroup(deck, cards) {
     + '</div></div>'
     + (deckCardList.length
       ? '<div class="card-list">' + deckCardList.map(cardRow).join('') + '</div>'
-      : '<p class="muted smaller">这个牌组还没有卡片，点击「新增卡片」填写正面与背面。</p>')
+      : '<p class="muted smaller">这个牌组还没有卡片，点击「新增卡片」填写正面与背面，或导入 Anki 卡片。</p>')
     + '</section>';
 }
 
@@ -89,14 +97,18 @@ export function projectCardsSection(project, state) {
       + '</section>';
   }
   const due = dueCards(cards).length;
-  const summary = '共 ' + decks.length + ' 个牌组 · ' + cards.length + ' 张卡片'
-    + (due ? ' · 待复习 ' + due + ' 张' : '') + '，复习功能即将接入。';
+  const summary = '共 ' + decks.length + ' 个牌组 · ' + cards.length + ' 张卡片 · 待复习 ' + due + ' 张';
   return '<section class="section project-cards">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('cards') + '</span>'
     + '<div><h2>项目牌组</h2><p>' + html(summary) + '</p></div>'
+    + '</div><div class="actions">'
+    + (due ? link('开始复习', reviewRoute(project.id), 'primary small', 'clock') : '')
+    + action('新增卡片', 'create-card', 'small', 'plus')
+    + action('导入 Anki', 'anki-import', 'small', 'upload')
+    + action('导出', 'anki-export', 'small', 'download')
     + '</div></div>'
-    + '<div class="deck-board">' + decks.map(deck => deckGroup(deck, cards)).join('') + '</div>'
+    + '<div class="deck-board">' + decks.map(deck => deckGroup(deck, cards, project)).join('') + '</div>'
     + '</section>';
 }
 
@@ -222,6 +234,160 @@ async function toggleCard(card, state, refresh) {
   }
 }
 
+let sql;
+async function getSQL() {
+  if (!sql) {
+    sql = Promise.all([import('sql.js'), import('sql.js/dist/sql-wasm.wasm?url')])
+      .then(([library, wasm]) => library.default({ locateFile: () => wasm.default }))
+      .catch(error => { sql = undefined; throw error; });
+  }
+  return sql;
+}
+
+async function readAnkiFile(file) {
+  if (/\.apkg$/i.test(file.name)) {
+    return importApkg(await getSQL(), new Uint8Array(await file.arrayBuffer()), new Date());
+  }
+  return readAnkiText(await file.text(), file.name.replace(/\.[^.]+$/, ''), /\.csv$/i.test(file.name));
+}
+
+function exportName(project, scope, decks, format) {
+  const title = scope === 'project'
+    ? project.title
+    : decks.find(deck => deck.id === scope)?.title || '牌组';
+  const safe = String(title).replace(/[\\/:*?"<>|]/g, '-').trim().slice(0, 60) || 'zhiyu';
+  return 'zhiyu-' + safe + '.' + format;
+}
+
+function chapterOptions(state, projectId) {
+  return flatChapters(state, projectId).map(({ chapter, depth }) =>
+    [chapter.id, '　'.repeat(Math.max(0, depth - 1)) + chapter.title]);
+}
+
+export function openAnkiImportModal(project, state, refresh) {
+  const decks = decksOf(state, project.id);
+  const chapters = chapterOptions(state, project.id);
+  if (!decks.length && !chapters.length) {
+    notice('请先在「目录」中创建章节，再导入 Anki 卡片');
+    return;
+  }
+  const defaultDeck = decks[0]?.id || 'new';
+  const deckOptions = decks.map(deck => '<option value="' + html(deck.id) + '"'
+    + (deck.id === defaultDeck ? ' selected' : '') + '>'
+    + html(deck.title + '（' + deckCards(state.cards, deck.id).length + ' 张）') + '</option>').join('');
+  modal(
+    '导入 Anki 卡片',
+    '<label>Anki 文件<input name="file" type="file" accept=".apkg,.txt,.tsv,.csv" required></label>'
+    + '<label>导入到<select name="destination">'
+    + '<option value="new"' + (defaultDeck === 'new' ? ' selected' : '')
+    + (chapters.length ? '' : ' disabled') + '>新建牌组…</option>'
+    + deckOptions + '</select></label>'
+    + '<div data-new-deck' + (defaultDeck === 'new' ? '' : ' hidden') + '>'
+    + '<label>牌组名称<input name="title" type="text" maxlength="' + MAX_DECK_TITLE_LENGTH
+    + '" autocomplete="off" value="导入牌组"></label>'
+    + (chapters.length
+      ? '<label>所属章节<select name="chapterId">' + options(chapters) + '</select></label>'
+      : '<p class="error-text">请先在「目录」中创建章节，才能新建牌组。</p>')
+    + '</div>'
+    + '<p class="muted smaller">支持 .apkg 牌组包或 Anki 导出的制表符文本；重复卡片会自动跳过。</p>',
+    '导入',
+    async data => {
+      const file = data.get('file');
+      if (!(file instanceof File) || !file.size) throw new Error('请选择要导入的 Anki 文件');
+      const imported = await readAnkiFile(file);
+      if (!imported.length) throw new Error('没有找到可导入的问答卡');
+      const destination = String(data.get('destination') || '');
+      const existingDeck = destination === 'new' ? null : findDeck(state, destination);
+      if (destination !== 'new' && !existingDeck) throw new Error('找不到目标牌组');
+      const newTitle = destination === 'new' ? String(data.get('title') || '').trim() : '';
+      const chapterId = destination === 'new' ? String(data.get('chapterId') || '') : '';
+      if (destination === 'new' && !newTitle) throw new Error('请输入牌组名称');
+      if (destination === 'new' && !chapterId) throw new Error('请选择牌组所属章节');
+
+      // 先映射再建牌组：整份文件都是重复内容时不会留下空牌组。
+      const mapped = importedProjectCards(imported,
+        existingDeck ? deckCards(state.cards, existingDeck.id) : []);
+      if (!mapped.cards.length) {
+        notice('没有新的卡片可导入，已跳过 ' + mapped.duplicates + ' 张重复卡片');
+        refresh?.();
+        return;
+      }
+      let deck = existingDeck;
+      if (!deck) {
+        const created = await executeProjectOperation(state, {
+          type: 'taskPoint.create',
+          projectId: project.id,
+          chapterId,
+          taskType: 'deck',
+          title: newTitle,
+        });
+        deck = created.deck;
+      }
+      const outcome = await executeProjectOperation(state, {
+        type: 'card.import',
+        deckId: deck.id,
+        cards: mapped.cards,
+      });
+      notice('已导入 ' + outcome.cards.length + ' 张卡片'
+        + (mapped.duplicates ? '，跳过 ' + mapped.duplicates + ' 张重复卡片' : ''));
+      refresh?.();
+    },
+  );
+  const dialog = document.getElementById('dialog');
+  const destination = dialog.querySelector('[name="destination"]');
+  const newDeck = dialog.querySelector('[data-new-deck]');
+  const fileInput = dialog.querySelector('[name="file"]');
+  const titleInput = dialog.querySelector('[name="title"]');
+  if (destination && newDeck) {
+    destination.onchange = () => { newDeck.hidden = destination.value !== 'new'; };
+  }
+  if (fileInput && titleInput) {
+    fileInput.onchange = () => {
+      const name = fileInput.files?.[0]?.name.replace(/\.[^.]+$/, '') || '';
+      if (name && (!titleInput.value.trim() || titleInput.value === '导入牌组')) {
+        titleInput.value = name.slice(0, MAX_DECK_TITLE_LENGTH);
+      }
+    };
+  }
+}
+
+async function exportProjectAnki(project, state, scope, format) {
+  const decks = decksOf(state, project.id);
+  const projectCards = cardsOf(state, project.id);
+  const cards = scope === 'project' ? projectCards : deckCards(projectCards, scope);
+  const exportable = exportableProjectCards(cards, decks);
+  if (!exportable.length) throw new Error('当前范围没有可导出的卡片');
+  const blob = format === 'apkg'
+    ? new Blob([await exportApkg(await getSQL(), exportable, new Date())], { type: 'application/zip' })
+    : new Blob([writeAnkiText(exportable)], { type: 'text/tab-separated-values;charset=utf-8' });
+  await saveFile(exportName(project, scope, decks, format), blob);
+}
+
+export function openAnkiExportModal(project, state) {
+  const decks = decksOf(state, project.id);
+  const projectCards = cardsOf(state, project.id);
+  if (!projectCards.length) {
+    notice('当前项目没有可导出的卡片');
+    return;
+  }
+  const scopes = [['project', '整个项目（' + projectCards.length + ' 张卡片）']]
+    .concat(decks.map(deck => [deck.id, '牌组：' + deck.title
+      + '（' + deckCards(projectCards, deck.id).length + ' 张卡片）']));
+  modal(
+    '导出 Anki 卡片',
+    '<label>导出范围<select name="scope">' + options(scopes) + '</select></label>'
+    + '<label>文件格式<select name="format">'
+    + '<option value="apkg">Anki 牌组包 (.apkg)</option>'
+    + '<option value="tsv">Anki 制表符文本 (.tsv)</option></select></label>'
+    + '<p class="muted smaller">导出包含正反面、牌组名称、暂停状态和复习历史。</p>',
+    '导出',
+    async data => {
+      await exportProjectAnki(project, state, String(data.get('scope') || 'project'),
+        String(data.get('format') || 'apkg'));
+    },
+  );
+}
+
 export function bindProjectCards(root, project, state, refresh) {
   if (!root) return;
   const decks = decksOf(state, project.id);
@@ -260,5 +426,11 @@ export function bindProjectCards(root, project, state, refresh) {
       const card = findCard(state, button.dataset.deleteCard);
       if (card) openDeleteCardModal(card, state, refresh);
     };
+  }
+  for (const button of root.querySelectorAll('[data-command="anki-import"]')) {
+    button.onclick = () => openAnkiImportModal(project, state, refresh);
+  }
+  for (const button of root.querySelectorAll('[data-command="anki-export"]')) {
+    button.onclick = () => openAnkiExportModal(project, state);
   }
 }

@@ -392,6 +392,7 @@ const routes = [
   ['project/audit-project/more', '线性代数学习项目'],
   ['project/audit-project/sources', '线性代数学习项目'],
   ['project/audit-project/cards', '线性代数学习项目'],
+  ['project/audit-project/review', '复习到期卡片'],
   ['project/audit-project/quizzes', '线性代数学习项目'],
   ['detail/audit-book', '人类简史：从动物到上帝'],
   ['detail/audit-video', '线性代数第 3 讲：特征值与特征向量'],
@@ -586,6 +587,18 @@ async function assertHierarchy(page, matrix, route) {
     if (!outline.goals.some(text => /第 1–2 页/.test(text))) reportFailure(matrix, '任务点应显示资料范围');
     const completedTasks = await page.locator('#content .outline-task-point.is-complete').count();
     if (completedTasks !== 1) reportFailure(matrix, '目录页应标记已完成的任务点，实际 ' + completedTasks);
+  }
+  if (route === 'project/audit-project/review') {
+    const progress = await page.locator('#content .study-progress .progress').count();
+    if (!progress) reportFailure(matrix, '复习页缺少本轮进度条');
+    const flip = page.locator('#content [data-command="flip"]');
+    if (!(await flip.count())) {
+      reportFailure(matrix, '复习页缺少显示答案按钮');
+    } else {
+      await flip.click();
+      const ratings = await page.locator('#content .review-actions [data-rating]').count();
+      if (ratings !== 4) reportFailure(matrix, '复习页应有 4 个评分按钮，实际 ' + ratings);
+    }
   }
   if (route === 'project/audit-project/cards') {
     const decks = await page.evaluate(() => ({

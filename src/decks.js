@@ -67,6 +67,70 @@ export function emptyCardSchedule(now = Date.now()) {
   return createEmptyCard(new Date(timestampOf(now)));
 }
 
+const FSRS_STATES = new Set([0, 1, 2, 3]);
+const FSRS_RATINGS = new Set([1, 2, 3, 4]);
+
+/**
+ * 导入卡片的调度归一化：有效时保留 FSRS 状态与到期时间，否则回落到新卡片。
+ * 外部文件不可信，所有数值都夹取到合法范围，避免调度器遇到 NaN。
+ */
+export function normalizeCardSchedule(raw, now = Date.now()) {
+  const base = emptyCardSchedule(now);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  const state = Number(raw.state);
+  const due = new Date(raw.due);
+  if (!FSRS_STATES.has(state) || !Number.isFinite(due.getTime())) return base;
+  const number = (key, fallback, { round = false } = {}) => {
+    const value = Number(raw[key]);
+    if (!Number.isFinite(value)) return fallback;
+    const clamped = Math.max(0, value);
+    return round ? Math.round(clamped) : clamped;
+  };
+  const lastReview = raw.last_review ? new Date(raw.last_review) : null;
+  return {
+    ...base,
+    due,
+    state,
+    stability: number('stability', base.stability),
+    difficulty: number('difficulty', base.difficulty),
+    elapsed_days: number('elapsed_days', base.elapsed_days, { round: true }),
+    scheduled_days: number('scheduled_days', base.scheduled_days, { round: true }),
+    reps: number('reps', base.reps, { round: true }),
+    lapses: number('lapses', base.lapses, { round: true }),
+    learning_steps: number('learning_steps', base.learning_steps, { round: true }),
+    ...(lastReview && Number.isFinite(lastReview.getTime()) ? { last_review: lastReview } : {}),
+  };
+}
+
+/** Anki 导入的复习日志归一化：只保留合法评分与合法时间，字段名保持 ts-fsrs 约定。 */
+export function normalizeReviewLogs(raw) {
+  const logs = [];
+  for (const log of asArray(raw)) {
+    if (!log || typeof log !== 'object' || Array.isArray(log)) continue;
+    const rating = Number(log.rating);
+    const review = new Date(log.review);
+    if (!FSRS_RATINGS.has(rating) || !Number.isFinite(review.getTime())) continue;
+    const state = Number(log.state);
+    const due = log.due ? new Date(log.due) : null;
+    const number = (key, fallback = 0) => {
+      const value = Number(log[key]);
+      return Number.isFinite(value) ? Math.max(0, Math.round(value)) : fallback;
+    };
+    logs.push({
+      rating,
+      state: FSRS_STATES.has(state) ? state : 0,
+      review,
+      ...(due && Number.isFinite(due.getTime()) ? { due } : {}),
+      stability: Math.max(0, Number(log.stability) || 0),
+      difficulty: Math.max(0, Number(log.difficulty) || 0),
+      elapsed_days: number('elapsed_days'),
+      last_elapsed_days: number('last_elapsed_days'),
+      scheduled_days: number('scheduled_days'),
+    });
+  }
+  return logs;
+}
+
 export function sortDecks(decks) {
   return [...asArray(decks)].filter(deck => deck && typeof deck.id === 'string')
     .sort((a, b) => createdOf(a) - createdOf(b)
@@ -131,4 +195,21 @@ export function deckProgress(deck, cards) {
     reviewed,
     percent: total ? Math.round((reviewed / total) * 100) : 0,
   };
+}
+
+/**
+ * 牌组完成判定：牌组至少有一张卡片，且每张卡片都至少复习过一次。
+ * 暂停的卡片只影响是否进入复习队列，不改变“复习过”的事实。
+ */
+export function deckComplete(deck, cards) {
+  const list = deckCards(cards, deck?.id);
+  return list.length > 0 && list.every(isCardReviewed);
+}
+
+/** 最早到期的未暂停卡片（用于复习完成后的提示）；没有卡片时返回 null。 */
+export function nextDueCard(cards, deckId) {
+  const upcoming = deckCards(cards, deckId)
+    .filter(card => !card?.suspended && Number.isFinite(new Date(card?.schedule?.due).getTime()))
+    .sort((a, b) => new Date(a.schedule.due) - new Date(b.schedule.due));
+  return upcoming[0] || null;
 }

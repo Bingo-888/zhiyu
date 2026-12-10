@@ -21,6 +21,7 @@ import {
 import { executeProjectOperation } from './project-store.js';
 import { chapterProgress, materialProgress } from './project-progress.js';
 import { deckOfTaskPoint, deckProgress, linkedDeckRecords } from './decks.js';
+import { dueCards } from './cards.js';
 
 function sourcesOf(state, projectId) {
   return (Array.isArray(state?.sources) ? state.sources : [])
@@ -211,9 +212,14 @@ function taskPointMarkup(taskPoint, context) {
   if (taskPoint.type === 'deck') {
     const deck = context.deckById.get(taskPoint.deckId) || null;
     const progress = deckProgress(deck, context.cards);
+    const due = dueCards(context.cards.filter(card => card?.deckId === deck?.id)).length;
     const goal = '共 ' + progress.total + ' 张卡片'
+      + (due ? ' · 待复习 ' + due + ' 张' : '')
       + (progress.reviewed ? ' · 已复习 ' + progress.reviewed + ' 张' : '');
-    const stateText = taskPoint.completedAt ? '已完成' : '待接入复习';
+    const stateText = taskPoint.completedAt
+      ? '已完成'
+      : !progress.total ? '待添加卡片'
+        : due ? '待复习 ' + due : '已复习 ' + progress.reviewed + ' / ' + progress.total;
     return '<li class="outline-task-point' + (taskPoint.completedAt ? ' is-complete' : '')
       + '" data-task-point="' + html(taskPoint.id) + '">'
       + '<div class="outline-row">'
@@ -222,8 +228,7 @@ function taskPointMarkup(taskPoint, context) {
       + '<strong class="outline-title">' + html(taskPoint.title) + '</strong>'
       + '<span class="outline-goal">' + html(goal) + '</span>'
       + '</div>'
-      + '<span class="outline-state' + (taskPoint.completedAt ? ' is-done' : '') + '"'
-      + (taskPoint.completedAt ? '' : ' title="复习功能将在后续版本接入"') + '>'
+      + '<span class="outline-state' + (taskPoint.completedAt ? ' is-done' : '') + '">'
       + (taskPoint.completedAt ? icon('check') : '')
       + '<span>' + html(stateText) + '</span></span>'
       + '<div class="outline-actions">' + taskPointActions(taskPoint) + '</div>'
