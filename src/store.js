@@ -1,17 +1,43 @@
 const DATABASE_NAME = 'zhiyu';
-const DATABASE_VERSION = 2;
-const STORE_NAMES = ['resources', 'files', 'cards', 'settings', 'annotations'];
+// 0.5.0 是破坏性重构：旧的全局资料库 resources store 已移除，v5 只保留项目集合。
+const DATABASE_VERSION = 5;
+const STORE_SCHEMA = {
+  projects: {},
+  chapters: { indexes: [['projectId', 'projectId', { unique: false }]] },
+  taskPoints: { indexes: [['projectId', 'projectId', { unique: false }], ['chapterId', 'chapterId', { unique: false }]] },
+  sources: { indexes: [['projectId', 'projectId', { unique: false }]] },
+  decks: { indexes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]] },
+  cards: { indexes: [['projectId', 'projectId', { unique: false }], ['deckId', 'deckId', { unique: false }]] },
+  quizzes: { indexes: [['projectId', 'projectId', { unique: false }], ['taskPointId', 'taskPointId', { unique: false }]] },
+  conversations: { indexes: [['projectId', 'projectId', { unique: false }]] },
+  messages: {
+    indexes: [
+      ['projectId', 'projectId', { unique: false }],
+      ['conversationId', 'conversationId', { unique: false }],
+    ],
+  },
+  files: {},
+  settings: {},
+  annotations: { indexes: [['resourceId', 'resourceId', { unique: false }]] },
+};
 
 const database = new Promise((resolve, reject) => {
   const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-  request.onupgradeneeded = () => {
+  request.onupgradeneeded = event => {
     const db = request.result;
-    for (const name of STORE_NAMES) {
-      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+    // 0.5.0 是破坏性重构：检测到旧库时按新 schema 重建，旧数据不保留。
+    if (Number(event.oldVersion) > 0 && Number(event.oldVersion) < DATABASE_VERSION) {
+      for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name);
     }
-    const annotations = request.transaction.objectStore('annotations');
-    if (!annotations.indexNames.contains('resourceId')) {
-      annotations.createIndex('resourceId', 'resourceId', { unique: false });
+    for (const [name, config] of Object.entries(STORE_SCHEMA)) {
+      const store = db.objectStoreNames.contains(name)
+        ? request.transaction.objectStore(name)
+        : db.createObjectStore(name);
+      for (const [indexName, keyPath, options] of config.indexes || []) {
+        if (!store.indexNames.contains(indexName)) {
+          store.createIndex(indexName, keyPath, options);
+        }
+      }
     }
   };
   request.onblocked = () => reject(new Error('请关闭其他知屿窗口后重试'));
@@ -35,23 +61,38 @@ export const get = (name, id) => transact([name], 'readonly', stores => stores[n
 export const put = (name, id, value) => transact([name], 'readwrite', stores => stores[name].put(value, id));
 export const remove = (name, id) => transact([name], 'readwrite', stores => stores[name].delete(id));
 
-export function putCards(cards) {
-  return transact(['cards'], 'readwrite', stores => {
-    for (const card of cards) stores.cards.put(card, card.id);
+export function storeCover(record, blob) {
+  return transact(['files', 'sources'], 'readwrite', stores => {
+    stores.files.put(blob, 'thumb:' + record.id);
+    // Covers are generated asynchronously; merge into the latest stored record so
+    // a slow cover job cannot roll back reading progress written in the meantime.
+    // A record removed mid-generation must stay removed (and drop the orphan thumb).
+    const request = stores.sources.get(record.id);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (!current || typeof current !== 'object') {
+        stores.files.delete('thumb:' + record.id);
+        return;
+      }
+      current.thumb = record.thumb ?? true;
+      current.thumbState = record.thumbState ?? 'ready';
+      if (record.meta) current.meta = { ...(current.meta || {}), ...record.meta };
+      stores.sources.put(current, record.id);
+    };
   });
 }
 
-export function storeResource(resource, file) {
-  return transact(['files', 'resources'], 'readwrite', stores => {
-    stores.files.put(file, resource.id);
-    stores.resources.put(resource, resource.id);
-  });
-}
-
-export function storeCover(resource, blob) {
-  return transact(['files', 'resources'], 'readwrite', stores => {
-    stores.files.put(blob, 'thumb:' + resource.id);
-    stores.resources.put(resource, resource.id);
+export function patchRecord(record, patch) {
+  if (!record || typeof record.id !== 'string' || !record.id) {
+    return Promise.reject(new Error('资料缺少 id'));
+  }
+  return transact(['sources'], 'readwrite', stores => {
+    const request = stores.sources.get(record.id);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (!current || typeof current !== 'object') return;
+      stores.sources.put({ ...current, ...patch }, record.id);
+    };
   });
 }
 
@@ -63,15 +104,6 @@ function deleteAnnotationsIn(stores, resourceId) {
     cursor.delete();
     cursor.continue();
   };
-}
-
-export function removeResource(id) {
-  return transact(['files', 'resources', 'annotations'], 'readwrite', stores => {
-    stores.files.delete(id);
-    stores.files.delete('thumb:' + id);
-    stores.resources.delete(id);
-    deleteAnnotationsIn(stores, id);
-  });
 }
 
 // `transact` only exposes object stores. The index-based helpers below keep the
@@ -97,4 +129,78 @@ export function removeAnnotationsFor(resourceId) {
   return transact(['annotations'], 'readwrite', stores => {
     deleteAnnotationsIn(stores, resourceId);
   });
+}
+
+export function commitChanges(changes) {
+  const putEntries = Object.entries(changes?.put || {}).filter(([, items]) => Array.isArray(items) && items.length);
+  const removeEntries = Object.entries(changes?.remove || {}).filter(([, ids]) => Array.isArray(ids) && ids.length);
+  const fileEntries = (Array.isArray(changes?.files?.put) ? changes.files.put : [])
+    .filter(entry => entry && typeof entry.key === 'string' && entry.key);
+  const annotationOwners = Array.isArray(changes?.removeAnnotationsFor)
+    ? changes.removeAnnotationsFor.filter(id => typeof id === 'string' && id)
+    : [];
+  const storeNames = [...new Set([
+    ...putEntries.map(([name]) => name),
+    ...removeEntries.map(([name]) => name),
+    ...(annotationOwners.length ? ['annotations'] : []),
+    ...(fileEntries.length ? ['files'] : []),
+  ])];
+  if (!storeNames.length) return Promise.resolve();
+  return transact(storeNames, 'readwrite', stores => {
+    for (const [name, items] of putEntries) {
+      for (const item of items) {
+        stores[name].put(item, item.id);
+      }
+    }
+    for (const entry of fileEntries) {
+      stores.files.put(entry.value, entry.key);
+    }
+    for (const [name, ids] of removeEntries) {
+      for (const id of ids) stores[name].delete(id);
+    }
+    for (const ownerId of annotationOwners) {
+      deleteAnnotationsIn(stores, ownerId);
+    }
+  });
+}
+
+// 设置页统计用：一次只读事务读出项目集合与文件大小，避免逐个 store 往返。
+const STORAGE_STORES = [
+  'projects', 'chapters', 'taskPoints', 'sources', 'decks', 'cards', 'quizzes',
+  'conversations', 'messages', 'annotations', 'files',
+];
+
+export function readStorageUsage() {
+  return transact(STORAGE_STORES, 'readonly', stores => {
+    const records = {};
+    for (const name of STORAGE_STORES) {
+      if (name === 'files') continue;
+      const request = stores[name].getAll();
+      // transact 在事务完成后才读取 result，这里先占位即可。
+      request.onsuccess = () => { records[name] = Array.isArray(request.result) ? request.result : []; };
+    }
+    const files = [];
+    const cursorRequest = stores.files.openCursor();
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      files.push({ key: String(cursor.key), size: Number(cursor.value?.size) || 0 });
+      cursor.continue();
+    };
+    // records 与 files 在事务进行中被填入，事务完成后 transact 才读取这个对象。
+    return { result: { records, files } };
+  }).then(async ({ records, files }) => ({
+    ...records,
+    files,
+    // 浏览器/Electron/Android WebView 可能没有 estimate，交给 storage.js 回退。
+    estimate: await storageEstimate(),
+  }));
+}
+
+async function storageEstimate() {
+  try {
+    return await navigator.storage?.estimate?.() || null;
+  } catch {
+    return null;
+  }
 }

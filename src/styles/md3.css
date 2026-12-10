@@ -29,19 +29,10 @@ html[data-ui="md3"] .icon-button {
   border-radius: var(--radius-pill);
 }
 
-html[data-ui="md3"][data-mode="dark"] .segmented .button[aria-pressed="true"] {
+html[data-ui="md3"][data-mode="dark"] .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
   --btn-bg: var(--md-secondary-container);
   --btn-fg: var(--md-on-secondary-container);
   --btn-hover-bg: var(--md-secondary-container);
-}
-
-html[data-ui="md3"] .search-field input[type="search"] {
-  border-radius: var(--radius-pill);
-  padding-left: 52px;
-}
-
-html[data-ui="md3"] .search-field > .icon {
-  left: 18px;
 }
 
 /* CSS-only ripple: a soft circular state layer on press. */
@@ -152,7 +143,8 @@ html[data-ui="md3"] .dialog-head .icon-button {
 
   html[data-ui="md3"] .sidebar nav {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 0;
     width: 100%;
     margin: 0;

@@ -25,6 +25,8 @@ const icons = {
   chevronLeft: '<path d="m14.5 5-7 7 7 7"/>',
   chevronRight: '<path d="m9.5 5 7 7-7 7"/>',
   chevronDown: '<path d="m5 9.5 7 7 7-7"/>',
+  arrowUp: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  arrowDown: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
   fullscreen: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>',
   fullscreenExit: '<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>',
   sliders: '<path d="M4 7h8M18 7h2M4 12h2M12 12h8M4 17h8M18 17h2"/>',
@@ -42,6 +44,9 @@ const icons = {
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   listView: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  undo: '<path d="m9 14-5-5 5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  quiz: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
 };
 
 export const icon = name => '<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">'
@@ -64,9 +69,10 @@ export function button(label, variant = '', glyph = '') {
   return element;
 }
 
-export function action(label, command, variant = '', glyph = '') {
+export function action(label, command, variant = '', glyph = '', attributes = '') {
   return '<button type="button" class="button ' + variant + (glyph ? ' has-icon' : '')
-    + '" data-command="' + html(command) + '" title="' + html(label) + '">'
+    + '" data-command="' + html(command) + '"' + (attributes ? ' ' + attributes : '')
+    + ' title="' + html(label) + '">'
     + (glyph ? icon(glyph) : '') + '<span class="action-label">' + html(label) + '</span></button>';
 }
 
@@ -87,12 +93,6 @@ export function progressBar(value, label) {
   return '<span class="progress" role="progressbar" aria-label="' + html(label)
     + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + percent
     + '" aria-valuetext="' + percent + '%"><span style="width: ' + percent + '%"></span></span>';
-}
-
-export function searchField(label, placeholder, value = '') {
-  return '<div class="search-field">' + icon('search')
-    + '<input type="search" aria-label="' + html(label) + '" placeholder="' + html(placeholder)
-    + '" value="' + html(value) + '"></div>';
 }
 
 let noticeTimer;
@@ -120,7 +120,7 @@ export function empty(title, description, glyph, control = '') {
     + '</h3><p>' + html(description) + '</p>' + control + '</div>';
 }
 
-export function modal(title, content, submit, handle) {
+export function modal(title, content, submit, handle, { danger = false } = {}) {
   const dialog = document.getElementById('dialog');
   if (dialog.open) dialog.close();
   const titleId = 'dialog-title-' + (++modalSequence);
@@ -128,7 +128,8 @@ export function modal(title, content, submit, handle) {
     + '</h2><button type="button" class="icon-button" data-close aria-label="关闭" title="关闭">'
     + icon('close') + '</button></header><div class="dialog-body">' + content
     + '<p class="error-text" role="alert" hidden></p></div><footer class="actions">'
-    + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button primary">'
+    + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button '
+    + (danger ? 'danger-solid' : 'primary') + '">'
     + html(submit) + '</button></footer></form>';
   dialog.setAttribute('aria-labelledby', titleId);
   for (const control of dialog.querySelectorAll('[data-close]')) {

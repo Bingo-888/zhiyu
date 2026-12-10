@@ -19,6 +19,7 @@ import {
   HIGHLIGHT_COLORS, annotationColor, createAnnotation, findBookmark,
   groupAnnotations, normalizeAnnotation, sortAnnotations,
 } from './annotations.js';
+import { flattenToc } from './toc.js';
 
 const NAV_TABS = Object.freeze([
   { id: 'toc', label: '目录' },
@@ -54,18 +55,6 @@ function button(label, className = 'button small', glyph = '') {
   if (glyph) node.innerHTML = icon(glyph);
   if (label) node.append(document.createTextNode(label));
   return node;
-}
-
-function flattenToc(items, depth = 0, output = []) {
-  if (!Array.isArray(items)) return output;
-  for (const item of items) {
-    if (!item) continue;
-    const href = item.href || item.url || '';
-    const label = clean(item.label || item.title || '未命名章节', 240);
-    output.push({ href, label, depth });
-    flattenToc(item.subitems || item.items, depth + 1, output);
-  }
-  return output;
 }
 
 function readRootPalette() {
@@ -1159,6 +1148,38 @@ export async function mountBookReader(shell, options = {}) {
     tocEntries = (view.book?.sections || []).map((_, index) => ({
       index, href: '', label: '第 ' + (index + 1) + ' 节', depth: 0,
     }));
+  }
+
+  // 把目录章节的起始百分比写回资料，项目操作层据此判断“读到章节末尾”。
+  async function chapterOutline() {
+    const fractions = typeof view.getSectionFractions === 'function' ? view.getSectionFractions() : [];
+    const rows = [];
+    for (const entry of tocEntries) {
+      let index = Number(entry.index);
+      if (entry.href) {
+        try {
+          // MOBI 的 resolveHref 是异步的，统一 await 才能拿到章节索引。
+          const resolved = await view.book?.resolveHref?.(entry.href);
+          const resolvedIndex = typeof resolved === 'number' ? resolved : resolved?.index;
+          if (Number.isFinite(resolvedIndex)) index = resolvedIndex;
+        } catch { /* 目录项无法解析时保留原有索引 */ }
+      }
+      const fraction = fractions[index];
+      rows.push({
+        chapter: entry.label,
+        depth: Number.isFinite(Number(entry.depth)) ? Number(entry.depth) : 0,
+        start: Number.isFinite(Number(fraction)) ? Math.round(clamp(Number(fraction) * 100, 0, 100) * 10) / 10 : null,
+      });
+    }
+    return rows;
+  }
+
+  if (update) {
+    try {
+      const outline = await chapterOutline();
+      // 等目录写回完成再进入 view.init，避免紧随其后的进度上报覆盖掉 outline。
+      if (outline.length) await update({ outline });
+    } catch (error) { console.warn('上报电子书目录失败', error); }
   }
 
   try { shell.navPanel.setToolbar(buildSearchForm()); } catch (error) { console.warn(error); }

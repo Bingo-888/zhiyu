@@ -1,11 +1,10 @@
 import { coverUrl, ensureCover } from './covers.js';
-import { kindLabel } from './library-state.js';
-import { resourceProgress } from './resource-progress.js';
-import { html, icon, progressBar } from './ui.js';
+import { kindLabel } from './resource-state.js';
+import { html, icon } from './ui.js';
 
 const KIND_GLYPH = { video: 'video', pdf: 'pdf', book: 'book' };
 
-export function coverMarkup(resource, { progress = false, thumb = false, className = '' } = {}) {
+export function coverMarkup(resource, { thumb = false, className = '' } = {}) {
   const kind = resource?.kind || 'book';
   const failed = resource?.thumbState === 'failed';
   const classes = 'cover-frame' + (thumb ? ' thumb' : '') + (className ? ' ' + className : '')
@@ -20,13 +19,12 @@ export function coverMarkup(resource, { progress = false, thumb = false, classNa
     + '</span>'
     + (thumb ? '' : '<span class="cover-badge" aria-hidden="true">' + icon(KIND_GLYPH[kind] || 'library') + '</span>')
     + (video ? '<span class="cover-play" aria-hidden="true">' + icon('video') + '</span>' : '')
-    + (progress ? progressMarkup(resource) : '')
     + '</span>';
 }
 
-export function hydrateCovers(root, resources, { priority = false } = {}) {
+export function hydrateCovers(root, records, { priority = false } = {}) {
   if (!root) return;
-  const byId = new Map((Array.isArray(resources) ? resources : []).map(resource => [resource.id, resource]));
+  const byId = new Map((Array.isArray(records) ? records : []).map(record => [record.id, record]));
   const frames = [...root.querySelectorAll('[data-cover-id]:not([data-cover-ambient])')];
   const ambients = [...root.querySelectorAll('[data-cover-ambient][data-cover-id]')];
   const ids = new Set([...frames, ...ambients].map(node => node.dataset.coverId));
@@ -83,13 +81,6 @@ export function applyCover(frame, url) {
 function markFallback(frame) {
   frame.classList.remove('is-loading');
   frame.classList.add('is-fallback');
-}
-
-function progressMarkup(resource) {
-  if (!resource.lastOpened) return '';
-  const info = resourceProgress(resource);
-  return '<span class="cover-progress">' + progressBar(info.percent, '学习进度')
-    + '<small>' + html(info.label) + '</small></span>';
 }
 
 function fallbackMark(title) {

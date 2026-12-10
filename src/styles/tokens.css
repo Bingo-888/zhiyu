@@ -46,7 +46,6 @@
   --cover-aspect: 2 / 3;
   --cover-badge-bg: rgba(17, 17, 17, .62);
   --cover-badge-fg: #ffffff;
-  --cover-progress-fg: #ffffff;
   --skeleton-shine: rgba(255, 255, 255, .62);
 }
 
@@ -330,9 +329,6 @@ html[data-ui="winui"] {
   --lh-label-sm: 16px;
   --fs-caption: 12px;
   --lh-caption: 16px;
-  --fs-hero: 26px;
-  --lh-hero: 34px;
-  --fw-hero: 600;
   --fs-count: 40px;
   --lh-count: 48px;
   --fs-section: 18px;
@@ -341,9 +337,6 @@ html[data-ui="winui"] {
   --fs-overline: 12px;
   --lh-overline: 16px;
   --fw-overline: 600;
-  --fs-metric: 40px;
-  --lh-metric: 48px;
-  --fw-metric: 600;
   --fw-body: 400;
   --fw-strong: 600;
 
@@ -442,14 +435,6 @@ html[data-ui="winui"] {
   --shadow-2: var(--win-shadow-2);
   --shadow-3: var(--win-shadow-3);
 
-  --hero-bg: linear-gradient(135deg, var(--win-accent-soft), rgba(255, 255, 255, 0) 68%), var(--win-card);
-  --hero-fg: var(--win-text-1);
-  --hero-muted: var(--win-text-2);
-  --hero-muted-opacity: 1;
-  --hero-border: var(--win-card-stroke);
-  --hero-art: rgba(0, 95, 184, .10);
-  --hero-track: rgba(0, 95, 184, .16);
-  --hero-fill: var(--win-accent);
   --review-bg: var(--win-card);
   --review-fg: var(--win-text-1);
   --review-muted: var(--win-text-2);
@@ -475,12 +460,7 @@ html[data-ui="winui"] {
 
   --cover-radius: var(--radius-card);
   --cover-shadow: 0 2px 6px rgba(0, 0, 0, .10);
-  --cover-shadow-hover: 0 8px 18px rgba(0, 0, 0, .16);
-  --chip-h: var(--control-h);
-  --chip-pad: 11px;
-  --chip-radius: var(--radius-sm);
-  --detail-media-w: 288px;
-  --skeleton-base: rgba(0, 0, 0, .06);
+  --badge-radius: var(--radius-sm);
 }
 
 /* WinUI dark overrides for the 0.4.0 surface tokens. Raw brushes are above;
@@ -490,10 +470,6 @@ html[data-ui="winui"][data-mode="dark"] {
   --card-shadow: 0 1px 2px rgba(0, 0, 0, .32);
   --card-shadow-hover: 0 8px 16px rgba(0, 0, 0, .48);
   --progress-track: rgba(255, 255, 255, .12);
-  --hero-bg: linear-gradient(135deg, var(--win-accent-soft), rgba(32, 32, 32, 0) 68%), var(--win-card);
-  --hero-art: rgba(96, 205, 255, .14);
-  --hero-track: rgba(96, 205, 255, .20);
-  --hero-fill: var(--win-accent);
   --review-track: rgba(96, 205, 255, .18);
   --review-fill: var(--win-accent);
   --cover-video-bg: linear-gradient(135deg, rgba(96, 205, 255, .20), rgba(96, 205, 255, .06));
@@ -501,8 +477,6 @@ html[data-ui="winui"][data-mode="dark"] {
   --cover-book-bg: linear-gradient(135deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03));
 
   --cover-shadow: 0 2px 6px rgba(0, 0, 0, .34);
-  --cover-shadow-hover: 0 10px 22px rgba(0, 0, 0, .46);
-  --skeleton-base: rgba(255, 255, 255, .08);
   --skeleton-shine: rgba(255, 255, 255, .16);
 }
 
@@ -538,9 +512,6 @@ html[data-ui="md3"] {
   --lh-label-sm: 16px;
   --fs-caption: 11px;
   --lh-caption: 16px;
-  --fs-hero: 28px;
-  --lh-hero: 36px;
-  --fw-hero: 500;
   --fs-count: 44px;
   --lh-count: 52px;
   --fs-section: 20px;
@@ -549,9 +520,6 @@ html[data-ui="md3"] {
   --fs-overline: 12px;
   --lh-overline: 16px;
   --fw-overline: 500;
-  --fs-metric: 44px;
-  --lh-metric: 52px;
-  --fw-metric: 500;
   --fw-body: 400;
   --fw-strong: 500;
 
@@ -651,14 +619,6 @@ html[data-ui="md3"] {
   --shadow-3: 0 1px 3px rgba(0, 0, 0, .3), 0 4px 8px 3px rgba(0, 0, 0, .15);
   --nav-shadow: 0 -1px 3px rgba(0, 0, 0, .12);
 
-  --hero-bg: linear-gradient(135deg, var(--md-primary-container), var(--md-secondary-container));
-  --hero-fg: var(--md-on-primary-container);
-  --hero-muted: var(--md-on-primary-container);
-  --hero-muted-opacity: .86;
-  --hero-border: transparent;
-  --hero-art: rgba(33, 0, 93, .14);
-  --hero-track: rgba(33, 0, 93, .18);
-  --hero-fill: var(--md-primary);
   --review-bg: var(--md-tertiary-container);
   --review-fg: var(--md-on-tertiary-container);
   --review-muted: var(--md-on-tertiary-container);
@@ -684,12 +644,7 @@ html[data-ui="md3"] {
 
   --cover-radius: var(--radius-card);
   --cover-shadow: 0 4px 12px rgba(0, 0, 0, .14);
-  --cover-shadow-hover: 0 10px 24px rgba(0, 0, 0, .20);
-  --chip-h: var(--control-h);
-  --chip-pad: 14px;
-  --chip-radius: var(--radius-pill);
-  --detail-media-w: 300px;
-  --skeleton-base: rgba(29, 27, 32, .07);
+  --badge-radius: var(--radius-pill);
 }
 
 /* MD3 dark overrides for hardcoded 0.4.0 surface values. */
@@ -698,9 +653,6 @@ html[data-ui="md3"][data-mode="dark"] {
   --field-bg: var(--md-surface-container-highest);
   --card-shadow: 0 1px 2px rgba(0, 0, 0, .40);
   --card-shadow-hover: 0 2px 8px rgba(0, 0, 0, .52);
-  --hero-art: rgba(234, 221, 255, .15);
-  --hero-track: rgba(234, 221, 255, .22);
-  --hero-fill: #d0bcff;
   --review-track: rgba(255, 216, 228, .22);
   --review-fill: var(--md-tertiary);
   --cover-video-bg: linear-gradient(135deg, #4f378b, #4a4458);
@@ -708,7 +660,5 @@ html[data-ui="md3"][data-mode="dark"] {
   --cover-book-bg: linear-gradient(135deg, #633b48, #2b2930);
 
   --cover-shadow: 0 4px 14px rgba(0, 0, 0, .48);
-  --cover-shadow-hover: 0 12px 28px rgba(0, 0, 0, .58);
-  --skeleton-base: rgba(255, 255, 255, .07);
   --skeleton-shine: rgba(255, 255, 255, .15);
 }

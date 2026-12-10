@@ -1,59 +1,32 @@
-const ORIGIN_KEY = 'zhiyu:detail-origin';
-const SCROLL_KEY = 'zhiyu:scroll-restore';
+/**
+ * 阅读器返回位置。
+ *
+ * 从项目资料页打开资料时记录来源 hash 和资料 id；阅读器关闭后回到来源页，
+ * 而不是回到项目首页。只依赖 sessionStorage，读写失败时静默降级。
+ */
+
 const READER_KEY = 'zhiyu:reader-return';
 
-function read(key) {
+function read() {
   try {
-    const value = sessionStorage.getItem(key);
+    const value = sessionStorage.getItem(READER_KEY);
     return value ? JSON.parse(value) : null;
   } catch {
     return null;
   }
 }
 
-function write(key, value) {
-  try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be unavailable */ }
-}
-
-function clear(key) {
-  try { sessionStorage.removeItem(key); } catch { /* storage may be unavailable */ }
-}
-
-export function rememberDetailOrigin(hash, y, id) {
-  const target = typeof hash === 'string' && hash.startsWith('#') ? hash : '#home';
-  if (target !== '#library' && target !== '#home') return;
-  write(ORIGIN_KEY, { hash: target, y: Math.max(0, Number(y) || 0), id: String(id || '') });
-}
-
-export function detailBackTarget(id) {
-  const origin = read(ORIGIN_KEY);
-  if (origin && origin.id === id && (origin.hash === '#library' || origin.hash === '#home')) {
-    return { hash: origin.hash, y: Math.max(0, Number(origin.y) || 0) };
-  }
-  return { hash: '#library', y: 0 };
-}
-
-export function setScrollRestore(hash, y) {
+export function setReaderReturn(hash, id) {
   if (typeof hash !== 'string' || !hash.startsWith('#')) return;
-  write(SCROLL_KEY, { hash, y: Math.max(0, Number(y) || 0) });
-}
-
-export function consumeScrollRestore(hash) {
-  const value = read(SCROLL_KEY);
-  if (!value || value.hash !== hash) return null;
-  clear(SCROLL_KEY);
-  return Math.max(0, Number(value.y) || 0);
-}
-
-export function setReaderReturn(hash) {
-  if (typeof hash !== 'string' || !hash.startsWith('#detail/')) return;
-  write(READER_KEY, hash);
+  try {
+    sessionStorage.setItem(READER_KEY, JSON.stringify({ hash, id: String(id || '') }));
+  } catch { /* storage may be unavailable */ }
 }
 
 export function readerReturnHash(id) {
-  const value = read(READER_KEY);
-  if (typeof value !== 'string' || !value.startsWith('#detail/')) return '';
-  let target = '';
-  try { target = decodeURIComponent(value.slice('#detail/'.length)); } catch { return ''; }
-  return target === id ? value : '';
+  const value = read();
+  if (!value || typeof value !== 'object' || typeof value.hash !== 'string' || !value.hash.startsWith('#')) {
+    return '';
+  }
+  return String(id || '') === String(value.id || '') ? value.hash : '';
 }

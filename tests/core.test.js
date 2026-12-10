@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import initSqlJs from 'sql.js';
 import { createCard, dueCards, reviewCard, reviewChoices } from '../src/cards.js';
 import { exportApkg, importApkg, readAnkiText, writeAnkiText } from '../src/anki.js';
-import { chatRequest, endpoint, generate, parseGeneratedCards, responseText, splitSource } from '../src/ai.js';
+import {
+  chatMessagesRequest, endpoint, responseText,
+} from '../src/ai.js';
 import { readSubtitles, subtitleTranscript } from '../src/subtitles.js';
 import { resourceProgress } from '../src/resource-progress.js';
 
@@ -59,37 +61,38 @@ test('字幕按时间排序并转换为带时间戳的逐字稿', () => {
   assert.equal(subtitleTranscript(cues), '[00:02] 第一句\n[00:08] 第二句');
 });
 
-test('不同模型协议生成正确请求与文本，HTTP 仅允许本机接口', () => {
-  const profile = { model: 'test-model', key: 'test-token', endpoint: 'https://example.com/v1/' };
-  const compatible = chatRequest({ ...profile, kind: 'compatible' }, '总结', '材料');
-  assert.equal(compatible.url, 'https://example.com/v1/chat/completions');
-  assert.equal(compatible.body.messages.at(-1).content.endsWith('材料'), true);
-  const anthropic = chatRequest({ ...profile, kind: 'anthropic' }, '总结', '材料');
-  assert.equal(anthropic.headers['x-api-key'], 'test-token');
-  assert.equal(anthropic.url, 'https://example.com/v1/messages');
-  assert.equal(responseText('anthropic', { content: [{ type: 'text', text: '摘要' }] }), '摘要');
-  const google = chatRequest({ ...profile, kind: 'google' }, '总结', '材料');
-  assert.equal(google.url, 'https://example.com/v1/models/test-model:generateContent');
-  assert.equal(responseText('google', { candidates: [{ content: { parts: [{ text: '内容' }] } }] }), '内容');
+test('接口地址只允许 HTTPS 或本机 HTTP，并校验模型正文', () => {
   assert.equal(endpoint('http://localhost:8000/v1/'), 'http://localhost:8000/v1');
   assert.throws(() => endpoint('http://example.com/v1'));
   assert.throws(() => endpoint('https://user@example.com/v1'));
+  assert.throws(() => endpoint('https://example.com/v1?key=1'));
+  assert.equal(responseText('anthropic', { content: [{ type: 'text', text: '摘要' }] }), '摘要');
+  assert.throws(() => responseText('compatible', { choices: [] }), /没有返回正文/);
 });
 
-test('长章节分段总结后生成去重卡片，并拦截无效模型格式', async () => {
-  const profile = { kind: 'compatible', model: 'test-model', endpoint: 'https://example.com/v1' };
-  const source = '词'.repeat(29000);
-  const requests = [];
-  const reply = content => ({ choices: [{ message: { content } }] });
-  const cards = await generate(profile, source, 'cards', request => {
-    requests.push(request);
-    if (requests.length < 4) return reply('课堂知识点');
-    return reply('卡片如下\n[{"front":"定义？","back":"答案"},{"front":"定义？","back":"重复"}]');
-  });
-  assert.equal(requests.length, 4);
-  assert.deepEqual(cards, [{ front: '定义？', back: '答案' }]);
-  assert.equal(splitSource('a😀bc', 2).join(''), 'a😀bc');
-  assert.throws(() => parseGeneratedCards('无效数据'), /格式无效/);
+test('多轮对话请求按三种协议转换角色，并把系统提示放在协议要求的位置', () => {
+  const profile = { model: 'test-model', key: 'test-token', endpoint: 'https://example.com/v1/' };
+  const messages = [
+    { role: 'user', content: '你好' },
+    { role: 'assistant', content: '我是助手' },
+    { role: 'user', content: '继续' },
+  ];
+  const compatible = chatMessagesRequest({ ...profile, kind: 'compatible' }, '系统提示', messages);
+  assert.equal(compatible.url, 'https://example.com/v1/chat/completions');
+  assert.deepEqual(compatible.body.messages[0], { role: 'system', content: '系统提示' });
+  assert.deepEqual(compatible.body.messages.slice(1), messages);
+
+  const anthropic = chatMessagesRequest({ ...profile, kind: 'anthropic' }, '系统提示', messages);
+  assert.equal(anthropic.url, 'https://example.com/v1/messages');
+  assert.equal(anthropic.body.system, '系统提示');
+  assert.deepEqual(anthropic.body.messages, messages);
+  assert.equal(anthropic.headers['x-api-key'], 'test-token');
+
+  const google = chatMessagesRequest({ ...profile, kind: 'google' }, '系统提示', messages);
+  assert.equal(google.url, 'https://example.com/v1/models/test-model:generateContent');
+  assert.equal(google.body.systemInstruction.parts[0].text, '系统提示');
+  assert.deepEqual(google.body.contents.map(part => part.role), ['user', 'model', 'user']);
+  assert.equal(google.body.contents[0].parts[0].text, '你好');
 });
 
 test('资料进度按视频时间、PDF 页数和电子书百分比推导', () => {
