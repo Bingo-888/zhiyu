@@ -1,0 +1,263 @@
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '可选自定义 Tag（留空则按 package.json 版本自动生成）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.base.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: 计算发布版本与 Tag
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      target_sha: ${{ steps.meta.outputs.target_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: 解析版本号与 Release Tag
+        id: meta
+        env:
+          CUSTOM_TAG: ${{ inputs.tag_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TARGET_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [ -z "$version" ]; then
+            echo "package.json 中的 version 为空" >&2
+            exit 1
+          fi
+
+          tag_exists() {
+            local status=0
+            git ls-remote --exit-code --tags origin "refs/tags/$1" >/dev/null 2>&1 || status=$?
+            case "$status" in
+              0) return 0 ;;
+              2) return 1 ;;
+              *) echo "查询远程 Tag 失败 (exit=$status): $1" >&2; exit "$status" ;;
+            esac
+          }
+
+          if [ -n "${CUSTOM_TAG:-}" ]; then
+            tag="$CUSTOM_TAG"
+            if tag_exists "$tag"; then
+              echo "指定的 Tag 已存在: $tag" >&2
+              exit 1
+            fi
+          else
+            base_tag="v${version}"
+            if ! tag_exists "$base_tag"; then
+              tag="$base_tag"
+            elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+              candidate="${base_tag}-pr.${PR_NUMBER}"
+              if tag_exists "$candidate"; then
+                tag="${candidate}-${TARGET_SHA:0:7}"
+              else
+                tag="$candidate"
+              fi
+            else
+              candidate="${base_tag}-build.${RUN_NUMBER}"
+              if tag_exists "$candidate"; then
+                tag="${candidate}-${TARGET_SHA:0:7}"
+              else
+                tag="$candidate"
+              fi
+            fi
+          fi
+
+          echo "解析结果: version=$version tag=$tag target_sha=$TARGET_SHA"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "target_sha=$TARGET_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows ZIP
+    needs: prepare
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      - name: 单元测试
+        run: npm test
+      - name: 打包 Windows ZIP
+        run: npm run package:windows
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-windows
+          path: release/Zhiyu-*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android APK
+    needs: prepare
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 运行器镜像里没有把 cmdline-tools 加进 PATH，直接调用 sdkmanager 会 command not found。
+      # 这里按 ANDROID_HOME 定位，并显式安装 compileSdk/targetSdk 34 需要的组件。
+      - name: 准备 Android SDK
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            for candidate in \
+              "$sdk_root/cmdline-tools/latest/bin/sdkmanager" \
+              "$sdk_root/cmdline-tools/bin/sdkmanager" \
+              "$sdk_root/tools/bin/sdkmanager"; do
+              if [ -x "$candidate" ]; then
+                sdkmanager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$sdkmanager" ]; then
+            echo "未找到 sdkmanager，Android SDK 可能未安装" >&2
+            exit 1
+          fi
+          echo "使用 sdkmanager: $sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+
+      - name: 缓存 Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: 安装依赖
+        run: npm ci
+      - name: 单元测试
+        run: npm test
+      - name: 构建 Android 调试 APK
+        run: npm run package:android
+      - name: 整理 APK 产物名称
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-assets/Zhiyu-${APP_VERSION}-android-debug.apk"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-android
+          path: release-assets/Zhiyu-*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 GitHub Release
+    needs: [prepare, windows, android]
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
+
+      - name: 下载 Windows 产物
+        uses: actions/download-artifact@v5
+        with:
+          name: release-windows
+          path: release-artifacts
+
+      - name: 下载 Android 产物
+        uses: actions/download-artifact@v5
+        with:
+          name: release-android
+          path: release-artifacts
+
+      - name: 生成校验文件并创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_SHA: ${{ needs.prepare.outputs.target_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          sha256sum Zhiyu-* > SHA256SUMS.txt
+          ls -la
+          cat SHA256SUMS.txt
+
+          win_zip="$(basename "$(ls Zhiyu-*.zip | head -n 1)")"
+          apk_file="$(basename "$(ls Zhiyu-*.apk | head -n 1)")"
+
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            notes="$(printf '关联 PR: #%s %s (@%s)\n应用版本: %s\n\n### 交付产物\n- `%s`: Windows 免安装压缩包\n- `%s`: Android 调试安装包（未配置发布签名）\n- `SHA256SUMS.txt`: 产物 SHA-256 校验和' \
+              "$PR_NUMBER" "$PR_TITLE" "$PR_AUTHOR" "$APP_VERSION" "$win_zip" "$apk_file")"
+          else
+            notes="$(printf '手动触发发布\n应用版本: %s\n\n### 交付产物\n- `%s`: Windows 免安装压缩包\n- `%s`: Android 调试安装包（未配置发布签名）\n- `SHA256SUMS.txt`: 产物 SHA-256 校验和' \
+              "$APP_VERSION" "$win_zip" "$apk_file")"
+          fi
+
+          gh release create "$TAG" \
+            --target "$TARGET_SHA" \
+            --title "知屿 ${TAG}" \
+            --generate-notes \
+            --notes "$notes" \
+            Zhiyu-* SHA256SUMS.txt
