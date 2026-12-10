@@ -3,6 +3,7 @@ import {
 } from './ui.js';
 import { executeProjectOperation } from './project-store.js';
 import {
+  MAX_CARD_BASIS_LENGTH,
   MAX_CARD_TEXT_LENGTH,
   MAX_DECK_TITLE_LENGTH,
   cardDueLabel,
@@ -124,7 +125,14 @@ function cardFieldsMarkup(card) {
   return '<label>正面<textarea name="front" rows="3" maxlength="' + MAX_CARD_TEXT_LENGTH
     + '" required autocomplete="off" placeholder="问题或提示">' + html(card?.front || '') + '</textarea></label>'
     + '<label>背面<textarea name="back" rows="3" maxlength="' + MAX_CARD_TEXT_LENGTH
-    + '" required autocomplete="off" placeholder="答案或解释">' + html(card?.back || '') + '</textarea></label>';
+    + '" required autocomplete="off" placeholder="答案或解释">' + html(card?.back || '') + '</textarea></label>'
+    // 只有 AI 生成的卡片带依据；编辑时可以修正引用的位置，或清空后隐藏依据行。
+    + (card?.basis
+      ? '<label>依据<input name="basis" type="text" maxlength="' + MAX_CARD_BASIS_LENGTH
+        + '" autocomplete="off" value="' + html(card.basis) + '"></label>'
+        + '<p class="muted smaller">AI 生成卡片时引用的资料位置，可以改成正确的页码、章节或时间点，'
+        + '清空后不再显示依据。</p>'
+      : '');
 }
 
 export function openCardModal(project, state, refresh, { deck = null, card = null } = {}) {
@@ -152,7 +160,11 @@ export function openCardModal(project, state, refresh, { deck = null, card = nul
         const op = { type: 'card.update', cardId: card.id };
         if (front.trim() !== card.front) op.front = front;
         if (back.trim() !== card.back) op.back = back;
-        if (!Object.hasOwn(op, 'front') && !Object.hasOwn(op, 'back')) return;
+        if (data.has('basis')) {
+          const basis = String(data.get('basis') || '').trim();
+          if (basis !== (card.basis || '')) op.basis = basis;
+        }
+        if (!Object.hasOwn(op, 'front') && !Object.hasOwn(op, 'back') && !Object.hasOwn(op, 'basis')) return;
         await executeProjectOperation(state, op);
         notice('已保存卡片');
       } else {

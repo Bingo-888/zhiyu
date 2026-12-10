@@ -1689,38 +1689,42 @@ async function browse(page, destination) {
   assert.equal(await assistant.locator('.assistant-operation.is-ok', { hasText: '第四章 线性变换' }).count(), 1,
     'AI 生成的章节应显示在对话里');
 
-  // AI 生成牌组与卡片：先建牌组任务点，再批量写入带依据的卡片；重复卡片被跳过。
+  // AI 生成牌组与卡片：为一个还没有资料的章节建牌组任务点，再批量写入带依据的卡片；
+  // 重复卡片被跳过，生成的卡片可以在卡片页继续编辑依据和删除。
   mockAi.replies.push(JSON.stringify({
-    reply: '为「第四章 线性变换」建一个词汇牌组。',
-    operations: [{
-      type: 'taskPoint.create',
-      chapterId: 'ai-outline-1',
-      id: 'ai-deck-tp',
-      taskType: 'deck',
-      title: '第四章词汇',
-    }],
+    reply: '先建「第五章 特征值」和它的词汇牌组。',
+    operations: [
+      { type: 'chapter.create', id: 'ai-cards-ch', title: '第五章 特征值' },
+      {
+        type: 'taskPoint.create',
+        chapterId: 'ai-cards-ch',
+        id: 'ai-deck-tp',
+        taskType: 'deck',
+        title: '第五章词汇',
+      },
+    ],
   }));
   mockAi.replies.push(JSON.stringify({
     reply: '为这个牌组生成了 2 张卡片，另有 1 张重复卡片已跳过；'
-      + '「第四章 线性变换」还没有可读取的资料，卡片依据是章节标题。',
+      + '「第五章 特征值」还没有资料，卡片依据是章节标题。',
     operations: [{
       type: 'card.createMany',
       taskPointId: 'ai-deck-tp',
       cards: [
-        { front: '什么是线性变换？', back: '保持向量加法与数乘的映射。', basis: '章节标题：第四章 线性变换' },
-        { front: '线性变换的矩阵表示？', back: '选定基后可以用矩阵表示。', basis: '章节标题：第四章 线性变换' },
-        { front: '什么是线性变换？', back: '保持向量加法与数乘的映射。', basis: '章节标题：第四章 线性变换' },
+        { front: '什么是特征值？', back: '使 Av = λv 成立的标量 λ。', basis: '章节标题：第五章 特征值' },
+        { front: '特征值的几何意义？', back: '变换后方向不变的向量对应的缩放倍数。', basis: '章节标题：第五章 特征值' },
+        { front: '什么是特征值？', back: '使 Av = λv 成立的标量 λ。', basis: '章节标题：第五章 特征值' },
       ],
     }],
   }));
   mockAi.replies.push(JSON.stringify({ reply: '牌组和卡片已经写入项目。', operations: [] }));
-  await assistant.getByLabel('向 AI 学习助手发送消息').fill('为第四章生成词汇卡片');
+  await assistant.getByLabel('向 AI 学习助手发送消息').fill('为第五章生成词汇卡片');
   await assistant.getByRole('button', { name: '发送', exact: true }).click();
   await assistantThread.getByText('牌组和卡片已经写入项目。').waitFor();
   const generateResult = assistant.locator('.assistant-operation.is-ok', { hasText: '生成卡片' });
   await generateResult.waitFor();
   const generateText = await generateResult.textContent();
-  assert.match(generateText, /第四章词汇/, '对话里应显示牌组名称');
+  assert.match(generateText, /第五章词汇/, '对话里应显示牌组名称');
   assert.match(generateText, /新增 2 张卡片/, '对话里应显示新增卡片数量');
   assert.match(generateText, /跳过 1 张重复卡片/, '重复卡片应被跳过');
   assert.equal(await assistant.locator('.assistant-confirm').count(), 0,
@@ -1732,16 +1736,29 @@ async function browse(page, destination) {
   // 卡片页：AI 生成的卡片直接入库，并显示生成依据。
   await page.getByRole('link', { name: '更多', exact: true }).click();
   await page.locator('.more-card[href$="/cards"]').click();
-  const aiDeckGroup = page.locator('.deck-group', { hasText: '第四章词汇' });
+  const aiDeckGroup = page.locator('.deck-group', { hasText: '第五章词汇' });
   await aiDeckGroup.waitFor();
   assert.match(await aiDeckGroup.textContent(), /共 2 张卡片/, 'AI 生成的卡片应写入牌组');
-  const aiCardRow = aiDeckGroup.locator('.card-row', { hasText: '什么是线性变换？' });
+  const aiCardRow = aiDeckGroup.locator('.card-row', { hasText: '什么是特征值？' });
   await aiCardRow.waitFor();
-  assert.match(await aiCardRow.textContent(), /依据：章节标题：第四章 线性变换/, '卡片应显示生成依据');
-  assert.equal(await aiCardRow.getByRole('button', { name: /编辑卡片/ }).count(), 1,
-    'AI 生成的卡片可以继续编辑');
-  assert.equal(await aiCardRow.getByRole('button', { name: /删除卡片/ }).count(), 1,
-    'AI 生成的卡片可以删除');
+  assert.match(await aiCardRow.textContent(), /依据：章节标题：第五章 特征值/, '卡片应显示生成依据');
+
+  // 生成的卡片可以编辑：修正依据后卡片页立即更新。
+  await aiCardRow.getByRole('button', { name: /编辑卡片/ }).click();
+  const editCardDialog = page.getByRole('dialog');
+  await editCardDialog.getByLabel('依据').fill('章节标题：第五章 特征值（已核对）');
+  await editCardDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await editCardDialog.waitFor({ state: 'hidden' });
+  await aiDeckGroup.locator('.card-row', { hasText: '依据：章节标题：第五章 特征值（已核对）' }).waitFor();
+
+  // 生成的卡片可以删除：删除后牌组数量同步更新。
+  const secondCardRow = aiDeckGroup.locator('.card-row', { hasText: '特征值的几何意义？' });
+  await secondCardRow.getByRole('button', { name: /删除卡片/ }).click();
+  const deleteCardDialog = page.getByRole('dialog');
+  await deleteCardDialog.getByRole('button', { name: '删除', exact: true }).click();
+  await deleteCardDialog.waitFor({ state: 'hidden' });
+  await secondCardRow.waitFor({ state: 'detached' });
+  assert.match(await aiDeckGroup.textContent(), /共 1 张卡片/, '删除后牌组卡片数量应减少');
 
   await page.getByRole('link', { name: '目录', exact: true }).click();
   await page.locator('.outline-title', { hasText: '第三章 向量空间' }).waitFor();
@@ -1770,10 +1787,10 @@ async function browse(page, destination) {
     db.close();
     return cards.map(card => ({ front: card.front, basis: card.basis }));
   });
-  const generatedCards = storedAiCards.filter(card => /线性变换/.test(card.front));
-  assert.equal(generatedCards.length, 2, '刷新后 AI 生成的卡片应仍在存储里');
-  assert.ok(generatedCards.every(card => card.basis === '章节标题：第四章 线性变换'),
-    '刷新后卡片的生成依据应仍然保留');
+  const generatedCards = storedAiCards.filter(card => /特征值/.test(card.front));
+  assert.equal(generatedCards.length, 1, '刷新后 AI 生成且保留下来的卡片应仍在存储里');
+  assert.equal(generatedCards[0].basis, '章节标题：第五章 特征值（已核对）',
+    '刷新后卡片被修正过的依据应仍然保留');
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   await assistant.waitFor({ state: 'visible' });
   await assistantThread.getByText('按讲义把目录拆成两章').waitFor();
@@ -1878,7 +1895,7 @@ async function browse(page, destination) {
     + 'manual outline create/reject/rename/delete/refresh, '
     + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles, '
     + 'generating an outline from selected sources with skipped scanned PDF and conversation management, '
-    + 'AI generating a deck and deduplicated cards with a cited basis, '
+    + 'AI generating a deck with deduplicated, cited cards that can be edited and deleted, '
     + 'project permission modes with persisted default and delete confirm/cancel, one-step undo, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }

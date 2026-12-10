@@ -660,11 +660,16 @@ async function assertHierarchy(page, matrix, route) {
       cards: document.querySelectorAll('#content .card-row').length,
       states: [...document.querySelectorAll('#content .card-row .card-state')]
         .map(node => node.textContent || ''),
+      basis: [...document.querySelectorAll('#content .card-row .card-basis')]
+        .map(node => node.textContent || ''),
     }));
     if (decks.groups !== 1) reportFailure(matrix, '卡片页应按牌组分组，实际 ' + decks.groups + ' 个牌组');
     if (decks.cards !== 4) reportFailure(matrix, '卡片页应列出 4 张卡片，实际 ' + decks.cards);
     if (!decks.states.some(text => /新卡片|待复习|未到期|已暂停/.test(text))) {
       reportFailure(matrix, '卡片行应显示到期状态');
+    }
+    if (decks.basis.length !== 1 || !/依据：第 3 页/.test(decks.basis[0])) {
+      reportFailure(matrix, 'AI 生成的卡片应显示依据行，实际 ' + JSON.stringify(decks.basis));
     }
   }
   if (route.startsWith('detail/')) {

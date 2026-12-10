@@ -106,7 +106,7 @@ export const OPERATION_SPECS = {
   // 删除牌组会带走卡片和对应的 deck 任务点，按危险操作处理。
   'deck.delete': { danger: true, label: '删除牌组' },
   'card.create': { danger: false, label: '新增卡片' },
-  'card.createMany': { danger: false, label: '批量新增卡片' },
+  'card.createMany': { danger: false, label: '生成卡片' },
   'card.import': { danger: false, label: '导入卡片' },
   'card.update': { danger: false, label: '编辑卡片' },
   'card.suspend': { danger: false, label: '暂停或恢复卡片' },
@@ -1462,9 +1462,29 @@ function handleUpdateCard(state, op, now) {
     changed = changed || checked.text !== back;
     back = checked.text;
   }
-  if (!changed) return fail(op, 'NO_CHANGE', '没有需要保存的修改');
+  // AI 生成卡片的依据可以修正或清空；清空后不再显示依据行。
+  let basis = typeof found.card.basis === 'string' ? found.card.basis : undefined;
+  let basisChanged = false;
+  if (Object.hasOwn(op, 'basis')) {
+    if (op.basis !== null && op.basis !== undefined && typeof op.basis !== 'string') {
+      return fail(op, 'INVALID_CARD_BASIS', '卡片依据格式无效');
+    }
+    const raw = typeof op.basis === 'string' ? op.basis : '';
+    if (!raw.trim()) {
+      basisChanged = basis !== undefined;
+      basis = undefined;
+    } else {
+      const checked = validateCardBasis(raw);
+      if (!checked.ok) return fail(op, checked.code, checked.error);
+      basisChanged = checked.text !== basis;
+      basis = checked.text;
+    }
+  }
+  if (!changed && !basisChanged) return fail(op, 'NO_CHANGE', '没有需要保存的修改');
 
   const card = { ...found.card, front, back, updatedAt: now };
+  if (basis === undefined) delete card.basis;
+  else card.basis = basis;
   const nextState = collectionSnapshot(state);
   nextState.cards = replaceRecords(nextState.cards, [card]);
   const changes = emptyChanges();

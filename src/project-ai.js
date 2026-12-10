@@ -23,7 +23,7 @@ import {
   normalizePermissionMode,
   projectPermissionMode,
 } from './project-ops.js';
-import { validateCardBasis, validateCardText } from './decks.js';
+import { deckCards, deckOfTaskPoint, validateCardBasis, validateCardText } from './decks.js';
 import { MAX_REVIEW_REASON_LENGTH, newMessage } from './conversations.js';
 import { chatMessagesRequest, responseText } from './ai.js';
 import { normalizeReadRequest, MAX_READ_PAGES, MAX_READ_CHARS } from './source-reading.js';
@@ -606,7 +606,7 @@ function outlineLines(state, projectId) {
         const source = sources.get(taskPoint?.material?.sourceId) || null;
         const goal = taskPoint?.type === 'material' ? formatMaterialGoal(source, taskPoint.material) : '';
         const cardCount = taskPoint?.type === 'deck'
-          ? asArray(state?.cards).filter(card => card?.deckId === taskPoint.deckId).length
+          ? deckCards(state?.cards, deckOfTaskPoint(state?.decks, taskPoint)?.id).length
           : 0;
         lines.push('   - 任务点 ' + (taskIndex + 1) + '「' + textOf(taskPoint?.title) + '」［任务点 id: '
           + textOf(taskPoint?.id) + '］类型：' + taskPointTypeLabel(taskPoint?.type)
@@ -712,6 +712,8 @@ export function assistantSystemPrompt(context, permissionMode = DEFAULT_PERMISSI
     + '- 用户要求生成牌组或卡片时：先用 taskPoint.create 创建 taskType 为 deck 的牌组任务点，'
     + '再用 card.createMany 把卡片写进这个牌组任务点（同一批里可以先建任务点再写入）。'
     + '目录里已有合适的牌组任务点时，直接向它生成卡片，不要重复创建牌组。\n'
+    + '- 生成卡片之前，先用 source.read 读取章节里资料任务点引用的资料，再依据读到的内容生成；'
+    + '只有章节没有资料、或资料没有可读文本时，才可以按章节标题生成，并在依据里写明。\n'
     + '- 每张卡片都必须写明 basis（依据）：读过资料时写页码、电子书章节或视频时间点；'
     + '没有可读文本时可以按章节标题或任务点名称生成，但 basis 要写「章节标题：…」或「任务点：…」，'
     + '并在回复里说明没有可读文本。不要编造资料里没有的内容作为依据。\n'
@@ -837,9 +839,8 @@ function describeOutcome(op, outcome) {
     case 'taskPoint.create': {
       const title = textOf(outcome.taskPoint?.title);
       const id = textOf(outcome.taskPoint?.id);
-      const deckId = textOf(outcome.deck?.id);
-      return deckId
-        ? '牌组任务点「' + title + '」（任务点 id: ' + id + '，牌组 id: ' + deckId + '）'
+      return outcome.taskPoint?.type === 'deck'
+        ? '牌组任务点「' + title + '」（任务点 id: ' + id + '，牌组 id: ' + textOf(outcome.deck?.id) + '）'
         : '任务点「' + title + '」（id: ' + id + '）';
     }
     case 'taskPoint.update':

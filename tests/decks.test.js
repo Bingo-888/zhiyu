@@ -202,6 +202,42 @@ test('card.create 校验正反面、生成 FSRS 初始调度并归属牌组', ()
   assert.equal(validateCardText('  ', '正面').error, '请填写卡片正面');
 });
 
+test('card.update 可以修正或清空 AI 生成卡片的依据', () => {
+  const created = createDeckTaskPoint(deckState());
+  const added = applyProjectOperation(created.nextState, {
+    type: 'card.createMany', taskPointId: created.taskPoint.id,
+    cards: [{ front: '问', back: '答', basis: '第 2 页' }],
+  }, { now: 3000 });
+  assert.equal(added.ok, true, added.error);
+  const card = added.cards[0];
+
+  const rebased = applyProjectOperation(added.nextState, {
+    type: 'card.update', cardId: card.id, basis: ' 第 3 页 ',
+  }, { now: 4000 });
+  assert.equal(rebased.ok, true, rebased.error);
+  assert.equal(rebased.card.basis, '第 3 页');
+  assert.equal(rebased.card.front, '问');
+  assert.equal(rebased.card.updatedAt, 4000);
+
+  const cleared = applyProjectOperation(rebased.nextState, {
+    type: 'card.update', cardId: card.id, basis: '   ',
+  }, { now: 5000 });
+  assert.equal(cleared.ok, true, cleared.error);
+  assert.equal(Object.hasOwn(cleared.card, 'basis'), false, '清空依据后不再保存该字段');
+  assert.equal(cleared.card.front, '问');
+
+  const unchanged = applyProjectOperation(added.nextState, {
+    type: 'card.update', cardId: card.id, basis: '第 2 页',
+  }, { now: 6000 });
+  assert.equal(unchanged.code, 'NO_CHANGE');
+
+  const tooLong = applyProjectOperation(added.nextState, {
+    type: 'card.update', cardId: card.id, basis: 'x'.repeat(MAX_CARD_BASIS_LENGTH + 1),
+  }, { now: 7000 });
+  assert.equal(tooLong.ok, false);
+  assert.equal(tooLong.code, 'INVALID_CARD_BASIS');
+});
+
 test('card.update 修改正反面，card.suspend 暂停与恢复，card.delete 需要确认', () => {
   const created = createDeckTaskPoint(deckState());
   const added = addCard(created.nextState, created.deck.id);

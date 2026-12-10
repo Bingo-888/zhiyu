@@ -527,6 +527,7 @@ test('系统提示要求生成卡片时先建牌组任务点，并写明每张�
   assert.match(prompt, /deck/);
   assert.match(prompt, /依据|basis/);
   assert.match(prompt, /章节标题/, '没有可读文本时可以按章节标题生成，但要标注依据');
+  assert.match(prompt, /生成卡片之前，先用 source\.read 读取/, '有资料时先读取再生成卡片');
   assert.match(prompt, /跳过/, '提示模型重复卡片会被跳过');
   assert.match(prompt, /牌组名称/);
   assert.match(prompt, /数量/);
