@@ -108,6 +108,8 @@ cards[0].schedule.due = new Date(now - 2 * day).toISOString();
 cards[1].schedule.due = new Date(now - 3 * hour).toISOString();
 cards[2].schedule.due = new Date(now + 2 * day).toISOString();
 cards[3].schedule.due = new Date(now + 6 * day).toISOString();
+// AI 生成的卡片带「依据」，审计矩阵里也要出现这一行。
+cards[0].basis = '第 3 页';
 
 const seedPayload = {
   version: 4,

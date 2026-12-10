@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_CARD_BASIS_LENGTH,
   MAX_CARD_TEXT_LENGTH,
   MAX_DECK_TITLE_LENGTH,
   cardDueLabel,
@@ -10,11 +11,14 @@ import {
   deckProgress,
   nextDueCard,
   sortDecks,
+  validateCardBasis,
   validateCardText,
   validateDeckTitle,
 } from '../src/decks.js';
 import {
+  MAX_GENERATED_CARDS,
   applyProjectOperation,
+  createProjectExecutor,
   inverseProjectChanges,
   isDangerousOperation,
 } from '../src/project-ops.js';
@@ -239,6 +243,119 @@ test('card.update 修改正反面，card.suspend 暂停与恢复，card.delete �
   assert.deepEqual(deleted.changes.remove.cards, [card.id]);
   assert.deepEqual(deleted.nextState.cards, []);
   assert.equal(applyProjectOperation(added.nextState, { type: 'card.delete', cardId: 'missing' }).code, 'CARD_NOT_FOUND');
+});
+
+test('card.createMany 为牌组任务点批量写入带依据的卡片，并跳过重复卡片', () => {
+  const created = createDeckTaskPoint(deckState());
+  const state = created.nextState;
+  const cards = [
+    { front: '  什么是行列式？ ', back: ' 一个数表 ', basis: ' 第 2 页 ' },
+    { front: '行列式的性质？', back: '互换两行变号', basis: '章节标题：第一章 行列式' },
+    // 正反面与第一张相同：按内容去重，不再写入第二张。
+    { front: '什么是行列式？', back: '一个数表', basis: '第 2 页' },
+  ];
+  const outcome = applyProjectOperation(state, {
+    type: 'card.createMany', taskPointId: created.taskPoint.id, cards,
+  }, { now: 3000 });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(outcome.danger, false, '批量生成卡片不是危险操作');
+  assert.equal(outcome.cards.length, 2);
+  assert.equal(outcome.skipped, 1);
+  assert.equal(outcome.deck.id, created.deck.id);
+  assert.equal(outcome.taskPoint.id, created.taskPoint.id);
+  assert.equal(outcome.cards[0].front, '什么是行列式？', '正反面与依据都应去掉首尾空白');
+  assert.equal(outcome.cards[0].back, '一个数表');
+  assert.equal(outcome.cards[0].basis, '第 2 页');
+  assert.equal(outcome.cards[0].projectId, 'p1');
+  assert.equal(outcome.cards[0].deckId, created.deck.id);
+  assert.equal(outcome.cards[0].createdAt, 3000);
+  assert.equal(outcome.cards[0].schedule.state, 0);
+  assert.deepEqual(outcome.changes.put.cards.map(card => card.id), outcome.cards.map(card => card.id));
+  assert.equal(outcome.changes.put.decks[0].updatedAt, 3000);
+  assert.deepEqual(outcome.nextState.cards.map(card => card.front), ['什么是行列式？', '行列式的性质？']);
+
+  // 同一批全部重复时仍然成功，但不写入任何卡片。
+  const repeated = applyProjectOperation(outcome.nextState, {
+    type: 'card.createMany', taskPointId: created.taskPoint.id, cards,
+  }, { now: 4000 });
+  assert.equal(repeated.ok, true, repeated.error);
+  assert.equal(repeated.cards.length, 0);
+  assert.equal(repeated.skipped, 3);
+  assert.equal(repeated.changes.put.cards, undefined);
+  assert.equal(repeated.nextState.cards.length, 2);
+
+  // 其他牌组的同名卡片不算重复：去重只看目标牌组。
+  const secondDeck = createDeckTaskPoint(deckState(), { chapterId: 'ch2', title: '第二章词汇', now: 4500 });
+  const isolated = applyProjectOperation(secondDeck.nextState, {
+    type: 'card.createMany', taskPointId: secondDeck.taskPoint.id,
+    cards: [{ front: '什么是行列式？', back: '一个数表', basis: '第 2 页' }],
+  }, { now: 5000 });
+  assert.equal(isolated.cards.length, 1);
+
+  const failures = [
+    [{ taskPointId: created.taskPoint.id, cards: [] }, 'INVALID_CARDS'],
+    [{ taskPointId: created.taskPoint.id }, 'INVALID_CARDS'],
+    [{ taskPointId: 'missing', cards: [{ front: '一', back: '二', basis: '第 1 页' }] }, 'TASK_POINT_NOT_FOUND'],
+    [{ taskPointId: created.taskPoint.id, cards: [{ front: ' ', back: '二', basis: '第 1 页' }] }, 'INVALID_CARD_TEXT'],
+    [{ taskPointId: created.taskPoint.id, cards: [{ front: '一', back: '二' }] }, 'INVALID_CARD_BASIS'],
+    [{
+      taskPointId: created.taskPoint.id,
+      cards: [{ front: '一', back: '二', basis: 'x'.repeat(MAX_CARD_BASIS_LENGTH + 1) }],
+    }, 'INVALID_CARD_BASIS'],
+    [{
+      taskPointId: created.taskPoint.id,
+      cards: Array.from({ length: MAX_GENERATED_CARDS + 1 }, (_, index) => ({
+        front: '正面 ' + index, back: '背面', basis: '第 1 页',
+      })),
+    }, 'TOO_MANY_CARDS'],
+  ];
+  for (const [op, code] of failures) {
+    const failed = applyProjectOperation(state, { type: 'card.createMany', ...op }, { now: 6000 });
+    assert.equal(failed.ok, false, code);
+    assert.equal(failed.code, code);
+  }
+
+  // 资料任务点不能直接写入卡片，必须先创建牌组任务点。
+  const materialState = deckState({
+    sources: [{
+      id: 'pdf1', projectId: 'p1', kind: 'pdf', title: '讲义', filename: 'a.pdf',
+      size: 10, pageCount: 20, created: 1000, updatedAt: 1000,
+    }],
+    taskPoints: [{
+      id: 'tp-material', projectId: 'p1', chapterId: 'ch1', title: '读讲义', order: 0, type: 'material',
+      material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 }, target: { percent: 100 } },
+      completedAt: null, createdAt: 1000, updatedAt: 1000,
+    }],
+  });
+  const wrongType = applyProjectOperation(materialState, {
+    type: 'card.createMany', taskPointId: 'tp-material',
+    cards: [{ front: '一', back: '二', basis: '第 1 页' }],
+  }, { now: 7000 });
+  assert.equal(wrongType.ok, false);
+  assert.equal(wrongType.code, 'INVALID_TASK_POINT_TYPE');
+  assert.match(wrongType.error, /牌组/);
+
+  assert.equal(isDangerousOperation({ type: 'card.createMany' }), false);
+  assert.equal(validateCardBasis('  ').error, '请填写卡片依据');
+  assert.equal(validateCardBasis(' 第 3 页 ').text, '第 3 页');
+});
+
+test('card.createMany 写入的卡片可以一步撤销', async () => {
+  const runOperation = createProjectExecutor();
+  const created = createDeckTaskPoint(deckState());
+  const state = created.nextState;
+  const outcome = await runOperation(state, {
+    type: 'card.createMany', taskPointId: created.taskPoint.id,
+    cards: [{ front: '一', back: '1', basis: '第 1 页' }, { front: '二', back: '2', basis: '第 2 页' }],
+  }, { now: 3000 });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(state.cards.length, 2);
+  assert.deepEqual(outcome.undo.remove.cards.sort(), outcome.cards.map(card => card.id).sort());
+  assert.deepEqual(outcome.undo.put.decks.map(deck => deck.id), [created.deck.id]);
+
+  await runOperation(state, { type: 'project.undo', projectId: 'p1', steps: [outcome.undo] }, { now: 4000 });
+  assert.deepEqual(state.cards, []);
+  assert.equal(state.decks[0].updatedAt, created.deck.updatedAt, '撤销后牌组更新时间回到写入前');
 });
 
 test('taskPoint.update 同步牌组名称，牌组任务点不能设置资料范围', () => {

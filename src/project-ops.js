@@ -19,6 +19,7 @@ import {
   linkedDeckRecords,
   normalizeCardSchedule,
   normalizeReviewLogs,
+  validateCardBasis,
   validateCardText,
   validateDeckTitle,
 } from './decks.js';
@@ -63,6 +64,8 @@ export const UNDOABLE_COLLECTIONS = Object.freeze(['projects', 'chapters', 'task
 export const MAX_UNDO_STEPS = 32;
 // Anki 导入一次最多写入的卡片数；更大的文件请拆分成多个牌组导入。
 export const MAX_IMPORTED_CARDS = 2000;
+// AI 一次最多生成的卡片数；更多内容请拆成多批，方便用户逐批核对。
+export const MAX_GENERATED_CARDS = 50;
 const MAX_CARD_TAGS = 20;
 const MAX_ANKI_KEY_LENGTH = 300;
 
@@ -103,6 +106,7 @@ export const OPERATION_SPECS = {
   // 删除牌组会带走卡片和对应的 deck 任务点，按危险操作处理。
   'deck.delete': { danger: true, label: '删除牌组' },
   'card.create': { danger: false, label: '新增卡片' },
+  'card.createMany': { danger: false, label: '批量新增卡片' },
   'card.import': { danger: false, label: '导入卡片' },
   'card.update': { danger: false, label: '编辑卡片' },
   'card.suspend': { danger: false, label: '暂停或恢复卡片' },
@@ -1391,13 +1395,14 @@ function handleDeleteDeck(state, op, now) {
   });
 }
 
-function newCardRecord({ id, projectId, deckId, front, back, now }) {
+function newCardRecord({ id, projectId, deckId, front, back, basis = '', now }) {
   return {
     id,
     projectId,
     deckId,
     front,
     back,
+    ...(basis ? { basis } : {}),
     suspended: false,
     schedule: emptyCardSchedule(now),
     reviews: [],
@@ -1568,6 +1573,79 @@ function importedCardRecord(raw, { projectId, deckId, now }) {
       updatedAt: now,
     },
   };
+}
+
+/**
+ * 为牌组任务点批量写入 AI 生成的卡片：每张卡片都必须写明依据，正反面与目标
+ * 牌组里已有卡片重复时跳过，不会生成重复内容。
+ */
+function handleCreateManyCards(state, op, now) {
+  const found = findTaskPoint(state, op.taskPointId);
+  if (!found.ok) return fail(op, found.code, found.error);
+  if (found.taskPoint.type !== 'deck') {
+    return fail(op, 'INVALID_TASK_POINT_TYPE', '只有牌组任务点可以生成卡片');
+  }
+  const deck = deckOfTaskPoint(state.decks, found.taskPoint);
+  if (!deck) return fail(op, 'DECK_NOT_FOUND', '找不到任务点对应的牌组');
+  if (!Array.isArray(op.cards) || !op.cards.length) {
+    return fail(op, 'INVALID_CARDS', '没有可新增的卡片');
+  }
+  if (op.cards.length > MAX_GENERATED_CARDS) {
+    return fail(op, 'TOO_MANY_CARDS', '一次最多生成 ' + MAX_GENERATED_CARDS + ' 张卡片，请分批生成');
+  }
+
+  const signatures = new Set(asArray(state.cards)
+    .filter(card => card?.deckId === deck.id)
+    .map(projectCardSignature));
+  const cards = [];
+  let skipped = 0;
+  for (const raw of op.cards) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return fail(op, 'INVALID_CARDS', '卡片内容无效');
+    }
+    const front = validateCardText(raw.front, '正面');
+    if (!front.ok) return fail(op, front.code, front.error);
+    const back = validateCardText(raw.back, '背面');
+    if (!back.ok) return fail(op, back.code, back.error);
+    const basis = validateCardBasis(raw.basis);
+    if (!basis.ok) return fail(op, basis.code, basis.error);
+    const signature = projectCardSignature({ front: front.text, back: back.text });
+    if (signatures.has(signature)) {
+      skipped += 1;
+      continue;
+    }
+    signatures.add(signature);
+    cards.push(newCardRecord({
+      id: generateId(),
+      projectId: found.taskPoint.projectId,
+      deckId: deck.id,
+      front: front.text,
+      back: back.text,
+      basis: basis.text,
+      now,
+    }));
+  }
+
+  const nextState = collectionSnapshot(state);
+  const changes = emptyChanges();
+  // 全部重复时仍然成功：模型能从中看出这次没有新增卡片，界面也不会报错。
+  if (!cards.length) {
+    return succeed(op, {
+      nextState,
+      changes,
+      result: { deck, taskPoint: found.taskPoint, cards, skipped },
+    });
+  }
+  const updatedDeck = { ...deck, updatedAt: now };
+  nextState.cards = [...nextState.cards, ...cards];
+  nextState.decks = replaceRecords(nextState.decks, [updatedDeck]);
+  changes.put.cards = cards;
+  changes.put.decks = [updatedDeck];
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { deck: updatedDeck, taskPoint: found.taskPoint, cards, skipped },
+  });
 }
 
 function handleImportCards(state, op, now) {
@@ -1888,6 +1966,8 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleDeleteDeck(state, op, now);
     case 'card.create':
       return handleCreateCard(state, op, now);
+    case 'card.createMany':
+      return handleCreateManyCards(state, op, now);
     case 'card.import':
       return handleImportCards(state, op, now);
     case 'card.update':

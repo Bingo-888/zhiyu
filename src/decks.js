@@ -10,6 +10,7 @@ import { createEmptyCard } from 'ts-fsrs';
 
 export const MAX_DECK_TITLE_LENGTH = 120;
 export const MAX_CARD_TEXT_LENGTH = 2000;
+export const MAX_CARD_BASIS_LENGTH = 300;
 
 const NEW_STATE = 0;
 
@@ -65,6 +66,21 @@ export function validateCardText(rawText, label = '内容') {
   const text = rawText.trim();
   if (text.length > MAX_CARD_TEXT_LENGTH) {
     return fail('INVALID_CARD_TEXT', '卡片' + label + '不能超过 ' + MAX_CARD_TEXT_LENGTH + ' 个字');
+  }
+  return { ok: true, text };
+}
+
+/**
+ * 校验卡片依据：AI 生成的卡片必须写明出自资料的哪一页 / 哪一章 / 哪个时间点，
+ * 没有可读文本时写明依据的是章节标题或任务点名称。
+ */
+export function validateCardBasis(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) {
+    return fail('INVALID_CARD_BASIS', '请填写卡片依据');
+  }
+  const text = rawText.trim();
+  if (text.length > MAX_CARD_BASIS_LENGTH) {
+    return fail('INVALID_CARD_BASIS', '卡片依据不能超过 ' + MAX_CARD_BASIS_LENGTH + ' 个字');
   }
   return { ok: true, text };
 }

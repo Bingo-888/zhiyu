@@ -40,10 +40,13 @@ function cardActions(card) {
 }
 
 function cardRow(card) {
+  // AI 生成的卡片会带「依据」：资料页码、电子书章节、视频时间点或章节标题。
+  const basis = typeof card.basis === 'string' ? card.basis.trim() : '';
   return '<div class="row card-row" data-card="' + html(card.id) + '">'
     + '<span class="row-title card-pair">'
     + '<strong>' + html(card.front) + '</strong>'
     + '<small>' + html(card.back) + '</small>'
+    + (basis ? '<small class="card-basis">依据：' + html(basis) + '</small>' : '')
     + '</span>'
     + '<span class="outline-state card-state" data-due="' + html(cardDueState(card)) + '">'
     + html(cardDueLabel(card)) + '</span>'

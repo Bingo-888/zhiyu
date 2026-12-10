@@ -18,10 +18,12 @@ import {
 } from './outline.js';
 import {
   DEFAULT_PERMISSION_MODE,
+  MAX_GENERATED_CARDS,
   isDangerousOperation,
   normalizePermissionMode,
   projectPermissionMode,
 } from './project-ops.js';
+import { validateCardBasis, validateCardText } from './decks.js';
 import { MAX_REVIEW_REASON_LENGTH, newMessage } from './conversations.js';
 import { chatMessagesRequest, responseText } from './ai.js';
 import { normalizeReadRequest, MAX_READ_PAGES, MAX_READ_CHARS } from './source-reading.js';
@@ -98,17 +100,35 @@ export const ASSISTANT_OPERATIONS = {
   },
   'taskPoint.create': {
     label: '创建任务点',
-    fields: { id: 'id', chapterId: 'id', title: 'string', material: 'material' },
-    required: ['chapterId', 'title', 'material'],
-    hint: 'chapterId：所属章节 id；material：{sourceId, locator, target}。'
+    fields: { id: 'id', chapterId: 'id', title: 'string', taskType: 'taskType', material: 'material' },
+    required: ['chapterId', 'title'],
+    hint: 'chapterId：所属章节 id；taskType：material（默认，资料任务点）或 deck（牌组任务点，'
+      + '会自动生成同名牌组）；资料任务点必须给 material：{sourceId, locator, target}。'
       + 'locator 按资料类型：视频 {kind:"time",start,end}（秒）或 {kind:"percent",start,end}；'
       + 'PDF {kind:"pages",start,end}；电子书 {kind:"chapter",chapter}。'
-      + 'target.percent 是完成标准（视频默认 90，PDF/电子书默认 100）。',
+      + 'target.percent 是完成标准（视频默认 90，PDF/电子书默认 100）。牌组任务点不需要 material。',
     example: {
       type: 'taskPoint.create',
       chapterId: '<章节 id>',
       title: '阅读讲义第 1–2 页',
       material: { sourceId: '<资料 id>', locator: { kind: 'pages', start: 1, end: 2 }, target: { percent: 100 } },
+    },
+  },
+  'card.createMany': {
+    label: '生成卡片',
+    fields: { taskPointId: 'id', cards: 'cards' },
+    required: ['taskPointId', 'cards'],
+    hint: 'taskPointId：牌组任务点的 id（taskType 为 deck 的任务点）；cards：卡片数组，每张 '
+      + '{front, back, basis}，正面、背面和依据都必填，一次最多 ' + MAX_GENERATED_CARDS + ' 张。'
+      + 'basis 写资料页码、电子书章节或视频时间点；没有可读文本时写「章节标题：…」或「任务点：…」。'
+      + '牌组里已存在的相同正反面会被跳过。',
+    example: {
+      type: 'card.createMany',
+      taskPointId: '<牌组任务点 id>',
+      cards: [
+        { front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' },
+        { front: '行列式互换两行会怎样？', back: '符号变为相反数', basis: '第 3 页' },
+      ],
     },
   },
   'taskPoint.update': {
@@ -291,6 +311,42 @@ function readField(index, type, field, kind, value) {
     }
     return offset;
   }
+  if (kind === 'taskType') {
+    if (value !== 'material' && value !== 'deck') {
+      throw invalidOperation(index, type, 'taskType 只能是 material（资料任务点）或 deck（牌组任务点）');
+    }
+    return value;
+  }
+  if (kind === 'cards') {
+    if (!Array.isArray(value) || !value.length) {
+      throw invalidOperation(index, type, '字段「' + field + '」需为至少一张卡片的数组');
+    }
+    if (value.length > MAX_GENERATED_CARDS) {
+      throw invalidOperation(index, type,
+        '一次最多生成 ' + MAX_GENERATED_CARDS + ' 张卡片，请分批返回');
+    }
+    const cards = [];
+    for (const [position, raw] of value.entries()) {
+      const prefix = '第 ' + (position + 1) + ' 张卡片';
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw invalidOperation(index, type, prefix + '必须是包含 front、back、basis 的对象');
+      }
+      for (const key of Object.keys(raw)) {
+        if (!['front', 'back', 'basis'].includes(key)) {
+          throw invalidOperation(index, type, prefix + '包含不支持的字段「' + key + '」');
+        }
+      }
+      const front = validateCardText(raw.front, '正面');
+      if (!front.ok) throw invalidOperation(index, type, prefix + '：' + front.error);
+      const back = validateCardText(raw.back, '背面');
+      if (!back.ok) throw invalidOperation(index, type, prefix + '：' + back.error);
+      // 卡片必须写明依据：读过资料时是页码/章节/时间点，没有文本时是章节标题。
+      const basis = validateCardBasis(raw.basis);
+      if (!basis.ok) throw invalidOperation(index, type, prefix + '：' + basis.error);
+      cards.push({ front: front.text, back: back.text, basis: basis.text });
+    }
+    return cards;
+  }
   throw invalidOperation(index, type, '字段「' + field + '」的类型不受支持');
 }
 
@@ -320,6 +376,8 @@ export function validateAssistantOperations(rawOperations, {
   const createdChapters = new Map();
   const pendingParents = new Map();
   const createdIds = new Set();
+  // 同一批里刚建的牌组任务点，可以在后面的 card.createMany 里立刻使用。
+  const createdDeckTaskPoints = new Set();
   const operations = [];
   // 「按资料生成目录」只允许使用用户勾选的资料；普通对话不传这个范围。
   const allowedSourceIds = Array.isArray(sourceIds) && sourceIds.length
@@ -440,15 +498,26 @@ export function validateAssistantOperations(rawOperations, {
       if (!chapterInProject(state, projectId, op.chapterId) && !createdChapters.has(op.chapterId)) {
         throw invalidOperation(index, type, '找不到所属章节「' + op.chapterId + '」');
       }
-      const sourceId = textOf(op.material?.sourceId).trim();
-      if (!sourceId) throw invalidOperation(index, type, 'material 缺少 sourceId');
-      const source = sourceInProject(state, projectId, sourceId);
-      if (!source) throw invalidOperation(index, type, '找不到任务点引用的资料「' + sourceId + '」');
-      requireSourceScope(index, type, sourceId);
-      requireReadableSource(index, type, sourceId);
-      const normalized = normalizeMaterial(source, { ...op.material, sourceId });
-      if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
-      op.material = normalized.material;
+      if ((op.taskType || 'material') === 'deck') {
+        // 牌组任务点会自动生成同名牌组，因此不能带资料范围。
+        if (Object.hasOwn(op, 'material')) {
+          throw invalidOperation(index, type, '牌组任务点不需要资料范围，请去掉 material');
+        }
+        if (op.id) createdDeckTaskPoints.add(op.id);
+      } else {
+        if (!Object.hasOwn(op, 'material')) {
+          throw invalidOperation(index, type, '资料任务点需要 material：引用的资料和范围');
+        }
+        const sourceId = textOf(op.material?.sourceId).trim();
+        if (!sourceId) throw invalidOperation(index, type, 'material 缺少 sourceId');
+        const source = sourceInProject(state, projectId, sourceId);
+        if (!source) throw invalidOperation(index, type, '找不到任务点引用的资料「' + sourceId + '」');
+        requireSourceScope(index, type, sourceId);
+        requireReadableSource(index, type, sourceId);
+        const normalized = normalizeMaterial(source, { ...op.material, sourceId });
+        if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
+        op.material = normalized.material;
+      }
     } else if (type === 'taskPoint.update') {
       const taskPoint = requireTaskPoint(index, type, op.taskPointId);
       if (!Object.hasOwn(op, 'title') && !Object.hasOwn(op, 'chapterId') && !Object.hasOwn(op, 'material')) {
@@ -481,6 +550,16 @@ export function validateAssistantOperations(rawOperations, {
       if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
       op.locator = normalized.request.locator;
       op.offset = normalized.request.offset;
+    } else if (type === 'card.createMany') {
+      const taskPoint = taskPointInProject(state, projectId, op.taskPointId);
+      if (!taskPoint && !createdDeckTaskPoints.has(op.taskPointId)) {
+        throw invalidOperation(index, type,
+          '找不到牌组任务点「' + op.taskPointId + '」，请先用 taskPoint.create 创建 taskType 为 deck 的任务点');
+      }
+      if (taskPoint && taskPoint.type !== 'deck') {
+        throw invalidOperation(index, type,
+          '「' + textOf(taskPoint.title) + '」不是牌组任务点，只有牌组任务点可以生成卡片');
+      }
     }
 
     operations.push(op);
@@ -526,9 +605,13 @@ function outlineLines(state, projectId) {
       asArray(node.taskPoints).forEach((taskPoint, taskIndex) => {
         const source = sources.get(taskPoint?.material?.sourceId) || null;
         const goal = taskPoint?.type === 'material' ? formatMaterialGoal(source, taskPoint.material) : '';
+        const cardCount = taskPoint?.type === 'deck'
+          ? asArray(state?.cards).filter(card => card?.deckId === taskPoint.deckId).length
+          : 0;
         lines.push('   - 任务点 ' + (taskIndex + 1) + '「' + textOf(taskPoint?.title) + '」［任务点 id: '
           + textOf(taskPoint?.id) + '］类型：' + taskPointTypeLabel(taskPoint?.type)
           + (goal ? '；资料：' + textOf(source?.title || '资料已移除') + ' · ' + goal : '')
+          + (taskPoint?.type === 'deck' ? '；共 ' + cardCount + ' 张卡片' : '')
           + (taskPoint?.completedAt ? '；已完成' : ''));
       });
       walk(asArray(node.children), path);
@@ -620,11 +703,19 @@ export function assistantSystemPrompt(context, permissionMode = DEFAULT_PERMISSI
     + '- 只能使用下面的操作和字段，不要编造 id；已有章节和任务点请使用项目结构里给出的 id。\n'
     + '- 新建章节或任务点时，可以自己指定 ASCII id（例如 ch-1、tp-1），方便同一批操作里引用。\n'
     + '- 删除、跨父章节移动等危险操作不要重复发送已执行的部分。\n'
-    + '- 学习目录最多三级章节；任务点必须引用项目内的资料，'
-    + '并写明资料范围和完成标准（视频默认 90%，PDF/电子书默认 100%）。\n'
+    + '- 学习目录最多三级章节；资料任务点必须引用项目内的资料，'
+    + '并写明资料范围和完成标准（视频默认 90%，PDF/电子书默认 100%）；'
+    + '牌组任务点（taskType 为 deck）不需要资料范围，会自动生成同名牌组。\n'
     + '- 用户要求生成或重新整理学习目录时，' + OUTLINE_READ_RULE + '\n'
     + '- ' + OUTLINE_SKIP_RULE + '\n'
     + '- ' + OUTLINE_SUMMARY_RULE + '\n'
+    + '- 用户要求生成牌组或卡片时：先用 taskPoint.create 创建 taskType 为 deck 的牌组任务点，'
+    + '再用 card.createMany 把卡片写进这个牌组任务点（同一批里可以先建任务点再写入）。'
+    + '目录里已有合适的牌组任务点时，直接向它生成卡片，不要重复创建牌组。\n'
+    + '- 每张卡片都必须写明 basis（依据）：读过资料时写页码、电子书章节或视频时间点；'
+    + '没有可读文本时可以按章节标题或任务点名称生成，但 basis 要写「章节标题：…」或「任务点：…」，'
+    + '并在回复里说明没有可读文本。不要编造资料里没有的内容作为依据。\n'
+    + '- 重复的卡片会被自动跳过；完成后在回复里说明牌组名称、新增卡片数量和跳过的重复卡片数量。\n'
     + '- 需要引用资料原文时，先用 source.read 读取对应的页、章节或时间段，再基于返回的文字回答；'
     + '回复里要写明页码、章节或时间点（例如「第 2 页」「第一章」「00:04」）。\n'
     + '- 长资料会分块返回；需要更多内容时用上一轮结果里的 nextOffset 作为 offset 继续读取。\n'
@@ -743,13 +834,26 @@ function describeOutcome(op, outcome) {
     case 'chapter.delete':
       return '已删除 ' + (Number(outcome.removedChapters) || 0) + ' 个章节和 '
         + (Number(outcome.removedTaskPoints) || 0) + ' 个任务点';
-    case 'taskPoint.create':
-      return '任务点「' + textOf(outcome.taskPoint?.title) + '」（id: ' + textOf(outcome.taskPoint?.id) + '）';
+    case 'taskPoint.create': {
+      const title = textOf(outcome.taskPoint?.title);
+      const id = textOf(outcome.taskPoint?.id);
+      const deckId = textOf(outcome.deck?.id);
+      return deckId
+        ? '牌组任务点「' + title + '」（任务点 id: ' + id + '，牌组 id: ' + deckId + '）'
+        : '任务点「' + title + '」（id: ' + id + '）';
+    }
     case 'taskPoint.update':
     case 'taskPoint.move':
       return '任务点「' + textOf(outcome.taskPoint?.title) + '」';
     case 'taskPoint.delete':
       return '已删除任务点「' + textOf(outcome.taskPoint?.title) + '」';
+    case 'card.createMany': {
+      const deck = textOf(outcome.deck?.title) || '未知牌组';
+      const added = asArray(outcome.cards).length;
+      const skipped = Number(outcome.skipped) || 0;
+      return '牌组「' + deck + '」新增 ' + added + ' 张卡片'
+        + (skipped ? '，跳过 ' + skipped + ' 张重复卡片' : '');
+    }
     default:
       return '';
   }

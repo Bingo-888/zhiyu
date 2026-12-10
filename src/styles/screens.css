@@ -1291,6 +1291,13 @@ html[data-ui="winui"] .view-toggle {
   white-space: pre-wrap;
 }
 
+/* AI 生成卡片的依据：比背面更弱，一行说明出自哪一页/章/时间点。 */
+.card-row .card-basis {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
 .card-row .row-title:hover strong {
   color: var(--text);
 }

@@ -18,7 +18,7 @@ import {
   runAssistantTurn,
   validateAssistantOperations,
 } from '../src/project-ai.js';
-import { createProjectExecutor } from '../src/project-ops.js';
+import { MAX_GENERATED_CARDS, createProjectExecutor } from '../src/project-ops.js';
 import { lastUndoableMessage } from '../src/conversations.js';
 
 function baseState() {
@@ -58,6 +58,8 @@ function baseState() {
         size: 10, pageCount: 20, created: 1, updatedAt: 1,
       },
     ],
+    decks: [],
+    cards: [],
     conversations: [],
     messages: [],
   };
@@ -65,6 +67,25 @@ function baseState() {
 
 function validate(operations, state = baseState(), projectId = 'p1') {
   return validateAssistantOperations(operations, { state, projectId });
+}
+
+/** 在 baseState 上补一个牌组任务点、同名牌组和一张已有卡片，供生成卡片使用。 */
+function deckState() {
+  const state = baseState();
+  state.taskPoints.push({
+    id: 'tp-deck', projectId: 'p1', chapterId: 'ch1', title: '第一章词汇', order: 1, type: 'deck',
+    deckId: 'deck1', completedAt: null, createdAt: 1, updatedAt: 1,
+  });
+  state.decks = [{
+    id: 'deck1', projectId: 'p1', taskPointId: 'tp-deck', title: '第一章词汇',
+    createdAt: 1, updatedAt: 1,
+  }];
+  state.cards = [{
+    id: 'card1', projectId: 'p1', deckId: 'deck1', front: '已有卡片', back: '已有内容',
+    suspended: false, reviews: [], schedule: { state: 0, due: '2026-01-01T00:00:00.000Z' },
+    createdAt: 1, updatedAt: 1,
+  }];
+  return state;
 }
 
 test('解析模型回复：纯 JSON、代码块和夹在说明文字中的 JSON 都能读出回复与操作', () => {
@@ -277,6 +298,105 @@ test('校验操作：没有可读文本的资料不能再用于任务点', () =>
   }], { state: baseState(), projectId: 'p1', blockedSourceIds: ['pdf1'] }), /已跳过/);
 });
 
+test('校验操作：可以为章节创建牌组任务点，牌组任务点不能带资料范围', () => {
+  const [deck] = validate([{
+    type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-new', taskType: 'deck', title: '第一章词汇',
+  }]);
+  assert.deepEqual(deck, {
+    type: 'taskPoint.create',
+    projectId: 'p1',
+    chapterId: 'ch1',
+    id: 'tp-deck-new',
+    taskType: 'deck',
+    title: '第一章词汇',
+  });
+
+  // 同一批里先建章节，再在它下面建牌组任务点。
+  const batch = validate([
+    { type: 'chapter.create', id: 'ch-fresh', title: '第三章' },
+    { type: 'taskPoint.create', chapterId: 'ch-fresh', taskType: 'deck', title: '第三章词汇' },
+  ]);
+  assert.equal(batch[1].taskType, 'deck');
+
+  const rejects = [
+    [[{ type: 'taskPoint.create', chapterId: 'ch1', title: '任务' }], /资料|material/],
+    [[{
+      type: 'taskPoint.create', chapterId: 'ch1', title: '牌组', taskType: 'deck',
+      material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+    }], /不需要资料|资料范围/],
+    [[{ type: 'taskPoint.create', chapterId: 'ch1', title: '任务', taskType: 'quiz' }], /material|deck|资料/],
+    [[{ type: 'taskPoint.create', chapterId: 'missing', title: '任务', taskType: 'deck' }], /章节/],
+  ];
+  for (const [operations, pattern] of rejects) {
+    assert.throws(() => validate(operations), pattern, JSON.stringify(operations));
+  }
+});
+
+test('校验操作：生成卡片只接受牌组任务点，并且每张卡片都要写明依据', () => {
+  const state = deckState();
+  const [operation] = validate([{
+    type: 'card.createMany',
+    taskPointId: 'tp-deck',
+    cards: [
+      { front: '  什么是行列式？ ', back: ' 一个数表 ', basis: ' 第 2 页 ' },
+      { front: '行列式的性质？', back: '互换两行变号', basis: '章节标题：第一章 行列式' },
+    ],
+  }], state);
+  assert.deepEqual(operation, {
+    type: 'card.createMany',
+    taskPointId: 'tp-deck',
+    cards: [
+      { front: '什么是行列式？', back: '一个数表', basis: '第 2 页' },
+      { front: '行列式的性质？', back: '互换两行变号', basis: '章节标题：第一章 行列式' },
+    ],
+  });
+
+  const rejects = [
+    [[{ type: 'card.createMany', taskPointId: 'tp-deck' }], /缺少字段|cards/],
+    [[{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [] }], /card|卡片/],
+    [[{ type: 'card.createMany', taskPointId: 'tp1', cards: [{ front: '一', back: '二', basis: '第 1 页' }] }], /牌组/],
+    [[{ type: 'card.createMany', taskPointId: 'missing', cards: [{ front: '一', back: '二', basis: '第 1 页' }] }], /找不到/],
+    [[{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [{ front: '一', back: '二' }] }], /依据/],
+    [[{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [{ front: ' ', back: '二', basis: '第 1 页' }] }], /正面/],
+    [[{
+      type: 'card.createMany', taskPointId: 'tp-deck',
+      cards: [{ front: '一', back: '二', basis: '第 1 页', tags: ['x'] }],
+    }], /不支持的字段/],
+    [[{
+      type: 'card.createMany', taskPointId: 'tp-deck',
+      cards: Array.from({ length: MAX_GENERATED_CARDS + 1 }, (_, index) => ({
+        front: '正面 ' + index, back: '背面', basis: '第 1 页',
+      })),
+    }], /最多/],
+  ];
+  for (const [operations, pattern] of rejects) {
+    assert.throws(() => validate(operations, state), pattern, JSON.stringify(operations).slice(0, 120));
+  }
+
+  // 同一批里先建牌组任务点，再为它生成卡片。
+  const batch = validate([
+    { type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-same', taskType: 'deck', title: '同批牌组' },
+    {
+      type: 'card.createMany',
+      taskPointId: 'tp-deck-same',
+      cards: [{ front: '一', back: '二', basis: '章节标题：第一章 行列式' }],
+    },
+  ], state);
+  assert.equal(batch.length, 2);
+  // 为同一批新建的普通任务点生成卡片仍然被拒绝。
+  assert.throws(() => validate([
+    {
+      type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-material-same', title: '资料任务',
+      material: { sourceId: 'pdf1', locator: { kind: 'pages', start: 1, end: 2 } },
+    },
+    {
+      type: 'card.createMany',
+      taskPointId: 'tp-material-same',
+      cards: [{ front: '一', back: '二', basis: '第 1 页' }],
+    },
+  ], state), /找不到/);
+});
+
 test('项目上下文包含资料、章节和任务点的 id，且不泄露其他项目', () => {
   const context = projectContext(baseState(), 'p1');
   assert.match(context, /线性代数/);
@@ -360,6 +480,7 @@ test('操作目录覆盖章节与任务点的创建和修改', () => {
     'project.rename',
     'chapter.create', 'chapter.update', 'chapter.move', 'chapter.delete',
     'taskPoint.create', 'taskPoint.update', 'taskPoint.move', 'taskPoint.delete',
+    'card.createMany',
   ]) {
     assert.ok(ASSISTANT_OPERATIONS[type], type);
     assert.ok(ASSISTANT_OPERATIONS[type].label);
@@ -397,6 +518,25 @@ test('系统提示要求生成目录前读取资料，并跳过没有可读文�
   assert.match(assistantSystemPrompt('上下文', 'review'), /自动审核/);
   assert.match(assistantSystemPrompt('上下文', 'trust'), /完全信任/);
   assert.match(assistantSystemPrompt('上下文', 'trust'), /直接执行/);
+});
+
+test('系统提示要求生成卡片时先建牌组任务点，并写明每张卡片的依据', () => {
+  const prompt = assistantSystemPrompt(projectContext(deckState(), 'p1'));
+  assert.match(prompt, /card\.createMany/);
+  assert.match(prompt, /taskType/);
+  assert.match(prompt, /deck/);
+  assert.match(prompt, /依据|basis/);
+  assert.match(prompt, /章节标题/, '没有可读文本时可以按章节标题生成，但要标注依据');
+  assert.match(prompt, /跳过/, '提示模型重复卡片会被跳过');
+  assert.match(prompt, /牌组名称/);
+  assert.match(prompt, /数量/);
+});
+
+test('项目上下文列出牌组任务点的卡片数量，便于模型选择目标牌组', () => {
+  const context = projectContext(deckState(), 'p1');
+  assert.match(context, /第一章词汇/);
+  assert.match(context, /tp-deck/);
+  assert.match(context, /共 1 张卡片/);
 });
 
 // --- 对话循环 -------------------------------------------------------------
@@ -495,6 +635,110 @@ test('对话循环：按顺序执行操作、回填结果，直到模型不再�
   // 第三轮请求的系统上下文已经包含新建的章节。
   assert.match(fixture.requests[2].body.messages[0].content, /目录建好了|第一章 行列式/);
   assert.equal(fixture.recorded[1].seq > fixture.recorded[0].seq, true, '同一毫秒内的消息按 seq 排序');
+});
+
+test('对话循环：先建牌组任务点再生成卡片，结果里显示牌组名称与卡片数量', async () => {
+  const state = deckState();
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('先建一个词汇牌组。', [{
+        type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-new', taskType: 'deck', title: '第一章词汇',
+      }]),
+      assistantReply('生成三张卡片。', [{
+        type: 'card.createMany',
+        taskPointId: 'tp-deck-new',
+        cards: [
+          { front: '什么是行列式？', back: '一个数表', basis: '第 2 页' },
+          { front: '行列式的性质？', back: '互换两行变号', basis: '章节标题：第一章 行列式' },
+          { front: '什么是行列式？', back: '一个数表', basis: '第 2 页' },
+        ],
+      }]),
+      assistantReply('卡片生成完成。', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.requests.length, 3);
+  const deckTaskPoint = state.taskPoints.find(taskPoint => taskPoint.id === 'tp-deck-new');
+  assert.equal(deckTaskPoint.type, 'deck');
+  assert.ok(state.decks.some(deck => deck.taskPointId === 'tp-deck-new'));
+  assert.deepEqual(
+    state.cards.filter(card => card.deckId === deckTaskPoint.deckId).map(card => card.front),
+    ['什么是行列式？', '行列式的性质？'],
+    '重复的卡片只入库一次',
+  );
+  assert.equal(state.cards[1].basis, '第 2 页');
+
+  assert.match(fixture.recorded[0].results[0].message, /牌组任务点「第一章词汇」/);
+  assert.match(fixture.recorded[0].results[0].message, /任务点 id: tp-deck-new/);
+  const cardResult = fixture.recorded[1].results[0];
+  assert.equal(cardResult.ok, true);
+  assert.match(cardResult.message, /第一章词汇/, '对话里显示牌组名称');
+  assert.match(cardResult.message, /2 张卡片/, '对话里显示新增卡片数量');
+  assert.match(cardResult.message, /跳过 1 张重复卡片/);
+  // 模型在下一轮能看到生成结果；卡片的逆操作可以整批撤销。
+  assert.match(fixture.requests[2].body.messages.at(-1).content, /第一章词汇/);
+  assert.ok(fixture.recorded[1].undo.steps.some(step => step.put.decks));
+  assert.ok(fixture.recorded[1].undo.steps.some(step => step.remove.cards));
+});
+
+test('对话循环：同一批操作里可以先建牌组任务点再写入卡片', async () => {
+  const state = baseState();
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('建牌组并写入卡片。', [
+        { type: 'taskPoint.create', chapterId: 'ch2', id: 'tp-deck-same', taskType: 'deck', title: '同批牌组' },
+        {
+          type: 'card.createMany',
+          taskPointId: 'tp-deck-same',
+          cards: [{ front: '一', back: '二', basis: '章节标题：第一节 定义' }],
+        },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  const taskPoint = state.taskPoints.find(item => item.id === 'tp-deck-same');
+  assert.equal(taskPoint.type, 'deck');
+  assert.deepEqual(state.cards.map(card => card.front), ['一']);
+  assert.equal(state.cards[0].deckId, taskPoint.deckId);
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.ok), [true, true]);
+});
+
+test('对话循环：没有资料文本时按章节标题生成的卡片也必须写明依据', async () => {
+  const state = baseState();
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('生成卡片', [
+        { type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-title', taskType: 'deck', title: '章节词汇' },
+        {
+          type: 'card.createMany',
+          taskPointId: 'tp-deck-title',
+          cards: [{ front: '行列式是什么？', back: '一个数表' }],
+        },
+      ]),
+      assistantReply('补上依据', [
+        { type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-title', taskType: 'deck', title: '章节词汇' },
+        {
+          type: 'card.createMany',
+          taskPointId: 'tp-deck-title',
+          cards: [{ front: '行列式是什么？', back: '一个数表', basis: '章节标题：第一章 行列式' }],
+        },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.executed.length, 2, '缺少依据的那一批不应写入任何操作');
+  assert.equal(state.cards.length, 1);
+  assert.equal(state.cards[0].basis, '章节标题：第一章 行列式');
+  assert.match(fixture.requests[1].body.messages.at(-1).content, /依据/);
 });
 
 test('对话循环：非法 JSON 先要求修复一次，修复成功就不报错', async () => {
@@ -772,6 +1016,72 @@ test('对话循环：安全操作直接执行，不弹确认', async () => {
   assert.equal(result.status, 'done');
   assert.equal(fixture.recorded[0].results[0].ok, true);
   assert.ok(fixture.state.chapters.some(chapter => chapter.title === '第一节 定义（改）'));
+});
+
+test('对话循环：逐次确认模式下生成牌组和卡片是新增，直接执行不出确认卡', async () => {
+  const state = baseState();
+  const fixture = loopFixture({
+    state,
+    replies: [
+      assistantReply('建牌组并生成卡片', [
+        { type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-confirm', taskType: 'deck', title: '确认模式牌组' },
+        {
+          type: 'card.createMany',
+          taskPointId: 'tp-deck-confirm',
+          cards: [{ front: '一', back: '二', basis: '章节标题：第一章 行列式' }],
+        },
+      ]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done', '新增操作不需要确认');
+  assert.equal(fixture.recorded[0].status, 'done');
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.ok), [true, true]);
+  assert.equal(state.cards.length, 1);
+  assert.equal(state.decks.length, 1);
+});
+
+test('对话循环：自动审核拒绝时不写入 AI 生成的卡片', async () => {
+  const fixture = loopFixture({
+    state: withPermission('review'),
+    replies: [
+      assistantReply('生成卡片', [{
+        type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-review', taskType: 'deck', title: '审核牌组',
+      }, {
+        type: 'card.createMany',
+        taskPointId: 'tp-deck-review',
+        cards: [{ front: '一', back: '二', basis: '章节标题：第一章 行列式' }],
+      }]),
+      reviewReply(false, '用户没有要求生成卡片'),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'rejected');
+  assert.equal(fixture.executed.length, 0, '审核拒绝时不能写入牌组或卡片');
+  assert.equal(fixture.state.decks.length, 0);
+  assert.equal(fixture.state.cards.length, 0);
+  assert.deepEqual(fixture.recorded[0].results.map(item => item.code), ['REVIEW_REJECTED', 'REVIEW_REJECTED']);
+});
+
+test('对话循环：完全信任模式下 AI 直接生成牌组和卡片', async () => {
+  const fixture = loopFixture({
+    state: withPermission('trust'),
+    replies: [
+      assistantReply('生成卡片', [{
+        type: 'taskPoint.create', chapterId: 'ch1', id: 'tp-deck-trust', taskType: 'deck', title: '信任牌组',
+      }, {
+        type: 'card.createMany',
+        taskPointId: 'tp-deck-trust',
+        cards: [{ front: '一', back: '二', basis: '章节标题：第一章 行列式' }],
+      }]),
+      assistantReply('完成', []),
+    ],
+  });
+  const result = await runAssistantTurn(fixture.options);
+  assert.equal(result.status, 'done');
+  assert.equal(fixture.state.cards.length, 1);
+  assert.equal(fixture.recorded[0].review, null);
 });
 
 test('对话循环：不同项目之间不共享上下文，也不能跨项目写入', async () => {
