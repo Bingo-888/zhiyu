@@ -134,14 +134,71 @@ export function gradeQuiz(quiz, responses) {
   };
 }
 
+/** 有效作答记录：按提交时间升序；缺时间或分数的损坏记录会被忽略。 */
+export function quizSubmissions(quiz) {
+  return asArray(quiz?.submissions)
+    .filter(item => item && typeof item === 'object'
+      && Number.isFinite(Number(item.submittedAt))
+      && Number.isFinite(Number(item.score))
+      && Number.isFinite(Number(item.total)))
+    .sort((a, b) => Number(a.submittedAt) - Number(b.submittedAt));
+}
+
 /** 最近一次提交成绩；历史缺失或损坏时返回 null。 */
 export function quizLatestSubmission(quiz) {
-  const submissions = asArray(quiz?.submissions).filter(item =>
-    item && typeof item === 'object'
-    && Number.isFinite(Number(item.submittedAt))
-    && Number.isFinite(Number(item.score))
-    && Number.isFinite(Number(item.total)));
+  const submissions = quizSubmissions(quiz);
   return submissions.length ? submissions[submissions.length - 1] : null;
+}
+
+/** 最高分记录：分数最高；并列时保留最早达成的一次。 */
+export function quizBestSubmission(quiz) {
+  let best = null;
+  for (const submission of quizSubmissions(quiz)) {
+    if (!best || Number(submission.score) > Number(best.score)) best = submission;
+  }
+  return best;
+}
+
+/** 一次作答中答错的题目数量；历史数据缺失时按 0 处理。 */
+export function quizAttemptWrongCount(submission) {
+  const total = Number(submission?.total);
+  const score = Number(submission?.score);
+  if (!Number.isFinite(total) || !Number.isFinite(score)) return 0;
+  return Math.max(0, total - score);
+}
+
+/** 测验成绩摘要：全部作答记录（按时间升序）、最高分与最近一次成绩。 */
+export function quizScoreSummary(quiz) {
+  const attempts = quizSubmissions(quiz);
+  return {
+    attempts,
+    count: attempts.length,
+    latest: attempts.length ? attempts[attempts.length - 1] : null,
+    best: quizBestSubmission(quiz),
+  };
+}
+
+function bySubmittedAt(a, b) {
+  return Number(a.submittedAt) - Number(b.submittedAt);
+}
+
+/**
+ * 追加一次作答并限制记录数量：按时间保留最近 limit 次。若最高分会被挤出窗口，
+ * 用最高分替换窗口内最旧的一条，保证「最高分」和「最近一次成绩」始终可用。
+ */
+export function appendQuizSubmission(submissions, submission, limit = MAX_QUIZ_SUBMISSIONS) {
+  const max = Number.isInteger(limit) && limit > 0 ? limit : MAX_QUIZ_SUBMISSIONS;
+  const all = [...asArray(submissions), submission]
+    .filter(item => item && typeof item === 'object'
+      && Number.isFinite(Number(item.submittedAt))
+      && Number.isFinite(Number(item.score))
+      && Number.isFinite(Number(item.total)))
+    .sort(bySubmittedAt);
+  if (all.length <= max) return all;
+  const recent = all.slice(-max);
+  const best = quizBestSubmission({ submissions: all });
+  if (!best || recent.some(item => Number(item.score) === Number(best.score))) return recent;
+  return [best, ...recent.slice(1)].sort(bySubmittedAt);
 }
 
 /** 成绩显示文案，例如「2 / 3 分」。 */
@@ -161,6 +218,34 @@ export function quizQuestionCounts(quiz) {
     counts.total += 1;
   }
   return counts;
+}
+
+function correctAnswerLabel(result) {
+  return asArray(result?.answer).map(index => {
+    const text = asArray(result?.options)[index];
+    if (typeof text !== 'string' || !text) return '';
+    return result.type === 'boolean' ? text : optionLetter(index) + '. ' + text;
+  }).filter(Boolean).join('、');
+}
+
+/**
+ * 一次作答里的错题映射为抽认卡：正面是题干，背面是正确答案与解析。
+ * 未作答的题目不算错题，已删除的题目也会被忽略；写入由项目操作层完成。
+ */
+export function wrongAnswerCards(quiz, submission) {
+  const cards = [];
+  for (const result of gradeQuiz(quiz, submission?.answers).results) {
+    if (result.correct || !result.selected.length) continue;
+    const front = String(result.prompt ?? '').trim();
+    const answer = correctAnswerLabel(result);
+    if (!front || !answer) continue;
+    cards.push({
+      questionId: result.questionId,
+      front,
+      back: '正确答案：' + answer + (result.explanation ? '\n解析：' + result.explanation : ''),
+    });
+  }
+  return cards;
 }
 
 /** 任务点对应的测验：优先按 taskPointId，旧记录回落到 taskPoint.quizId。 */

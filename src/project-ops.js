@@ -25,14 +25,17 @@ import {
 import { grades, reviewCard } from './cards.js';
 import {
   MAX_QUIZ_QUESTIONS,
-  MAX_QUIZ_SUBMISSIONS,
+  appendQuizSubmission,
   gradeQuiz,
   linkedQuizRecords,
   normalizeSelection,
   quizOfTaskPoint,
+  quizSubmissions,
   quizTaskPoint,
   validateQuizQuestion,
+  wrongAnswerCards,
 } from './quizzes.js';
+import { projectCardSignature } from './project-anki.js';
 
 export const MAX_PROJECT_TITLE_LENGTH = 120;
 export const MAX_SOURCE_TITLE_LENGTH = 240;
@@ -111,6 +114,8 @@ export const OPERATION_SPECS = {
   'quiz.question.delete': { danger: true, label: '删除题目' },
   // 提交测验会判分并完成任务点，不修改题目内容。
   'quiz.submit': { danger: false, label: '提交测验' },
+  // 错题转卡只新增抽认卡，不改动测验与题目。
+  'quiz.wrongToDeck': { danger: false, label: '错题加入牌组' },
 };
 
 function generateId() {
@@ -1727,7 +1732,7 @@ function handleSubmitQuiz(state, op, now) {
     percent: graded.percent,
     answers: normalized,
   };
-  const submissions = [...asArray(found.quiz.submissions), submission].slice(-MAX_QUIZ_SUBMISSIONS);
+  const submissions = appendQuizSubmission(found.quiz.submissions, submission);
   const quiz = { ...found.quiz, submissions, updatedAt: now };
   const nextState = collectionSnapshot(state);
   nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
@@ -1745,6 +1750,88 @@ function handleSubmitQuiz(state, op, now) {
     nextState,
     changes,
     result: { quiz, submission, grade: graded, taskPoint: completed || taskPoint },
+  });
+}
+
+function findQuizSubmission(quiz, rawSubmissionId) {
+  const submissions = quizSubmissions(quiz);
+  if (rawSubmissionId === undefined || rawSubmissionId === null || rawSubmissionId === '') {
+    return { ok: true, submission: submissions.length ? submissions[submissions.length - 1] : null };
+  }
+  const submissionId = textId(rawSubmissionId);
+  if (!submissionId) return { ok: false, code: 'INVALID_SUBMISSION_ID', error: '缺少作答记录标识' };
+  const submission = submissions.find(item => item?.id === submissionId) || null;
+  if (!submission) return { ok: false, code: 'SUBMISSION_NOT_FOUND', error: '找不到指定的作答记录' };
+  return { ok: true, submission };
+}
+
+/**
+ * 把一次作答里的错题加入指定牌组：正面是题干，背面是正确答案与解析。
+ * 同一批错题重复加入时按正反面去重，不会生成重复卡片。
+ */
+function handleQuizWrongToDeck(state, op, now) {
+  const found = findQuiz(state, op.quizId);
+  if (!found.ok) return fail(op, found.code, found.error);
+
+  const deck = findDeck(state, op.deckId, found.quiz.projectId);
+  if (!deck.ok) return fail(op, deck.code, deck.error);
+
+  const foundSubmission = findQuizSubmission(found.quiz, op.submissionId);
+  if (!foundSubmission.ok) return fail(op, foundSubmission.code, foundSubmission.error);
+  const submission = foundSubmission.submission;
+  if (!submission) return fail(op, 'NO_SUBMISSIONS', '这个测验还没有作答记录');
+
+  const wrongCards = wrongAnswerCards(found.quiz, submission);
+  if (!wrongCards.length) return fail(op, 'NO_WRONG_QUESTIONS', '这次作答没有错题');
+
+  const signatures = new Set(asArray(state.cards)
+    .filter(card => card?.deckId === deck.deckId)
+    .map(projectCardSignature));
+  const cards = [];
+  let skipped = 0;
+  for (const wrong of wrongCards) {
+    const signature = projectCardSignature(wrong);
+    if (signatures.has(signature)) {
+      skipped += 1;
+      continue;
+    }
+    const front = validateCardText(wrong.front, '正面');
+    if (!front.ok) return fail(op, front.code, front.error);
+    const back = validateCardText(wrong.back, '背面');
+    if (!back.ok) return fail(op, back.code, back.error);
+    signatures.add(signature);
+    cards.push({
+      id: generateId(),
+      projectId: found.quiz.projectId,
+      deckId: deck.deckId,
+      front: front.text,
+      back: back.text,
+      suspended: false,
+      schedule: emptyCardSchedule(now),
+      reviews: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  const nextState = collectionSnapshot(state);
+  const changes = emptyChanges();
+  if (!cards.length) {
+    return succeed(op, {
+      nextState,
+      changes,
+      result: { cards, skipped, deck: deck.deck, submission },
+    });
+  }
+  const updatedDeck = { ...deck.deck, updatedAt: now };
+  nextState.cards = [...nextState.cards, ...cards];
+  nextState.decks = replaceRecords(nextState.decks, [updatedDeck]);
+  changes.put.cards = cards;
+  changes.put.decks = [updatedDeck];
+  return succeed(op, {
+    nextState,
+    changes,
+    result: { cards, skipped, deck: updatedDeck, submission },
   });
 }
 
@@ -1810,6 +1897,8 @@ export function applyProjectOperation(state, op, options = {}) {
       return handleDeleteQuizQuestion(state, op, now);
     case 'quiz.submit':
       return handleSubmitQuiz(state, op, now);
+    case 'quiz.wrongToDeck':
+      return handleQuizWrongToDeck(state, op, now);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }

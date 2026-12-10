@@ -240,7 +240,7 @@ const seedPayload = {
         ],
         submissions: [{
           id: 'audit-sub1', submittedAt: now - hour, score: 2, total: 3, percent: 67,
-          answers: { 'audit-q1': [0], 'audit-q2': [0], 'audit-q3': [1] },
+          answers: { 'audit-q1': [0], 'audit-q2': [0, 1], 'audit-q3': [1] },
         }],
         createdAt: now - day, updatedAt: now - hour,
       }],

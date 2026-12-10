@@ -898,6 +898,15 @@ async function browse(page, destination) {
   await page.locator('.outline-task-point.is-complete', { hasText: '阅读讲义全部' }).waitFor();
   assert.equal(await page.locator('.outline-task-point.is-complete').count(), 1, '目录页应显示已完成的任务点');
 
+  // 错题转卡需要一个目标牌组：先建一个牌组任务点，答错后把错题加入它。
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  const wrongDeckDialog = page.getByRole('dialog');
+  await wrongDeckDialog.getByLabel('任务点类型').selectOption({ label: '牌组' });
+  await wrongDeckDialog.getByLabel('任务点名称').fill('错题牌组');
+  await wrongDeckDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await wrongDeckDialog.waitFor({ state: 'hidden' });
+  await page.locator('.outline-task-point', { hasText: '错题牌组' }).waitFor();
+
   // 测验任务点：创建时自动生成测验，添加三种题型后作答、提交判分并记录成绩。
   await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
   const quizTaskDialog = page.getByRole('dialog');
@@ -986,16 +995,69 @@ async function browse(page, destination) {
   assert.match(await page.locator('.quiz-explanation').first().textContent(), /按一定顺序排列的数表/);
   assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '提交后应提示测验任务点完成');
 
+  // 错题转卡：本次答错第 1 题，加入「错题牌组」后生成一张抽认卡。
+  assert.match(await page.locator('.quiz-score-meta').textContent(), /第 1 次作答/, '结果页应显示作答次数');
+  const wrongBlock = page.locator('.quiz-wrong-block');
+  assert.match(await wrongBlock.textContent(), /本次答错 1 道题/, '结果页应显示本次错题数量');
+  await wrongBlock.getByLabel('目标牌组').selectOption({ label: '错题牌组' });
+  await wrongBlock.getByRole('button', { name: '错题加入牌组', exact: true }).click();
+  await page.locator('#toast').filter({ hasText: '已将 1 道错题加入' }).waitFor();
+  assert.match(await page.locator('#toast').textContent(), /错题牌组/);
+
   await page.locator('.page-heading').getByRole('link', { name: '返回测验', exact: true }).click();
-  await page.locator('.quiz-group', { hasText: '第一章测验' }).waitFor();
-  assert.match(await page.locator('.quiz-group', { hasText: '第一章测验' }).textContent(),
-    /最近成绩 2 \/ 3 分/, '测验列表应显示最近成绩');
+  await page.getByRole('navigation', { name: '项目页签' }).getByRole('link', { name: '更多', exact: true }).click();
+  await page.locator('.more-card[href$="/cards"]').click();
+  const wrongCardRow = page.locator('.card-row', { hasText: '行列式的定义是什么？' });
+  await wrongCardRow.waitFor();
+  assert.match(await wrongCardRow.textContent(), /正确答案：A\. 数表/, '错题卡片背面应带正确答案');
+  assert.match(await wrongCardRow.textContent(), /行列式是按一定顺序排列的数表/, '错题卡片背面应带解析');
+  assert.match(await page.locator('.deck-group', { hasText: '错题牌组' }).textContent(),
+    /共 1 张卡片/, '错题应写入指定牌组');
+
+  // 重做测验：历史保留第一次成绩，可查看作答时间、分数和题目数量。
+  await page.getByRole('navigation', { name: '项目页签' }).getByRole('link', { name: '更多', exact: true }).click();
+  await page.locator('.more-card[href$="/quizzes"]').click();
+  const firstAttemptGroup = page.locator('.quiz-group', { hasText: '第一章测验' });
+  await firstAttemptGroup.waitFor();
+  assert.match(await firstAttemptGroup.textContent(), /最近成绩 2 \/ 3 分/, '测验列表应显示最近成绩');
+  const firstAttemptRow = firstAttemptGroup.locator('.quiz-attempt').first();
+  await firstAttemptRow.waitFor();
+  assert.equal(await firstAttemptGroup.locator('.quiz-attempt').count(), 1, '首次作答后历史应只有一条记录');
+  assert.match(await firstAttemptRow.textContent(), /\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/, '历史记录应显示作答时间');
+  assert.match(await firstAttemptRow.textContent(), /2 \/ 3 分/, '历史记录应显示分数');
+  assert.match(await firstAttemptRow.textContent(), /共 3 题/, '历史记录应显示题目数量');
+  assert.match(await firstAttemptRow.textContent(), /答错 1 题/, '历史记录应显示错题数量');
+
+  await firstAttemptGroup.getByRole('link', { name: '重做测验', exact: true }).click();
+  const retakeQuestions = page.locator('.quiz-question');
+  await retakeQuestions.first().waitFor();
+  await retakeQuestions.nth(0).getByRole('radio').nth(0).check();
+  await retakeQuestions.nth(1).getByRole('checkbox').nth(0).check();
+  await retakeQuestions.nth(1).getByRole('checkbox').nth(1).check();
+  await retakeQuestions.nth(2).getByRole('radio').nth(0).check();
+  await page.getByRole('button', { name: '提交测验', exact: true }).click();
+  await page.locator('.quiz-score').waitFor();
+  assert.match(await page.locator('.quiz-score').textContent(), /3 \/ 3 分/, '重做后应显示新成绩');
+  assert.match(await page.locator('.quiz-score-meta').textContent(), /第 2 次作答/, '重做后应显示作答次数');
+  assert.match(await page.locator('.quiz-score-meta').textContent(), /最高分 3 \/ 3 分/, '结果页应显示最高分');
+  assert.match(await page.locator('.quiz-score-meta').textContent(), /最近成绩 3 \/ 3 分/, '结果页应显示最近成绩');
+  assert.match(await page.locator('#toast').textContent(), /刷新最高分/, '超过最高分时应提示');
+
+  await page.locator('.page-heading').getByRole('link', { name: '返回测验', exact: true }).click();
+  const retakenQuizGroup = page.locator('.quiz-group', { hasText: '第一章测验' });
+  await retakenQuizGroup.waitFor();
+  assert.match(await retakenQuizGroup.textContent(), /最高分 3 \/ 3 分/, '测验列表应保留最高分');
+  assert.match(await retakenQuizGroup.textContent(), /最近成绩 3 \/ 3 分/, '测验列表应显示最近成绩');
+  assert.equal(await retakenQuizGroup.locator('.quiz-attempt').count(), 2, '重做后历史应保留两次作答');
+  assert.equal(await retakenQuizGroup.locator('.quiz-attempt.is-best').count(), 1, '历史应标记最高分');
+  assert.equal(await retakenQuizGroup.locator('.quiz-attempt-badge.is-latest').count(), 1, '历史应标记最近一次');
 
   // 刷新后成绩与完成状态保持。
   await page.reload();
   const reloadedQuizGroup = page.locator('.quiz-group', { hasText: '第一章测验' });
   await reloadedQuizGroup.waitFor();
-  assert.match(await reloadedQuizGroup.textContent(), /最近成绩 2 \/ 3 分/, '刷新后最近成绩应保持');
+  assert.match(await reloadedQuizGroup.textContent(), /最高分 3 \/ 3 分/, '刷新后最高分应保持');
+  assert.match(await reloadedQuizGroup.textContent(), /最近成绩 3 \/ 3 分/, '刷新后最近成绩应保持');
   assert.match(await reloadedQuizGroup.textContent(), /任务点已完成/, '刷新后任务点应保持完成');
   const storedQuizzes = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
@@ -1023,8 +1085,8 @@ async function browse(page, destination) {
   assert.deepEqual(storedQuizzes.quizzes, [{
     title: '第一章测验',
     questions: ['single', 'multiple', 'boolean'],
-    scores: ['2/3'],
-  }], '刷新后测验、题目与成绩应写入存储');
+    scores: ['2/3', '3/3'],
+  }], '刷新后测验、题目与两次成绩应写入存储');
   assert.deepEqual(storedQuizzes.completed, [true], '提交一次后 quiz 任务点应写入完成时间');
 
   await page.getByRole('link', { name: '目录', exact: true }).click();
@@ -1032,8 +1094,15 @@ async function browse(page, destination) {
   await completedQuizRow.waitFor();
   quizTaskText = await completedQuizRow.textContent();
   assert.match(quizTaskText, /共 3 道题/, '目录页应显示测验题目数量');
-  assert.match(quizTaskText, /最近成绩 2 \/ 3 分/, '目录页应显示最近成绩');
+  assert.match(quizTaskText, /最近成绩 3 \/ 3 分/, '目录页应显示最近成绩');
   assert.match(quizTaskText, /已完成/, '提交后目录页应显示测验任务点完成');
+
+  // 清理错题转卡用的牌组，再删除测验任务点。
+  await page.getByRole('button', { name: '删除任务点「错题牌组」', exact: true }).click();
+  const deleteWrongDeckDialog = page.getByRole('dialog');
+  assert.match(await deleteWrongDeckDialog.textContent(), /1 张卡片/, '删除错题牌组前应提示会同时删除卡片');
+  await deleteWrongDeckDialog.getByRole('button', { name: '删除', exact: true }).click();
+  await page.locator('.outline-task-point', { hasText: '错题牌组' }).waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '删除任务点「第一章测验」', exact: true }).click();
   const deleteQuizDialog = page.getByRole('dialog');
   assert.match(await deleteQuizDialog.textContent(), /3 道题目/, '删除测验任务点前应提示会同时删除题目');

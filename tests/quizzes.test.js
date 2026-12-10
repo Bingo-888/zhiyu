@@ -5,6 +5,7 @@ import {
   MAX_QUIZ_EXPLANATION_LENGTH,
   MAX_QUIZ_OPTION_LENGTH,
   MAX_QUIZ_OPTIONS,
+  MAX_QUIZ_SUBMISSIONS,
   MAX_QUESTION_PROMPT_LENGTH,
   QUESTION_TYPES,
   questionTypeLabel,
@@ -12,8 +13,13 @@ import {
   normalizeSelection,
   isQuestionCorrect,
   gradeQuiz,
+  appendQuizSubmission,
+  quizBestSubmission,
   quizLatestSubmission,
+  quizScoreSummary,
+  quizSubmissions,
   validateQuizQuestion,
+  wrongAnswerCards,
 } from '../src/quizzes.js';
 import {
   applyProjectOperation,
@@ -152,6 +158,121 @@ test('quizLatestSubmission 取最近一次成绩，容忍缺失或损坏的历�
   assert.equal(quizLatestSubmission({ submissions: [] }), null);
   assert.equal(quizLatestSubmission({}), null);
   assert.equal(quizLatestSubmission({ submissions: [null, {}] }), null);
+});
+
+test('quizScoreSummary 保留最高分与最近一次成绩，并忽略损坏记录', () => {
+  const quiz = {
+    id: 'quiz-history',
+    submissions: [
+      { id: 's1', submittedAt: 1000, score: 1, total: 3, percent: 33 },
+      null,
+      { id: 's2', submittedAt: 3000, score: 3, total: 3, percent: 100 },
+      { id: 'broken', submittedAt: 'x', score: 2, total: 3 },
+      { id: 's3', submittedAt: 2000, score: 2, total: 3, percent: 67 },
+    ],
+  };
+  assert.deepEqual(quizSubmissions(quiz).map(item => item.id), ['s1', 's3', 's2'],
+    '作答记录应按时间升序并忽略损坏项');
+  assert.equal(quizLatestSubmission(quiz).id, 's2');
+  assert.equal(quizBestSubmission(quiz).id, 's2');
+
+  const summary = quizScoreSummary(quiz);
+  assert.equal(summary.count, 3);
+  assert.deepEqual(summary.attempts.map(item => item.id), ['s1', 's3', 's2']);
+  assert.equal(summary.best.id, 's2');
+  assert.equal(summary.latest.id, 's2');
+
+  // 最高分并列时保留最早达成的记录；最近成绩按时间取最后一条。
+  const tie = {
+    submissions: [
+      { id: 'a', submittedAt: 1000, score: 2, total: 3 },
+      { id: 'b', submittedAt: 2000, score: 2, total: 3 },
+    ],
+  };
+  assert.equal(quizBestSubmission(tie).id, 'a');
+  assert.equal(quizScoreSummary(tie).latest.id, 'b');
+
+  assert.equal(quizBestSubmission({}), null);
+  assert.equal(quizLatestSubmission({ submissions: [] }), null);
+  assert.deepEqual(quizScoreSummary({ submissions: [null, {}] }), {
+    attempts: [], count: 0, latest: null, best: null,
+  });
+});
+
+test('appendQuizSubmission 限制数量时仍保留最高分和最近一次成绩', () => {
+  const attempts = [{ id: 'best', submittedAt: 1000, score: 3, total: 3 }];
+  for (let index = 0; index < MAX_QUIZ_SUBMISSIONS; index += 1) {
+    attempts.push({
+      id: 's' + index, submittedAt: 2000 + index, score: 1, total: 3,
+    });
+  }
+  const trimmed = appendQuizSubmission(attempts, {
+    id: 'new', submittedAt: 9000, score: 2, total: 3,
+  });
+  assert.equal(trimmed.length, MAX_QUIZ_SUBMISSIONS);
+  assert.equal(trimmed.some(item => item.id === 'best'), true, '最高分不能被挤出窗口');
+  assert.equal(trimmed[trimmed.length - 1].id, 'new', '最近一次成绩必须保留');
+  assert.equal(trimmed[0].id, 'best');
+
+  // 最高分已经落在最近窗口内时按普通窗口裁剪，不额外插入旧记录。
+  const recentBest = Array.from({ length: MAX_QUIZ_SUBMISSIONS }, (_, index) => ({
+    id: 'r' + index, submittedAt: 1000 + index, score: index === 1 ? 3 : 1, total: 3,
+  }));
+  const kept = appendQuizSubmission(recentBest, {
+    id: 'latest', submittedAt: 9000, score: 2, total: 3,
+  });
+  assert.equal(kept.length, MAX_QUIZ_SUBMISSIONS);
+  assert.equal(kept.some(item => item.id === 'r0'), false, '窗口外的普通记录应被裁掉');
+  assert.equal(kept.some(item => item.id === 'r1'), true, '窗口内的最高分保留');
+  assert.equal(kept[kept.length - 1].id, 'latest');
+});
+
+test('wrongAnswerCards 只把错题映射为正反面卡片', () => {
+  const quiz = {
+    id: 'quiz-wrong',
+    questions: [
+      question({ id: 'q1' }),
+      question({
+        id: 'q2',
+        type: 'multiple',
+        prompt: '哪些是矩阵运算？',
+        options: ['加法', '乘法', '取对数', '开方'],
+        answer: [0, 1],
+        explanation: '矩阵支持加法和乘法。',
+      }),
+      question({ id: 'q3', type: 'boolean', prompt: '行列式可以按行展开。', answer: [0], explanation: '拉普拉斯展开定理。' }),
+    ],
+  };
+  const submission = {
+    answers: { q1: [1], q2: [0], q3: [0] },
+  };
+  const cards = wrongAnswerCards(quiz, submission);
+  assert.equal(cards.length, 2);
+  assert.deepEqual(cards[0], {
+    questionId: 'q1',
+    front: '行列式的定义是什么？',
+    back: '正确答案：A. 数表\n解析：行列式是按一定顺序排列的数表。',
+  });
+  assert.deepEqual(cards[1], {
+    questionId: 'q2',
+    front: '哪些是矩阵运算？',
+    back: '正确答案：A. 加法、B. 乘法\n解析：矩阵支持加法和乘法。',
+  });
+
+  // 判断题的正确答案用选项文字，不加字母。
+  const booleanWrong = wrongAnswerCards(
+    { questions: [question({ id: 'b1', type: 'boolean', prompt: '判断', answer: [1], explanation: '解析' })] },
+    { answers: { b1: [0] } },
+  );
+  assert.deepEqual(booleanWrong, [{
+    questionId: 'b1',
+    front: '判断',
+    back: '正确答案：错误\n解析：解析',
+  }]);
+
+  assert.deepEqual(wrongAnswerCards(quiz, { answers: { q1: [0], q2: [0, 1], q3: [0] } }), []);
+  assert.deepEqual(wrongAnswerCards(quiz, null), []);
+  assert.deepEqual(wrongAnswerCards(quiz, { answers: {} }).length, 0);
 });
 
 test('校验常量覆盖题干、选项、解析长度上限', () => {
@@ -485,6 +606,26 @@ test('quiz.submit 判分、记录成绩并完成任务点', () => {
   assert.equal(again.changes.put.taskPoints, undefined, '已完成的任务点不需要再次写入');
 });
 
+test('quiz.submit 超过次数上限时保留最高分', () => {
+  const created = createQuizTaskPoint(quizState());
+  const quizId = created.quiz.id;
+  const added = addQuestion(created.nextState, quizId, {}, 3000);
+  const questionId = added.quiz.questions[0].id;
+  let state = applyProjectOperation(added.nextState, {
+    type: 'quiz.submit', quizId, answers: { [questionId]: [0] },
+  }, { now: 4000 }).nextState;
+  assert.equal(state.quizzes[0].submissions.length, 1);
+  for (let index = 0; index < MAX_QUIZ_SUBMISSIONS; index += 1) {
+    state = applyProjectOperation(state, {
+      type: 'quiz.submit', quizId, answers: { [questionId]: [1] },
+    }, { now: 5000 + index }).nextState;
+  }
+  const quiz = state.quizzes[0];
+  assert.equal(quiz.submissions.length, MAX_QUIZ_SUBMISSIONS, '只保留固定数量的作答记录');
+  assert.equal(quizBestSubmission(quiz).score, 1, '最高分不会被后续错答挤出');
+  assert.equal(quizLatestSubmission(quiz).score, 0, '最近一次成绩照常保留');
+});
+
 test('quiz.submit 拒绝未作答、空测验和非法载荷', () => {
   const created = createQuizTaskPoint(quizState());
   const quizId = created.quiz.id;
@@ -518,6 +659,159 @@ test('quiz.submit 拒绝未作答、空测验和非法载荷', () => {
     type: 'quiz.submit', quizId: 'missing', answers: {},
   }, { now: 6000 });
   assert.equal(missing.code, 'QUIZ_NOT_FOUND');
+});
+
+function deckRecord(overrides = {}) {
+  return {
+    id: 'd1',
+    projectId: 'p1',
+    taskPointId: null,
+    title: '错题牌组',
+    createdAt: 1000,
+    updatedAt: 1000,
+    ...overrides,
+  };
+}
+
+function quizWithWrongSubmission() {
+  const created = createQuizTaskPoint(quizState());
+  const quizId = created.quiz.id;
+  const first = addQuestion(created.nextState, quizId, {}, 3000);
+  const second = addQuestion(first.nextState, quizId, {
+    type: 'multiple',
+    prompt: '哪些是矩阵运算？',
+    options: ['加法', '乘法', '取对数', '开方'],
+    answer: [0, 1],
+    explanation: '矩阵支持加法和乘法。',
+  }, 3200);
+  const third = addQuestion(second.nextState, quizId, {
+    type: 'boolean',
+    prompt: '行列式可以按行展开。',
+    answer: [0],
+    explanation: '拉普拉斯展开定理。',
+  }, 3400);
+  const [q1, q2, q3] = third.quiz.questions;
+  const submitted = applyProjectOperation(third.nextState, {
+    type: 'quiz.submit',
+    quizId,
+    answers: { [q1.id]: [1], [q2.id]: [0], [q3.id]: [0] },
+  }, { now: 7000 });
+  assert.equal(submitted.ok, true, submitted.error);
+  assert.equal(submitted.grade.score, 1);
+  return { created, quizId, questions: [q1, q2, q3], submitted };
+}
+
+test('quiz.wrongToDeck 把错题加入指定牌组并生成卡片，重复加入时去重', () => {
+  const { quizId, questions: [q1, q2], submitted } = quizWithWrongSubmission();
+  const deck = deckRecord();
+  const state = { ...submitted.nextState, decks: [deck] };
+
+  const added = applyProjectOperation(state, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'd1',
+  }, { now: 9000 });
+  assert.equal(added.ok, true, added.error);
+  assert.equal(added.cards.length, 2);
+  assert.equal(added.skipped, 0);
+  assert.equal(added.deck.title, '错题牌组');
+  assert.equal(added.deck.updatedAt, 9000);
+  assert.deepEqual(added.changes.put.decks, [added.deck]);
+  assert.deepEqual(added.nextState.cards.map(card => card.id), added.cards.map(card => card.id));
+  for (const card of added.cards) {
+    assert.equal(card.projectId, 'p1');
+    assert.equal(card.deckId, 'd1');
+    assert.equal(card.suspended, false);
+    assert.deepEqual(card.reviews, []);
+    assert.equal(card.schedule.state, 0);
+    assert.equal(card.createdAt, 9000);
+    assert.equal(card.updatedAt, 9000);
+  }
+  assert.deepEqual(added.cards.map(card => [card.front, card.back]), [
+    [q1.prompt, '正确答案：A. 数表\n解析：行列式是按一定顺序排列的数表。'],
+    [q2.prompt, '正确答案：A. 加法、B. 乘法\n解析：矩阵支持加法和乘法。'],
+  ]);
+
+  // 重复加入同一批错题不产生重复卡片，也不改牌组更新时间。
+  const again = applyProjectOperation(added.nextState, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'd1',
+  }, { now: 9500 });
+  assert.equal(again.ok, true, again.error);
+  assert.deepEqual(again.cards, []);
+  assert.equal(again.skipped, 2);
+  assert.deepEqual(again.changes.put, {});
+  assert.equal(again.nextState.cards.length, 2);
+  assert.equal(again.nextState.decks[0].updatedAt, 9000, '没有新卡片时不更新牌组');
+});
+
+test('quiz.wrongToDeck 拒绝无效目标、无作答和没有错题的提交', () => {
+  const { created, quizId, questions: [q1, q2, q3], submitted } = quizWithWrongSubmission();
+  const deck = deckRecord();
+  const state = { ...submitted.nextState, decks: [deck] };
+
+  const missingQuiz = applyProjectOperation(state, {
+    type: 'quiz.wrongToDeck', quizId: 'missing', deckId: 'd1',
+  }, { now: 9000 });
+  assert.equal(missingQuiz.code, 'QUIZ_NOT_FOUND');
+
+  const missingDeck = applyProjectOperation(state, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'missing',
+  }, { now: 9000 });
+  assert.equal(missingDeck.code, 'DECK_NOT_FOUND');
+
+  const foreignDeck = applyProjectOperation({ ...state, decks: [deckRecord({ projectId: 'p2' })] }, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'd1',
+  }, { now: 9000 });
+  assert.equal(foreignDeck.code, 'DECK_NOT_FOUND', '不能把错题加入其他项目的牌组');
+
+  const missingSubmission = applyProjectOperation(state, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'd1', submissionId: 'missing',
+  }, { now: 9000 });
+  assert.equal(missingSubmission.code, 'SUBMISSION_NOT_FOUND');
+
+  const noSubmissions = applyProjectOperation({ ...created.nextState, decks: [deck] }, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'd1',
+  }, { now: 9000 });
+  assert.equal(noSubmissions.code, 'NO_SUBMISSIONS');
+  assert.equal(noSubmissions.nextState, null);
+
+  // 全部答对：没有可转卡的错题。
+  const perfect = applyProjectOperation(submitted.nextState, {
+    type: 'quiz.submit',
+    quizId,
+    answers: { [q1.id]: [0], [q2.id]: [0, 1], [q3.id]: [0] },
+  }, { now: 8000 });
+  assert.equal(perfect.grade.score, 3);
+  const explicit = applyProjectOperation({ ...perfect.nextState, decks: [deck] }, {
+    type: 'quiz.wrongToDeck',
+    quizId,
+    deckId: 'd1',
+    submissionId: perfect.quiz.submissions[0].id,
+  }, { now: 9000 });
+  assert.equal(explicit.ok, true, explicit.error);
+  assert.equal(explicit.cards.length, 2, '可以指定某一次历史作答转卡');
+  const noWrong = applyProjectOperation({ ...perfect.nextState, decks: [deck] }, {
+    type: 'quiz.wrongToDeck', quizId, deckId: 'd1',
+  }, { now: 9000 });
+  assert.equal(noWrong.code, 'NO_WRONG_QUESTIONS');
+  assert.equal(noWrong.nextState, null);
+});
+
+test('删除测验任务点或项目时一并删除作答记录', () => {
+  const { created, quizId, submitted } = quizWithWrongSubmission();
+  assert.equal(submitted.nextState.quizzes[0].submissions.length, 1);
+
+  const deleted = applyProjectOperation(submitted.nextState, {
+    type: 'taskPoint.delete', taskPointId: created.taskPoint.id,
+  }, { now: 9000 });
+  assert.equal(deleted.ok, true, deleted.error);
+  assert.deepEqual(deleted.nextState.quizzes, [], '删除测验任务点后不保留任何作答记录');
+  assert.deepEqual(deleted.changes.remove.quizzes, [quizId]);
+
+  const projectDeleted = applyProjectOperation(submitted.nextState, {
+    type: 'project.delete', projectId: 'p1',
+  }, { now: 9000 });
+  assert.equal(projectDeleted.ok, true, projectDeleted.error);
+  assert.deepEqual(projectDeleted.nextState.quizzes, [], '删除项目后不保留任何作答记录');
+  assert.deepEqual(projectDeleted.changes.remove.quizzes, [quizId]);
 });
 
 test('测验任务点改名同步测验，删除任务点或章节时级联删除测验', () => {
@@ -593,4 +887,5 @@ test('题目与提交的操作表标记危险操作和名称', () => {
   assert.equal(isDangerousOperation({ type: 'quiz.question.update' }), false);
   assert.equal(isDangerousOperation({ type: 'quiz.question.delete' }), true);
   assert.equal(isDangerousOperation({ type: 'quiz.submit' }), false);
+  assert.equal(isDangerousOperation({ type: 'quiz.wrongToDeck' }), false);
 });
