@@ -134,14 +134,20 @@ export function gradeQuiz(quiz, responses) {
   };
 }
 
+function isValidSubmission(item) {
+  return Boolean(item) && typeof item === 'object'
+    && Number.isFinite(Number(item.submittedAt))
+    && Number.isFinite(Number(item.score))
+    && Number.isFinite(Number(item.total));
+}
+
+function bySubmittedAt(a, b) {
+  return Number(a.submittedAt) - Number(b.submittedAt);
+}
+
 /** 有效作答记录：按提交时间升序；缺时间或分数的损坏记录会被忽略。 */
 export function quizSubmissions(quiz) {
-  return asArray(quiz?.submissions)
-    .filter(item => item && typeof item === 'object'
-      && Number.isFinite(Number(item.submittedAt))
-      && Number.isFinite(Number(item.score))
-      && Number.isFinite(Number(item.total)))
-    .sort((a, b) => Number(a.submittedAt) - Number(b.submittedAt));
+  return asArray(quiz?.submissions).filter(isValidSubmission).sort(bySubmittedAt);
 }
 
 /** 最近一次提交成绩；历史缺失或损坏时返回 null。 */
@@ -150,13 +156,32 @@ export function quizLatestSubmission(quiz) {
   return submissions.length ? submissions[submissions.length - 1] : null;
 }
 
-/** 最高分记录：分数最高；并列时保留最早达成的一次。 */
-export function quizBestSubmission(quiz) {
+function attemptRate(item) {
+  const percent = Number(item?.percent);
+  if (Number.isFinite(percent)) return percent;
+  const total = Number(item?.total);
+  return total > 0 ? (Number(item?.score) / total) * 100 : 0;
+}
+
+function bestSubmissionOf(submissions) {
   let best = null;
-  for (const submission of quizSubmissions(quiz)) {
-    if (!best || Number(submission.score) > Number(best.score)) best = submission;
+  for (const submission of submissions) {
+    if (!best) {
+      best = submission;
+      continue;
+    }
+    const rate = attemptRate(submission);
+    const bestRate = attemptRate(best);
+    if (rate > bestRate || (rate === bestRate && Number(submission.score) > Number(best.score))) {
+      best = submission;
+    }
   }
   return best;
+}
+
+/** 最高分记录：按正确率比较，正确率相同再看得分；并列时保留最早达成的一次。 */
+export function quizBestSubmission(quiz) {
+  return bestSubmissionOf(quizSubmissions(quiz));
 }
 
 /** 一次作答中答错的题目数量；历史数据缺失时按 0 处理。 */
@@ -167,19 +192,19 @@ export function quizAttemptWrongCount(submission) {
   return Math.max(0, total - score);
 }
 
-/** 测验成绩摘要：全部作答记录（按时间升序）、最高分与最近一次成绩。 */
+/** 测验成绩摘要：有效作答记录（按时间升序）、最高分、最近成绩与总作答次数。 */
 export function quizScoreSummary(quiz) {
   const attempts = quizSubmissions(quiz);
+  const storedCount = Number(quiz?.attemptCount);
   return {
     attempts,
     count: attempts.length,
+    attemptCount: Number.isInteger(storedCount) && storedCount >= attempts.length
+      ? storedCount
+      : attempts.length,
     latest: attempts.length ? attempts[attempts.length - 1] : null,
-    best: quizBestSubmission(quiz),
+    best: bestSubmissionOf(attempts),
   };
-}
-
-function bySubmittedAt(a, b) {
-  return Number(a.submittedAt) - Number(b.submittedAt);
 }
 
 /**
@@ -188,16 +213,13 @@ function bySubmittedAt(a, b) {
  */
 export function appendQuizSubmission(submissions, submission, limit = MAX_QUIZ_SUBMISSIONS) {
   const max = Number.isInteger(limit) && limit > 0 ? limit : MAX_QUIZ_SUBMISSIONS;
-  const all = [...asArray(submissions), submission]
-    .filter(item => item && typeof item === 'object'
-      && Number.isFinite(Number(item.submittedAt))
-      && Number.isFinite(Number(item.score))
-      && Number.isFinite(Number(item.total)))
-    .sort(bySubmittedAt);
+  const all = [...asArray(submissions), submission].filter(isValidSubmission).sort(bySubmittedAt);
   if (all.length <= max) return all;
   const recent = all.slice(-max);
-  const best = quizBestSubmission({ submissions: all });
-  if (!best || recent.some(item => Number(item.score) === Number(best.score))) return recent;
+  const best = bestSubmissionOf(all);
+  if (!best) return recent;
+  const bestRate = attemptRate(best);
+  if (recent.some(item => attemptRate(item) === bestRate)) return recent;
   return [best, ...recent.slice(1)].sort(bySubmittedAt);
 }
 

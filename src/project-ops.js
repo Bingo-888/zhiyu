@@ -30,6 +30,7 @@ import {
   linkedQuizRecords,
   normalizeSelection,
   quizOfTaskPoint,
+  quizScoreSummary,
   quizSubmissions,
   quizTaskPoint,
   validateQuizQuestion,
@@ -1390,6 +1391,21 @@ function handleDeleteDeck(state, op, now) {
   });
 }
 
+function newCardRecord({ id, projectId, deckId, front, back, now }) {
+  return {
+    id,
+    projectId,
+    deckId,
+    front,
+    back,
+    suspended: false,
+    schedule: emptyCardSchedule(now),
+    reviews: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 function handleCreateCard(state, op, now) {
   const found = findDeck(state, op.deckId);
   if (!found.ok) return fail(op, found.code, found.error);
@@ -1404,18 +1420,14 @@ function handleCreateCard(state, op, now) {
     return fail(op, 'DUPLICATE_CARD_ID', '卡片标识已存在');
   }
 
-  const card = {
+  const card = newCardRecord({
     id,
     projectId: found.deck.projectId,
     deckId: found.deckId,
     front: front.text,
     back: back.text,
-    suspended: false,
-    schedule: emptyCardSchedule(now),
-    reviews: [],
-    createdAt: now,
-    updatedAt: now,
-  };
+    now,
+  });
   const deck = { ...found.deck, updatedAt: now };
   const nextState = collectionSnapshot(state);
   nextState.cards = [...nextState.cards, card];
@@ -1724,6 +1736,7 @@ function handleSubmitQuiz(state, op, now) {
   }
 
   const graded = gradeQuiz(found.quiz, normalized);
+  const attemptCount = quizScoreSummary(found.quiz).attemptCount + 1;
   const submission = {
     id: generateId(),
     submittedAt: now,
@@ -1733,7 +1746,7 @@ function handleSubmitQuiz(state, op, now) {
     answers: normalized,
   };
   const submissions = appendQuizSubmission(found.quiz.submissions, submission);
-  const quiz = { ...found.quiz, submissions, updatedAt: now };
+  const quiz = { ...found.quiz, submissions, attemptCount, updatedAt: now };
   const nextState = collectionSnapshot(state);
   nextState.quizzes = replaceRecords(nextState.quizzes, [quiz]);
   const changes = emptyChanges();
@@ -1800,18 +1813,14 @@ function handleQuizWrongToDeck(state, op, now) {
     const back = validateCardText(wrong.back, '背面');
     if (!back.ok) return fail(op, back.code, back.error);
     signatures.add(signature);
-    cards.push({
+    cards.push(newCardRecord({
       id: generateId(),
       projectId: found.quiz.projectId,
       deckId: deck.deckId,
       front: front.text,
       back: back.text,
-      suspended: false,
-      schedule: emptyCardSchedule(now),
-      reviews: [],
-      createdAt: now,
-      updatedAt: now,
-    });
+      now,
+    }));
   }
 
   const nextState = collectionSnapshot(state);

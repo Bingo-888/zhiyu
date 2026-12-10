@@ -178,9 +178,12 @@ test('quizScoreSummary 保留最高分与最近一次成绩，并忽略损坏记
 
   const summary = quizScoreSummary(quiz);
   assert.equal(summary.count, 3);
+  assert.equal(summary.attemptCount, 3, '旧数据没有 attemptCount 时按有效记录数计算');
   assert.deepEqual(summary.attempts.map(item => item.id), ['s1', 's3', 's2']);
   assert.equal(summary.best.id, 's2');
   assert.equal(summary.latest.id, 's2');
+  assert.equal(quizScoreSummary({ ...quiz, attemptCount: 25 }).attemptCount, 25,
+    '历史被裁剪后仍保留真实作答次数');
 
   // 最高分并列时保留最早达成的记录；最近成绩按时间取最后一条。
   const tie = {
@@ -192,10 +195,19 @@ test('quizScoreSummary 保留最高分与最近一次成绩，并忽略损坏记
   assert.equal(quizBestSubmission(tie).id, 'a');
   assert.equal(quizScoreSummary(tie).latest.id, 'b');
 
+  // 题目总数改变时按正确率比较最高分，正确率相同再看得分。
+  const mixedTotals = {
+    submissions: [
+      { id: 'low-rate', submittedAt: 1000, score: 3, total: 5, percent: 60 },
+      { id: 'high-rate', submittedAt: 2000, score: 2, total: 3, percent: 67 },
+    ],
+  };
+  assert.equal(quizBestSubmission(mixedTotals).id, 'high-rate');
+
   assert.equal(quizBestSubmission({}), null);
   assert.equal(quizLatestSubmission({ submissions: [] }), null);
   assert.deepEqual(quizScoreSummary({ submissions: [null, {}] }), {
-    attempts: [], count: 0, latest: null, best: null,
+    attempts: [], count: 0, attemptCount: 0, latest: null, best: null,
   });
 });
 
@@ -622,6 +634,8 @@ test('quiz.submit 超过次数上限时保留最高分', () => {
   }
   const quiz = state.quizzes[0];
   assert.equal(quiz.submissions.length, MAX_QUIZ_SUBMISSIONS, '只保留固定数量的作答记录');
+  assert.equal(quiz.attemptCount, MAX_QUIZ_SUBMISSIONS + 1, '作答次数不受历史裁剪影响');
+  assert.equal(quizScoreSummary(quiz).attemptCount, MAX_QUIZ_SUBMISSIONS + 1);
   assert.equal(quizBestSubmission(quiz).score, 1, '最高分不会被后续错答挤出');
   assert.equal(quizLatestSubmission(quiz).score, 0, '最近一次成绩照常保留');
 });

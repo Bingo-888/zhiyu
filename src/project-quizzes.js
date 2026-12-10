@@ -62,29 +62,37 @@ function attemptPercentLabel(attempt) {
   return Number.isFinite(percent) ? '（' + percent + '%）' : '';
 }
 
-function attemptRow(attempt, summary) {
+function attemptRow(attempt, summary, quiz, decks) {
   const wrong = quizAttemptWrongCount(attempt);
   const best = summary.best?.id === attempt.id;
   const latest = summary.latest?.id === attempt.id;
-  return '<li class="quiz-attempt' + (best ? ' is-best' : '') + '" data-attempt="'
-    + html(attempt.id) + '">'
-    + '<span class="quiz-attempt-time">' + html(formatAttemptTime(attempt.submittedAt)) + '</span>'
+  const time = formatAttemptTime(attempt.submittedAt);
+  return '<li class="quiz-attempt' + (best ? ' is-best' : '') + '">'
+    + '<span class="quiz-attempt-time">' + html(time) + '</span>'
     + '<span class="quiz-attempt-score">' + html(formatQuizScore(attempt))
     + html(attemptPercentLabel(attempt)) + '</span>'
     + '<span class="quiz-attempt-meta">共 ' + Number(attempt.total) + ' 题 · '
     + (wrong ? '答错 ' + wrong + ' 题' : '全部答对') + '</span>'
     + (best ? '<span class="quiz-attempt-badge">最高分</span>' : '')
     + (latest ? '<span class="quiz-attempt-badge is-latest">最近</span>' : '')
+    + (wrong && decks.length
+      ? iconButton('把「' + time + '」的错题加入牌组', 'cards',
+        'data-wrong-to-deck="' + html(attempt.id) + '" data-quiz="' + html(quiz.id) + '"')
+      : '')
     + '</li>';
 }
 
 /** 作答历史：按提交时间倒序列出每次作答的时间、分数与题目数量。 */
-function quizHistoryMarkup(summary) {
+function quizHistoryMarkup(summary, quiz, decks) {
   if (!summary.count) return '';
-  const rows = [...summary.attempts].reverse().map(attempt => attemptRow(attempt, summary)).join('');
+  const rows = [...summary.attempts].reverse()
+    .map(attempt => attemptRow(attempt, summary, quiz, decks)).join('');
+  const count = summary.attemptCount > summary.count
+    ? '共 ' + summary.attemptCount + ' 次作答，保留最近 ' + summary.count + ' 次'
+    : '共 ' + summary.attemptCount + ' 次作答';
   return '<section class="quiz-history" aria-label="作答历史">'
     + '<div class="quiz-history-head"><h3>作答历史</h3>'
-    + '<span class="muted smaller">共 ' + summary.count + ' 次作答</span></div>'
+    + '<span class="muted smaller">' + html(count) + '</span></div>'
     + '<ol class="quiz-attempt-list">' + rows + '</ol>'
     + '</section>';
 }
@@ -131,6 +139,7 @@ function quizGroup(quiz, state, project) {
   const taskPoint = quizTaskPoint(state, quiz);
   const counts = quizQuestionCounts(quiz);
   const summary = quizScoreSummary(quiz);
+  const decks = decksOf(state, project.id);
   const metaParts = [questionTypeSummary(counts)];
   const chapter = chapterTitle(state, taskPoint);
   if (chapter) metaParts.unshift('所属章节：' + chapter);
@@ -159,7 +168,7 @@ function quizGroup(quiz, state, project) {
         + questionList(quiz).map((question, index) => questionRow(quiz, question, index)).join('')
         + '</div>'
       : '<p class="muted smaller">还没有题目。点击「添加题目」，为这个测验添加单选题、多选题或判断题。</p>')
-    + quizHistoryMarkup(summary)
+    + quizHistoryMarkup(summary, quiz, decks)
     + '</section>';
 }
 
@@ -255,9 +264,9 @@ function resultQuestionMarkup(questionResult, index) {
 }
 
 function wrongToDeckMarkup(project, state, result) {
-  const wrongCount = Math.max(0, result.total - result.score);
+  const wrongCount = quizAttemptWrongCount(result);
   if (!wrongCount) {
-    return '<p class="quiz-wrong-empty muted smaller">本次全部答对，没有需要转卡的错题。</p>';
+    return '<p class="muted smaller">本次全部答对，没有需要转卡的错题。</p>';
   }
   const decks = decksOf(state, project.id);
   if (!decks.length) {
@@ -306,6 +315,7 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
   let result = null;
   let resultSummary = null;
   let currentSubmission = null;
+  let bestBefore = quizScoreSummary(quiz).best;
   let submitting = false;
   let addingWrong = false;
 
@@ -332,8 +342,8 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
 
   function renderResult() {
     const detail = '得分 ' + result.score + ' / ' + result.total + ' 分（' + result.percent + '%）';
-    const summary = resultSummary || { count: 1, best: null, latest: null };
-    const summaryParts = ['第 ' + summary.count + ' 次作答'];
+    const summary = resultSummary || { count: 1, attemptCount: 1, best: null, latest: null };
+    const summaryParts = ['第 ' + summary.attemptCount + ' 次作答'];
     if (summary.count > 1) {
       summaryParts.push('最高分 ' + formatQuizScore(summary.best));
       summaryParts.push('最近成绩 ' + formatQuizScore(summary.latest));
@@ -426,7 +436,7 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
     const submit = content.querySelector('[data-command="submit-quiz"]');
     if (submit) submit.disabled = true;
     const wasComplete = Boolean(quizTaskPoint(state, quiz)?.completedAt);
-    const previousBest = quizScoreSummary(quiz).best;
+    const previousBest = bestBefore;
     try {
       const outcome = await executeProjectOperation(state, {
         type: 'quiz.submit', quizId: quiz.id, answers,
@@ -435,11 +445,12 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
       result = outcome.grade;
       resultSummary = quizScoreSummary(outcome.quiz);
       currentSubmission = outcome.submission;
+      bestBefore = resultSummary.best;
       renderResult();
       const completion = outcome.taskPoint?.completedAt ? '测验任务点已完成' : '';
       notice('得分 ' + formatQuizScore(outcome.submission)
         + (result.percent === 100 ? '，全部答对' : '')
-        + (previousBest && outcome.submission.score > previousBest.score ? '，刷新最高分' : '')
+        + (previousBest && resultSummary.best?.id === outcome.submission.id ? '，刷新最高分' : '')
         + (!wasComplete && completion ? '，' + completion : ''));
     } catch (error) {
       if (signal?.aborted) return;
@@ -593,6 +604,38 @@ function openDeleteQuestionModal(quiz, question, index, state, refresh) {
   );
 }
 
+/** 历史作答的错题转卡：用户选择目标牌组后，把这次作答的错题写成卡片。 */
+function openWrongToDeckModal(project, state, quiz, attempt, refresh) {
+  const decks = decksOf(state, project.id);
+  if (!decks.length) {
+    notice('项目内还没有牌组，请先在目录中创建牌组任务点');
+    return;
+  }
+  const wrong = quizAttemptWrongCount(attempt);
+  modal(
+    '错题加入牌组',
+    '<p>这次作答有 <strong>' + wrong + '</strong> 道错题，将生成正面为题干、'
+    + '背面为正确答案与解析的卡片。</p>'
+    + '<label>目标牌组<select name="deck">'
+    + options(decks.map(deck => [deck.id, deck.title]), decks[0].id)
+    + '</select></label>'
+    + '<p class="muted smaller">重复加入同一批错题时会跳过已有卡片。</p>',
+    '加入牌组',
+    async data => {
+      const outcome = await executeProjectOperation(state, {
+        type: 'quiz.wrongToDeck',
+        quizId: quiz.id,
+        deckId: String(data.get('deck') || ''),
+        submissionId: attempt.id,
+      });
+      notice(outcome.cards.length
+        ? '已将 ' + outcome.cards.length + ' 道错题加入「' + outcome.deck.title + '」'
+        : '这些错题已经在「' + outcome.deck.title + '」中');
+      refresh();
+    },
+  );
+}
+
 export function bindProjectQuizzes(root, project, state, refresh) {
   if (!root) return;
   const quizzes = quizzesOf(state, project.id);
@@ -617,6 +660,15 @@ export function bindProjectQuizzes(root, project, state, refresh) {
       if (quiz && index >= 0) {
         openDeleteQuestionModal(quiz, questionList(quiz)[index], index, state, refresh);
       }
+    };
+  }
+  for (const button of root.querySelectorAll('[data-wrong-to-deck]')) {
+    button.onclick = () => {
+      const quiz = findQuizById(button.dataset.quiz);
+      const attempt = quiz
+        ? quizScoreSummary(quiz).attempts.find(item => item.id === button.dataset.wrongToDeck)
+        : null;
+      if (quiz && attempt) openWrongToDeckModal(project, state, quiz, attempt, refresh);
     };
   }
 }

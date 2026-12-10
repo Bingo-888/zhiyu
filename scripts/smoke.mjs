@@ -1052,6 +1052,16 @@ async function browse(page, destination) {
   assert.equal(await retakenQuizGroup.locator('.quiz-attempt.is-best').count(), 1, '历史应标记最高分');
   assert.equal(await retakenQuizGroup.locator('.quiz-attempt-badge.is-latest').count(), 1, '历史应标记最近一次');
 
+  // 历史里的错题转卡入口：指定牌组后重复加入会跳过已有卡片。
+  const wrongHistoryButton = retakenQuizGroup.getByRole('button', { name: /错题加入牌组/ });
+  assert.equal(await wrongHistoryButton.count(), 1, '只有有错题的作答提供转卡入口');
+  await wrongHistoryButton.click();
+  const wrongHistoryDialog = page.getByRole('dialog');
+  await wrongHistoryDialog.getByLabel('目标牌组').selectOption({ label: '错题牌组' });
+  await wrongHistoryDialog.getByRole('button', { name: '加入牌组', exact: true }).click();
+  await wrongHistoryDialog.waitFor({ state: 'hidden' });
+  await page.locator('#toast').filter({ hasText: '这些错题已经在' }).waitFor();
+
   // 刷新后成绩与完成状态保持。
   await page.reload();
   const reloadedQuizGroup = page.locator('.quiz-group', { hasText: '第一章测验' });
