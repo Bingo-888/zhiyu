@@ -522,7 +522,7 @@ dialog .stat-grid,
   flex: none;
   min-width: 3em;
   padding: 2px var(--sp-2);
-  border-radius: var(--chip-radius);
+  border-radius: var(--badge-radius);
   background: var(--accent-soft);
   color: var(--on-accent-soft);
   font-size: var(--fs-caption);
@@ -565,7 +565,7 @@ dialog .stat-grid,
   gap: var(--sp-1);
   align-self: flex-start;
   padding: 2px var(--sp-2);
-  border-radius: var(--chip-radius);
+  border-radius: var(--badge-radius);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--fs-caption);
@@ -744,7 +744,7 @@ dialog .stat-grid,
 
 .quiz-type {
   padding: 4px 8px;
-  border-radius: var(--chip-radius);
+  border-radius: var(--badge-radius);
   background: var(--surface-2);
   color: var(--text-2);
 }
@@ -832,7 +832,7 @@ dialog .stat-grid,
 .quiz-option-tag {
   flex: none;
   padding: 4px 8px;
-  border-radius: var(--chip-radius);
+  border-radius: var(--badge-radius);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--fs-caption);
@@ -1004,7 +1004,7 @@ dialog .stat-grid,
 .quiz-attempt-badge {
   flex: none;
   padding: 4px 8px;
-  border-radius: var(--chip-radius);
+  border-radius: var(--badge-radius);
   background: var(--surface);
   color: var(--accent);
   font-size: var(--fs-caption);
@@ -1034,7 +1034,7 @@ dialog .stat-grid,
 
 .quiz-verdict {
   padding: 4px 8px;
-  border-radius: var(--chip-radius);
+  border-radius: var(--badge-radius);
   font-weight: var(--fw-strong);
 }
 

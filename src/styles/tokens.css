@@ -46,7 +46,6 @@
   --cover-aspect: 2 / 3;
   --cover-badge-bg: rgba(17, 17, 17, .62);
   --cover-badge-fg: #ffffff;
-  --cover-progress-fg: #ffffff;
   --skeleton-shine: rgba(255, 255, 255, .62);
 }
 
@@ -461,7 +460,7 @@ html[data-ui="winui"] {
 
   --cover-radius: var(--radius-card);
   --cover-shadow: 0 2px 6px rgba(0, 0, 0, .10);
-  --chip-radius: var(--radius-sm);
+  --badge-radius: var(--radius-sm);
 }
 
 /* WinUI dark overrides for the 0.4.0 surface tokens. Raw brushes are above;
@@ -645,7 +644,7 @@ html[data-ui="md3"] {
 
   --cover-radius: var(--radius-card);
   --cover-shadow: 0 4px 12px rgba(0, 0, 0, .14);
-  --chip-radius: var(--radius-pill);
+  --badge-radius: var(--radius-pill);
 }
 
 /* MD3 dark overrides for hardcoded 0.4.0 surface values. */

@@ -22,6 +22,9 @@ import { readerReturnHash } from './navigation.js';
 import { updateSourceProgress } from './project-store.js';
 import { publishAssistantDraft } from './assistant-draft.js';
 
+// 阅读器窗口在关闭前留一点时间，让 BroadcastChannel 把草稿投递到主窗口。
+const READER_CLOSE_DELAY = 50;
+
 function draftText(title, text) {
   return '请基于下面的摘录（来自「' + String(title || '').trim() + '」）讲解，并把要点整理进当前项目：\n\n'
     + String(text || '').trim();
@@ -38,6 +41,7 @@ export async function resourceView(content, state, id, signal, readerOptions = {
   const sourcesHash = resource.projectId
     ? '#project/' + encodeURIComponent(resource.projectId) + '/sources'
     : '#projects';
+  const inReaderWindow = Boolean(readerOptions.readerWindow);
 
   async function update(changes = {}) {
     try {
@@ -60,13 +64,21 @@ export async function resourceView(content, state, id, signal, readerOptions = {
       notice('AI 助手在项目内使用，请先把资料导入项目', true);
       return;
     }
-    const sent = publishAssistantDraft({ projectId: resource.projectId, text: draftText(title, text) });
-    if (readerOptions.readerWindow || window.opener) {
-      // 先让频道把草稿投递到主窗口，再关闭阅读器窗口。
-      setTimeout(() => { Promise.resolve(closeReaderWindow()).catch(report); }, 50);
+    const published = publishAssistantDraft({ projectId: resource.projectId, text: draftText(title, text) });
+    if (!published) {
+      notice('无法把摘录送到 AI 助手，请复制文字后重试', true);
       return;
     }
-    if (!sent) location.hash = sourcesHash.slice(1);
+    if (inReaderWindow) {
+      setTimeout(() => { Promise.resolve(closeReaderWindow()).catch(report); }, READER_CLOSE_DELAY);
+    }
+  }
+
+  async function persistReader(next) {
+    state.reader = next;
+    await put('settings', 'reader', state.reader);
+    publishReaderSettings(state.reader);
+    return readerSettingsFor(state.reader, resource.id);
   }
 
   const reader = {
@@ -74,35 +86,17 @@ export async function resourceView(content, state, id, signal, readerOptions = {
     customized: hasResourceReaderSettings(state.reader, resource.id),
     pdf: state.reader.pdf,
     ui: state.reader.ui,
-    async save(preferences) {
-      state.reader = withResourceReaderSettings(state.reader, resource.id, preferences);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
-      return readerSettingsFor(state.reader, resource.id);
-    },
-    async reset() {
-      state.reader = withoutResourceReaderSettings(state.reader, resource.id);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
-      return readerSettingsFor(state.reader, resource.id);
-    },
-    async makeGlobal(preferences) {
-      state.reader = withoutResourceReaderSettings(
-        withGlobalReaderSettings(state.reader, preferences), resource.id);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
-      return readerSettingsFor(state.reader, resource.id);
-    },
+    save: preferences => persistReader(
+      withResourceReaderSettings(state.reader, resource.id, preferences)),
+    reset: () => persistReader(withoutResourceReaderSettings(state.reader, resource.id)),
+    makeGlobal: preferences => persistReader(withoutResourceReaderSettings(
+      withGlobalReaderSettings(state.reader, preferences), resource.id)),
     async savePdf(settings) {
-      state.reader = withPdfReaderSettings(state.reader, settings);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
+      await persistReader(withPdfReaderSettings(state.reader, settings));
       return state.reader.pdf;
     },
     async saveUi(ui) {
-      state.reader = withReaderUi(state.reader, ui);
-      await put('settings', 'reader', state.reader);
-      publishReaderSettings(state.reader);
+      await persistReader(withReaderUi(state.reader, ui));
       return state.reader.ui;
     },
   };
@@ -118,7 +112,7 @@ export async function resourceView(content, state, id, signal, readerOptions = {
 
     async function close() {
       try {
-        if (readerOptions.readerWindow || window.opener) {
+        if (inReaderWindow) {
           const closed = await closeReaderWindow();
           if (closed) return true;
         }
