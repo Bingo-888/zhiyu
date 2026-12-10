@@ -119,55 +119,31 @@ test('card.import 批量写入卡片，保留调度、复习历史、暂停状�
   assert.equal(importCards(added.nextState, deck.deck.id, '不是数组').code, 'INVALID_IMPORT');
 });
 
-test('card.import 在牌组内所有卡片都有复习记录后完成任务点，并支持一步撤销', () => {
+test('card.import 不自行完成任务点，复习后才完成，并支持一步撤销', () => {
   const deck = createDeck(projectState());
-  const reviewedImport = sampleImport();
-  const imported = importCards(deck.nextState, deck.deck.id, [reviewedImport]);
+  const imported = importCards(deck.nextState, deck.deck.id, [sampleImport()]);
   assert.equal(imported.ok, true, imported.error);
-  assert.equal(imported.taskPoint.id, deck.taskPoint.id);
-  assert.equal(imported.taskPoint.completedAt, 4000);
+  assert.equal(imported.taskPoint, undefined);
+  assert.equal(imported.nextState.taskPoints[0].completedAt, null, '导入历史不等于在应用内复习');
   assert.equal(deckComplete(deck.nextState.decks[0], imported.nextState.cards), true);
   assert.deepEqual(deckProgress(deck.nextState.decks[0], imported.nextState.cards),
     { total: 1, reviewed: 1, percent: 100 });
 
+  // 到到期时间后复习一次，任务点才完成。
+  const reviewNow = Date.parse('2026-01-05T00:00:00.000Z');
+  const reviewed = applyProjectOperation(imported.nextState, {
+    type: 'card.review', cardId: imported.cards[0].id, rating: 3,
+  }, { now: reviewNow });
+  assert.equal(reviewed.taskPoint.id, deck.taskPoint.id);
+  assert.equal(reviewed.taskPoint.completedAt, reviewNow);
+
+  // 撤销导入只回退卡片和牌组，不影响之后复习产生的完成状态。
   const undo = inverseProjectChanges(deck.nextState, imported.changes);
-  const restored = applyProjectOperation(imported.nextState, {
+  const restored = applyProjectOperation(reviewed.nextState, {
     type: 'project.undo', projectId: 'p1', steps: [undo],
-  }, { now: 5000 });
+  }, { now: reviewNow + 1000 });
   assert.equal(restored.ok, true, restored.error);
   assert.deepEqual(restored.nextState.cards, []);
-  assert.equal(restored.nextState.taskPoints[0].completedAt, null, '撤销导入应同时回退任务点完成状态');
-});
-
-test('已完成牌组新增或导入未复习卡片时重新打开任务点，删除后再次完成', () => {
-  const deck = createDeck(projectState());
-  const imported = importCards(deck.nextState, deck.deck.id, [sampleImport()]);
-  assert.equal(imported.taskPoint.completedAt, 4000);
-
-  // 新增一张未复习卡片：牌组不再“全部复习过”，任务点重新打开。
-  const added = addCard(imported.nextState, deck.deck.id, { front: '新卡片', back: '新答案', now: 5000 });
-  assert.equal(added.taskPoint.completedAt, null);
-  assert.equal(added.nextState.taskPoints[0].completedAt, null);
-
-  // 再次导入未复习卡片同样保持打开状态。
-  const importedMore = importCards(added.nextState, deck.deck.id, [
-    sampleImport({ front: '另一张', back: '另一面', schedule: null, reviews: [], ankiKey: undefined }),
-  ], 5500);
-  assert.equal(importedMore.taskPoint, null, '牌组本来就未完成时不需要写任务点');
-  assert.equal(importedMore.nextState.taskPoints[0].completedAt, null);
-
-  // 删除所有未复习卡片后，牌组重新满足完成条件。
-  const afterFirstDelete = applyProjectOperation(importedMore.nextState, {
-    type: 'card.delete', cardId: added.card.id,
-  }, { now: 6000 });
-  assert.equal(afterFirstDelete.taskPoint, null);
-  const afterSecondDelete = applyProjectOperation(afterFirstDelete.nextState, {
-    type: 'card.delete', cardId: importedMore.cards[0].id,
-  }, { now: 7000 });
-  assert.equal(afterSecondDelete.taskPoint.completedAt, 7000);
-  assert.equal(afterSecondDelete.nextState.taskPoints[0].completedAt, 7000);
-  assert.deepEqual(deckProgress(deck.nextState.decks[0], afterSecondDelete.nextState.cards),
-    { total: 1, reviewed: 1, percent: 100 });
 });
 
 test('project-anki 导出映射使用牌组名称，导入映射去重并按内容生成签名', () => {
@@ -230,8 +206,11 @@ test('Anki 往返：项目牌组导出 apkg 后可导入另一个牌组并保留
     [4],
   );
   assert.equal(imported.cards.every(card => card.ankiKey), true, '往返后应保留 Anki 标识用于去重');
-  assert.equal(imported.taskPoint.id, target.taskPoint.id);
-  assert.equal(imported.taskPoint.completedAt, 5000, '带复习历史导入的牌组应直接完成');
+  assert.equal(
+    imported.nextState.taskPoints.find(item => item.id === target.taskPoint.id).completedAt,
+    null,
+    '导入历史不会替代应用内的复习',
+  );
 
   const repeat = importedProjectCards(importedAnki, imported.cards);
   assert.equal(repeat.cards.length, 0, '再次导入同一文件不应重复创建卡片');

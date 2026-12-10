@@ -14,6 +14,7 @@ import { materialProgress, MAX_BOOK_OUTLINE_DEPTH } from './project-progress.js'
 import {
   deckComplete,
   deckOfTaskPoint,
+  deckTaskPoint,
   emptyCardSchedule,
   linkedDeckRecords,
   normalizeCardSchedule,
@@ -1319,8 +1320,7 @@ function handleCreateCard(state, op, now) {
   const changes = emptyChanges();
   changes.put.cards = [card];
   changes.put.decks = [deck];
-  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
-  return succeed(op, { nextState, changes, result: { card, deck, taskPoint } });
+  return succeed(op, { nextState, changes, result: { card, deck } });
 }
 
 function handleUpdateCard(state, op, now) {
@@ -1370,31 +1370,19 @@ function handleSuspendCard(state, op, now) {
   return succeed(op, { nextState, changes, result: { card } });
 }
 
-/** 牌组对应的 deck 任务点；牌组和任务点互相引用，任一方向缺失时回落到另一个方向。 */
-function deckTaskPointOf(state, deck) {
-  return asArray(state?.taskPoints).find(item =>
-    item?.type === 'deck' && (item.id === deck?.taskPointId || item.deckId === deck?.id)) || null;
-}
-
 /**
- * 按当前牌组内容同步 deck 任务点的完成状态：牌组内所有卡片都复习过就完成，
- * 新导入/新增的未复习卡片会让已完成的任务点重新打开。复习、新增、导入和删除
- * 卡片共用这条规则；返回本次实际改变的任务点（没有变化时为 null）。
+ * 牌组内所有（未暂停）卡片至少复习一次后完成对应 deck 任务点。
+ * 完成发生在 `card.review` 时，和其他任务点一样是单向的：已完成的任务点不会
+ * 因为之后再添加卡片而回退；不复习就不会完成任务点。
  */
-function syncDeckTaskPoint(state, deck, nextState, changes, now) {
+function completeDeckTaskPoint(state, deck, nextState, changes, now) {
   if (!deck) return null;
-  const taskPoint = deckTaskPointOf(state, deck);
-  if (!taskPoint) return null;
-  const complete = deckComplete(deck, nextState.cards);
-  if (Boolean(taskPoint.completedAt) === complete) return null;
-  const updated = {
-    ...taskPoint,
-    completedAt: complete ? now : null,
-    updatedAt: now,
-  };
-  nextState.taskPoints = replaceRecords(nextState.taskPoints, [updated]);
-  changes.put.taskPoints = [updated];
-  return updated;
+  const taskPoint = deckTaskPoint(state, deck);
+  if (!taskPoint || taskPoint.completedAt || !deckComplete(deck, nextState.cards)) return null;
+  const completed = { ...taskPoint, completedAt: now, updatedAt: now };
+  nextState.taskPoints = replaceRecords(nextState.taskPoints, [completed]);
+  changes.put.taskPoints = [completed];
+  return completed;
 }
 
 function handleReviewCard(state, op, now) {
@@ -1417,7 +1405,7 @@ function handleReviewCard(state, op, now) {
   changes.put.cards = [card];
 
   const deck = asArray(state?.decks).find(item => item?.id === card.deckId) || null;
-  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
+  const taskPoint = completeDeckTaskPoint(state, deck, nextState, changes, now);
   return succeed(op, {
     nextState,
     changes,
@@ -1498,15 +1486,14 @@ function handleImportCards(state, op, now) {
   const changes = emptyChanges();
   changes.put.cards = created;
   changes.put.decks = [deck];
-  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
   return succeed(op, {
     nextState,
     changes,
-    result: { deck, cards: created, taskPoint },
+    result: { deck, cards: created },
   });
 }
 
-function handleDeleteCard(state, op, now) {
+function handleDeleteCard(state, op) {
   const found = findCard(state, op.cardId);
   if (!found.ok) return fail(op, found.code, found.error);
 
@@ -1514,13 +1501,11 @@ function handleDeleteCard(state, op, now) {
   nextState.cards = nextState.cards.filter(item => item?.id !== found.cardId);
   const changes = emptyChanges();
   changes.remove.cards = [found.cardId];
-  const deck = asArray(state?.decks).find(item => item?.id === found.card.deckId) || null;
-  const taskPoint = syncDeckTaskPoint(state, deck, nextState, changes, now);
   return succeed(op, {
     danger: true,
     nextState,
     changes,
-    result: { card: found.card, taskPoint },
+    result: { card: found.card },
   });
 }
 
@@ -1577,7 +1562,7 @@ export function applyProjectOperation(state, op, options = {}) {
     case 'card.review':
       return handleReviewCard(state, op, now);
     case 'card.delete':
-      return handleDeleteCard(state, op, now);
+      return handleDeleteCard(state, op);
     default:
       return fail(op, 'UNKNOWN_OPERATION', '不支持的项目操作：' + op.type);
   }

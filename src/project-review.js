@@ -3,7 +3,9 @@ import {
 } from './ui.js';
 import { executeProjectOperation } from './project-store.js';
 import { dueCards, grades, intervalLabel, reviewChoices } from './cards.js';
-import { deckCards, nextDueCard, sortDecks } from './decks.js';
+import {
+  cardsOfProject, deckCards, deckTaskPoint, isCardReviewed, nextDueCard, sortDecks,
+} from './decks.js';
 
 const PERCENT = 100;
 
@@ -12,24 +14,13 @@ export function reviewRoute(projectId, deckId = '') {
     + (deckId ? '/' + encodeURIComponent(deckId) : '');
 }
 
-function projectCards(state, projectId) {
-  return (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.projectId === projectId);
-}
-
 function projectDecks(state, projectId) {
   return sortDecks((Array.isArray(state?.decks) ? state.decks : [])
     .filter(deck => deck?.projectId === projectId));
 }
 
-function taskPointOfDeck(state, deck) {
-  return (Array.isArray(state?.taskPoints) ? state.taskPoints : []).find(taskPoint =>
-    taskPoint?.type === 'deck' && (taskPoint.id === deck?.taskPointId || taskPoint.deckId === deck?.id)) || null;
-}
-
-function earliestDue(cards) {
-  return [...cards]
-    .filter(card => !card?.suspended && Number.isFinite(new Date(card?.schedule?.due).getTime()))
-    .sort((a, b) => new Date(a.schedule.due) - new Date(b.schedule.due))[0] || null;
+function projectNextDue(cards, deck = null) {
+  return nextDueCard(cards, deck?.id);
 }
 
 function backToCards(project) {
@@ -37,16 +28,19 @@ function backToCards(project) {
 }
 
 function renderEmpty(project, deck, cards) {
-  const next = deck ? nextDueCard(cards, deck.id) : earliestDue(cards);
+  const next = projectNextDue(cards, deck);
   const scoped = deck ? deckCards(cards, deck.id) : cards;
+  const suspendedUnreviewed = scoped.filter(card => card.suspended && !isCardReviewed(card)).length;
   const title = scoped.length
     ? '没有到期的卡片'
     : (deck ? '牌组里没有卡片' : '项目里没有卡片');
   const description = !scoped.length
     ? '这个牌组还没有卡片，先到卡片页添加或导入 Anki 卡片。'
-    : next
-      ? '下一张卡预计 ' + intervalLabel(next.schedule.due) + ' 后到期。'
-      : '新的到期卡片会在这里出现。';
+    : suspendedUnreviewed
+      ? '还有 ' + suspendedUnreviewed + ' 张暂停的卡片没有复习，恢复后即可继续。'
+      : next
+        ? '下一张卡预计 ' + intervalLabel(next.schedule.due) + ' 后到期。'
+        : '新的到期卡片会在这里出现。';
   return empty(
     title,
     description,
@@ -60,7 +54,7 @@ function renderEmpty(project, deck, cards) {
  * `#project/<id>/review/<deckId>` 只复习一个牌组。评分走 `card.review` 项目操作，
  * 牌组内所有卡片复习后由操作层完成任务点。
  */
-export function projectReviewView(content, project, state, rawDeckId) {
+export function projectReviewView(content, project, state, rawDeckId, signal) {
   const decks = projectDecks(state, project.id);
   const deck = rawDeckId
     ? decks.find(item => item.id === rawDeckId) || null
@@ -76,7 +70,7 @@ export function projectReviewView(content, project, state, rawDeckId) {
     return;
   }
 
-  const cards = projectCards(state, project.id);
+  const cards = cardsOfProject(state, project.id);
   const deckTitleById = new Map(decks.map(item => [item.id, item.title]));
   const scopeCards = deck ? deckCards(cards, deck.id) : cards;
   const snapshot = dueCards(scopeCards);
@@ -92,7 +86,9 @@ export function projectReviewView(content, project, state, rawDeckId) {
   function render() {
     const card = snapshot[cursor];
     const done = Math.min(cursor, total);
-    const taskPoint = deck ? taskPointOfDeck(state, deck) : null;
+    const taskPoint = deck ? deckTaskPoint(state, deck) : null;
+    // 评分后 state.cards 已被项目操作层替换，完成页必须读最新调度而不是挂载时的快照。
+    const currentCards = cardsOfProject(state, project.id);
     const title = deck ? deck.title : '复习到期卡片';
     const detail = deck
       ? '牌组任务点' + (taskPoint?.completedAt ? ' · 已完成' : '')
@@ -102,9 +98,9 @@ export function projectReviewView(content, project, state, rawDeckId) {
     let body;
     if (!card) {
       if (!total) {
-        body = renderEmpty(project, deck, cards);
+        body = renderEmpty(project, deck, currentCards);
       } else {
-        const next = deck ? nextDueCard(cards, deck.id) : earliestDue(cards);
+        const next = projectNextDue(currentCards, deck);
         const doneText = '本轮共复习 ' + total + ' 张卡片。'
           + (deck && taskPoint?.completedAt ? '「' + deck.title + '」牌组任务点已完成。' : '')
           + (next ? '下一张卡预计 ' + intervalLabel(next.schedule.due) + ' 后到期。' : '');
@@ -158,6 +154,8 @@ export function projectReviewView(content, project, state, rawDeckId) {
             cardId: card.id,
             rating: Number(button.dataset.rating),
           });
+          // 评分写入是异步的；导航离开后不能再渲染复习页或抢走焦点。
+          if (signal?.aborted) return;
           if (outcome.taskPoint) {
             notice('「' + (deckTitleById.get(card.deckId) || deck?.title || '牌组') + '」牌组任务点已完成');
           }
@@ -166,6 +164,7 @@ export function projectReviewView(content, project, state, rawDeckId) {
           render();
           focusPrimary();
         } catch (error) {
+          if (signal?.aborted) return;
           report(error);
           for (const control of content.querySelectorAll('.study button')) control.disabled = false;
         } finally {

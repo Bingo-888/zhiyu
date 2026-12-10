@@ -40,6 +40,13 @@ function fail(code, error) {
   return { ok: false, code, error };
 }
 
+function clampedNumber(value, fallback, round = false) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  const clamped = Math.max(0, number);
+  return round ? Math.round(clamped) : clamped;
+}
+
 export function validateDeckTitle(rawTitle) {
   if (typeof rawTitle !== 'string') return fail('INVALID_TITLE', '请输入牌组名称');
   const title = rawTitle.trim();
@@ -80,24 +87,18 @@ export function normalizeCardSchedule(raw, now = Date.now()) {
   const state = Number(raw.state);
   const due = new Date(raw.due);
   if (!FSRS_STATES.has(state) || !Number.isFinite(due.getTime())) return base;
-  const number = (key, fallback, { round = false } = {}) => {
-    const value = Number(raw[key]);
-    if (!Number.isFinite(value)) return fallback;
-    const clamped = Math.max(0, value);
-    return round ? Math.round(clamped) : clamped;
-  };
   const lastReview = raw.last_review ? new Date(raw.last_review) : null;
   return {
     ...base,
     due,
     state,
-    stability: number('stability', base.stability),
-    difficulty: number('difficulty', base.difficulty),
-    elapsed_days: number('elapsed_days', base.elapsed_days, { round: true }),
-    scheduled_days: number('scheduled_days', base.scheduled_days, { round: true }),
-    reps: number('reps', base.reps, { round: true }),
-    lapses: number('lapses', base.lapses, { round: true }),
-    learning_steps: number('learning_steps', base.learning_steps, { round: true }),
+    stability: clampedNumber(raw.stability, base.stability),
+    difficulty: clampedNumber(raw.difficulty, base.difficulty),
+    elapsed_days: clampedNumber(raw.elapsed_days, base.elapsed_days, true),
+    scheduled_days: clampedNumber(raw.scheduled_days, base.scheduled_days, true),
+    reps: clampedNumber(raw.reps, base.reps, true),
+    lapses: clampedNumber(raw.lapses, base.lapses, true),
+    learning_steps: clampedNumber(raw.learning_steps, base.learning_steps, true),
     ...(lastReview && Number.isFinite(lastReview.getTime()) ? { last_review: lastReview } : {}),
   };
 }
@@ -112,20 +113,16 @@ export function normalizeReviewLogs(raw) {
     if (!FSRS_RATINGS.has(rating) || !Number.isFinite(review.getTime())) continue;
     const state = Number(log.state);
     const due = log.due ? new Date(log.due) : null;
-    const number = (key, fallback = 0) => {
-      const value = Number(log[key]);
-      return Number.isFinite(value) ? Math.max(0, Math.round(value)) : fallback;
-    };
     logs.push({
       rating,
       state: FSRS_STATES.has(state) ? state : 0,
       review,
       ...(due && Number.isFinite(due.getTime()) ? { due } : {}),
-      stability: Math.max(0, Number(log.stability) || 0),
-      difficulty: Math.max(0, Number(log.difficulty) || 0),
-      elapsed_days: number('elapsed_days'),
-      last_elapsed_days: number('last_elapsed_days'),
-      scheduled_days: number('scheduled_days'),
+      stability: clampedNumber(log.stability, 0),
+      difficulty: clampedNumber(log.difficulty, 0),
+      elapsed_days: clampedNumber(log.elapsed_days, 0, true),
+      last_elapsed_days: clampedNumber(log.last_elapsed_days, 0, true),
+      scheduled_days: clampedNumber(log.scheduled_days, 0, true),
     });
   }
   return logs;
@@ -152,6 +149,18 @@ export function deckOfTaskPoint(decks, taskPoint) {
     || null;
 }
 
+/** 牌组对应的 deck 任务点（反向查找，供完成判定使用）。 */
+export function deckTaskPoint(state, deck) {
+  return asArray(state?.taskPoints).find(taskPoint =>
+    taskPoint?.type === 'deck'
+    && (taskPoint.id === deck?.taskPointId || taskPoint.deckId === deck?.id)) || null;
+}
+
+/** 项目内的全部卡片（跨牌组）。 */
+export function cardsOfProject(state, projectId) {
+  return asArray(state?.cards).filter(card => card?.projectId === projectId);
+}
+
 /** 一组任务点对应的牌组与卡片，供删除任务点/章节时级联清理。 */
 export function linkedDeckRecords(state, taskPoints) {
   const taskPointIds = new Set(asArray(taskPoints).map(taskPoint => taskPoint?.id).filter(Boolean));
@@ -171,7 +180,7 @@ export function isCardReviewed(card) {
 
 /**
  * 卡片到期状态：已暂停、新卡片、待复习（已到期）、未到期。
- * 复习能力接入前，新卡片都显示为“新卡片”，不会提前进入复习队列。
+ * 新卡片创建后即视为到期，会立即进入复习队列；这里只负责展示标签。
  */
 export function cardDueState(card, now = new Date()) {
   if (card?.suspended) return 'suspended';
@@ -199,16 +208,20 @@ export function deckProgress(deck, cards) {
 
 /**
  * 牌组完成判定：牌组至少有一张卡片，且每张卡片都至少复习过一次。
- * 暂停的卡片只影响是否进入复习队列，不改变“复习过”的事实。
+ * 暂停只影响卡片是否进入复习队列，不改变“所有卡片都要复习过”的完成标准。
  */
 export function deckComplete(deck, cards) {
   const list = deckCards(cards, deck?.id);
   return list.length > 0 && list.every(isCardReviewed);
 }
 
-/** 最早到期的未暂停卡片（用于复习完成后的提示）；没有卡片时返回 null。 */
-export function nextDueCard(cards, deckId) {
-  const upcoming = deckCards(cards, deckId)
+/**
+ * 最早到期的未暂停卡片（用于复习完成后的提示）；没有卡片时返回 null。
+ * 不传 deckId 时在传入的卡片范围内查找，供项目级复习使用。
+ */
+export function nextDueCard(cards, deckId = '') {
+  const scoped = deckId ? deckCards(cards, deckId) : asArray(cards);
+  const upcoming = scoped
     .filter(card => !card?.suspended && Number.isFinite(new Date(card?.schedule?.due).getTime()))
     .sort((a, b) => new Date(a.schedule.due) - new Date(b.schedule.due));
   return upcoming[0] || null;

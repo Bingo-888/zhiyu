@@ -7,20 +7,17 @@ import {
   MAX_DECK_TITLE_LENGTH,
   cardDueLabel,
   cardDueState,
+  cardsOfProject,
   deckCards,
   deckProgress,
   sortDecks,
 } from './decks.js';
 import { dueCards } from './cards.js';
 import { flatChapters } from './outline.js';
-import { exportApkg, importApkg, readAnkiText, writeAnkiText } from './anki.js';
+import { ankiBlob, readAnkiFile } from './anki-io.js';
 import { exportableProjectCards, importedProjectCards } from './project-anki.js';
 import { saveFile } from './platform.js';
 import { reviewRoute } from './project-review.js';
-
-function cardsOf(state, projectId) {
-  return (Array.isArray(state?.cards) ? state.cards : []).filter(card => card?.projectId === projectId);
-}
 
 function decksOf(state, projectId) {
   return sortDecks((Array.isArray(state?.decks) ? state.decks : [])
@@ -85,14 +82,18 @@ function deckGroup(deck, cards, project) {
 
 export function projectCardsSection(project, state) {
   const decks = decksOf(state, project.id);
-  const cards = cardsOf(state, project.id);
+  const cards = cardsOfProject(state, project.id);
   if (!decks.length) {
+    const hasChapters = flatChapters(state, project.id).length > 0;
     return '<section class="section project-cards">'
       + empty(
         '项目内还没有牌组',
-        '在「目录」里给章节添加牌组任务点，会自动生成同名牌组；之后就能在这里添加、编辑和暂停卡片。',
+        '在「目录」里给章节添加牌组任务点，会自动生成同名牌组；也可以直接从 Anki 导入一个牌组。',
         'cards',
-        link('前往目录创建牌组任务点', 'project/' + encodeURIComponent(project.id) + '/outline', 'soft', 'toc'),
+        '<div class="actions">'
+        + link('前往目录创建牌组任务点', 'project/' + encodeURIComponent(project.id) + '/outline', 'soft', 'toc')
+        + (hasChapters ? action('从 Anki 导入', 'anki-import', 'soft', 'upload') : '')
+        + '</div>',
       )
       + '</section>';
   }
@@ -103,7 +104,6 @@ export function projectCardsSection(project, state) {
     + '<span class="tile sm">' + icon('cards') + '</span>'
     + '<div><h2>项目牌组</h2><p>' + html(summary) + '</p></div>'
     + '</div><div class="actions">'
-    + (due ? link('开始复习', reviewRoute(project.id), 'primary small', 'clock') : '')
     + action('新增卡片', 'create-card', 'small', 'plus')
     + action('导入 Anki', 'anki-import', 'small', 'upload')
     + action('导出', 'anki-export', 'small', 'download')
@@ -234,23 +234,6 @@ async function toggleCard(card, state, refresh) {
   }
 }
 
-let sql;
-async function getSQL() {
-  if (!sql) {
-    sql = Promise.all([import('sql.js'), import('sql.js/dist/sql-wasm.wasm?url')])
-      .then(([library, wasm]) => library.default({ locateFile: () => wasm.default }))
-      .catch(error => { sql = undefined; throw error; });
-  }
-  return sql;
-}
-
-async function readAnkiFile(file) {
-  if (/\.apkg$/i.test(file.name)) {
-    return importApkg(await getSQL(), new Uint8Array(await file.arrayBuffer()), new Date());
-  }
-  return readAnkiText(await file.text(), file.name.replace(/\.[^.]+$/, ''), /\.csv$/i.test(file.name));
-}
-
 function exportName(project, scope, decks, format) {
   const title = scope === 'project'
     ? project.title
@@ -353,19 +336,16 @@ export function openAnkiImportModal(project, state, refresh) {
 
 async function exportProjectAnki(project, state, scope, format) {
   const decks = decksOf(state, project.id);
-  const projectCards = cardsOf(state, project.id);
+  const projectCards = cardsOfProject(state, project.id);
   const cards = scope === 'project' ? projectCards : deckCards(projectCards, scope);
   const exportable = exportableProjectCards(cards, decks);
   if (!exportable.length) throw new Error('当前范围没有可导出的卡片');
-  const blob = format === 'apkg'
-    ? new Blob([await exportApkg(await getSQL(), exportable, new Date())], { type: 'application/zip' })
-    : new Blob([writeAnkiText(exportable)], { type: 'text/tab-separated-values;charset=utf-8' });
-  await saveFile(exportName(project, scope, decks, format), blob);
+  await saveFile(exportName(project, scope, decks, format), await ankiBlob(exportable, format));
 }
 
 export function openAnkiExportModal(project, state) {
   const decks = decksOf(state, project.id);
-  const projectCards = cardsOf(state, project.id);
+  const projectCards = cardsOfProject(state, project.id);
   if (!projectCards.length) {
     notice('当前项目没有可导出的卡片');
     return;
@@ -379,7 +359,7 @@ export function openAnkiExportModal(project, state) {
     + '<label>文件格式<select name="format">'
     + '<option value="apkg">Anki 牌组包 (.apkg)</option>'
     + '<option value="tsv">Anki 制表符文本 (.tsv)</option></select></label>'
-    + '<p class="muted smaller">导出包含正反面、牌组名称、暂停状态和复习历史。</p>',
+    + '<p class="muted smaller">.apkg 保留牌组名称、暂停状态和复习历史；.tsv 只包含正反面、牌组和标签。</p>',
     '导出',
     async data => {
       await exportProjectAnki(project, state, String(data.get('scope') || 'project'),

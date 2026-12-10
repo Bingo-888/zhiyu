@@ -5,7 +5,7 @@ import { formatActivityTime, formatTaskProgress, projectSummary } from './projec
 import { nextIncompleteTask, recentActivity } from './project-progress.js';
 import { formatMaterialGoal } from './outline.js';
 import { dueCards } from './cards.js';
-import { deckCards, deckOfTaskPoint } from './decks.js';
+import { cardsOfProject, deckCards, deckOfTaskPoint } from './decks.js';
 import { openDeleteProjectModal, openProjectSettingsModal, openRenameProjectModal } from './projects-view.js';
 import { bindProjectSources, projectSourcesSection } from './project-sources.js';
 import { bindProjectOutline, projectOutlineSection } from './project-outline.js';
@@ -54,11 +54,6 @@ function normalizeTab(rawTab) {
   return 'home';
 }
 
-function projectDueCards(state, projectId) {
-  return dueCards((Array.isArray(state.cards) ? state.cards : [])
-    .filter(card => card?.projectId === projectId));
-}
-
 function segmentedNav(label, items, activeKey, encodedId, className = '') {
   return '<nav class="' + (className ? className + ' ' : '') + 'segmented" aria-label="' + html(label) + '">'
     + items.map(([key, text, itemClass = '']) => '<a class="button' + (itemClass ? ' ' + itemClass : '')
@@ -74,7 +69,7 @@ function renderHomeTab(project, state, summary, encodedId) {
     .filter(source => source?.projectId === projectId)
     .map(source => [source.id, source]));
   const next = nextIncompleteTask(state, projectId);
-  const due = projectDueCards(state, projectId).length;
+  const due = dueCards(cardsOfProject(state, projectId)).length;
   const taskStatus = formatTaskProgress(summary);
   const metaParts = [summary.chapterCount + ' 个章节', summary.sourceCount + ' 份资料'];
   if (summary.cardCount) metaParts.push(summary.cardCount + ' 张卡片（到期 ' + due + ' 张）');
@@ -213,7 +208,7 @@ function renderMoreSubSection(section, project, state, encodedId) {
   return subNav + body;
 }
 
-export function projectView(content, state, projectId, rawTab, refresh, deckId = '') {
+export function projectView(content, state, projectId, rawTab, refresh, deckId = '', signal) {
   const project = state.projects.find(item => item.id === projectId);
   if (!project) {
     content.innerHTML = '<div class="page">'
@@ -229,7 +224,7 @@ export function projectView(content, state, projectId, rawTab, refresh, deckId =
 
   // 复习页是项目内的专注页面，不显示页签、项目级操作与 AI 面板，只保留返回卡片页的入口。
   if (rawTab === 'review') {
-    projectReviewView(content, project, state, deckId);
+    projectReviewView(content, project, state, deckId, signal);
     return;
   }
 
@@ -250,7 +245,7 @@ export function projectView(content, state, projectId, rawTab, refresh, deckId =
   const open = assistantOpen(project.id);
 
   // 资料页的主操作是上传，目录页的主操作是新建章节；卡片页有到期卡片时主操作改为复习。
-  const due = projectDueCards(state, project.id).length;
+  const due = dueCards(cardsOfProject(state, project.id)).length;
   const headerActions = (tab === 'sources'
     ? action('上传资料', 'import', 'primary', 'upload', 'data-project="' + html(project.id) + '"')
     : tab === 'outline'

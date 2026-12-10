@@ -85,7 +85,7 @@ function render() {
       projectsView(content, state, render);
       break;
     case 'project':
-      projectView(content, state, id, subroute, render, deckId);
+      projectView(content, state, id, subroute, render, deckId, signal);
       break;
     case 'detail': detailView(content, state, id, signal, render); break;
     case 'resource':

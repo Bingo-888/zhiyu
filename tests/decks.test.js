@@ -344,10 +344,13 @@ test('deckComplete 只在牌组至少有一张卡片且全部复习过时为真'
   const reviewed = sampleCard({ id: 'a', reviews: [{ rating: 3 }] });
   const fresh = sampleCard({ id: 'b' });
   const suspendedReviewed = sampleCard({ id: 'c', suspended: true, reviews: [{ rating: 2 }] });
+  const suspendedFresh = sampleCard({ id: 'd', suspended: true });
 
   assert.equal(deckComplete(deck, [reviewed]), true);
   assert.equal(deckComplete(deck, [reviewed, suspendedReviewed]), true, '暂停的卡片只要复习过也算完成');
+  assert.equal(deckComplete(deck, [reviewed, suspendedFresh]), false, '暂停且未复习的卡片仍阻止完成');
   assert.equal(deckComplete(deck, [reviewed, fresh]), false);
+  assert.equal(deckComplete(deck, [suspendedFresh]), false);
   assert.equal(deckComplete(deck, []), false, '空牌组不应判定为完成');
   assert.equal(deckComplete(deck, [sampleCard({ id: 'other', deckId: 'd2', reviews: [{ rating: 3 }] })]), false,
     '只统计所属牌组的卡片');
