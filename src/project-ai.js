@@ -25,7 +25,12 @@ import {
   projectPermissionMode,
 } from './project-ops.js';
 import { deckCards, deckOfTaskPoint, validateCardBasis, validateCardText } from './decks.js';
-import { quizOfTaskPoint, quizQuestionCounts, validateQuizQuestion } from './quizzes.js';
+import {
+  QUESTION_TYPE_SHORT_LABELS,
+  quizOfTaskPoint,
+  quizQuestionCounts,
+  validateQuizQuestion,
+} from './quizzes.js';
 import { MAX_REVIEW_REASON_LENGTH, newMessage } from './conversations.js';
 import { chatMessagesRequest, responseText } from './ai.js';
 import { normalizeReadRequest, MAX_READ_PAGES, MAX_READ_CHARS } from './source-reading.js';
@@ -143,7 +148,7 @@ export const ASSISTANT_OPERATIONS = {
       + 'boolean（判断）；prompt 题干、explanation 解析必填；options 是 2–4 个不重复的选项'
       + '（判断题不用给）；answer 是正确选项的下标（从 0 开始）数组，单选和判断只能有一个，'
       + '多选至少两个，判断题也可以用 true/false 表示「正确/错误」。一次最多 '
-      + MAX_GENERATED_QUESTIONS + ' 道题，题干相同的题目会被跳过。',
+      + MAX_GENERATED_QUESTIONS + ' 道题。',
     example: {
       type: 'quiz.createMany',
       taskPointId: '<测验任务点 id>',
@@ -945,14 +950,12 @@ function describeOutcome(op, outcome) {
     case 'quiz.createMany': {
       const title = textOf(outcome.quiz?.title) || textOf(outcome.taskPoint?.title) || '未知测验';
       const added = asArray(outcome.questions).length;
-      const skipped = Number(outcome.skipped) || 0;
       const counts = quizQuestionCounts({ questions: outcome.questions });
-      const types = [
-        [counts.single, '单选'], [counts.multiple, '多选'], [counts.boolean, '判断'],
-      ].filter(([count]) => count > 0).map(([count, label]) => label + ' ' + count + ' 道');
+      const types = Object.entries(QUESTION_TYPE_SHORT_LABELS)
+        .filter(([type]) => counts[type] > 0)
+        .map(([type, label]) => label + ' ' + counts[type] + ' 道');
       return '测验「' + title + '」新增 ' + added + ' 道题'
-        + (types.length ? '（' + types.join('、') + '）' : '')
-        + (skipped ? '，跳过 ' + skipped + ' 道重复题目' : '');
+        + (types.length ? '（' + types.join('、') + '）' : '');
     }
     default:
       return '';

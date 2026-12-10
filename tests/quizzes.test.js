@@ -5,6 +5,7 @@ import {
   MAX_QUIZ_EXPLANATION_LENGTH,
   MAX_QUIZ_OPTION_LENGTH,
   MAX_QUIZ_OPTIONS,
+  MAX_QUIZ_QUESTIONS,
   MAX_QUIZ_SUBMISSIONS,
   MAX_QUESTION_PROMPT_LENGTH,
   QUESTION_TYPES,
@@ -22,6 +23,7 @@ import {
   wrongAnswerCards,
 } from '../src/quizzes.js';
 import {
+  MAX_GENERATED_QUESTIONS,
   applyProjectOperation,
   inverseProjectChanges,
   isDangerousOperation,
@@ -547,7 +549,7 @@ test('quiz.question.create 拒绝超过题目数量上限', () => {
   assert.equal(outcome.code, 'QUIZ_FULL');
 });
 
-test('quiz.createMany 为测验任务点批量写入三种题型，题干重复的题目被跳过', () => {
+test('quiz.createMany 为测验任务点批量写入三种题型并归一化题目', () => {
   const created = createQuizTaskPoint(quizState());
   const outcome = applyProjectOperation(created.nextState, {
     type: 'quiz.createMany',
@@ -573,20 +575,11 @@ test('quiz.createMany 为测验任务点批量写入三种题型，题干重复�
         answer: true,
         explanation: '二次型总可以写成对称矩阵的形式。',
       },
-      // 与第一题题干相同：应跳过，不会重复入库。
-      {
-        type: 'single',
-        prompt: '二次型的标准形是什么？',
-        options: ['只含平方项', '含交叉项'],
-        answer: [0],
-        explanation: '重复题目。',
-      },
     ],
   }, { now: 4000 });
 
   assert.equal(outcome.ok, true, outcome.error);
   assert.equal(outcome.danger, false);
-  assert.equal(outcome.skipped, 1);
   assert.equal(outcome.quiz.questions.length, 3);
   assert.deepEqual(outcome.quiz.questions.map(item => item.type), ['single', 'multiple', 'boolean']);
   assert.equal(outcome.quiz.questions[0].prompt, '二次型的标准形是什么？');
@@ -622,7 +615,7 @@ test('quiz.createMany 拒绝非法题目、非测验任务点和超出题目上�
     [{
       type: 'quiz.createMany',
       taskPointId,
-      questions: Array.from({ length: 21 }, (_, index) => ({ ...valid, prompt: '题目 ' + index })),
+      questions: Array.from({ length: MAX_GENERATED_QUESTIONS + 1 }, (_, index) => ({ ...valid, prompt: '题目 ' + index })),
     }, 'TOO_MANY_QUESTIONS'],
   ];
   for (const [op, code] of rejects) {
@@ -636,7 +629,7 @@ test('quiz.createMany 拒绝非法题目、非测验任务点和超出题目上�
     ...created.nextState,
     quizzes: [{
       ...created.quiz,
-      questions: Array.from({ length: 50 }, (_, index) => ({
+      questions: Array.from({ length: MAX_QUIZ_QUESTIONS }, (_, index) => ({
         id: 'q' + index, type: 'single', prompt: '已有 ' + index, options: ['甲', '乙'],
         answer: [0], explanation: '解析',
       })),

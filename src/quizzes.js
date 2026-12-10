@@ -13,6 +13,12 @@ export const QUESTION_TYPE_LABELS = Object.freeze({
   multiple: '多选题',
   boolean: '判断题',
 });
+// 生成结果里的简短题型名（例如「单选 2 道」）；页面上的题型名用完整名称。
+export const QUESTION_TYPE_SHORT_LABELS = Object.freeze({
+  single: '单选',
+  multiple: '多选',
+  boolean: '判断',
+});
 export const BOOLEAN_OPTIONS = Object.freeze(['正确', '错误']);
 export const MIN_QUIZ_OPTIONS = 2;
 export const MAX_QUIZ_OPTIONS = 4;
@@ -24,11 +30,6 @@ export const MAX_QUIZ_SUBMISSIONS = 20;
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
-}
-
-/** 题干判重用的归一化文本：忽略空白差异和大小写，避免同一道题重复入库。 */
-export function quizQuestionSignature(question) {
-  return String(question?.prompt ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 function fail(code, error) {

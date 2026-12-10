@@ -31,7 +31,6 @@ import {
   linkedQuizRecords,
   normalizeSelection,
   quizOfTaskPoint,
-  quizQuestionSignature,
   quizScoreSummary,
   quizSubmissions,
   quizTaskPoint,
@@ -1765,7 +1764,7 @@ function handleCreateQuizQuestion(state, op, now) {
 
 /**
  * 为测验任务点批量写入 AI 生成的题目：每题都必须通过单题校验（题干、选项、
- * 正确答案与解析齐全），题干相同的题目会被跳过，测验总题目数不超过上限。
+ * 正确答案与解析齐全），测验总题目数不超过上限。
  */
 function handleCreateManyQuizQuestions(state, op, now) {
   const found = findTaskPoint(state, op.taskPointId);
@@ -1781,48 +1780,32 @@ function handleCreateManyQuizQuestions(state, op, now) {
   if (op.questions.length > MAX_GENERATED_QUESTIONS) {
     return fail(op, 'TOO_MANY_QUESTIONS', '一次最多生成 ' + MAX_GENERATED_QUESTIONS + ' 道题，请分批生成');
   }
-
   const questions = asArray(quiz.questions);
-  const signatures = new Set(questions.map(quizQuestionSignature));
+  if (questions.length + op.questions.length > MAX_QUIZ_QUESTIONS) {
+    return fail(op, 'QUIZ_FULL',
+      '每个测验最多 ' + MAX_QUIZ_QUESTIONS + ' 道题，还能添加 '
+        + Math.max(0, MAX_QUIZ_QUESTIONS - questions.length) + ' 道');
+  }
+
   const created = [];
-  let skipped = 0;
   for (const raw of op.questions) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return fail(op, 'INVALID_QUESTIONS', '题目内容无效');
     }
     const checked = validateQuizQuestion(raw);
     if (!checked.ok) return fail(op, checked.code, checked.error);
-    const signature = quizQuestionSignature(checked.question);
-    if (signatures.has(signature)) {
-      skipped += 1;
-      continue;
-    }
-    signatures.add(signature);
     created.push({ id: generateId(), ...checked.question, createdAt: now, updatedAt: now });
   }
-  if (questions.length + created.length > MAX_QUIZ_QUESTIONS) {
-    return fail(op, 'QUIZ_FULL',
-      '每个测验最多 ' + MAX_QUIZ_QUESTIONS + ' 道题，还能添加 '
-        + Math.max(0, MAX_QUIZ_QUESTIONS - questions.length) + ' 道');
-  }
 
-  const nextState = collectionSnapshot(state);
-  const changes = emptyChanges();
-  // 全部重复时仍然成功：模型能看出这次没有新增题目，界面也不会报错。
-  if (!created.length) {
-    return succeed(op, {
-      nextState,
-      changes,
-      result: { quiz, taskPoint: found.taskPoint, questions: created, skipped },
-    });
-  }
   const updated = { ...quiz, questions: [...questions, ...created], updatedAt: now };
+  const nextState = collectionSnapshot(state);
   nextState.quizzes = replaceRecords(nextState.quizzes, [updated]);
+  const changes = emptyChanges();
   changes.put.quizzes = [updated];
   return succeed(op, {
     nextState,
     changes,
-    result: { quiz: updated, taskPoint: found.taskPoint, questions: created, skipped },
+    result: { quiz: updated, taskPoint: found.taskPoint, questions: created },
   });
 }
 

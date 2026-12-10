@@ -1731,7 +1731,7 @@ async function browse(page, destination) {
     '逐次确认模式下新增牌组和卡片直接执行，不需要确认');
 
   // AI 生成测验：为新建章节建测验任务点，再批量写入单选、多选和判断题；
-  // 题目直接入库，对话里显示题目数量与题型分布，重复题干被跳过。
+  // 题目直接入库，对话里显示题目数量与题型分布。
   mockAi.replies.push(JSON.stringify({
     reply: '先建「第六章 二次型」和它的测验。',
     operations: [
@@ -1746,7 +1746,7 @@ async function browse(page, destination) {
     ],
   }));
   mockAi.replies.push(JSON.stringify({
-    reply: '为「第六章测验」生成了 3 道题（单选 1、多选 1、判断 1），另有 1 道重复题目已跳过。',
+    reply: '为「第六章测验」生成了 4 道题（单选 2、多选 1、判断 1）。',
     operations: [{
       type: 'quiz.createMany',
       taskPointId: 'ai-quiz-tp',
@@ -1773,10 +1773,10 @@ async function browse(page, destination) {
         },
         {
           type: 'single',
-          prompt: '二次型的标准形是什么？',
-          options: ['只含平方项的二次型', '含交叉项的二次型'],
+          prompt: '二次型矩阵的秩与什么有关？',
+          options: ['非零特征值的个数', '零元素的个数', '行数'],
           answer: [0],
-          explanation: '重复题干。',
+          explanation: '二次型矩阵的秩等于非零特征值的个数。',
         },
       ],
     }],
@@ -1789,11 +1789,10 @@ async function browse(page, destination) {
   await quizGenerateResult.waitFor();
   const quizGenerateText = await quizGenerateResult.textContent();
   assert.match(quizGenerateText, /第六章测验/, '对话里应显示测验名称');
-  assert.match(quizGenerateText, /新增 3 道题/, '对话里应显示新增题目数量');
-  assert.match(quizGenerateText, /单选 1 道/, '对话里应显示单选题数量');
+  assert.match(quizGenerateText, /新增 4 道题/, '对话里应显示新增题目数量');
+  assert.match(quizGenerateText, /单选 2 道/, '对话里应显示单选题数量');
   assert.match(quizGenerateText, /多选 1 道/, '对话里应显示多选题数量');
   assert.match(quizGenerateText, /判断 1 道/, '对话里应显示判断题数量');
-  assert.match(quizGenerateText, /跳过 1 道重复题目/, '题干重复的题目应被跳过');
   assert.equal(await assistant.locator('.assistant-confirm').count(), 0,
     '逐次确认模式下新增测验和题目直接执行，不需要确认');
 
@@ -1833,8 +1832,30 @@ async function browse(page, destination) {
   await page.locator('.more-card[href$="/quizzes"]').click();
   const aiQuizGroup = page.locator('.quiz-group', { hasText: '第六章测验' });
   await aiQuizGroup.waitFor();
+  assert.match(await aiQuizGroup.textContent(), /单选题 2 · 多选题 1 · 判断题 1/,
+    'AI 生成的 4 道题应写入测验，且三种题型齐全');
+
+  // 生成的题目可以编辑：修正题干后列表立即更新。
+  const aiQuizRows = aiQuizGroup.locator('.quiz-question-row');
+  assert.equal(await aiQuizRows.count(), 4, 'AI 生成的 4 道题应直接入库');
+  await aiQuizGroup.getByRole('button', { name: '编辑第 4 题', exact: true }).click();
+  const editQuestionDialog = page.getByRole('dialog');
+  await editQuestionDialog.locator('textarea[name="prompt"]').fill('二次型矩阵的秩由什么决定？');
+  await editQuestionDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await editQuestionDialog.waitFor({ state: 'hidden' });
+  await aiQuizGroup.locator('.quiz-question-row', { hasText: '二次型矩阵的秩由什么决定？' }).waitFor();
+
+  // 生成的题目可以删除：删除第 4 题后剩 3 道，题型分布同步更新。
+  await aiQuizGroup.getByRole('button', { name: '删除第 4 题', exact: true }).click();
+  const deleteQuestionDialog = page.getByRole('dialog');
+  await deleteQuestionDialog.getByRole('button', { name: '删除', exact: true }).click();
+  await deleteQuestionDialog.waitFor({ state: 'hidden' });
+  await aiQuizGroup.locator('.quiz-question-row', { hasText: '二次型矩阵的秩由什么决定？' })
+    .waitFor({ state: 'detached' });
+  assert.equal(await aiQuizRows.count(), 3, '删除后应剩 3 道题');
   assert.match(await aiQuizGroup.textContent(), /单选题 1 · 多选题 1 · 判断题 1/,
-    'AI 生成的题目应写入测验，且三种题型齐全');
+    '删除后题型分布应同步更新');
+
   await aiQuizGroup.getByRole('link', { name: '开始测验', exact: true }).click();
   const aiQuizQuestions = page.locator('.quiz-question');
   await aiQuizQuestions.first().waitFor();
@@ -2021,7 +2042,7 @@ async function browse(page, destination) {
     + 'AI conversation creating chapters, reading PDF pages/EPUB chapters/video subtitles, '
     + 'generating an outline from selected sources with skipped scanned PDF and conversation management, '
     + 'AI generating a deck with deduplicated, cited cards that can be edited and deleted, '
-    + 'AI generating a quiz with deduplicated single/multiple/boolean questions that can be answered, '
+    + 'AI generating a quiz with single/multiple/boolean questions that can be edited, deleted and answered, '
     + 'project permission modes with persisted default and delete confirm/cancel, one-step undo, '
     + 'PDF, EPUB and ' + (video ? 'video/subtitles' : 'video skipped') + ' passed');
 }

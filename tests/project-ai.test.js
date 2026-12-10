@@ -839,7 +839,7 @@ test('对话循环：创建测验任务点并生成三种题型，结果里显�
       assistantReply('生成三道题。', [{
         type: 'quiz.createMany',
         taskPointId: 'tp-quiz-new',
-        questions: [single, multiple, boolean, { ...single, explanation: '重复题干' }],
+        questions: [single, multiple, boolean],
       }]),
       assistantReply('测验已经写入项目。', []),
     ],
@@ -863,7 +863,6 @@ test('对话循环：创建测验任务点并生成三种题型，结果里显�
   assert.match(quizResult.message, /单选 1 道/);
   assert.match(quizResult.message, /多选 1 道/);
   assert.match(quizResult.message, /判断 1 道/);
-  assert.match(quizResult.message, /跳过 1 道重复题目/);
   // 模型在下一轮能看到生成结果；整条测验记录的逆操作可以整批撤销。
   assert.match(fixture.requests[2].body.messages.at(-1).content, /新增 3 道题/);
   assert.ok(fixture.recorded[1].undo.steps.some(step => step.put.quizzes));
