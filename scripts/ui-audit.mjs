@@ -396,6 +396,11 @@ const routes = [
   ['project/audit-project/quizzes', '线性代数学习项目'],
   ['project/audit-project/quizzes/audit-quiz1', '第一章测验'],
   ['settings', '设置'],
+  ['settings/appearance', width => width < 720 ? '外观' : '设置'],
+  ['settings/reading', width => width < 720 ? '阅读偏好' : '设置'],
+  ['settings/models', width => width < 720 ? '模型接口' : '设置'],
+  ['settings/storage', width => width < 720 ? '本地存储' : '设置'],
+  ['settings/about', width => width < 720 ? '关于与许可' : '设置'],
 ];
 
 const failures = [];
@@ -634,15 +639,87 @@ async function assertHierarchy(page, matrix, route) {
     }
   }
   if (route === 'settings') {
-    const columns = await page.evaluate(() => {
-      const grid = document.querySelector('#content .reader-settings-form .form-three');
-      if (!grid) return -1;
-      return getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+    const overview = await page.evaluate(() => {
+      const layout = document.querySelector('#content .settings-layout');
+      const hub = document.querySelector('#content .settings-hub');
+      const navItems = document.querySelectorAll('#content .settings-nav-item').length;
+      const hubItems = document.querySelectorAll('#content .settings-hub-item').length;
+      const headerButtons = document.querySelectorAll('#content .page-heading .actions .button').length;
+      const layoutColumns = layout
+        ? getComputedStyle(layout).gridTemplateColumns.split(' ').filter(Boolean).length
+        : 0;
+      const activePanel = document.querySelector('#content [data-settings-panel]')?.dataset.settingsPanel || '';
+      return {
+        layout: Boolean(layout),
+        layoutColumns,
+        hub: Boolean(hub),
+        navItems,
+        hubItems,
+        headerButtons,
+        activePanel,
+      };
     });
-    const expected = matrix.width >= 1024 ? 3 : matrix.width >= 640 ? 2 : 1;
-    if (columns !== expected) {
-      reportFailure(matrix, '设置表单列数应为 ' + expected + '，实际 ' + columns);
+    if (matrix.width < 720) {
+      if (!overview.hub || overview.hubItems !== 5) {
+        reportFailure(matrix, '设置一级页: 窄屏应展示 5 个分类入口，实际 ' + overview.hubItems);
+      }
+      if (overview.layout) reportFailure(matrix, '设置一级页: 窄屏不应渲染双栏 Master-Detail');
+    } else {
+      if (!overview.layout || overview.layoutColumns !== 2) {
+        reportFailure(matrix, '设置宽屏: 应为双栏 Master-Detail 布局，实际列数 ' + overview.layoutColumns);
+      }
+      if (overview.navItems !== 5) {
+        reportFailure(matrix, '设置宽屏: 左侧分类导航应有 5 项，实际 ' + overview.navItems);
+      }
+      if (overview.activePanel !== 'appearance') {
+        reportFailure(matrix, '设置宽屏: 默认激活分类应为 appearance，实际 ' + overview.activePanel);
+      }
     }
+    if (overview.headerButtons !== 0) {
+      reportFailure(matrix, '设置总览/外观页头不应出现多余主操作按钮，实际 ' + overview.headerButtons);
+    }
+  }
+  if (route === 'settings/appearance') {
+    const appearance = await page.evaluate(() => ({
+      cards: document.querySelectorAll('#content [data-appearance]').length,
+      hint: Boolean(document.querySelector('#content [data-appearance-hint]')?.textContent?.trim()),
+      headerButtons: document.querySelectorAll('#content .page-heading .actions .button').length,
+    }));
+    if (appearance.cards !== 3) reportFailure(matrix, '外观子页: 应有 3 张预览卡片，实际 ' + appearance.cards);
+    if (!appearance.hint) reportFailure(matrix, '外观子页: 缺少当前明暗状态提示');
+    if (appearance.headerButtons !== 0) reportFailure(matrix, '外观子页: 页头不应有操作按钮');
+  }
+  if (route === 'settings/reading') {
+    const reading = await page.evaluate(() => {
+      const grid = document.querySelector('#content .reading-sliders-grid');
+      const preview = document.querySelector('#content [data-reader-preview]');
+      const previewRect = preview?.getBoundingClientRect();
+      return {
+        preview: Boolean(preview) && previewRect.width > 0 && previewRect.right <= innerWidth + 1,
+        sliders: document.querySelectorAll('#content .reader-settings-form input[type="range"]').length,
+        gridColumns: grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+        resetButton: Boolean(document.querySelector('#content .page-heading [data-command="reset-reader-preferences"]')),
+        addApiButton: Boolean(document.querySelector('#content .page-heading [data-command="add-profile"]')),
+      };
+    });
+    if (!reading.preview) reportFailure(matrix, '阅读偏好: 实时预览卡片缺失或超出视口');
+    if (reading.sliders !== 7) reportFailure(matrix, '阅读偏好: 应有 7 个数值滑块，实际 ' + reading.sliders);
+    if (reading.gridColumns < 1) reportFailure(matrix, '阅读偏好: 滑块网格未正确渲染');
+    if (!reading.resetButton) reportFailure(matrix, '阅读偏好: 页头缺少恢复默认偏好入口');
+    if (reading.addApiButton) reportFailure(matrix, '阅读偏好: 页头不应显示添加 API 按钮');
+  }
+  if (route === 'settings/models') {
+    const models = await page.evaluate(() => ({
+      rows: document.querySelectorAll('#content .api-list .row').length,
+      badges: document.querySelectorAll('#content .api-list .setting-badge').length,
+      addButton: Boolean(document.querySelector('#content .page-heading [data-command="add-profile"]')),
+    }));
+    if (!models.addButton) reportFailure(matrix, '模型接口: 页头缺少添加 API 主按钮');
+    if (models.rows < 1 || models.badges < 3) {
+      reportFailure(matrix, '模型接口: 未正确显示接口行与状态标签（' + JSON.stringify(models) + '）');
+    }
+  }
+  if (route === 'settings/storage') {
     const storage = await page.evaluate(() => {
       const card = document.querySelector('#content .storage-card');
       const grid = card?.querySelector('.storage-stats');
@@ -651,18 +728,36 @@ async function assertHierarchy(page, matrix, route) {
         ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length
         : 0;
       return {
-        card: Boolean(card), stats, columns,
+        card: Boolean(card),
+        bar: Boolean(card?.querySelector('.storage-bar')),
+        legend: card ? card.querySelectorAll('.storage-legend-item').length : 0,
+        stats,
+        columns,
         residue: Boolean(card?.querySelector('.storage-residue')),
       };
     });
-    if (!storage.card || storage.stats < 4) {
-      reportFailure(matrix, '设置页: 本地存储统计未显示（' + JSON.stringify(storage) + '）');
+    if (!storage.card || !storage.bar || storage.legend !== 3 || storage.stats < 4) {
+      reportFailure(matrix, '本地存储: 分段占比条或统计未显示（' + JSON.stringify(storage) + '）');
     }
     const expectedStats = matrix.width >= 480 ? 2 : 1;
     if (storage.columns && storage.columns !== expectedStats) {
-      reportFailure(matrix, '设置页: 存储统计列数应为 ' + expectedStats + '，实际 ' + storage.columns);
+      reportFailure(matrix, '本地存储: 存储统计列数应为 ' + expectedStats + '，实际 ' + storage.columns);
     }
-    if (storage.residue) reportFailure(matrix, '设置页: 种子数据不应产生残留数据');
+    if (storage.residue) reportFailure(matrix, '本地存储: 种子数据不应产生残留数据');
+  }
+  if (route === 'settings/about') {
+    const about = await page.evaluate(() => ({
+      card: Boolean(document.querySelector('#content .about-card')),
+      text: document.querySelector('#content .about-card')?.textContent || '',
+      viewBtn: Boolean(document.querySelector('#content [data-command="view-licenses"]')),
+      downloadLink: Boolean(document.querySelector('#content .license-card a[download]')),
+    }));
+    if (!about.card || !/0\.5\.1/.test(about.text)) {
+      reportFailure(matrix, '关于与许可: 未显示 0.5.1 版本信息');
+    }
+    if (!about.viewBtn || !about.downloadLink) {
+      reportFailure(matrix, '关于与许可: 缺少查看或下载许可证入口');
+    }
   }
 }
 
@@ -676,18 +771,18 @@ async function appearanceState(page) {
 async function auditAppearance(page, spec, matrix) {
   if (spec.width !== 412) return;
   const combo = spec.ui + '-' + spec.mode;
-  await page.evaluate(() => { location.hash = 'settings'; });
-  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '设置',
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '外观',
     null, { timeout: 15000 });
   // Remove the URL override so a reload follows the persisted local preference.
   await page.evaluate(() => {
     const url = new URL(location.href);
     url.searchParams.delete('mode');
-    url.hash = 'settings';
+    url.hash = 'settings/appearance';
     history.replaceState(null, '', url.pathname + '?' + url.searchParams.toString() + url.hash);
   });
   await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '设置',
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '外观',
     null, { timeout: 15000 });
 
   const check = async (pref, expectedMode, phase) => {
@@ -714,7 +809,7 @@ async function auditAppearance(page, spec, matrix) {
 
   const reloadAndRead = async () => {
     await page.reload({ waitUntil: 'load' });
-    await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '设置',
+    await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '外观',
       null, { timeout: 15000 });
     return appearanceState(page);
   };
@@ -760,7 +855,7 @@ async function closeDialog(page, matrix, name) {
 async function assertDialogBounds(page, matrix, name) {
   const state = await page.evaluate(() => {
     const dialog = document.getElementById('dialog');
-    const submit = dialog?.querySelector('[type="submit"]');
+    const submit = dialog?.querySelector('[type="submit"], footer .button');
     const box = dialog?.getBoundingClientRect();
     const submitBox = submit?.getBoundingClientRect();
     return {
@@ -857,7 +952,8 @@ async function auditMatrix(browser, spec) {
     await page.goto(base + '/?ui=' + spec.ui + '&mode=' + spec.mode, { waitUntil: 'load' });
     await page.locator('#content h1').waitFor({ timeout: 15000 });
     await assertLayout(page, spec, matrix);
-    for (const [route, heading] of routes) {
+    for (const [route, rawHeading] of routes) {
+      const heading = typeof rawHeading === 'function' ? rawHeading(spec.width) : rawHeading;
       await page.evaluate(hash => { location.hash = hash; }, route);
       // 每次路由都重新渲染；等页面标题与对话框都稳定后再截图。
       await page.waitForTimeout(60);
@@ -865,12 +961,26 @@ async function auditMatrix(browser, spec) {
         const title = document.querySelector('#content h1')?.textContent?.trim();
         return title === expected && !document.getElementById('dialog')?.open;
       }, heading, { timeout: 15000 });
-      // 存储用量是异步读取的，截图前等统计网格出现。
-      if (route === 'settings') {
+      // 存储用量是异步读取的，截图前等统计网格或摘要稳定。
+      if (route === 'settings/storage') {
         await page.locator('#content .storage-stats').waitFor({ timeout: 10000 }).catch(() => {});
+      } else if (route === 'settings') {
+        await page.waitForFunction(() => {
+          const text = document.querySelector('#content [data-settings-summary="storage"]')?.textContent?.trim();
+          return Boolean(text && text !== '正在统计…');
+        }, null, { timeout: 10000 }).catch(() => {});
       }
       await capture(page, matrix, route);
       await assertHierarchy(page, matrix, route);
+
+      if (route === 'settings/about') {
+        await page.locator('#content [data-command="view-licenses"]').click();
+        await page.waitForFunction(() => document.getElementById('dialog')?.open === true);
+        await page.locator('#dialog .license-viewer').waitFor({ timeout: 10000 }).catch(() => {});
+        await settle(page);
+        await assertDialogBounds(page, matrix, '开源许可证');
+        await closeDialog(page, matrix, '开源许可证');
+      }
 
       if (route === 'projects') {
         await page.locator('#content .page-heading [data-command="create-project"]').click();
@@ -1759,9 +1869,8 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
       { timeout: 10000 }).catch(() => {});
     const liveBefore = await liveReader.evaluate(() => document.documentElement.dataset.mode || '');
     const liveBeforeBg = await epubBackground(liveReader);
-    await page.evaluate(() => { location.hash = 'settings'; });
-    await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '设置',
-      null, { timeout: 15000 });
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 });
     await page.locator('[data-appearance="' + other + '"]').click();
     await liveReader.waitForFunction(mode => document.documentElement.dataset.mode === mode, other,
       { timeout: 8000 }).catch(() => {});
@@ -1789,9 +1898,8 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
   } finally {
     await liveReader.close().catch(() => {});
     // Restore the original mode for later assertions in this matrix.
-    await page.evaluate(() => { location.hash = 'settings'; });
-    await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '设置',
-      null, { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 }).catch(() => {});
     await page.locator('[data-appearance="' + spec.mode + '"]').click().catch(() => {});
   }
 }
@@ -1929,9 +2037,8 @@ async function auditReaderMatrix(browser, spec) {
 
     // Switch theme from Settings and confirm the EPUB iframe styles re-apply.
     const other = spec.mode === 'dark' ? 'light' : 'dark';
-    await page.evaluate(() => { location.hash = 'settings'; });
-    await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '设置',
-      null, { timeout: 15000 });
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 });
     const toggle = page.locator('[data-appearance="' + other + '"]');
     if (!(await toggle.count())) {
       reportFailure(matrix, '主题切换: 找不到 ' + other + ' 外观按钮');

@@ -47,6 +47,9 @@ const icons = {
   undo: '<path d="m9 14-5-5 5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   quiz: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2a10 10 0 0 0 0 20 1.7 1.7 0 0 0 1.7-1.7c0-.4-.2-.8-.4-1.1a1.7 1.7 0 0 1 1.2-2.8H16a6 6 0 0 0 6-6c0-4.4-4.5-8.4-10-8.4z"/>',
+  storage: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
 };
 
 export const icon = name => '<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">'
@@ -120,17 +123,20 @@ export function empty(title, description, glyph, control = '') {
     + '</h3><p>' + html(description) + '</p>' + control + '</div>';
 }
 
-export function modal(title, content, submit, handle, { danger = false } = {}) {
+export function modal(title, content, submit, handle, { danger = false, closeOnly = false } = {}) {
   const dialog = document.getElementById('dialog');
   if (dialog.open) dialog.close();
   const titleId = 'dialog-title-' + (++modalSequence);
+  const footerActions = closeOnly
+    ? '<button type="button" class="button primary" data-close>关闭</button>'
+    : '<button type="button" class="button" data-close>取消</button><button type="submit" class="button '
+      + (danger ? 'danger-solid' : 'primary') + '">'
+      + html(submit) + '</button>';
   dialog.innerHTML = '<form class="form"><header class="dialog-head"><h2 id="' + titleId + '">' + html(title)
     + '</h2><button type="button" class="icon-button" data-close aria-label="关闭" title="关闭">'
     + icon('close') + '</button></header><div class="dialog-body">' + content
     + '<p class="error-text" role="alert" hidden></p></div><footer class="actions">'
-    + '<button type="button" class="button" data-close>取消</button><button type="submit" class="button '
-    + (danger ? 'danger-solid' : 'primary') + '">'
-    + html(submit) + '</button></footer></form>';
+    + footerActions + '</footer></form>';
   dialog.setAttribute('aria-labelledby', titleId);
   for (const control of dialog.querySelectorAll('[data-close]')) {
     control.onclick = () => dialog.close();
@@ -138,8 +144,12 @@ export function modal(title, content, submit, handle, { danger = false } = {}) {
   const form = dialog.querySelector('form');
   form.onsubmit = async event => {
     event.preventDefault();
+    if (closeOnly) {
+      dialog.close();
+      return;
+    }
     const control = form.querySelector('[type=submit]');
-    if (control.disabled) return;
+    if (!control || control.disabled) return;
     control.disabled = true;
     const error = form.querySelector('.error-text');
     error.hidden = true;
@@ -153,5 +163,5 @@ export function modal(title, content, submit, handle, { danger = false } = {}) {
   };
   dialog.showModal();
   const first = form.querySelector('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select');
-  first?.focus();
+  (first || form.querySelector('[data-close]'))?.focus();
 }

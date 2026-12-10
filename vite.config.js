@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+const { version } = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
 const pdfFolders = ['cmaps', 'standard_fonts', 'wasm'];
 const frontendLicenses = [
   '@capacitor/core', '@capacitor/android', '@capacitor/filesystem', '@capacitor/share',
@@ -24,6 +26,9 @@ const releaseAssets = {
 
 export default defineConfig({
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(version),
+  },
   plugins: [releaseAssets],
   build: { target: 'chrome107' },
 });

@@ -240,3 +240,59 @@ html[data-ui="winui"] .segmented .button:focus-visible {
     padding: 16px max(12px, env(safe-area-inset-left, 0px)) 48px max(12px, env(safe-area-inset-right, 0px));
   }
 }
+
+/* Settings WinUI 3 flavour ----------------------------------------------- */
+html[data-ui="winui"] .settings-nav {
+  padding: 4px;
+}
+
+html[data-ui="winui"] .settings-nav-item {
+  min-height: 48px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+}
+
+html[data-ui="winui"] .settings-nav-item + .settings-nav-item {
+  box-shadow: none;
+  margin-top: 2px;
+}
+
+html[data-ui="winui"] .settings-nav-item[aria-current="page"] {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-fg);
+}
+
+html[data-ui="winui"] .settings-nav-item[aria-current="page"] .row-title strong,
+html[data-ui="winui"] .settings-nav-item[aria-current="page"] .row-title small {
+  color: var(--text);
+}
+
+html[data-ui="winui"] .settings-nav-item[aria-current="page"] .tile {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+html[data-ui="winui"] .settings-nav-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 2px;
+  background: var(--nav-indicator);
+  opacity: 0;
+  transform: scaleY(.4);
+  transition: opacity var(--dur-1) var(--ease-standard),
+    transform var(--dur-1) var(--ease-standard);
+}
+
+html[data-ui="winui"] .settings-nav-item[aria-current="page"]::before {
+  opacity: 1;
+  transform: none;
+}
+
+html[data-ui="winui"] .setting-row {
+  min-height: 48px;
+}

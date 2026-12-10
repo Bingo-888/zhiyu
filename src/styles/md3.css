@@ -304,3 +304,25 @@ html[data-ui="md3"] .dialog-head .icon-button {
     padding: 24px max(24px, env(safe-area-inset-left, 0px)) max(48px, env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-right, 0px));
   }
 }
+
+/* Settings MD3 flavour --------------------------------------------------- */
+html[data-ui="md3"] .settings-nav {
+  padding: var(--sp-2);
+}
+
+html[data-ui="md3"] .settings-nav-item {
+  border-radius: var(--radius-inset);
+}
+
+html[data-ui="md3"] .settings-nav-item + .settings-nav-item {
+  box-shadow: none;
+  margin-top: 2px;
+}
+
+html[data-ui="md3"] .theme-swatch-btn {
+  border-radius: var(--radius-pill);
+}
+
+html[data-ui="md3"] .appearance-card {
+  border-radius: var(--radius-card);
+}
