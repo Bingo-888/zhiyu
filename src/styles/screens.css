@@ -289,12 +289,12 @@ dialog .stat-grid,
   position: relative;
   display: grid;
   grid-template-columns: 22% minmax(0, 1fr);
-  gap: 5px;
+  gap: var(--sp-1);
   height: 70px;
-  padding: 7px;
+  padding: var(--sp-2);
   overflow: hidden;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(128, 128, 128, .22);
+  border: 1px solid var(--divider);
 }
 
 .appearance-preview .preview-rail {
@@ -304,21 +304,21 @@ dialog .stat-grid,
 .appearance-preview .preview-canvas {
   display: grid;
   grid-template-rows: 8px minmax(0, 1fr);
-  gap: 5px;
+  gap: var(--sp-1);
 }
 
 .appearance-preview .preview-bar {
   width: 55%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .appearance-preview .preview-cards {
   display: grid;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 .appearance-preview .preview-card {
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .appearance-preview .preview-card.short {
@@ -326,52 +326,52 @@ dialog .stat-grid,
 }
 
 .appearance-preview[data-preview="light"] {
-  background: #f5f3f7;
+  background: var(--preview-light-bg);
 }
 
 .appearance-preview[data-preview="light"] .preview-rail {
-  background: #e6e0ee;
+  background: var(--preview-light-rail);
 }
 
 .appearance-preview[data-preview="light"] .preview-bar {
-  background: #5b4b8a;
+  background: var(--preview-light-bar);
 }
 
 .appearance-preview[data-preview="light"] .preview-card {
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+  background: var(--preview-light-card);
+  box-shadow: var(--preview-light-shadow);
 }
 
 .appearance-preview[data-preview="dark"] {
-  background: #18171c;
+  background: var(--preview-dark-bg);
 }
 
 .appearance-preview[data-preview="dark"] .preview-rail {
-  background: #27242e;
+  background: var(--preview-dark-rail);
 }
 
 .appearance-preview[data-preview="dark"] .preview-bar {
-  background: #8fd3ff;
+  background: var(--preview-dark-bar);
 }
 
 .appearance-preview[data-preview="dark"] .preview-card {
-  background: #2c2a33;
+  background: var(--preview-dark-card);
 }
 
 .appearance-preview[data-preview="auto"] {
-  background: linear-gradient(115deg, #f5f3f7 50%, #18171c 50.5%);
+  background: linear-gradient(115deg, var(--preview-light-bg) 50%, var(--preview-dark-bg) 50.5%);
 }
 
 .appearance-preview[data-preview="auto"] .preview-rail {
-  background: #e6e0ee;
+  background: var(--preview-light-rail);
 }
 
 .appearance-preview[data-preview="auto"] .preview-bar {
-  background: linear-gradient(90deg, #5b4b8a 48%, #8fd3ff 52%);
+  background: linear-gradient(90deg, var(--preview-light-bar) 48%, var(--preview-dark-bar) 52%);
 }
 
 .appearance-preview[data-preview="auto"] .preview-card {
-  background: linear-gradient(115deg, #ffffff 47%, #2c2a33 47.5%);
+  background: linear-gradient(115deg, var(--preview-light-card) 47%, var(--preview-dark-card) 47.5%);
 }
 
 .appearance-card-meta {
@@ -653,7 +653,7 @@ input[type="range"].setting-slider:focus {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  border: 1px solid rgba(128, 128, 128, .35);
+  border: 1px solid var(--border-strong);
   background: var(--swatch-paper, var(--surface));
 }
 
@@ -666,7 +666,7 @@ input[type="range"].setting-slider:focus {
 }
 
 .theme-swatch-dot.is-auto {
-  background: linear-gradient(135deg, #ffffff 50%, #1d1b20 50.5%);
+  background: linear-gradient(135deg, var(--preview-light-card) 50%, var(--preview-dark-bg) 50.5%);
 }
 
 .theme-swatch-dot.is-auto::after {
@@ -681,8 +681,8 @@ input[type="range"].setting-slider:focus {
 .api-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
 }
 
 .setting-badge {

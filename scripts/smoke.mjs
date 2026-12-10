@@ -1347,6 +1347,22 @@ async function browse(page, destination) {
   assert.equal(savedReader?.global?.textAlign, 'start', '分段控件应立即自动保存对齐方式');
   assert.equal(savedReader?.global?.lineHeight, 1.9, '滑块防抖后应自动保存行高');
   if (destination === 'browser') {
+    // 跨断点缩放：从宽屏切到窄屏再切回宽屏，保留当前分类且状态不回退。
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.locator('.settings-subpage[data-settings-panel="reading"]').waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.settings-layout [data-settings-panel="reading"]').waitFor();
+    // 恢复默认偏好：二次确认后重置全局电子书与 PDF 默认值。
+    await page.getByRole('button', { name: '恢复默认偏好', exact: true }).click();
+    const resetDialog = page.getByRole('dialog');
+    await resetDialog.getByRole('button', { name: '恢复默认', exact: true }).click();
+    await resetDialog.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'serif');
+    assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), '18');
+    assert.equal(await page.locator('.reader-settings-form [name=lineHeight]').inputValue(), '1.75');
+    assert.equal(await page.locator('.reader-settings-form [name=textAlign]').inputValue(), 'justify');
+  }
+  if (destination === 'browser') {
     await page.setViewportSize({ width: 375, height: 812 });
     readerPage = await openSourceReader(/电子书测试/, 'book');
     assert.equal(readerPage, page);

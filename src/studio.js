@@ -64,12 +64,6 @@ function detailHeader(category) {
     + '</div></div>';
 }
 
-function categoryHeaderAction(categoryId) {
-  if (categoryId === 'models') return action('添加 API', 'add-profile', 'primary', 'plus');
-  if (categoryId === 'reading') return action('恢复默认偏好', 'reset-reader-preferences', '', 'refresh');
-  return '';
-}
-
 function currentSummaries(state) {
   return settingsCategorySummaries({
     appearancePreference: currentAppearanceMode(),
@@ -125,7 +119,7 @@ function appearanceSection() {
     + '</section>';
 }
 
-function bindAppearance(root, state) {
+function bindAppearance(root, state, signal) {
   const grid = root.querySelector('.appearance-grid');
   const hint = root.querySelector('[data-appearance-hint]');
   if (!grid || !hint) return;
@@ -146,12 +140,13 @@ function bindAppearance(root, state) {
     if (!mode) return;
     Promise.resolve(setAppearanceMode(mode)).catch(report);
     syncAppearance();
-  });
+  }, { signal });
   syncAppearance();
   const stopAppearanceSync = onAppearanceChange(() => {
     if (!grid.isConnected) { stopAppearanceSync(); return; }
     syncAppearance();
   });
+  signal?.addEventListener('abort', stopAppearanceSync, { once: true });
 }
 
 /* 阅读偏好 --------------------------------------------------------------- */
@@ -162,22 +157,22 @@ function formatNumberValue(value, unit, digits = 2) {
   return text + unit;
 }
 
-function settingRow({ title, subtitle = '', control, stacked = false, extraClass = '' }) {
-  return '<div class="setting-row' + (stacked ? ' is-stacked' : '') + (extraClass ? ' ' + extraClass : '') + '">'
+function settingRow({ title, subtitle = '', control, stacked = false }) {
+  return '<div class="setting-row' + (stacked ? ' is-stacked' : '') + '">'
     + '<div class="setting-row-main"><strong>' + html(title) + '</strong>'
     + (subtitle ? '<small>' + html(subtitle) + '</small>' : '') + '</div>'
     + '<div class="setting-row-control">' + control + '</div>'
     + '</div>';
 }
 
-function settingSliderField({ name, label, subtitle = '', range, value, step = range.step, format }) {
+function settingSliderField({ name, label, subtitle = '', range, value, step = range.step }) {
   const id = 'reading-field-' + name;
   return '<div class="setting-slider-item">'
     + '<div class="setting-slider-head">'
     + '<label for="' + html(id) + '"><span>' + html(label) + '</span>'
     + (subtitle ? '<small>' + html(subtitle) + '</small>' : '') + '</label>'
     + '<output class="setting-value" for="' + html(id) + '" data-value-for="' + html(name) + '">'
-    + html(format(value)) + '</output>'
+    + html(formatSliderDisplay(name, value)) + '</output>'
     + '</div>'
     + '<input id="' + html(id) + '" class="setting-slider" type="range" name="' + html(name) + '"'
     + ' min="' + range.min + '" max="' + range.max + '" step="' + step + '" value="' + html(String(value)) + '">'
@@ -241,7 +236,6 @@ function readingSection(state) {
       label: '字号',
       range: READER_FONT_SIZE,
       value: global.fontSize,
-      format: value => Math.round(Number(value)) + ' px',
     })
     + '</div>'
     + settingRow({
@@ -260,28 +254,24 @@ function readingSection(state) {
       range: READER_LINE_HEIGHT,
       value: global.lineHeight,
       step: 0.05,
-      format: value => formatNumberValue(value, ' 倍', 2),
     })
     + settingSliderField({
       name: 'paragraphSpacing',
       label: '段间距',
       range: READER_PARAGRAPH_SPACING,
       value: global.paragraphSpacing,
-      format: value => formatNumberValue(value, ' em', 1),
     })
     + settingSliderField({
       name: 'letterSpacing',
       label: '字间距',
       range: READER_LETTER_SPACING,
       value: global.letterSpacing,
-      format: value => formatNumberValue(value, ' em', 3),
     })
     + settingSliderField({
       name: 'margin',
       label: '页边距',
       range: READER_MARGIN,
       value: global.margin,
-      format: value => Math.round(Number(value)) + ' px',
     })
     + '</div>'
     + '</section>'
@@ -293,7 +283,6 @@ function readingSection(state) {
       label: '版心宽度',
       range: READER_PAGE_WIDTH,
       value: global.pageWidth,
-      format: value => Math.round(Number(value)) + ' px',
     })
     + settingSliderField({
       name: 'columnGap',
@@ -301,7 +290,6 @@ function readingSection(state) {
       subtitle: '双栏阅读时两栏之间的间隔比例',
       range: READER_COLUMN_GAP,
       value: global.columnGap,
-      format: value => Math.round(Number(value)) + '%',
     })
     + '</div>'
     + settingRow({
@@ -402,7 +390,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
     });
   }
 
-  function updatePreview() {
+  function updatePreview({ syncSliders = false } = {}) {
     const next = readFormStore();
     const prefs = next.global;
     const palette = prefs.theme === 'auto'
@@ -411,7 +399,6 @@ function bindReadingPreferences(root, state, refresh, signal) {
     const font = readerFont(prefs);
     preview.style.setProperty('--preview-bg', palette.paper);
     preview.style.setProperty('--preview-fg', palette.ink);
-    preview.style.setProperty('--preview-link', palette.link);
     preview.style.setProperty('--preview-font', font.family);
     preview.style.setProperty('--preview-size', prefs.fontSize + 'px');
     preview.style.setProperty('--preview-lh', String(prefs.lineHeight));
@@ -423,9 +410,12 @@ function bindReadingPreferences(root, state, refresh, signal) {
       previewMeta.textContent = font.label + ' · ' + prefs.fontSize + ' px · ' + layoutLabel;
     }
     for (const input of form.querySelectorAll('input[type="range"]')) {
+      const normalizedValue = prefs[input.name];
+      if (syncSliders && normalizedValue !== undefined) input.value = String(normalizedValue);
       const output = form.querySelector('[data-value-for="' + input.name + '"]');
-      if (output) output.textContent = formatSliderDisplay(input.name, input.value);
+      if (output) output.textContent = formatSliderDisplay(input.name, normalizedValue ?? input.value);
     }
+    return next;
   }
 
   let saveTimer = 0;
@@ -437,14 +427,16 @@ function bindReadingPreferences(root, state, refresh, signal) {
       saveTimer = 0;
     }
     const seq = ++saveSeq;
+    const previous = state.reader;
+    const next = readFormStore();
+    // 同步更新内存状态，避免窗口跨断点缩放或快速离开时重渲染读到旧值。
+    state.reader = next;
     if (!silent && saveStatus && saveStatus.isConnected) {
       saveStatus.textContent = '正在保存…';
     }
     if (errorBox) errorBox.hidden = true;
     try {
-      const next = readFormStore();
       await put('settings', 'reader', next);
-      state.reader = next;
       publishReaderSettings(next);
       if (!signal?.aborted && root.isConnected) {
         syncCategorySummaries(root, state);
@@ -453,6 +445,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
         saveStatus.textContent = '已自动保存';
       }
     } catch (failure) {
+      state.reader = previous;
       if (!silent && !signal?.aborted && errorBox?.isConnected) {
         errorBox.textContent = failure.message;
         errorBox.hidden = false;
@@ -506,7 +499,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
       scheduleDebouncedSave();
     }, { signal });
     slider.addEventListener('change', () => {
-      updatePreview();
+      updatePreview({ syncSliders: true });
       if (saveTimer) persistPreferences();
     }, { signal });
   }
@@ -837,22 +830,40 @@ function bindAbout(root, signal) {
 
 /* 主视图与响应式布局 ----------------------------------------------------- */
 
-function renderCategoryContent(categoryId, state) {
-  switch (categoryId) {
-    case 'appearance': return appearanceSection();
-    case 'reading': return readingSection(state);
-    case 'models': return modelsSection(state);
-    case 'storage': return storageSection();
-    case 'about': return aboutSection();
-    default: return appearanceSection();
-  }
+const CATEGORY_SECTIONS = {
+  appearance: {
+    action: () => '',
+    render: () => appearanceSection(),
+    bind: (root, state, _refresh, signal) => bindAppearance(root, state, signal),
+  },
+  reading: {
+    action: () => action('恢复默认偏好', 'reset-reader-preferences', '', 'refresh'),
+    render: state => readingSection(state),
+    bind: (root, state, refresh, signal) => bindReadingPreferences(root, state, refresh, signal),
+  },
+  models: {
+    action: () => action('添加 API', 'add-profile', 'primary', 'plus'),
+    render: state => modelsSection(state),
+    bind: (root, state, refresh) => bindModels(root, state, refresh),
+  },
+  storage: {
+    action: () => '',
+    render: () => storageSection(),
+    bind: null,
+  },
+  about: {
+    action: () => '',
+    render: () => aboutSection(),
+    bind: (root, _state, _refresh, signal) => bindAbout(root, signal),
+  },
+};
+
+function renderCategorySection(categoryId, state) {
+  return (CATEGORY_SECTIONS[categoryId] || CATEGORY_SECTIONS.appearance).render(state);
 }
 
-function bindCategoryContent(root, categoryId, state, refresh, signal) {
-  if (categoryId === 'appearance') bindAppearance(root, state);
-  else if (categoryId === 'reading') bindReadingPreferences(root, state, refresh, signal);
-  else if (categoryId === 'models') bindModels(root, state, refresh);
-  else if (categoryId === 'about') bindAbout(root, signal);
+function bindCategorySection(root, categoryId, state, refresh, signal) {
+  (CATEGORY_SECTIONS[categoryId] || CATEGORY_SECTIONS.appearance).bind?.(root, state, refresh, signal);
   bindStorageRefresh(root, state, refresh, signal);
 }
 
@@ -882,29 +893,31 @@ export function settingsView(content, state, refresh, signal, rawCategory = '') 
 
   if (resolved.mode === 'detail') {
     const category = getSettingsCategory(resolved.category);
+    const handler = CATEGORY_SECTIONS[category.id] || CATEGORY_SECTIONS.appearance;
     const backLink = '<div class="project-back"><a class="button ghost small" href="#settings">'
       + icon('chevronLeft') + '<span>设置</span></a></div>';
     content.innerHTML = '<div class="page settings-page settings-subpage" data-settings-panel="'
       + html(category.id) + '">'
-      + heading(category.title, category.description, categoryHeaderAction(category.id), backLink)
-      + renderCategoryContent(category.id, state)
+      + heading(category.title, category.description, handler.action(), backLink)
+      + renderCategorySection(category.id, state)
       + '</div>';
-    bindCategoryContent(content, category.id, state, refresh, signal);
+    bindCategorySection(content, category.id, state, refresh, signal);
     return;
   }
 
   const category = getSettingsCategory(resolved.category);
+  const handler = CATEGORY_SECTIONS[category.id] || CATEGORY_SECTIONS.appearance;
   content.innerHTML = '<div class="page settings-page">'
-    + heading('设置', '管理外观、阅读排版、模型接口与本地存储。', categoryHeaderAction(category.id))
+    + heading('设置', '管理外观、阅读排版、模型接口与本地存储。', handler.action())
     + '<div class="settings-layout">'
     + '<nav class="surface list settings-nav" aria-label="设置分类">'
     + renderCategoryNav(summaries, category.id, 'settings-nav-item')
     + '</nav>'
     + '<div class="settings-detail" data-settings-panel="' + html(category.id) + '">'
     + detailHeader(category)
-    + renderCategoryContent(category.id, state)
+    + renderCategorySection(category.id, state)
     + '</div>'
     + '</div>'
     + '</div>';
-  bindCategoryContent(content, category.id, state, refresh, signal);
+  bindCategorySection(content, category.id, state, refresh, signal);
 }

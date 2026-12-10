@@ -316,7 +316,15 @@ html[data-ui="md3"] .settings-nav-item {
 
 html[data-ui="md3"] .settings-nav-item + .settings-nav-item {
   box-shadow: none;
-  margin-top: 2px;
+  margin-top: var(--sp-1);
+}
+
+html[data-ui="md3"] .setting-group {
+  border-radius: var(--radius-card);
+}
+
+html[data-ui="md3"] .setting-row {
+  min-height: var(--row-h);
 }
 
 html[data-ui="md3"] .theme-swatch-btn {
@@ -325,4 +333,40 @@ html[data-ui="md3"] .theme-swatch-btn {
 
 html[data-ui="md3"] .appearance-card {
   border-radius: var(--radius-card);
+}
+
+html[data-ui="md3"] .settings-nav-item,
+html[data-ui="md3"] .settings-hub-item,
+html[data-ui="md3"] .appearance-card,
+html[data-ui="md3"] .theme-swatch-btn {
+  overflow: hidden;
+}
+
+html[data-ui="md3"] .settings-nav-item::after,
+html[data-ui="md3"] .settings-hub-item::after,
+html[data-ui="md3"] .appearance-card::after,
+html[data-ui="md3"] .theme-swatch-btn::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 260px;
+  height: 260px;
+  margin: -130px 0 0 -130px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: scale(0);
+  pointer-events: none;
+}
+
+html[data-ui="md3"] .settings-nav-item:active::after,
+html[data-ui="md3"] .settings-hub-item:active::after,
+html[data-ui="md3"] .appearance-card:active::after,
+html[data-ui="md3"] .theme-swatch-btn:active::after {
+  animation: md3-ripple var(--dur-3) var(--ease-decel);
+}
+
+html[data-ui="md3"] .theme-swatch-btn {
+  position: relative;
 }

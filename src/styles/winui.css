@@ -254,7 +254,7 @@ html[data-ui="winui"] .settings-nav-item {
 
 html[data-ui="winui"] .settings-nav-item + .settings-nav-item {
   box-shadow: none;
-  margin-top: 2px;
+  margin-top: var(--sp-1);
 }
 
 html[data-ui="winui"] .settings-nav-item[aria-current="page"] {
