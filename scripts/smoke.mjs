@@ -502,6 +502,85 @@ async function browse(page, destination) {
   await bookRow.waitFor();
   assert.match(await bookRow.textContent(), /阅读「第二章」/, '电子书任务点应显示章节范围');
 
+  const chapterTitle = '第一章 行列式';
+  const toggleChapter = expanded => page.getByRole('button', {
+    name: (expanded ? '折叠' : '展开') + '「' + chapterTitle + '」',
+    expanded,
+    exact: true,
+  });
+  await toggleChapter(true).click({ timeout: 5000 });
+  await toggleChapter(false).waitFor();
+  await bookRow.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '编辑「第一节 定义」', exact: true })
+    .waitFor({ state: 'hidden' });
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await toggleChapter(false).waitFor();
+  await toggleChapter(false).click();
+  await bookRow.waitFor();
+
+  const temporaryChapter = '临时排序章节';
+  const temporaryTask = '临时排序任务';
+  await createChapter(temporaryChapter);
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  await taskDialog.getByLabel('任务点名称').fill(temporaryTask);
+  await taskDialog.getByLabel('引用资料').selectOption({ label: '阅读测试（PDF）' });
+  await taskDialog.getByLabel('结束页').fill('2');
+  await taskDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await taskDialog.waitFor({ state: 'hidden' });
+  await page.getByText(temporaryTask, { exact: true }).waitFor();
+
+  async function checkOutlineOrder() {
+    const header = await heading(projectName).elementHandle();
+    const tabs = await page.getByRole('navigation', { name: '项目页签' }).elementHandle();
+    async function move(name, first, second) {
+      const button = page.getByRole('button', { name, exact: true });
+      await button.focus();
+      await button.press('Enter');
+      await page.waitForFunction(([firstLabel, secondLabel]) => {
+        const firstButton = document.querySelector('button[aria-label="' + CSS.escape(firstLabel) + '"]');
+        const secondButton = document.querySelector('button[aria-label="' + CSS.escape(secondLabel) + '"]');
+        return Boolean(firstButton && secondButton
+          && firstButton.compareDocumentPosition(secondButton) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }, [first, second]);
+      assert.equal(await button.evaluate(el => el === document.activeElement), true, '移动后应保留焦点');
+    }
+    await toggleChapter(true).click();
+    await toggleChapter(false).waitFor();
+    await move('上移「' + temporaryChapter + '」', '编辑「' + temporaryChapter + '」', '编辑「' + chapterTitle + '」');
+    await toggleChapter(false).waitFor();
+    await move('下移「' + temporaryChapter + '」', '编辑「' + chapterTitle + '」', '编辑「' + temporaryChapter + '」');
+    await toggleChapter(false).click();
+    const editTemporaryTask = '编辑任务点「' + temporaryTask + '」';
+    const editBookTask = '编辑任务点「阅读电子书第二章」';
+    await move('上移任务点「' + temporaryTask + '」', editTemporaryTask, editBookTask);
+    await move('下移任务点「' + temporaryTask + '」', editBookTask, editTemporaryTask);
+    assert.equal(await header.evaluate(el => el.isConnected), true, '移动时应保留项目页头');
+    assert.equal(await tabs.evaluate(el => el.isConnected), true, '移动时应保留项目页签');
+    await header.dispose();
+    await tabs.dispose();
+  }
+
+  await checkOutlineOrder();
+  const outlineHash = await page.evaluate(() => location.hash);
+  async function setOutlineMotion(mode) {
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-motion-mode="' + mode + '"]').click();
+    await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+      mode === 'reduce' ? 'reduce' : 'standard');
+    await page.evaluate(hash => { location.hash = hash; }, outlineHash);
+    await toggleChapter(true).waitFor();
+  }
+  await setOutlineMotion('reduce');
+  await checkOutlineOrder();
+  await setOutlineMotion('auto');
+  for (const name of ['删除任务点「' + temporaryTask + '」', '删除「' + temporaryChapter + '」']) {
+    const remove = page.getByRole('button', { name, exact: true });
+    await remove.click();
+    await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
+    await remove.waitFor({ state: 'detached' });
+  }
+
   await page.getByRole('button', { name: '编辑「第一节 定义」', exact: true }).click();
   const chapterDialog = page.getByRole('dialog');
   await chapterDialog.getByLabel('章节名称').fill('第一节 定义（改）');
@@ -527,8 +606,12 @@ async function browse(page, destination) {
       taskPoints: taskPoints.map(item => item.title),
     };
   });
+  await toggleChapter(true).click();
+  await bookRow.waitFor({ state: 'hidden' });
   await page.reload();
   await page.getByRole('link', { name: '目录', exact: true }).click();
+  await toggleChapter(true).waitFor();
+  await bookRow.waitFor();
   await page.locator('.outline-chapter').first().waitFor();
   const outlineTitles = await page.locator('.outline-chapter > .outline-row .outline-title').allTextContents();
   assert.deepEqual(

@@ -592,6 +592,7 @@ async function assertHierarchy(page, matrix, route) {
     if (!outline.goals.some(text => /共 3 道题/.test(text))) reportFailure(matrix, '测验任务点应显示题目数量');
     const completedTasks = await page.locator('#content .outline-task-point.is-complete').count();
     if (completedTasks !== 1) reportFailure(matrix, '目录页应标记已完成的任务点，实际 ' + completedTasks);
+    await assertOutlineCollapse(page, matrix);
   }
   if (route === 'project/audit-project/quizzes') {
     const quizPage = await page.evaluate(() => ({
@@ -763,6 +764,39 @@ async function assertHierarchy(page, matrix, route) {
       reportFailure(matrix, '关于与许可: 缺少查看或下载许可证入口');
     }
   }
+}
+
+async function assertOutlineCollapse(page, matrix) {
+  const name = '「第一章 行列式」';
+  const collapse = page.getByRole('button', { name: '折叠' + name, expanded: true });
+  const expand = page.getByRole('button', { name: '展开' + name, expanded: false });
+  const chapterProgress = page.getByRole('progressbar', { name: '第一章 行列式 章节进度' });
+  const value = await chapterProgress.getAttribute('aria-valuenow');
+  const button = await collapse.boundingBox();
+  if (!button || Math.min(button.width, button.height) < 32) {
+    reportFailure(matrix, '章节折叠按钮的点击区域不足 32px');
+  }
+  for (const motion of ['standard', 'reduce']) {
+    await page.emulateMedia({ reducedMotion: motion === 'reduce' ? 'reduce' : 'no-preference' });
+    await page.waitForFunction(expected => document.documentElement.dataset.motion === expected, motion);
+    await collapse.click();
+    await settle(page);
+    const branch = await expand.evaluate(el => {
+      const section = document.getElementById(el.getAttribute('aria-controls'));
+      return { height: section.getBoundingClientRect().height, inert: section.inert };
+    });
+    if (!branch.inert || branch.height > 1 || value !== await chapterProgress.getAttribute('aria-valuenow')) {
+      reportFailure(matrix, '目录折叠(' + motion + ') 后子项仍占据空间或章节进度发生变化');
+    }
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) {
+      reportFailure(matrix, '目录折叠(' + motion + ') 后出现横向溢出');
+    }
+    await expand.click();
+    await page.getByRole('button', { name: '编辑「第一节 二阶行列式」', exact: true }).waitFor();
+    await settle(page);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard');
 }
 
 async function appearanceState(page) {

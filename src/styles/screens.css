@@ -1207,6 +1207,45 @@ input[type="range"].setting-slider:focus {
   background: var(--fill-subtle-hover);
 }
 
+.outline-chapter-marker {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.outline-toggle .icon {
+  transition: transform var(--motion-dur-spatial) var(--ease-standard);
+}
+
+.outline-toggle[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
+}
+
+.outline-branch {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-dur-spatial) var(--ease-standard);
+}
+
+.outline-branch[data-collapsed] {
+  grid-template-rows: 0fr;
+}
+
+.outline-branch > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.outline-branch[data-collapsed] > div {
+  visibility: hidden;
+  transition: visibility 0s var(--motion-dur-spatial);
+}
+
+html[data-motion="reduce"] .outline-branch[data-collapsed] > div {
+  transition-delay: 0s;
+}
+
 .outline-index {
   flex: none;
   min-width: 2.2em;

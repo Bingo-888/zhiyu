@@ -2,6 +2,7 @@ import {
   action, empty, heading, html, icon, link, progressBar,
 } from './ui.js';
 import { captureSegmentedActiveBox, syncSegmentedIndicator } from './motion.js';
+import { isReducedMotion } from './appearance.js';
 import { formatActivityTime, formatTaskProgress, projectSummary } from './project-summary.js';
 import { nextIncompleteTask, recentActivity } from './project-progress.js';
 import { formatMaterialGoal } from './outline.js';
@@ -282,6 +283,35 @@ function syncProjectHeader(shell, project, subtitle, primary, open) {
   }
 }
 
+function replaceProjectSubview(subview, body, animateProgress) {
+  const selector = '.project-summary-card .progress, .outline-chapter > .outline-row .progress';
+  const keyOf = bar => bar.closest('[data-chapter]')?.dataset.chapter ?? null;
+  const previous = new Map();
+  if (animateProgress) {
+    for (const bar of subview.querySelectorAll(selector)) {
+      if (bar.closest('[inert]')) continue;
+      const width = bar.getBoundingClientRect().width;
+      if (width) previous.set(keyOf(bar), 100 * bar.firstElementChild.getBoundingClientRect().width / width);
+    }
+  }
+
+  subview.innerHTML = body;
+  if (!previous.size) return;
+
+  const updates = [];
+  for (const bar of subview.querySelectorAll(selector)) {
+    const start = previous.get(keyOf(bar));
+    const fill = bar.firstElementChild;
+    if (start === undefined || Math.abs(start - Number(bar.getAttribute('aria-valuenow'))) < 0.1) continue;
+    updates.push([fill, fill.style.width]);
+    fill.style.width = start + '%';
+  }
+  if (!updates.length) return;
+  // 提交初始宽度，交给进度条已有的 CSS 过渡更新至新值。
+  void subview.offsetWidth;
+  for (const [fill, width] of updates) fill.style.width = width;
+}
+
 export function projectView(content, state, projectId, rawTab, refresh, detailId = '', signal) {
   const project = state.projects.find(item => item.id === projectId);
   if (!project) {
@@ -353,7 +383,7 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
       syncSegmentedIndicator(tabsEl, { animate: true });
     }
     existingSubview.dataset.projectTab = tab;
-    existingSubview.innerHTML = body;
+    replaceProjectSubview(existingSubview, body, !tabChanged && !isReducedMotion());
   } else {
     cleanupAssistantPanel();
     const backLink = '<div class="project-back"><a class="button ghost small" href="#projects">'
@@ -420,7 +450,7 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
     });
   }
   if (tab === 'sources') bindProjectSources(content, project, state, () => refresh());
-  if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh());
+  if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh(), signal);
   if (tab === 'cards') bindProjectCards(content, project, state, () => refresh());
   if (tab === 'quizzes') bindProjectQuizzes(content, project, state, () => refresh());
 
