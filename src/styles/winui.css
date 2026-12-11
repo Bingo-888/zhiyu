@@ -87,22 +87,19 @@ html[data-ui="winui"] .segmented .button {
 }
 
 html[data-ui="winui"] .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
-  --btn-bg: var(--accent-soft);
   --btn-fg: var(--on-accent-soft);
-  --btn-hover-bg: var(--accent-soft);
   box-shadow: none;
   font-weight: 600;
+}
+
+html[data-ui="winui"] .segmented:not([data-indicator-ready="true"]) .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: var(--accent-soft);
+  --btn-hover-bg: var(--accent-soft);
 }
 
 html[data-ui="winui"] .segmented-indicator {
   border-radius: 4px;
   background: var(--accent-soft);
-  box-shadow: none;
-}
-
-html[data-ui="winui"] .segmented[data-indicator-ready="true"] .button:is([aria-pressed="true"], [aria-current="page"]) {
-  --btn-bg: transparent;
-  --btn-hover-bg: transparent;
   box-shadow: none;
 }
 

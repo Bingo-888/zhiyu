@@ -1944,13 +1944,12 @@ html[data-motion="standard"] .assistant-message[data-assistant-enter="true"] {
   animation: assistant-bubble-in var(--motion-dur-enter) var(--ease-decel) both;
 }
 
-html[data-motion="standard"] .assistant-confirm[data-assistant-enter="true"] {
-  animation: assistant-confirm-in var(--motion-dur-enter) var(--ease-decel) both;
-}
-
+html[data-motion="standard"] .assistant-confirm[data-assistant-enter="true"],
 html[data-motion="standard"] .assistant-operations[data-assistant-replace="true"],
-html[data-motion="standard"] .assistant-undo-note[data-assistant-replace="true"] {
-  animation: assistant-result-in var(--motion-dur-enter) var(--ease-decel) both;
+html[data-motion="standard"] .assistant-undo-note[data-assistant-replace="true"],
+html[data-motion="standard"] .assistant-review[data-assistant-replace="true"],
+html[data-motion="standard"] .assistant-error[data-assistant-replace="true"] {
+  animation: assistant-sub-in var(--motion-dur-enter) var(--ease-decel) both;
 }
 
 @keyframes assistant-bubble-in {
@@ -1965,19 +1964,7 @@ html[data-motion="standard"] .assistant-undo-note[data-assistant-replace="true"]
   }
 }
 
-@keyframes assistant-confirm-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--motion-offset-sm));
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes assistant-result-in {
+@keyframes assistant-sub-in {
   from {
     opacity: 0;
     transform: translateY(var(--motion-offset-sm));

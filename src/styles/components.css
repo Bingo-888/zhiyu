@@ -1062,17 +1062,14 @@ html[data-motion="reduce"] .segmented-indicator {
 }
 
 .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
-  --btn-bg: var(--surface);
   --btn-fg: var(--text);
-  --btn-hover-bg: var(--surface);
   font-weight: var(--fw-strong);
-  box-shadow: var(--card-shadow);
 }
 
-.segmented[data-indicator-ready="true"] .button:is([aria-pressed="true"], [aria-current="page"]) {
-  --btn-bg: transparent;
-  --btn-hover-bg: transparent;
-  box-shadow: none;
+.segmented:not([data-indicator-ready="true"]) .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: var(--surface);
+  --btn-hover-bg: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 
 .segmented .button:focus-visible {

@@ -254,6 +254,13 @@ function primaryActionSpec(project, tab, due) {
   return { key: '', markup: '' };
 }
 
+function syncAssistantToggle(root, open) {
+  const assistantButton = root?.querySelector('[data-command="toggle-assistant"]');
+  if (!assistantButton) return;
+  assistantButton.classList.toggle('soft', open);
+  assistantButton.setAttribute('aria-pressed', String(open));
+}
+
 function syncProjectHeader(shell, project, subtitle, primary, open) {
   const titleEl = shell.querySelector('.page-heading h1');
   if (titleEl && titleEl.textContent !== project.title) {
@@ -271,11 +278,7 @@ function syncProjectHeader(shell, project, subtitle, primary, open) {
       if (primary.markup) actionsEl.insertAdjacentHTML('afterbegin', primary.markup);
       actionsEl.dataset.primaryKey = primary.key;
     }
-    const assistantButton = actionsEl.querySelector('[data-command="toggle-assistant"]');
-    if (assistantButton) {
-      assistantButton.classList.toggle('soft', open);
-      assistantButton.setAttribute('aria-pressed', String(open));
-    }
+    syncAssistantToggle(actionsEl, open);
   }
 }
 
@@ -389,12 +392,7 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
   }
 
   const syncAssistantOnly = () => {
-    const nowOpen = assistantOpen(project.id);
-    const assistantButton = content.querySelector('[data-command="toggle-assistant"]');
-    if (assistantButton) {
-      assistantButton.classList.toggle('soft', nowOpen);
-      assistantButton.setAttribute('aria-pressed', String(nowOpen));
-    }
+    syncAssistantToggle(content, assistantOpen(project.id));
     syncAssistantPanel(content, project, state, refresh, { onClose: syncAssistantOnly });
   };
 

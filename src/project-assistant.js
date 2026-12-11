@@ -284,6 +284,79 @@ function createPanelElement(project) {
   return panel;
 }
 
+function openOutlinePromptModal(project, state, onSend) {
+  const sources = projectSources(state, project.id);
+  if (!(state.profiles || []).length) {
+    notice(PROFILE_NOTICE, true);
+    return;
+  }
+  if (!sources.length) {
+    notice('请先在项目里导入资料', true);
+    return;
+  }
+  const regenerate = (Array.isArray(state.chapters) ? state.chapters : [])
+    .some(chapter => chapter?.projectId === project.id);
+  modal(
+    regenerate ? '按资料重新生成目录' : '按资料生成学习目录',
+    '<p class="muted smaller">AI 会先读取选中的资料，再创建最多三级的章节和带资料范围、完成标准的任务点。'
+      + '没有可读文本的资料会被跳过，并在对话里说明。</p>'
+    + '<fieldset class="assistant-source-picker"><legend>选择资料</legend>'
+    + sources.map(source => '<label class="check"><input type="checkbox" name="source" value="'
+      + html(source.id) + '" checked><span>' + html(source.title)
+      + '<small class="muted"> · ' + html(kindLabel(source.kind)) + '</small></span></label>').join('')
+    + '</fieldset>'
+    + '<label>补充要求（可选）<textarea name="instruction" rows="2" maxlength="500"'
+    + ' placeholder="例如：按周划分，每章一个任务点"></textarea></label>',
+    regenerate ? '重新生成' : '生成目录',
+    async data => {
+      const ids = data.getAll('source').map(String);
+      const chosen = sources.filter(source => ids.includes(source.id));
+      if (!chosen.length) throw new Error('请至少选择一份资料');
+      await onSend(outlineGenerationPrompt(chosen, {
+        instruction: String(data.get('instruction') || ''),
+        regenerate,
+      }), { sourceIds: chosen.map(source => source.id) });
+    },
+  );
+}
+
+function openRenameConversationModal(conversation, state, onRenamed) {
+  modal('重命名对话', '<label>对话名称<input name="title" type="text" maxlength="60" required'
+    + ' value="' + html(conversation.title) + '"></label>',
+  '保存', async data => {
+    const title = String(data.get('title') || '').trim();
+    if (!title) throw new Error('请输入对话名称');
+    await saveRecords(state, {
+      conversations: [{ ...conversation, title, updatedAt: Date.now() }],
+    });
+    onRenamed();
+    notice('已重命名对话');
+  });
+}
+
+function openDeleteConversationModal(conversation, projectId, state, onDeleted) {
+  const count = messagesOf(state, conversation.id).length;
+  modal('删除对话',
+    '<p>确定删除对话 <strong>' + html(conversation.title) + '</strong> 吗？</p>'
+    + '<p class="muted">' + (count
+      ? '对话里的 ' + count + ' 条消息会一起删除，项目结构不会改变。'
+      : '删除后无法恢复。') + '</p>',
+    '删除', async () => {
+      const messages = messagesOf(state, conversation.id);
+      await commitChanges({
+        remove: {
+          conversations: [conversation.id],
+          messages: messages.map(message => message.id),
+        },
+      });
+      state.conversations = state.conversations.filter(item => item.id !== conversation.id);
+      state.messages = state.messages.filter(item => item.conversationId !== conversation.id);
+      setActiveConversation(projectId, '');
+      onDeleted();
+      notice('已删除对话');
+    }, { danger: true });
+}
+
 function createPanelSession(root, project, initialState, initialRefresh, onClose) {
   const panel = createPanelElement(project);
   root.appendChild(panel);
@@ -404,6 +477,22 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
     if (confirmCard) markTransientAnimation(confirmCard, 'data-assistant-enter');
   };
 
+  const insertThreadMessage = (message, animate) => {
+    const placeholder = threadEl.querySelector('.assistant-empty');
+    if (placeholder) placeholder.remove();
+    emptyThreadKey = '';
+    threadEl.insertAdjacentHTML('beforeend', messageMarkup(message));
+    if (animate) {
+      animateInsertedMessage(messageElement(threadEl, message.id));
+    }
+    const key = messageRenderKey(message);
+    if (renderedThread.conversationId === (message.conversationId || '')) {
+      renderedThread.items.push({ id: message.id, key });
+    } else {
+      renderedThread = { conversationId: message.conversationId || '', items: [{ id: message.id, key }] };
+    }
+  };
+
   const syncThread = ({ animateNew = false } = {}) => {
     const conversation = currentConversationOf(state, project.id);
     const conversationId = conversation?.id || '';
@@ -443,14 +532,8 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
     }
 
     if (patch.appends.length) {
-      const placeholder = threadEl.querySelector('.assistant-empty');
-      if (placeholder) placeholder.remove();
       for (const append of patch.appends) {
-        threadEl.insertAdjacentHTML('beforeend', messageMarkup(append.message));
-        if (animateNew) {
-          animateInsertedMessage(messageElement(threadEl, append.message.id));
-        }
-        renderedThread.items.push({ id: append.message.id, key: append.key });
+        insertThreadMessage(append.message, animateNew);
       }
       scrollToEnd();
     } else if (patch.updates.length) {
@@ -460,26 +543,13 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
 
   const appendOrReplace = (message, { animate = true } = {}) => {
     if (!threadEl.isConnected) return;
-    const conversationId = message.conversationId || '';
     const existing = messageElement(threadEl, message.id);
-    const key = messageRenderKey(message);
     if (existing) {
       updateMessageInPlace(existing, message);
       const idx = renderedThread.items.findIndex(item => item.id === message.id);
-      if (idx !== -1) renderedThread.items[idx] = { id: message.id, key };
+      if (idx !== -1) renderedThread.items[idx] = { id: message.id, key: messageRenderKey(message) };
     } else {
-      const placeholder = threadEl.querySelector('.assistant-empty');
-      if (placeholder) placeholder.remove();
-      emptyThreadKey = '';
-      threadEl.insertAdjacentHTML('beforeend', messageMarkup(message));
-      if (animate) {
-        animateInsertedMessage(messageElement(threadEl, message.id));
-      }
-      if (renderedThread.conversationId === conversationId) {
-        renderedThread.items.push({ id: message.id, key });
-      } else {
-        renderedThread = { conversationId, items: [{ id: message.id, key }] };
-      }
+      insertThreadMessage(message, animate);
     }
     scrollToEnd();
   };
@@ -579,51 +649,18 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
     drafts.delete(project.id);
     const textarea = composerEl.querySelector('textarea');
     if (textarea) textarea.value = '';
+    if (renderedThread.conversationId !== touched.id) {
+      threadEl.innerHTML = '';
+      renderedThread = { conversationId: touched.id, items: [] };
+    }
     syncToolbar();
-    syncThread({ animateNew: true });
+    appendOrReplace(message, { animate: true });
     if (panel.isConnected && assistantOpen(project.id)) {
       queueMicrotask(() => runTurn({ conversationId: touched.id, sourceIds }));
     } else {
       pendingSend = { projectId: project.id, conversationId: touched.id, sourceIds };
       refreshProject();
     }
-  }
-
-  function openOutlineModal() {
-    if (busy) return;
-    const sources = projectSources(state, project.id);
-    if (!(state.profiles || []).length) {
-      notice(PROFILE_NOTICE, true);
-      return;
-    }
-    if (!sources.length) {
-      notice('请先在项目里导入资料', true);
-      return;
-    }
-    const regenerate = (Array.isArray(state.chapters) ? state.chapters : [])
-      .some(chapter => chapter?.projectId === project.id);
-    modal(
-      regenerate ? '按资料重新生成目录' : '按资料生成学习目录',
-      '<p class="muted smaller">AI 会先读取选中的资料，再创建最多三级的章节和带资料范围、完成标准的任务点。'
-        + '没有可读文本的资料会被跳过，并在对话里说明。</p>'
-      + '<fieldset class="assistant-source-picker"><legend>选择资料</legend>'
-      + sources.map(source => '<label class="check"><input type="checkbox" name="source" value="'
-        + html(source.id) + '" checked><span>' + html(source.title)
-        + '<small class="muted"> · ' + html(kindLabel(source.kind)) + '</small></span></label>').join('')
-      + '</fieldset>'
-      + '<label>补充要求（可选）<textarea name="instruction" rows="2" maxlength="500"'
-      + ' placeholder="例如：按周划分，每章一个任务点"></textarea></label>',
-      regenerate ? '重新生成' : '生成目录',
-      async data => {
-        const ids = data.getAll('source').map(String);
-        const chosen = sources.filter(source => ids.includes(source.id));
-        if (!chosen.length) throw new Error('请至少选择一份资料');
-        await sendMessage(outlineGenerationPrompt(chosen, {
-          instruction: String(data.get('instruction') || ''),
-          regenerate,
-        }), { sourceIds: chosen.map(source => source.id) });
-      },
-    );
   }
 
   panel.addEventListener('keydown', event => {
@@ -682,7 +719,7 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
     }
 
     if (event.target?.closest?.('[data-command="assistant-outline"]')) {
-      openOutlineModal();
+      if (!busy) openOutlinePromptModal(project, state, sendMessage);
       return;
     }
 
@@ -710,18 +747,7 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
     if (renameButton) {
       if (busy) return;
       const conversation = currentConversationOf(state, project.id);
-      if (!conversation) return;
-      modal('重命名对话', '<label>对话名称<input name="title" type="text" maxlength="60" required'
-        + ' value="' + html(conversation.title) + '"></label>',
-      '保存', async data => {
-        const title = String(data.get('title') || '').trim();
-        if (!title) throw new Error('请输入对话名称');
-        await saveRecords(state, {
-          conversations: [{ ...conversation, title, updatedAt: Date.now() }],
-        });
-        syncToolbar();
-        notice('已重命名对话');
-      });
+      if (conversation) openRenameConversationModal(conversation, state, syncToolbar);
       return;
     }
 
@@ -730,27 +756,10 @@ function createPanelSession(root, project, initialState, initialRefresh, onClose
       if (busy) return;
       const conversation = currentConversationOf(state, project.id);
       if (!conversation) return;
-      const count = messagesOf(state, conversation.id).length;
-      modal('删除对话',
-        '<p>确定删除对话 <strong>' + html(conversation.title) + '</strong> 吗？</p>'
-        + '<p class="muted">' + (count
-          ? '对话里的 ' + count + ' 条消息会一起删除，项目结构不会改变。'
-          : '删除后无法恢复。') + '</p>',
-        '删除', async () => {
-          const messages = messagesOf(state, conversation.id);
-          await commitChanges({
-            remove: {
-              conversations: [conversation.id],
-              messages: messages.map(message => message.id),
-            },
-          });
-          state.conversations = state.conversations.filter(item => item.id !== conversation.id);
-          state.messages = state.messages.filter(item => item.conversationId !== conversation.id);
-          setActiveConversation(project.id, '');
-          syncToolbar();
-          syncThread({ animateNew: false });
-          notice('已删除对话');
-        }, { danger: true });
+      openDeleteConversationModal(conversation, project.id, state, () => {
+        syncToolbar();
+        syncThread({ animateNew: false });
+      });
       return;
     }
 
