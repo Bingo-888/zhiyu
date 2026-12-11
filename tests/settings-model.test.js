@@ -122,6 +122,14 @@ test('生成各分类状态摘要（外观模式、阅读偏好、接口数量�
     storage: { error: true },
   });
   assert.equal(failedStorage.storage, '无法读取用量');
+
+  const reducedMotion = settingsCategorySummaries({
+    appearancePreference: 'auto',
+    resolvedMode: 'light',
+    motionPreference: 'auto',
+    resolvedMotion: 'reduce',
+  });
+  assert.equal(reducedMotion.appearance, '跟随系统（当前浅色） · 减弱动效');
 });
 
 test('storageBreakdown 计算资料、封面与其他数据的占比及边界值', () => {

@@ -683,10 +683,14 @@ async function assertHierarchy(page, matrix, route) {
     const appearance = await page.evaluate(() => ({
       cards: document.querySelectorAll('#content [data-appearance]').length,
       hint: Boolean(document.querySelector('#content [data-appearance-hint]')?.textContent?.trim()),
+      motionButtons: document.querySelectorAll('#content [data-motion-mode]').length,
+      motionHint: Boolean(document.querySelector('#content [data-motion-hint]')?.textContent?.trim()),
       headerButtons: document.querySelectorAll('#content .page-heading .actions .button').length,
     }));
     if (appearance.cards !== 3) reportFailure(matrix, '外观子页: 应有 3 张预览卡片，实际 ' + appearance.cards);
     if (!appearance.hint) reportFailure(matrix, '外观子页: 缺少当前明暗状态提示');
+    if (appearance.motionButtons !== 3) reportFailure(matrix, '外观子页: 应有 3 个界面动效分段按钮，实际 ' + appearance.motionButtons);
+    if (!appearance.motionHint) reportFailure(matrix, '外观子页: 缺少当前动效状态提示');
     if (appearance.headerButtons !== 0) reportFailure(matrix, '外观子页: 页头不应有操作按钮');
   }
   if (route === 'settings/reading') {
@@ -762,10 +766,39 @@ async function assertHierarchy(page, matrix, route) {
 }
 
 async function appearanceState(page) {
-  return page.evaluate(() => ({
-    mode: document.documentElement.dataset.mode || '',
-    stored: (() => { try { return localStorage.getItem('zhiyu:appearance-mode'); } catch { return null; } })(),
-  }));
+  return page.evaluate(async () => {
+    const idbMotion = await new Promise(resolve => {
+      try {
+        const req = indexedDB.open('zhiyu', 5);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('settings', 'readonly');
+          const getReq = tx.objectStore('settings').get('motion');
+          getReq.onsuccess = () => resolve(getReq.result?.mode || null);
+          getReq.onerror = () => resolve(null);
+        };
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+    const probe = document.createElement('span');
+    probe.className = 'cover-frame is-loading';
+    probe.style.position = 'fixed';
+    probe.style.visibility = 'hidden';
+    document.body.appendChild(probe);
+    const skeletonDisplay = getComputedStyle(probe, '::after').display;
+    probe.remove();
+    const pageEl = document.querySelector('#content .page');
+    const pageAnim = pageEl ? getComputedStyle(pageEl).animationName : '';
+    return {
+      mode: document.documentElement.dataset.mode || '',
+      stored: (() => { try { return localStorage.getItem('zhiyu:appearance-mode'); } catch { return null; } })(),
+      motion: document.documentElement.dataset.motion || '',
+      motionStored: (() => { try { return localStorage.getItem('zhiyu:motion-mode'); } catch { return null; } })(),
+      idbMotion,
+      skeletonDisplay,
+      pageAnim,
+    };
+  });
 }
 
 async function auditAppearance(page, spec, matrix) {
@@ -842,6 +875,61 @@ async function auditAppearance(page, spec, matrix) {
   await page.locator('[data-appearance="auto"]').click();
   state = await appearanceState(page);
   if (state.stored !== 'auto') reportFailure(matrix, '外观交互: 收尾未恢复 auto，实际 ' + state.stored);
+
+  const checkMotion = async (pref, expectedMotion, phase) => {
+    const button = page.locator('#content [data-motion-mode="' + pref + '"]');
+    if (!(await button.count())) { reportFailure(matrix, '动效交互: 找不到 ' + pref + ' 按钮'); return; }
+    await button.click();
+    await page.waitForFunction(p => document.querySelector('#content [data-motion-mode="' + p + '"]')
+      ?.getAttribute('aria-pressed') === 'true', pref, { timeout: 5000 }).catch(() => {});
+    const pressed = await button.getAttribute('aria-pressed');
+    const hint = (await page.locator('[data-motion-hint]').textContent() || '').trim();
+    const mState = await appearanceState(page);
+    if (mState.motion !== expectedMotion) {
+      reportFailure(matrix, '动效交互(' + phase + '): ' + pref + ' 的 data-motion 应为 '
+        + expectedMotion + '，实际 ' + mState.motion);
+    }
+    if (pressed !== 'true') {
+      reportFailure(matrix, '动效交互(' + phase + '): ' + pref + ' 的 aria-pressed 应为 true，实际 ' + pressed);
+    }
+    if (!hint) reportFailure(matrix, '动效交互(' + phase + '): ' + pref + ' 的提示为空');
+    if (mState.motionStored !== pref) {
+      reportFailure(matrix, '动效交互(' + phase + '): localStorage 应保存 ' + pref + '，实际 ' + mState.motionStored);
+    }
+    if (mState.idbMotion !== pref) {
+      reportFailure(matrix, '动效交互(' + phase + '): IndexedDB 应保存 ' + pref + '，实际 ' + mState.idbMotion);
+    }
+    if (expectedMotion === 'reduce') {
+      if (mState.skeletonDisplay !== 'none') {
+        reportFailure(matrix, '动效交互(' + phase + '): 减弱动效下骨架闪光应隐藏，实际 ' + mState.skeletonDisplay);
+      }
+      if (mState.pageAnim && mState.pageAnim !== 'none') {
+        reportFailure(matrix, '动效交互(' + phase + '): 减弱动效下页面入场动画应关闭，实际 ' + mState.pageAnim);
+      }
+    }
+  };
+
+  await checkMotion('reduce', 'reduce', 'reduce');
+  state = await reloadAndRead();
+  if (state.motionStored !== 'reduce' || state.motion !== 'reduce') {
+    reportFailure(matrix, '动效交互: 刷新后 reduce 未保持（stored=' + state.motionStored + ', motion=' + state.motion + '）');
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await checkMotion('standard', 'standard', 'standard-over-system-reduce');
+  await checkMotion('auto', 'reduce', 'auto-system-reduce');
+  state = await reloadAndRead();
+  if (state.motionStored !== 'auto' || state.motion !== 'reduce') {
+    reportFailure(matrix, '动效交互: 刷新后 auto(reduce) 未保持（stored=' + state.motionStored + ', motion=' + state.motion + '）');
+  }
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard',
+    null, { timeout: 5000 }).catch(() => {});
+  state = await appearanceState(page);
+  if (state.motion !== 'standard') {
+    reportFailure(matrix, '动效交互: auto 跟随系统恢复标准动效失败，实际 ' + state.motion);
+  }
   console.log('外观交互通过: ' + combo);
 }
 
@@ -1872,8 +1960,11 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
     await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 });
     await page.locator('[data-appearance="' + other + '"]').click();
+    await page.locator('#content [data-motion-mode="reduce"]').click();
     await liveReader.waitForFunction(mode => document.documentElement.dataset.mode === mode, other,
       { timeout: 8000 }).catch(() => {});
+    await liveReader.waitForFunction(() => document.documentElement.dataset.motion === 'reduce',
+      null, { timeout: 8000 }).catch(() => {});
     await liveReader.waitForFunction(previous => {
       const view = document.querySelector('foliate-view');
       for (const { doc } of view?.renderer?.getContents?.() ?? []) {
@@ -1883,6 +1974,7 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
       return false;
     }, liveBeforeBg, { timeout: 8000 }).catch(() => {});
     const liveAfter = await liveReader.evaluate(() => document.documentElement.dataset.mode || '');
+    const liveMotionAfter = await liveReader.evaluate(() => document.documentElement.dataset.motion || '');
     const liveAfterBg = await epubBackground(liveReader);
     if (liveBefore !== beforeMode) {
       reportFailure(matrix, '实时主题: 阅读页初始模式异常（' + liveBefore + '）');
@@ -1890,10 +1982,13 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     if (liveAfter !== other) {
       reportFailure(matrix, '实时主题: 阅读页 data-mode 未同步（' + liveBefore + ' -> ' + liveAfter + '）');
     }
+    if (liveMotionAfter !== 'reduce') {
+      reportFailure(matrix, '实时动效: 阅读页 data-motion 未同步（实际 ' + liveMotionAfter + '）');
+    }
     if (!liveBeforeBg || !liveAfterBg || liveAfterBg === liveBeforeBg) {
       reportFailure(matrix, '实时主题: EPUB iframe 背景未刷新（' + liveBeforeBg + ' -> ' + liveAfterBg + '）');
     } else {
-      console.log('实时主题同步通过: ' + matrix.label + '（' + beforeMode + ' -> ' + other + '）');
+      console.log('实时主题同步通过: ' + matrix.label + '（' + beforeMode + ' -> ' + other + '，动效已同步）');
     }
   } finally {
     await liveReader.close().catch(() => {});
@@ -1901,6 +1996,7 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
     await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 }).catch(() => {});
     await page.locator('[data-appearance="' + spec.mode + '"]').click().catch(() => {});
+    await page.locator('#content [data-motion-mode="auto"]').click().catch(() => {});
   }
 }
 

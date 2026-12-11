@@ -156,16 +156,14 @@ main {
   min-width: 0;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .page {
-    animation: page-in var(--dur-2) var(--ease-decel);
-  }
+html[data-motion="standard"] .page {
+  animation: page-in var(--motion-dur-enter) var(--ease-decel);
+}
 
-  @keyframes page-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
   }
 }
 
@@ -741,9 +739,15 @@ main {
   }
 }
 
+html[data-motion="reduce"] .cover-frame.is-loading::after {
+  display: none;
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cover-frame.is-loading::after {
+  html:not([data-motion]) .cover-frame.is-loading::after {
     display: none;
+    animation: none;
   }
 }
 

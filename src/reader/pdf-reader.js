@@ -9,6 +9,7 @@ import {
   createAnnotation, findBookmark, normalizeAnnotation, sortAnnotations,
 } from './annotations.js';
 import { DEFAULT_PDF_SETTINGS } from '../reader-preferences.js';
+import { isReducedMotion } from '../appearance.js';
 import { android } from '../platform.js';
 import { icon, notice, report } from '../ui.js';
 
@@ -512,7 +513,7 @@ export async function mountPdfReader(shell, options = {}) {
     }
     const node = pageNodes.get(target);
     if (node) {
-      node.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+      node.scrollIntoView({ block: 'start', behavior: smooth && !isReducedMotion() ? 'smooth' : 'auto' });
       renderPage(target);
       updateProgress(target);
     }
@@ -523,7 +524,10 @@ export async function mountPdfReader(shell, options = {}) {
     if (mode === 'single') goToPage(currentPage + direction);
     else {
       finishWheelZoom();
-      scroll?.scrollBy({ top: (scroll.clientHeight * 0.85) * direction, behavior: 'smooth' });
+      scroll?.scrollBy({
+        top: (scroll.clientHeight * 0.85) * direction,
+        behavior: isReducedMotion() ? 'auto' : 'smooth',
+      });
     }
   }
 

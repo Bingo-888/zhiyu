@@ -1,8 +1,10 @@
 import { action, empty, heading, html, icon, modal, notice, options, report } from './ui.js';
 import { endpoint, presets } from './ai.js';
 import {
-  APPEARANCE_MODES, currentAppearanceMode, onAppearanceChange, resolvedAppearance, setAppearanceMode,
+  APPEARANCE_MODES, MOTION_MODES, currentAppearanceMode, currentMotionMode,
+  onAppearanceChange, resolvedAppearance, resolvedMotion, setAppearanceMode, setMotionMode,
 } from './appearance.js';
+import { motionStatusText } from './motion-state.js';
 import { commitChanges, put, readStorageUsage } from './store.js';
 import { loadProjectWorkspace } from './project-store.js';
 import { cleanupChanges, storageSummary } from './storage.js';
@@ -68,6 +70,8 @@ function currentSummaries(state) {
   return settingsCategorySummaries({
     appearancePreference: currentAppearanceMode(),
     resolvedMode: resolvedAppearance().mode,
+    motionPreference: currentMotionMode(),
+    resolvedMotion: resolvedMotion().motion,
     reader: state.reader,
     profiles: state.profiles,
     storage: cachedStorage,
@@ -101,6 +105,7 @@ function renderCategoryNav(summaries, activeCategory, className) {
 /* 外观 ------------------------------------------------------------------- */
 
 function appearanceSection() {
+  const activeMotion = currentMotionMode();
   return '<section class="surface padded settings-card">'
     + '<div class="appearance-grid" role="group" aria-label="外观模式">'
     + APPEARANCE_CARDS.map(item => '<button type="button" class="appearance-card" data-appearance="'
@@ -116,12 +121,25 @@ function appearanceSection() {
       + '</button>').join('')
     + '</div>'
     + '<p class="muted smaller settings-hint" data-appearance-hint aria-live="polite"></p>'
+    + '</section>'
+    + '<section class="surface padded settings-card">'
+    + '<div class="appearance-motion-row">'
+    + '<div class="setting-row-main"><strong>界面动效</strong>'
+    + '<small>控制页面转场、弹窗、涟漪与骨架闪光等动态效果</small></div>'
+    + '<div class="segmented appearance-motion-control" role="group" aria-label="界面动效">'
+    + MOTION_MODES.map(([id, label]) => '<button type="button" class="button small" data-motion-mode="'
+      + html(id) + '" aria-pressed="' + String(id === activeMotion) + '">' + html(label) + '</button>').join('')
+    + '</div>'
+    + '</div>'
+    + '<p class="muted smaller settings-hint" data-motion-hint aria-live="polite"></p>'
     + '</section>';
 }
 
 function bindAppearance(root, state, signal) {
   const grid = root.querySelector('.appearance-grid');
   const hint = root.querySelector('[data-appearance-hint]');
+  const motionGroup = root.querySelector('.appearance-motion-control');
+  const motionHint = root.querySelector('[data-motion-hint]');
   if (!grid || !hint) return;
   function syncAppearance() {
     const preference = currentAppearanceMode();
@@ -133,12 +151,25 @@ function bindAppearance(root, state, signal) {
     hint.textContent = preference === 'auto'
       ? '跟随系统，当前为' + current + '。'
       : '始终使用' + current + '。';
+    if (motionGroup && motionHint) {
+      const { preference: motionPref, systemReduced } = resolvedMotion();
+      for (const button of motionGroup.querySelectorAll('[data-motion-mode]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.motionMode === motionPref));
+      }
+      motionHint.textContent = motionStatusText(motionPref, { systemReduced });
+    }
     syncCategorySummaries(root, state);
   }
   grid.addEventListener('click', event => {
     const mode = event.target.closest('[data-appearance]')?.dataset.appearance;
     if (!mode) return;
     Promise.resolve(setAppearanceMode(mode)).catch(report);
+    syncAppearance();
+  }, { signal });
+  motionGroup?.addEventListener('click', event => {
+    const mode = event.target.closest('[data-motion-mode]')?.dataset.motionMode;
+    if (!mode) return;
+    Promise.resolve(setMotionMode(mode)).catch(report);
     syncAppearance();
   }, { signal });
   syncAppearance();

@@ -525,16 +525,14 @@ html[data-ui="winui"] input.reader-progress[type="range"]::-webkit-slider-thumb 
   box-shadow: var(--shadow-2);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .reader-panel.is-open {
-    animation: reader-panel-in var(--dur-2) var(--ease-decel);
-  }
+html[data-motion="standard"] .reader-panel.is-open {
+  animation: reader-panel-in var(--motion-dur-enter) var(--ease-decel);
 }
 
 @keyframes reader-panel-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(var(--motion-offset-md));
   }
   to {
     opacity: 1;
@@ -1518,21 +1516,32 @@ body.reader-active #toast {
   }
 }
 
+html[data-motion="reduce"] .reader-chrome,
+html[data-motion="reduce"] .reader-panel,
+html[data-motion="reduce"] .reader-selection-menu,
+html[data-motion="reduce"] .reader-fullscreen-exit,
+html[data-motion="reduce"] .reader-icon-button,
+html[data-motion="reduce"] .reader-tab {
+  transition: none;
+}
+
+html[data-motion="reduce"] .reader-panel.is-open,
+html[data-motion="reduce"] .reader-status.is-busy::before {
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .reader-chrome,
-  .reader-panel,
-  .reader-selection-menu,
-  .reader-fullscreen-exit,
-  .reader-icon-button,
-  .reader-tab {
+  html:not([data-motion]) .reader-chrome,
+  html:not([data-motion]) .reader-panel,
+  html:not([data-motion]) .reader-selection-menu,
+  html:not([data-motion]) .reader-fullscreen-exit,
+  html:not([data-motion]) .reader-icon-button,
+  html:not([data-motion]) .reader-tab {
     transition: none;
   }
 
-  .reader-panel.is-open {
-    animation: none;
-  }
-
-  .reader-status.is-busy::before {
+  html:not([data-motion]) .reader-panel.is-open,
+  html:not([data-motion]) .reader-status.is-busy::before {
     animation: none;
   }
 }

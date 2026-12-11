@@ -419,6 +419,18 @@ dialog .stat-grid,
   transform: none;
 }
 
+.appearance-motion-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+}
+
+.appearance-motion-control {
+  flex: 0 1 auto;
+}
+
 /* Grouped settings cards & rows */
 .setting-group {
   overflow: hidden;
@@ -890,6 +902,10 @@ input[type="range"].setting-slider:focus {
 
   .appearance-card[aria-pressed="true"] .appearance-check {
     transform: translateY(-50%);
+  }
+
+  .appearance-motion-control {
+    width: 100%;
   }
 
   /* 统计项在窄屏改为单列，避免“N 个项目 · N 个章节”被拆成竖排短行。 */
