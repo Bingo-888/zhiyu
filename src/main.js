@@ -1,6 +1,7 @@
 import './style.css';
 import { get } from './store.js';
-import { heading, html, icon, notice, report } from './ui.js';
+import { closeModal, heading, html, icon, notice, report } from './ui.js';
+import { initMotionInteractions } from './motion.js';
 import { resourceView } from './resource-view.js';
 import { importProjectSources } from './project-sources.js';
 import { settingsView } from './studio.js';
@@ -158,6 +159,7 @@ skipLink.addEventListener('click', event => {
 });
 
 try { await initAppearance(); } catch { /* appearance must never block the app */ }
+initMotionInteractions();
 
 try {
   const [workspace, profiles, reader] = await Promise.all([
@@ -202,8 +204,7 @@ try {
   });
   render();
   addEventListener('hashchange', () => {
-    const dialog = document.getElementById('dialog');
-    if (dialog.open) dialog.close();
+    closeModal({ immediate: true });
     scrollTo(0, 0);
     render();
     if (!document.body.classList.contains('reader-active')) content.focus({ preventScroll: true });

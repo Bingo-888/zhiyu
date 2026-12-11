@@ -933,6 +933,220 @@ async function auditAppearance(page, spec, matrix) {
   console.log('外观交互通过: ' + combo);
 }
 
+async function auditBasicMotion(page, spec, matrix) {
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 15000 });
+
+  const createBtn = page.locator('#content .page-heading [data-command="create-project"]');
+  await createBtn.waitFor({ timeout: 10000 });
+
+  // 1. 按钮按压交互：MD3 指针点击从点击坐标扩散、键盘激活回退中心；WinUI 3 无波纹。
+  await page.evaluate(() => {
+    window.__zhiyuRippleLog = [];
+    if (window.__zhiyuRippleObserver) window.__zhiyuRippleObserver.disconnect();
+    window.__zhiyuRippleObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element) || !node.classList.contains('md3-ripple')) continue;
+          const parent = node.parentElement;
+          if (!parent) continue;
+          const left = parseFloat(node.style.left) || 0;
+          const top = parseFloat(node.style.top) || 0;
+          const width = parseFloat(node.style.width) || 0;
+          const height = parseFloat(node.style.height) || 0;
+          window.__zhiyuRippleLog.push({
+            source: node.dataset.rippleSource || '',
+            cx: left + width / 2,
+            cy: top + height / 2,
+            parentWidth: parent.getBoundingClientRect().width,
+            parentHeight: parent.getBoundingClientRect().height,
+          });
+        }
+      }
+    });
+    window.__zhiyuRippleObserver.observe(document.body, { childList: true, subtree: true });
+  });
+
+  const btnBox = await createBtn.boundingBox();
+  if (!btnBox) {
+    reportFailure(matrix, '基础动效: 找不到新建项目按钮');
+  } else {
+    const clickX = Math.max(4, Math.min(btnBox.width - 4, 10));
+    const clickY = btnBox.height / 2;
+    await page.mouse.click(btnBox.x + clickX, btnBox.y + clickY);
+    await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+
+    const pointerRipples = await page.evaluate(() => window.__zhiyuRippleLog.splice(0));
+    if (spec.ui === 'md3') {
+      const ripple = pointerRipples.find(item => item.source === 'pointer');
+      if (!ripple) {
+        reportFailure(matrix, '基础动效: MD3 指针点击按钮未触发水波纹');
+      } else if (Math.abs(ripple.cx - clickX) > 4) {
+        reportFailure(matrix, '基础动效: MD3 指针水波纹未从点击坐标扩散（期望 x≈'
+          + clickX.toFixed(1) + '，实际 ' + ripple.cx.toFixed(1) + '）');
+      }
+    } else if (pointerRipples.length > 0) {
+      reportFailure(matrix, '基础动效: WinUI 3 不应生成 MD3 水波纹，实际生成 ' + pointerRipples.length + ' 个');
+    }
+
+    // 2. 对话框退场：点击取消后应先播放平台对应退场动画与遮罩淡出，完成后才关闭原生模态态。
+    const exitInfo = await page.evaluate(() => {
+      const dialog = document.getElementById('dialog');
+      const closeBtn = dialog?.querySelector('[data-close]');
+      closeBtn?.click();
+      const style = dialog ? getComputedStyle(dialog) : null;
+      const backdropStyle = dialog ? getComputedStyle(dialog, '::backdrop') : null;
+      return {
+        openDuringExit: Boolean(dialog?.open),
+        stateDuringExit: dialog?.dataset.dialogState || '',
+        animName: style?.animationName || '',
+        backdropAnim: backdropStyle?.animationName || '',
+      };
+    });
+    if (!exitInfo.openDuringExit || exitInfo.stateDuringExit !== 'closing') {
+      reportFailure(matrix, '基础动效: 对话框退场期间应保持原生 open 并进入 closing 状态（'
+        + JSON.stringify(exitInfo) + '）');
+    }
+    const expectedDialogExit = spec.ui === 'md3'
+      ? (spec.width < 600 ? 'md3-sheet-out' : 'md3-dialog-out')
+      : 'winui-dialog-out';
+    if (!exitInfo.animName.includes(expectedDialogExit)) {
+      reportFailure(matrix, '基础动效: 对话框退场动画应包含 ' + expectedDialogExit
+        + '，实际 ' + exitInfo.animName);
+    }
+    if (!exitInfo.backdropAnim.includes('backdrop-out')) {
+      reportFailure(matrix, '基础动效: 背景遮罩应同步播放 backdrop-out，实际 ' + exitInfo.backdropAnim);
+    }
+    await page.waitForFunction(() => !document.getElementById('dialog')?.open, null, { timeout: 3000 })
+      .catch(() => reportFailure(matrix, '基础动效: 对话框退场后未关闭'));
+
+    // MD3 键盘激活回退中心扩散。
+    if (spec.ui === 'md3') {
+      await createBtn.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+      const keyRipples = await page.evaluate(() => window.__zhiyuRippleLog.splice(0));
+      const keyRipple = keyRipples.find(item => item.source === 'keyboard');
+      if (!keyRipple) {
+        reportFailure(matrix, '基础动效: MD3 键盘激活按钮未触发中心回退水波纹');
+      } else if (Math.abs(keyRipple.cx - keyRipple.parentWidth / 2) > 3
+        || Math.abs(keyRipple.cy - keyRipple.parentHeight / 2) > 3) {
+        reportFailure(matrix, '基础动效: MD3 键盘激活水波纹未从中心扩散（'
+          + JSON.stringify(keyRipple) + '）');
+      }
+      await closeDialog(page, matrix, '新建项目(键盘)');
+    }
+  }
+
+  // 3. 退场中断保护：退场尚未结束时立即打开新对话框，应安全中断旧退场并保留新对话框。
+  await createBtn.click();
+  await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+  const interruptState = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    const wasClosing = Boolean(dialog?.open && dialog?.dataset.dialogState === 'closing');
+    document.querySelector('[data-project-action="rename"]')?.click();
+    return {
+      wasClosing,
+      openNow: Boolean(dialog?.open),
+      stateNow: dialog?.dataset.dialogState || '',
+      titleNow: dialog?.querySelector('h2')?.textContent?.trim() || '',
+    };
+  });
+  await page.waitForTimeout(280);
+  const afterInterrupt = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    return {
+      open: Boolean(dialog?.open),
+      state: dialog?.dataset.dialogState || '',
+      title: dialog?.querySelector('h2')?.textContent?.trim() || '',
+    };
+  });
+  if (!interruptState.wasClosing || !afterInterrupt.open || afterInterrupt.state !== 'open'
+    || afterInterrupt.title !== '重命名项目') {
+    reportFailure(matrix, '基础动效: 中断对话框退场打开新对话框异常 '
+      + JSON.stringify({ interruptState, afterInterrupt }));
+  }
+  await closeDialog(page, matrix, '重命名项目(中断恢复)');
+
+  // 4. 全局 Toast：标准动效下进场并原地更新文案，不堆叠多个提示条。
+  await page.evaluate(() => { location.hash = 'project/audit-project/outline'; });
+  await page.waitForFunction(() => document.querySelectorAll('.outline-chapter').length > 0,
+    null, { timeout: 15000 });
+  const maxDepthBtn = page.getByRole('button', { name: '在「一、定义」下新建子章节', exact: true });
+  await maxDepthBtn.click();
+  await page.waitForFunction(() => Boolean(document.getElementById('toast')?.textContent?.trim()),
+    null, { timeout: 5000 });
+  const toastFirst = await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    const style = toast ? getComputedStyle(toast) : null;
+    return {
+      count: document.querySelectorAll('#toast').length,
+      state: toast?.dataset.toastState || '',
+      text: toast?.textContent || '',
+      animName: style?.animationName || '',
+    };
+  });
+  await maxDepthBtn.click();
+  const toastSecond = await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    return {
+      count: document.querySelectorAll('#toast').length,
+      state: toast?.dataset.toastState || '',
+      text: toast?.textContent || '',
+    };
+  });
+  if (toastFirst.count !== 1 || toastSecond.count !== 1
+    || toastFirst.state !== 'open' || toastSecond.state !== 'open'
+    || !toastFirst.animName.includes('toast-in')
+    || !toastFirst.text.includes('最多三级')) {
+    reportFailure(matrix, '基础动效: Toast 进场与原地更新异常 '
+      + JSON.stringify({ toastFirst, toastSecond }));
+  }
+  await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    if (toast) toast.textContent = '';
+  });
+
+  // 5. 减弱动效模式：退场与水波纹立即落至终态。
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="reduce"]').waitFor({ timeout: 10000 });
+  await page.locator('#content [data-motion-mode="reduce"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce', null, { timeout: 5000 });
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await createBtn.waitFor({ timeout: 10000 });
+  await page.evaluate(() => { window.__zhiyuRippleLog.splice(0); });
+  await createBtn.click();
+  await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+  const reducedCheck = await page.evaluate(() => {
+    const ripples = window.__zhiyuRippleLog.splice(0);
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    return {
+      ripples: ripples.length,
+      openAfterSyncClose: Boolean(dialog?.open),
+      stateAfterSyncClose: dialog?.dataset.dialogState || '',
+    };
+  });
+  if (reducedCheck.ripples !== 0) {
+    reportFailure(matrix, '基础动效: 减弱动效下不应播放水波纹，实际 ' + reducedCheck.ripples);
+  }
+  if (reducedCheck.openAfterSyncClose || reducedCheck.stateAfterSyncClose) {
+    reportFailure(matrix, '基础动效: 减弱动效下对话框应立即关闭，实际 ' + JSON.stringify(reducedCheck));
+  }
+
+  await page.evaluate(() => {
+    window.__zhiyuRippleObserver?.disconnect();
+    delete window.__zhiyuRippleObserver;
+    delete window.__zhiyuRippleLog;
+    location.hash = 'settings/appearance';
+  });
+  await page.locator('#content [data-motion-mode="auto"]').waitFor({ timeout: 10000 });
+  await page.locator('#content [data-motion-mode="auto"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard', null, { timeout: 5000 });
+}
+
 async function closeDialog(page, matrix, name) {
   await page.keyboard.press('Escape');
   try {
@@ -1131,6 +1345,9 @@ async function auditMatrix(browser, spec) {
       reportFailure(matrix, '删除项目: 勾选二次确认后提交按钮应可用');
     }
     await closeDialog(page, matrix, '删除项目');
+    if (spec.mode === 'light' && (spec.width === 412 || spec.width === 1280)) {
+      await auditBasicMotion(page, spec, matrix);
+    }
     await auditAppearance(page, spec, matrix);
   } catch (error) {
     reportFailure(matrix, '执行失败 ' + (error?.message || error));

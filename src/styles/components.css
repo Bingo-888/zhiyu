@@ -94,7 +94,8 @@
   line-height: 1.2;
   text-decoration: none;
   transition: background-color var(--motion-dur-state) var(--ease-standard),
-    color var(--motion-dur-state) var(--ease-standard);
+    color var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-micro) var(--ease-standard);
 }
 
 .nav-link:hover {
@@ -288,7 +289,8 @@ html[data-motion="standard"] .page {
   transition: background-color var(--motion-dur-state) var(--ease-standard),
     border-color var(--motion-dur-state) var(--ease-standard),
     color var(--motion-dur-state) var(--ease-standard),
-    box-shadow var(--motion-dur-state) var(--ease-standard);
+    box-shadow var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-micro) var(--ease-standard);
 }
 
 .button:hover {
@@ -378,7 +380,8 @@ html[data-motion="standard"] .page {
   color: var(--text-2);
   cursor: pointer;
   transition: background-color var(--motion-dur-state) var(--ease-standard),
-    color var(--motion-dur-state) var(--ease-standard);
+    color var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-micro) var(--ease-standard);
 }
 
 .icon-button:hover {
@@ -1059,7 +1062,39 @@ dialog {
 }
 
 dialog::backdrop {
-  background: var(--scrim);
+  background: var(--scrim, rgba(0, 0, 0, .32));
+}
+
+dialog[data-dialog-state="closing"] {
+  pointer-events: none;
+}
+
+html[data-motion="standard"] dialog[open]::backdrop {
+  animation: backdrop-in var(--motion-dur-enter, 180ms) var(--ease-decel, cubic-bezier(.1, .9, .2, 1)) both;
+}
+
+html[data-motion="standard"] dialog[open][data-dialog-state="closing"]::backdrop {
+  animation: backdrop-out var(--motion-dur-exit, 140ms) var(--ease-accel, cubic-bezier(.3, 0, .8, .15)) forwards;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
 }
 
 dialog form.form {
@@ -1137,6 +1172,29 @@ dialog footer .button {
 #toast.error {
   background: var(--danger);
   color: var(--on-danger);
+}
+
+html[data-motion="standard"] #toast[data-toast-state="open"]:not(:empty) {
+  animation: toast-in var(--motion-dur-enter) var(--ease-decel);
+}
+
+html[data-motion="standard"] #toast[data-toast-state="closing"]:not(:empty) {
+  animation: toast-out var(--motion-dur-exit) var(--ease-accel) forwards;
+  pointer-events: none;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-md));
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
+  }
 }
 
 /* Media / player -------------------------------------------------------- */

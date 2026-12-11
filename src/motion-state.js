@@ -45,3 +45,85 @@ export function motionStatusText(preference, options = {}) {
     ? '跟随系统，当前已减弱动效（系统已开启减少动态效果）。'
     : '跟随系统，当前使用标准动效。';
 }
+
+
+export function parseCssDurationMs(value, fallbackMs = 0) {
+  if (typeof value !== 'string') return fallbackMs;
+  const parts = value.split(',').map(part => part.trim()).filter(Boolean);
+  if (!parts.length) return fallbackMs;
+  let maxMs = -1;
+  for (const part of parts) {
+    const match = part.match(/^(-?(?:\d+\.?\d*|\.\d+))(ms|s)$/i);
+    if (!match) continue;
+    const numeric = Number(match[1]);
+    if (!Number.isFinite(numeric)) continue;
+    const ms = match[2].toLowerCase() === 's' ? numeric * 1000 : numeric;
+    if (ms > maxMs) maxMs = ms;
+  }
+  return maxMs >= 0 ? maxMs : fallbackMs;
+}
+
+export function computeRippleGeometry(rect, point) {
+  const left = Number(rect?.left) || 0;
+  const top = Number(rect?.top) || 0;
+  const width = Math.max(0, Number(rect?.width) || 0);
+  const height = Math.max(0, Number(rect?.height) || 0);
+  const hasPointer = Boolean(
+    point && Number.isFinite(point.clientX) && Number.isFinite(point.clientY),
+  );
+  const x = hasPointer
+    ? Math.max(0, Math.min(width, point.clientX - left))
+    : width / 2;
+  const y = hasPointer
+    ? Math.max(0, Math.min(height, point.clientY - top))
+    : height / 2;
+  const radius = Math.hypot(Math.max(x, width - x), Math.max(y, height - y));
+  return {
+    x,
+    y,
+    radius,
+    diameter: radius * 2,
+    centered: !hasPointer,
+  };
+}
+
+export function createPresenceState() {
+  let current = 'idle';
+  let token = 0;
+
+  return {
+    state() {
+      return current;
+    },
+    token() {
+      return token;
+    },
+    enter() {
+      const interruptedExit = current === 'exiting';
+      token += 1;
+      current = 'open';
+      return { token, interruptedExit };
+    },
+    requestExit({ immediate = false } = {}) {
+      if (current === 'idle') return { action: 'noop', token };
+      if (current === 'exiting' && !immediate) return { action: 'noop', token };
+      token += 1;
+      if (immediate) {
+        current = 'idle';
+        return { action: 'complete', token };
+      }
+      current = 'exiting';
+      return { action: 'start', token };
+    },
+    finishExit(exitToken) {
+      if (current !== 'exiting' || exitToken !== token) return false;
+      current = 'idle';
+      return true;
+    },
+    reset() {
+      token += 1;
+      current = 'idle';
+      return token;
+    },
+  };
+}

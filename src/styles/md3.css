@@ -26,6 +26,8 @@ html[data-ui="md3"] .segmented .button {
 }
 
 html[data-ui="md3"] .icon-button {
+  position: relative;
+  overflow: hidden;
   border-radius: var(--radius-pill);
 }
 
@@ -35,36 +37,20 @@ html[data-ui="md3"][data-mode="dark"] .segmented .button:is([aria-pressed="true"
   --btn-hover-bg: var(--md-secondary-container);
 }
 
-/* CSS-only ripple: a soft circular state layer on press. */
-html[data-ui="md3"] .button::after {
-  content: "";
+/* Dynamic coordinate ripple layer (spawned by src/motion.js). */
+html[data-ui="md3"] .md3-ripple {
   position: absolute;
-  left: 50%;
-  top: 50%;
   z-index: 1;
-  width: 260px;
-  height: 260px;
-  margin: -130px 0 0 -130px;
   border-radius: 50%;
   background: currentColor;
   opacity: 0;
   transform: scale(0);
   pointer-events: none;
+  will-change: transform, opacity;
 }
 
-html[data-ui="md3"] .button:active::after {
-  animation: md3-ripple var(--motion-dur-spatial) var(--ease-decel);
-}
-
-@keyframes md3-ripple {
-  from {
-    opacity: .16;
-    transform: scale(.15);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1);
-  }
+html[data-ui="md3"][data-motion="reduce"] .md3-ripple {
+  display: none;
 }
 
 html[data-ui="md3"] #toast:not(:empty) {
@@ -74,6 +60,10 @@ html[data-ui="md3"] #toast:not(:empty) {
   padding: 14px 16px;
   border-radius: 8px;
   box-shadow: var(--shadow-3);
+}
+
+html[data-ui="md3"][data-motion="standard"] #toast[data-toast-state="open"]:not(:empty) {
+  animation: toast-in var(--motion-dur-enter) var(--ease-spring);
 }
 
 /* Dialog: centered on tablets/desktop, bottom sheet on phones. */
@@ -93,10 +83,21 @@ html[data-ui="md3"][data-motion="standard"] dialog[open] {
   animation: md3-dialog-in var(--motion-dur-enter) var(--ease-spring);
 }
 
+html[data-ui="md3"][data-motion="standard"] dialog[open][data-dialog-state="closing"] {
+  animation: md3-dialog-out var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
 @keyframes md3-dialog-in {
   from {
     opacity: 0;
     transform: scale(var(--motion-scale-enter));
+  }
+}
+
+@keyframes md3-dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(var(--motion-scale-exit));
   }
 }
 
@@ -105,9 +106,24 @@ html[data-ui="md3"][data-motion="standard"] dialog[open] {
     animation: md3-sheet-in var(--motion-dur-spatial) var(--ease-decel);
   }
 
+  html[data-ui="md3"][data-motion="standard"] dialog[open]::backdrop {
+    animation-duration: var(--motion-dur-spatial, 320ms);
+  }
+
+  html[data-ui="md3"][data-motion="standard"] dialog[open][data-dialog-state="closing"] {
+    animation: md3-sheet-out var(--motion-dur-exit) var(--ease-accel) forwards;
+  }
+
   @keyframes md3-sheet-in {
     from {
       opacity: .6;
+      transform: translateY(var(--motion-offset-lg));
+    }
+  }
+
+  @keyframes md3-sheet-out {
+    to {
+      opacity: 0;
       transform: translateY(var(--motion-offset-lg));
     }
   }
@@ -338,39 +354,6 @@ html[data-ui="md3"] .settings-hub-item,
 html[data-ui="md3"] .appearance-card,
 html[data-ui="md3"] .theme-swatch-btn {
   overflow: hidden;
-}
-
-html[data-ui="md3"] .settings-nav-item::after,
-html[data-ui="md3"] .settings-hub-item::after,
-html[data-ui="md3"] .appearance-card::after,
-html[data-ui="md3"] .theme-swatch-btn::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 260px;
-  height: 260px;
-  margin: -130px 0 0 -130px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0;
-  transform: scale(0);
-  pointer-events: none;
-}
-
-html[data-ui="md3"] .settings-nav-item:active::after,
-html[data-ui="md3"] .settings-hub-item:active::after,
-html[data-ui="md3"] .appearance-card:active::after,
-html[data-ui="md3"] .theme-swatch-btn:active::after {
-  animation: md3-ripple var(--motion-dur-spatial) var(--ease-decel);
-}
-
-html[data-ui="md3"][data-motion="reduce"] .button:active::after,
-html[data-ui="md3"][data-motion="reduce"] .settings-nav-item:active::after,
-html[data-ui="md3"][data-motion="reduce"] .settings-hub-item:active::after,
-html[data-ui="md3"][data-motion="reduce"] .appearance-card:active::after,
-html[data-ui="md3"][data-motion="reduce"] .theme-swatch-btn:active::after {
-  animation: none;
 }
 
 html[data-ui="md3"] .theme-swatch-btn {

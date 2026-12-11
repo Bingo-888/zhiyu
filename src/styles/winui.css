@@ -69,6 +69,14 @@ html[data-ui="winui"] .icon-button {
   border-radius: 4px;
 }
 
+html[data-ui="winui"][data-motion="standard"] .button:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(.985);
+}
+
+html[data-ui="winui"][data-motion="standard"] .icon-button:active:not(:disabled) {
+  transform: scale(.95);
+}
+
 html[data-ui="winui"] .segmented {
   border-radius: 4px;
   padding: 2px;
@@ -128,10 +136,21 @@ html[data-ui="winui"][data-motion="standard"] dialog[open] {
   animation: winui-dialog-in var(--motion-dur-enter) var(--ease-decel);
 }
 
+html[data-ui="winui"][data-motion="standard"] dialog[open][data-dialog-state="closing"] {
+  animation: winui-dialog-out var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
 @keyframes winui-dialog-in {
   from {
     opacity: 0;
     transform: scale(var(--motion-scale-enter));
+  }
+}
+
+@keyframes winui-dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(var(--motion-scale-exit));
   }
 }
 

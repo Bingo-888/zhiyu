@@ -2141,6 +2141,86 @@ async function browse(page, destination) {
   assert.equal(await page.getByRole('link', { name: new RegExp(renamedProjectName) }).count(), 0,
     '刷新后已删除的项目不应回来');
 
+  // 基础交互双向动效：弹窗退场（取消 / 关闭 / Escape）、退场中断恢复、Toast 原地更新与自动退场、减弱动效降级。
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  const cancelCloseState = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close].button')?.click();
+    return { open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+  });
+  assert.equal(cancelCloseState.open, true, '标准动效下点击取消应先播放退场再关闭原生弹窗');
+  assert.equal(cancelCloseState.state, 'closing', '点击取消后应进入 closing 退场状态');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  // 退场中断：旧弹窗退场期间立即打开重命名弹窗，不应被旧定时器关闭。
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  const interrupted = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    const wasClosing = dialog?.dataset.dialogState === 'closing';
+    document.querySelector('[data-project-action="rename"]')?.click();
+    return { wasClosing, open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+  });
+  assert.equal(interrupted.wasClosing, true, '中断前弹窗应处于退场态');
+  assert.equal(interrupted.open, true, '中断后新弹窗应保持打开');
+  assert.equal(interrupted.state, 'open', '中断后新弹窗应重置为 open 状态');
+  await page.waitForTimeout(260);
+  assert.equal(await page.evaluate(() => Boolean(document.getElementById('dialog')?.open)), true,
+    '旧退场动画结束时不应误关新弹窗');
+
+  // 提交重命名触发 Toast，再立即改回原名验证原地更新不堆叠并自动退场隐藏。
+  const renameProjectDialog = page.getByRole('dialog');
+  await renameProjectDialog.getByLabel('项目名称', { exact: true }).fill(secondProjectName + '（动效）');
+  await renameProjectDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await renameProjectDialog.waitFor({ state: 'hidden' });
+  await page.locator('#toast').filter({ hasText: '已重命名项目' }).waitFor();
+  await page.locator('[data-project-action="rename"]').first().click();
+  const restoreProjectDialog = page.getByRole('dialog');
+  await restoreProjectDialog.getByLabel('项目名称', { exact: true }).fill(secondProjectName);
+  await restoreProjectDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await restoreProjectDialog.waitFor({ state: 'hidden' });
+  const toastState = await page.evaluate(() => ({
+    count: document.querySelectorAll('#toast').length,
+    state: document.getElementById('toast')?.dataset.toastState || '',
+    text: document.getElementById('toast')?.textContent || '',
+  }));
+  assert.equal(toastState.count, 1, 'Toast 原地更新不应堆叠多个提示条');
+  assert.equal(toastState.state, 'open', 'Toast 更新后应保持 open 状态');
+  assert.match(toastState.text, /已重命名项目/);
+  await page.waitForFunction(() => {
+    const toast = document.getElementById('toast');
+    return Boolean(toast && !toast.textContent && getComputedStyle(toast).display === 'none');
+  }, null, { timeout: 6000 });
+
+  // 减弱动效模式：弹窗退场立即关闭，之后恢复跟随系统。
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="reduce"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce');
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  const syncClose = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    return { open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+  });
+  assert.equal(syncClose.open, false, '减弱动效模式下弹窗退场应立即关闭');
+  assert.equal(syncClose.state, '', '减弱动效模式下关闭后不应残留状态属性');
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="auto"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard');
+
   // 设置页存储用量与删除结果一致，并能清理已删除项目遗留的残留数据。
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
   await page.locator('[data-settings-category="storage"]').click();

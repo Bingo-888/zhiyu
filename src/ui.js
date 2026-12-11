@@ -1,3 +1,6 @@
+import { isReducedMotion } from './appearance.js';
+import { createExitController } from './motion.js';
+
 let modalSequence = 0;
 
 const icons = {
@@ -98,13 +101,77 @@ export function progressBar(value, label) {
     + '" aria-valuetext="' + percent + '%"><span style="width: ' + percent + '%"></span></span>';
 }
 
-let noticeTimer;
-export function notice(message, error = false) {
+let noticeTimer = 0;
+let toastController = null;
+let toastUpdateAnimation = null;
+
+function ensureToastController() {
   const toast = document.getElementById('toast');
+  if (!toast) return null;
+  if (!toastController || toastController.element !== toast) {
+    toastController = createExitController(toast, {
+      attr: 'data-toast-state',
+      openValue: 'open',
+      closingValue: 'closing',
+      fallbackMs: 220,
+    });
+  }
+  return toast;
+}
+
+function hideToast({ immediate = false } = {}) {
+  const toast = ensureToastController();
+  if (!toast) return;
   clearTimeout(noticeTimer);
-  toast.classList.toggle('error', error);
-  toast.textContent = message;
-  noticeTimer = setTimeout(() => { toast.textContent = ''; }, error ? 8500 : 3800);
+  noticeTimer = 0;
+  toastUpdateAnimation?.cancel();
+  toastUpdateAnimation = null;
+  if (!toast.textContent) {
+    toastController.cancel();
+    toast.classList.remove('error');
+    return;
+  }
+  toastController.exit({
+    immediate,
+    onComplete: () => {
+      toast.textContent = '';
+      toast.classList.remove('error');
+    },
+  });
+}
+
+export function notice(message, error = false) {
+  const text = String(message ?? '');
+  const toast = ensureToastController();
+  if (!toast) return;
+  if (!text) {
+    hideToast({ immediate: true });
+    return;
+  }
+  const wasOpen = Boolean(toast.textContent.trim()) && toastController.state() === 'open';
+  clearTimeout(noticeTimer);
+  noticeTimer = 0;
+  toastUpdateAnimation?.cancel();
+  toastUpdateAnimation = null;
+  toast.classList.toggle('error', Boolean(error));
+  toast.textContent = text;
+  if (wasOpen) {
+    if (!isReducedMotion() && typeof toast.animate === 'function') {
+      toastUpdateAnimation = toast.animate(
+        [
+          { opacity: 0.72, transform: 'scale(0.985)' },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      );
+      toastUpdateAnimation.finished?.catch(() => {}).finally(() => {
+        toastUpdateAnimation = null;
+      });
+    }
+  } else {
+    toastController.enter();
+  }
+  noticeTimer = setTimeout(() => { hideToast(); }, error ? 8500 : 3800);
 }
 
 export function report(error) {
@@ -123,9 +190,51 @@ export function empty(title, description, glyph, control = '') {
     + '</h3><p>' + html(description) + '</p>' + control + '</div>';
 }
 
-export function modal(title, content, submit, handle, { danger = false, closeOnly = false } = {}) {
+let boundDialog = null;
+let dialogController = null;
+
+function ensureDialogController() {
   const dialog = document.getElementById('dialog');
+  if (!dialog) return null;
+  if (boundDialog !== dialog) {
+    boundDialog = dialog;
+    dialogController = createExitController(dialog, {
+      attr: 'data-dialog-state',
+      openValue: 'open',
+      closingValue: 'closing',
+      fallbackMs: 220,
+    });
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      closeModal();
+    });
+    dialog.addEventListener('close', () => {
+      // 原生 dialog.close() 异步派发 close 事件；若期间已重新打开新弹窗，旧事件不应重置当前状态。
+      if (!dialog.open) dialogController?.cancel();
+    });
+  }
+  return dialog;
+}
+
+export function closeModal({ immediate = false } = {}) {
+  const dialog = ensureDialogController();
+  if (!dialog || !dialog.open) return Promise.resolve(false);
+  if (dialogController.state() === 'idle') dialogController.enter();
+  return dialogController.exit({
+    immediate,
+    onComplete: () => {
+      if (dialog.open) dialog.close();
+    },
+  });
+}
+
+export function modal(title, content, submit, handle, { danger = false, closeOnly = false } = {}) {
+  const dialog = ensureDialogController();
+  if (!dialog) return;
+  const wasActive = dialog.open || dialogController.state() !== 'idle';
+  dialogController.cancel();
   if (dialog.open) dialog.close();
+  if (wasActive) void dialog.offsetWidth;
   const titleId = 'dialog-title-' + (++modalSequence);
   const footerActions = closeOnly
     ? '<button type="button" class="button primary" data-close>关闭</button>'
@@ -139,13 +248,13 @@ export function modal(title, content, submit, handle, { danger = false, closeOnl
     + footerActions + '</footer></form>';
   dialog.setAttribute('aria-labelledby', titleId);
   for (const control of dialog.querySelectorAll('[data-close]')) {
-    control.onclick = () => dialog.close();
+    control.onclick = () => closeModal();
   }
   const form = dialog.querySelector('form');
   form.onsubmit = async event => {
     event.preventDefault();
     if (closeOnly) {
-      dialog.close();
+      closeModal();
       return;
     }
     const control = form.querySelector('[type=submit]');
@@ -155,12 +264,13 @@ export function modal(title, content, submit, handle, { danger = false, closeOnl
     error.hidden = true;
     try {
       await handle(new FormData(form));
-      if (dialog.querySelector('form') === form) dialog.close();
+      if (dialog.querySelector('form') === form) closeModal();
     } catch (failure) {
       error.textContent = failure.message;
       error.hidden = false;
     } finally { control.disabled = false; }
   };
+  dialogController.enter();
   dialog.showModal();
   const first = form.querySelector('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select');
   (first || form.querySelector('[data-close]'))?.focus();
