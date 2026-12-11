@@ -588,7 +588,7 @@ html[data-motion="standard"] .reader-panel[data-drawer-edge="bottom"][data-panel
 @keyframes reader-drawer-in-left {
   from {
     opacity: .92;
-    transform: translateX(calc(-100% - 16px));
+    transform: translateX(calc(-100% - var(--sp-4)));
   }
 
   to {
@@ -605,14 +605,14 @@ html[data-motion="standard"] .reader-panel[data-drawer-edge="bottom"][data-panel
 
   to {
     opacity: .88;
-    transform: translateX(calc(-100% - 16px));
+    transform: translateX(calc(-100% - var(--sp-4)));
   }
 }
 
 @keyframes reader-drawer-in-right {
   from {
     opacity: .92;
-    transform: translateX(calc(100% + 16px));
+    transform: translateX(calc(100% + var(--sp-4)));
   }
 
   to {
@@ -629,7 +629,7 @@ html[data-motion="standard"] .reader-panel[data-drawer-edge="bottom"][data-panel
 
   to {
     opacity: .88;
-    transform: translateX(calc(100% + 16px));
+    transform: translateX(calc(100% + var(--sp-4)));
   }
 }
 

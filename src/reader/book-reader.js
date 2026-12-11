@@ -250,13 +250,17 @@ export async function mountBookReader(shell, options = {}) {
     try { shell.hideSelectionMenu(); } catch { /* ignore */ }
   }
 
+  function refreshReaderView({ relayout = true, preserveLayout = true } = {}) {
+    applyTheme();
+    if (!fixedLayout && relayout) applyLayout({ preserve: preserveLayout });
+    applyPageAnimation();
+    syncSettingsUI();
+  }
+
   function applySettings(patch, { persist = true } = {}) {
     preferences = normalizeReaderPreferences({ ...preferences, ...patch });
     customized = true;
-    applyTheme();
-    if (!fixedLayout) applyLayout({ preserve: true });
-    applyPageAnimation();
-    syncSettingsUI();
+    refreshReaderView({ relayout: true, preserveLayout: true });
     if (persist) scheduleSettingsSave();
   }
 
@@ -717,10 +721,7 @@ export async function mountBookReader(shell, options = {}) {
           preferences = normalizeReaderPreferences(saved);
           persisted = preferences;
           customized = false;
-          applyTheme();
-          if (!fixedLayout) applyLayout({ preserve: true });
-          applyPageAnimation();
-          syncSettingsUI();
+          refreshReaderView({ relayout: true, preserveLayout: true });
         }
       }).catch(report);
     });
@@ -735,10 +736,7 @@ export async function mountBookReader(shell, options = {}) {
           preferences = normalizeReaderPreferences(saved);
           persisted = preferences;
           customized = false;
-          applyTheme();
-          if (!fixedLayout) applyLayout({ preserve: true });
-          applyPageAnimation();
-          syncSettingsUI();
+          refreshReaderView({ relayout: true, preserveLayout: true });
         }
       }).catch(report);
     });
@@ -1259,10 +1257,7 @@ export async function mountBookReader(shell, options = {}) {
     preferences = normalizeReaderPreferences(nextPrefs);
     persisted = preferences;
     customized = nextCustomized;
-    applyTheme();
-    if (!fixedLayout && layoutChanged) applyLayout({ preserve: true });
-    applyPageAnimation();
-    syncSettingsUI();
+    refreshReaderView({ relayout: layoutChanged, preserveLayout: true });
   });
   signal.addEventListener('abort', () => {
     try { stopAppearance?.(); } catch { /* ignore */ }

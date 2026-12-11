@@ -88,6 +88,10 @@ export async function resourceView(content, state, id, signal, readerOptions = {
     ui: state.reader.ui,
     save: preferences => persistReader(
       withResourceReaderSettings(state.reader, resource.id, preferences)),
+    saveGlobal: async patch => {
+      await persistReader(withGlobalReaderSettings(state.reader, patch));
+      return state.reader.global;
+    },
     reset: () => persistReader(withoutResourceReaderSettings(state.reader, resource.id)),
     makeGlobal: preferences => persistReader(withoutResourceReaderSettings(
       withGlobalReaderSettings(state.reader, preferences), resource.id)),

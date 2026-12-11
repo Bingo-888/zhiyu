@@ -798,6 +798,34 @@ async function browse(page, destination) {
     'true',
     'PDF 阅读设置默认应启用翻页平滑滑动',
   );
+  await layoutSettings.locator('[data-pdf-page-animation="none"]').click();
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction('settings').objectStore('settings').get('reader');
+      req.onsuccess = () => {
+        resolve(req.result?.global?.pageAnimation === 'none' && !req.result?.perResource?.[id]);
+        db.close();
+      };
+      req.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), await readerResourceId(readerPage), '等待 PDF 翻页动画写入全局偏好超时');
+  await layoutSettings.locator('[data-pdf-page-animation="slide"]').click();
+  await waitForIdb(readerPage, () => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction('settings').objectStore('settings').get('reader');
+      req.onsuccess = () => {
+        resolve(req.result?.global?.pageAnimation === 'slide');
+        db.close();
+      };
+      req.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), undefined, '等待 PDF 翻页动画恢复平滑滑动超时');
   await closeReaderPanel(readerPage, 'settings');
   await revealChrome(readerPage);
   await readerPage.locator('.reader-bottombar [data-turn="1"]').click();

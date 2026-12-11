@@ -804,12 +804,15 @@ export function createReaderShell(container, options = {}) {
           { transform: 'scale(0.92)', offset: 0.45 },
           { transform: 'scale(1)' },
         ];
-      bookmarkAnimation = scope.animate(target, keyframes, {
+      const anim = scope.animate(target, keyframes, {
         duration: tokens.durEnter,
         easing: md3 ? tokens.easeSpring : tokens.easeDecel,
       }, {
-        onFinish: () => { bookmarkAnimation = null; },
+        onFinish: () => {
+          if (bookmarkAnimation === anim) bookmarkAnimation = null;
+        },
       });
+      bookmarkAnimation = anim;
     }
   }
 

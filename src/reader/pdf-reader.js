@@ -108,9 +108,12 @@ export async function mountPdfReader(shell, options = {}) {
   const scope = createMotionScope(signal);
 
   const alive = () => !closed && !signal.aborted;
-  const pageAnimationEnabled = () => resolveReaderPageAnimation(preferences, {
-    reducedMotion: isReducedMotion(),
-  }) === 'slide';
+
+  function clearTurnAnimation() {
+    turnAnimation?.cancel();
+    turnAnimation = null;
+    scroll?.removeAttribute('data-pdf-turning');
+  }
 
   function fail(message, error) {
     if (!alive()) return;
@@ -262,16 +265,14 @@ export async function mountPdfReader(shell, options = {}) {
   }
 
   function animateSinglePageTurn(node, direction) {
-    turnAnimation?.cancel();
-    turnAnimation = null;
-    scroll?.removeAttribute('data-pdf-turning');
+    clearTurnAnimation();
     if (!direction || !node || scope.reduced()) return;
     const tokens = scope.tokens();
     if (scroll && scroll.scrollWidth <= scroll.clientWidth) {
       scroll.dataset.pdfTurning = 'true';
     }
     const offset = tokens.offsetLg * direction;
-    turnAnimation = scope.animate(
+    const anim = scope.animate(
       node,
       [
         { opacity: 0.2, transform: 'translateX(' + offset + 'px)' },
@@ -280,19 +281,20 @@ export async function mountPdfReader(shell, options = {}) {
       { duration: tokens.durEnter, easing: tokens.easeDecel },
       {
         onFinish: () => {
-          turnAnimation = null;
-          scroll?.removeAttribute('data-pdf-turning');
+          if (turnAnimation === anim) {
+            turnAnimation = null;
+            scroll?.removeAttribute('data-pdf-turning');
+          }
         },
       },
     );
+    turnAnimation = anim;
   }
 
   function buildPages({ preservePage = true, anchor = null, turnDirection = 0 } = {}) {
     if (!scroll) return;
     finishWheelZoom();
-    turnAnimation?.cancel();
-    turnAnimation = null;
-    scroll.removeAttribute('data-pdf-turning');
+    clearTurnAnimation();
     const targetPage = preservePage ? currentPage : 1;
     cancelAllRenders();
     pageNodes.clear();
@@ -561,7 +563,7 @@ export async function mountPdfReader(shell, options = {}) {
     }
     const node = pageNodes.get(target);
     if (node) {
-      node.scrollIntoView({ block: 'start', behavior: smooth && pageAnimationEnabled() ? 'smooth' : 'auto' });
+      node.scrollIntoView({ block: 'start', behavior: smooth && !isReducedMotion() ? 'smooth' : 'auto' });
       renderPage(target);
       updateProgress(target);
     }
@@ -574,7 +576,7 @@ export async function mountPdfReader(shell, options = {}) {
       finishWheelZoom();
       scroll?.scrollBy({
         top: (scroll.clientHeight * 0.85) * direction,
-        behavior: pageAnimationEnabled() ? 'smooth' : 'auto',
+        behavior: isReducedMotion() ? 'auto' : 'smooth',
       });
     }
   }
@@ -862,7 +864,7 @@ export async function mountPdfReader(shell, options = {}) {
       node.addEventListener('click', () => {
         preferences = normalizeReaderPreferences({ ...preferences, pageAnimation: id });
         syncSettings();
-        savePageAnimation();
+        saveGlobalPageAnimation(id);
       });
       pageAnimationButtons.set(id, node);
       pageAnimations.append(node);
@@ -940,11 +942,14 @@ export async function mountPdfReader(shell, options = {}) {
     saveQueue = saveQueue.then(() => settingsApi.savePdf({ mode, fit })).catch(report);
   }
 
-  function savePageAnimation() {
-    if (typeof settingsApi.save !== 'function') return;
-    const next = preferences;
+  function saveGlobalPageAnimation(pageAnimation) {
+    const next = normalizeReaderPreferences({ ...preferences, pageAnimation });
+    const persist = typeof settingsApi.saveGlobal === 'function'
+      ? () => settingsApi.saveGlobal({ pageAnimation: next.pageAnimation })
+      : (typeof settingsApi.save === 'function' ? () => settingsApi.save(next) : null);
+    if (!persist) return;
     saveQueue = saveQueue.then(async () => {
-      const saved = await settingsApi.save(next);
+      const saved = await persist();
       if (saved && alive()) {
         preferences = normalizeReaderPreferences(saved);
         syncSettings();
@@ -1017,9 +1022,7 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     resizeObserver?.disconnect();
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
-    turnAnimation?.cancel();
-    turnAnimation = null;
-    scroll?.removeAttribute('data-pdf-turning');
+    clearTurnAnimation();
     try { stopReaderSettings?.(); } catch { /* ignore */ }
     finishWheelZoom({ commit: false });
     clearPinchPreview();
