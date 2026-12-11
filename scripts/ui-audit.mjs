@@ -940,6 +940,7 @@ async function auditBasicMotion(page, spec, matrix) {
 
   const createBtn = page.locator('#content .page-heading [data-command="create-project"]');
   await createBtn.waitFor({ timeout: 10000 });
+  await settle(page);
 
   // 1. 按钮按压交互：MD3 指针点击从点击坐标扩散、键盘激活回退中心；WinUI 3 无波纹。
   await page.evaluate(() => {
@@ -1151,6 +1152,154 @@ async function auditBasicMotion(page, spec, matrix) {
   await page.locator('#content [data-motion-mode="auto"]').waitFor({ timeout: 10000 });
   await page.locator('#content [data-motion-mode="auto"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard', null, { timeout: 5000 });
+
+  // 6. 路由与轻量 FLIP 容器转场：项目卡片往返、浏览器后退降级、设置宽窄屏过渡与打断清理。
+  await page.evaluate(() => {
+    window.__zhiyuFlipLog = [];
+    window.__zhiyuFlipObserver?.disconnect();
+    window.__zhiyuFlipObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.classList?.contains('flip-container-veil')) {
+            window.__zhiyuFlipLog.push(node.style.left + ',' + node.style.top);
+          }
+        }
+      }
+    });
+    window.__zhiyuFlipObserver.observe(document.body, { childList: true });
+    location.hash = 'projects';
+  });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 15000 });
+
+  await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+  await page.locator('.project-card-main').first().click();
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .project-page')),
+    null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+    null, { timeout: 3000 });
+  const flipEnter = await page.evaluate(() => {
+    const p = document.querySelector('#content .page');
+    return {
+      veils: window.__zhiyuFlipLog.length,
+      hasTransform: Boolean(p?.style.transform),
+      hasWillChange: Boolean(p?.style.willChange),
+    };
+  });
+  if (flipEnter.veils < 1 || flipEnter.hasTransform || flipEnter.hasWillChange) {
+    reportFailure(matrix, '路由转场: 项目卡片进入 FLIP 异常 ' + JSON.stringify(flipEnter));
+  }
+
+  // 进入项目后打开 AI 助手面板，确认页面没有残留 transform 影响 fixed 定位。
+  await page.locator('[data-command="toggle-assistant"]').click();
+  await page.locator('#project-assistant').waitFor({ timeout: 5000 });
+  const panelBounds = await page.evaluate(() => {
+    const r = document.getElementById('project-assistant')?.getBoundingClientRect();
+    return r ? { right: Math.round(r.right), bottom: Math.round(r.bottom), vw: innerWidth, vh: innerHeight } : null;
+  });
+  if (!panelBounds || Math.abs(panelBounds.right - panelBounds.vw) > 2 || Math.abs(panelBounds.bottom - panelBounds.vh) > 2) {
+    reportFailure(matrix, '路由转场: FLIP 后 AI 助手 fixed 定位偏移 ' + JSON.stringify(panelBounds));
+  }
+  await page.locator('#project-assistant [data-assistant-close]').click();
+
+  // 点击返回所有项目 -> 触发返回收起并自动清理样式。
+  await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+  await page.locator('.project-back a[href="#projects"]').click();
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+    null, { timeout: 3000 });
+  const flipReturn = await page.evaluate(() => {
+    const card = document.querySelector('.project-card');
+    return {
+      veils: window.__zhiyuFlipLog.length,
+      cardTransform: Boolean(card?.style.transform),
+      cardZIndex: Boolean(card?.style.zIndex),
+    };
+  });
+  if (flipReturn.veils < 1 || flipReturn.cardTransform || flipReturn.cardZIndex) {
+    reportFailure(matrix, '路由转场: 项目返回 FLIP 异常 ' + JSON.stringify(flipReturn));
+  }
+
+  // 浏览器后退不触发 FLIP。
+  await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+  await page.goBack();
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .project-page')),
+    null, { timeout: 10000 });
+  await page.waitForTimeout(80);
+  const backVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
+  if (backVeils !== 0) {
+    reportFailure(matrix, '路由转场: 浏览器后退不应触发 FLIP，实际 ' + backVeils);
+  }
+
+  // 设置页：窄屏验证 Hub <-> Subpage 容器转场；宽屏验证 Master-Detail 外壳复用。
+  if (spec.width < 720) {
+    await page.evaluate(() => { location.hash = 'settings'; });
+    await page.locator('#content .settings-hub').waitFor({ timeout: 10000 });
+    await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+    await page.locator('#content .settings-hub-item[data-settings-category="reading"]').click();
+    await page.locator('#content .settings-subpage[data-settings-panel="reading"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+      null, { timeout: 3000 });
+    const settingsEnterVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
+    await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+    await page.locator('#content .settings-subpage .project-back a[href="#settings"]').click();
+    await page.locator('#content .settings-hub').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+      null, { timeout: 3000 });
+    const settingsBackVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
+    if (settingsEnterVeils < 1 || settingsBackVeils < 1) {
+      reportFailure(matrix, '路由转场: 窄屏设置往返 FLIP 未触发 '
+        + JSON.stringify({ settingsEnterVeils, settingsBackVeils }));
+    }
+  } else {
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-settings-panel="appearance"]').waitFor({ timeout: 10000 });
+    await page.evaluate(() => {
+      const layout = document.querySelector('.settings-layout');
+      if (layout) layout.__zhiyuAuditShell = true;
+    });
+    await page.locator('#content .settings-nav-item[data-settings-category="reading"]').click();
+    await page.locator('#content [data-settings-panel="reading"]').waitFor({ timeout: 10000 });
+    const reused = await page.evaluate(() => Boolean(document.querySelector('.settings-layout')?.__zhiyuAuditShell));
+    if (!reused) {
+      reportFailure(matrix, '路由转场: 宽屏设置切换分类应复用双栏外壳');
+    }
+  }
+
+  // 快速打断：卡片点击进入项目中途立刻跳转，旧遮罩应立即清除，新页过渡完成后不残留内联变换。
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  await page.locator('.project-card-main').first().click();
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .settings-page')),
+    null, { timeout: 3000 });
+  const immediateVeils = await page.evaluate(() => document.querySelectorAll('.flip-container-veil').length);
+  await page.waitForFunction(() => {
+    const p = document.querySelector('#content .page');
+    return document.querySelectorAll('.flip-container-veil').length === 0
+      && (!p?.dataset.routeTransition || p.dataset.routeTransition === 'settled' || p.dataset.routeTransition === 'none');
+  }, null, { timeout: 3000 });
+  const interruptCleanup = await page.evaluate(imm => {
+    const p = document.querySelector('#content .page');
+    return {
+      immediateVeils: imm,
+      veils: document.querySelectorAll('.flip-container-veil').length,
+      transform: p?.style.transform || '',
+      willChange: p?.style.willChange || '',
+    };
+  }, immediateVeils);
+  if (interruptCleanup.immediateVeils !== 0 || interruptCleanup.veils !== 0
+    || interruptCleanup.transform || interruptCleanup.willChange) {
+    reportFailure(matrix, '路由转场: 打断过渡后存在样式或遮罩残留 ' + JSON.stringify(interruptCleanup));
+  }
+
+  await page.evaluate(() => {
+    window.__zhiyuFlipObserver?.disconnect();
+    delete window.__zhiyuFlipObserver;
+    delete window.__zhiyuFlipLog;
+  });
 }
 
 async function closeDialog(page, matrix, name) {

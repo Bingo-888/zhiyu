@@ -124,3 +124,231 @@ export function createPresenceState() {
     },
   };
 }
+
+const DEFAULT_FLIP_MAX_AGE_MS = 1500;
+const PROJECT_SHELL_TABS = new Set(['', 'home', 'outline', 'more', 'sources', 'cards', 'quizzes']);
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function normalizeRect(rect) {
+  if (!rect || typeof rect !== 'object') return null;
+  const left = Number(rect.left);
+  const top = Number(rect.top);
+  const width = Number(rect.width);
+  const height = Number(rect.height);
+  if (![left, top, width, height].every(Number.isFinite)) return null;
+  if (width <= 0 || height <= 0) return null;
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  };
+}
+
+function normalizeViewport(viewport) {
+  if (!viewport || typeof viewport !== 'object') return null;
+  const width = Number(viewport.width);
+  const height = Number(viewport.height);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+/**
+ * 判断元素矩形是否仍在当前视口内，防止滚出视口或边缘微露时出现跨屏飞跃动画。
+ */
+export function isRectInViewport(rect, viewport, { minVisibleRatio = 0.25, minVisiblePx = 16 } = {}) {
+  const box = normalizeRect(rect);
+  const vp = normalizeViewport(viewport);
+  if (!box || !vp) return false;
+
+  const visibleW = Math.max(0, Math.min(box.right, vp.width) - Math.max(box.left, 0));
+  const visibleH = Math.max(0, Math.min(box.bottom, vp.height) - Math.max(box.top, 0));
+  if (visibleW <= 0 || visibleH <= 0) return false;
+
+  if (visibleW < Math.min(box.width, minVisiblePx) || visibleH < Math.min(box.height, minVisiblePx)) {
+    return false;
+  }
+
+  const effectiveArea = Math.min(box.width, vp.width) * Math.min(box.height, vp.height);
+  if (effectiveArea <= 0) return false;
+  return (visibleW * visibleH) / effectiveArea >= minVisibleRatio;
+}
+
+/**
+ * 计算轻量 FLIP 所需的反向位移与缩放（对长页面目标高度做视口截断，避免纵轴过度压扁）。
+ */
+export function computeFlipDelta(sourceRect, targetRect, viewport, { minScale = 0.25, maxScale = 2 } = {}) {
+  const source = normalizeRect(sourceRect);
+  const target = normalizeRect(targetRect);
+  if (!source || !target) return null;
+
+  const vp = normalizeViewport(viewport);
+  const effectiveTargetW = Math.max(1, target.width);
+  const maxRefH = vp ? Math.max(vp.height, source.height) : target.height;
+  const effectiveTargetH = Math.max(1, Math.min(target.height, maxRefH));
+
+  const dx = Math.round((source.left - target.left) * 100) / 100;
+  const dy = Math.round((source.top - target.top) * 100) / 100;
+  const sx = Math.round(clamp(source.width / effectiveTargetW, minScale, maxScale) * 1000) / 1000;
+  const sy = Math.round(clamp(source.height / effectiveTargetH, minScale, maxScale) * 1000) / 1000;
+  const isNoop = Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01;
+
+  return {
+    dx,
+    dy,
+    sx,
+    sy,
+    isNoop,
+    transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(' + sx + ', ' + sy + ')',
+  };
+}
+
+function isFocusProjectRoute(routeInfo) {
+  if (routeInfo?.route !== 'project') return false;
+  return routeInfo.subroute === 'review'
+    || (routeInfo.subroute === 'quizzes' && Boolean(routeInfo.detailId));
+}
+
+function normalizedProjectSubroute(subroute) {
+  const raw = String(subroute || '');
+  return raw === '' ? 'home' : raw;
+}
+
+function isSameRoute(a, b) {
+  if (!a || !b || a.route !== b.route) return false;
+  if (a.route === 'projects') return true;
+  if (a.route === 'settings') return (a.id || '') === (b.id || '');
+  if (a.route === 'resource' || a.route === 'reader') return (a.id || '') === (b.id || '');
+  if (a.route === 'project') {
+    return (a.id || '') === (b.id || '')
+      && normalizedProjectSubroute(a.subroute) === normalizedProjectSubroute(b.subroute)
+      && (a.detailId || '') === (b.detailId || '');
+  }
+  return false;
+}
+
+/**
+ * 根据前后路由与视口断点判定路由过渡层级、方向及可用的 FLIP 配对标识。
+ */
+export function routeTransitionKind(fromRoute, toRoute, { wide = false } = {}) {
+  if (!fromRoute) {
+    return { kind: 'initial', direction: 'none', fallback: 'fade', flipPair: null };
+  }
+  if (isSameRoute(fromRoute, toRoute)) {
+    return { kind: 'refresh', direction: 'none', fallback: 'none', flipPair: null };
+  }
+  if (fromRoute.route === 'resource' || fromRoute.route === 'reader') {
+    return { kind: 'from-reader', direction: 'backward', fallback: 'fade', flipPair: null };
+  }
+  if (toRoute?.route === 'resource' || toRoute?.route === 'reader') {
+    return { kind: 'to-reader', direction: 'forward', fallback: 'push', flipPair: null };
+  }
+
+  if (fromRoute.route === 'projects' && toRoute?.route === 'project') {
+    if (isFocusProjectRoute(toRoute)) {
+      return { kind: 'focus-enter', direction: 'forward', fallback: 'push', flipPair: null };
+    }
+    const tab = String(toRoute.subroute || '');
+    const flipPair = PROJECT_SHELL_TABS.has(tab) ? 'project-card' : null;
+    return { kind: 'project-enter', direction: 'forward', fallback: 'push', flipPair };
+  }
+
+  if (fromRoute.route === 'project' && toRoute?.route === 'projects') {
+    return { kind: 'project-exit', direction: 'backward', fallback: 'pop', flipPair: 'project-back' };
+  }
+
+  if (fromRoute.route === 'project' && toRoute?.route === 'project') {
+    if ((fromRoute.id || '') !== (toRoute.id || '')) {
+      return { kind: 'project-switch', direction: 'none', fallback: 'fade', flipPair: null };
+    }
+    const fromFocus = isFocusProjectRoute(fromRoute);
+    const toFocus = isFocusProjectRoute(toRoute);
+    if (!fromFocus && toFocus) {
+      return { kind: 'focus-enter', direction: 'forward', fallback: 'push', flipPair: null };
+    }
+    if (fromFocus && !toFocus) {
+      return { kind: 'focus-exit', direction: 'backward', fallback: 'pop', flipPair: null };
+    }
+    return { kind: 'project-tab', direction: 'none', fallback: 'fade', flipPair: null };
+  }
+
+  if (fromRoute.route === 'settings' && toRoute?.route === 'settings') {
+    if (wide) {
+      return { kind: 'settings-master-detail', direction: 'none', fallback: 'detail-fade', flipPair: null };
+    }
+    if (!fromRoute.id && toRoute.id) {
+      return { kind: 'settings-enter', direction: 'forward', fallback: 'push', flipPair: 'settings-category' };
+    }
+    if (fromRoute.id && !toRoute.id) {
+      return { kind: 'settings-exit', direction: 'backward', fallback: 'pop', flipPair: 'settings-back' };
+    }
+    return { kind: 'settings-switch', direction: 'none', fallback: 'fade', flipPair: null };
+  }
+
+  return { kind: 'top-level', direction: 'none', fallback: 'fade', flipPair: null };
+}
+
+function expectedFlipKey(flipPair, fromRoute, toRoute) {
+  if (flipPair === 'project-card') return toRoute?.id || '';
+  if (flipPair === 'project-back') return fromRoute?.id || '';
+  if (flipPair === 'settings-category') return toRoute?.id || '';
+  if (flipPair === 'settings-back') return fromRoute?.id || '';
+  return '';
+}
+
+/**
+ * 综合判定当前导航是否满足轻量 FLIP 容器转场条件；不满足时返回明确的降级原因与标准转场方式。
+ */
+export function evaluateFlipEligibility({
+  reducedMotion = false,
+  trigger = 'hashchange',
+  fromRoute = null,
+  toRoute = null,
+  wide = false,
+  intent = null,
+  sourceRect = null,
+  targetRect = null,
+  viewport = null,
+  now = Date.now(),
+  maxAgeMs = DEFAULT_FLIP_MAX_AGE_MS,
+} = {}) {
+  const classification = routeTransitionKind(fromRoute, toRoute, { wide });
+  const deny = reason => ({
+    eligible: false,
+    reason,
+    kind: classification.kind,
+    direction: classification.direction,
+    fallback: classification.fallback,
+  });
+
+  if (reducedMotion) return deny('reduced-motion');
+  if (!fromRoute) return deny('direct-entry');
+  if (!classification.flipPair) {
+    return deny(classification.kind === 'from-reader' ? 'from-reader' : 'unsupported-route');
+  }
+  if (trigger !== 'click') return deny('non-click-navigation');
+  if (!intent || intent.flipKind !== classification.flipPair) return deny('missing-intent');
+
+  const expectedKey = expectedFlipKey(classification.flipPair, fromRoute, toRoute);
+  if (!expectedKey || intent.flipKey !== expectedKey) return deny('key-mismatch');
+
+  if (Number.isFinite(intent.capturedAt) && now - intent.capturedAt > maxAgeMs) {
+    return deny('stale-intent');
+  }
+  if (!isRectInViewport(sourceRect, viewport)) return deny('source-out-of-viewport');
+  if (!isRectInViewport(targetRect, viewport)) return deny('target-out-of-viewport');
+
+  return {
+    eligible: true,
+    reason: 'ok',
+    kind: classification.kind,
+    flipPair: classification.flipPair,
+    direction: classification.direction,
+    fallback: classification.fallback,
+  };
+}

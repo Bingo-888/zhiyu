@@ -2221,6 +2221,104 @@ async function browse(page, destination) {
   await page.locator('#content [data-motion-mode="auto"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard');
 
+  // 容器 FLIP 转场、浏览器后退降级、快速打断清理与宽屏设置外壳复用。
+  await page.evaluate(() => {
+    window.__zhiyuFlipVeilCount = 0;
+    window.__zhiyuFlipObserver?.disconnect();
+    window.__zhiyuFlipObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.classList?.contains('flip-container-veil')) {
+            window.__zhiyuFlipVeilCount += 1;
+          }
+        }
+      }
+    });
+    window.__zhiyuFlipObserver.observe(document.body, { childList: true });
+    location.hash = 'projects';
+  });
+  await heading('项目').waitFor();
+  await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+  await page.locator('.project-card-main').first().click();
+  await heading(secondProjectName).waitFor();
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.flip-container-veil').length === 0
+    && !document.querySelector('#content .page')?.style.transform,
+  null, { timeout: 3000 });
+  const enterFlipCount = await page.evaluate(() => window.__zhiyuFlipVeilCount);
+  assert.ok(enterFlipCount >= 1, '从项目列表点击卡片进入项目应触发 FLIP 容器过渡');
+
+  // 确认 FLIP 落定后打开 AI 助手面板仍贴合视口（无残留 transform 影响 fixed 定位）。
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  const assistantRect = await page.evaluate(() => {
+    const panel = document.getElementById('project-assistant');
+    const r = panel?.getBoundingClientRect();
+    return r ? { right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) } : null;
+  });
+  assert.ok(assistantRect && assistantRect.width > 0, 'FLIP 后打开 AI 助手面板应正常显示');
+  await page.getByRole('button', { name: '关闭 AI 学习助手', exact: true }).click();
+
+  // 点击返回所有项目应触发收起 FLIP 并清理残留样式。
+  await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+  await page.locator('.project-back a[href="#projects"]').click();
+  await heading('项目').waitFor();
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.flip-container-veil').length === 0
+    && !document.querySelector('.project-card')?.style.transform,
+  null, { timeout: 3000 });
+
+  // 浏览器前进/后退应降级为标准转场，不出现 FLIP 飞跃遮罩。
+  await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+  await page.goBack();
+  await heading(secondProjectName).waitFor();
+  await page.waitForTimeout(80);
+  assert.equal(await page.evaluate(() => window.__zhiyuFlipVeilCount), 0,
+    '浏览器后退不应触发 FLIP 容器飞跃');
+
+  // 快速打断：进入项目中途立即跳转设置页，应立即清理 FLIP 遮罩与内联变换。
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await heading('项目').waitFor();
+  await page.locator('.project-card-main').first().click();
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.waitForFunction(() => {
+    const p = document.querySelector('#content .page');
+    return document.querySelectorAll('.flip-container-veil').length === 0
+      && (!p?.dataset.routeTransition || p.dataset.routeTransition === 'settled' || p.dataset.routeTransition === 'none')
+      && !p?.style.transform
+      && !p?.style.willChange;
+  }, null, { timeout: 3000 });
+
+  // 宽屏设置切换分类应复用 .settings-layout 外壳；窄屏下验证 hub <-> subpage 往返。
+  const isWideSettings = await page.evaluate(() => matchMedia('(min-width: 720px)').matches);
+  if (isWideSettings) {
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('[data-settings-panel="appearance"]').waitFor();
+    await page.evaluate(() => {
+      const layout = document.querySelector('.settings-layout');
+      if (layout) layout.__zhiyuReusedLayout = true;
+    });
+    await page.locator('.settings-nav-item[data-settings-category="reading"]').click();
+    await page.locator('[data-settings-panel="reading"]').waitFor();
+    assert.equal(await page.evaluate(() => Boolean(document.querySelector('.settings-layout')?.__zhiyuReusedLayout)), true,
+      '宽屏设置切换分类应复用外层双栏外壳');
+  } else {
+    await page.evaluate(() => { location.hash = 'settings'; });
+    await page.locator('.settings-hub').waitFor();
+    await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+    await page.locator('.settings-hub-item[data-settings-category="reading"]').click();
+    await page.locator('.settings-subpage[data-settings-panel="reading"]').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0, null, { timeout: 3000 });
+    assert.ok(await page.evaluate(() => window.__zhiyuFlipVeilCount) >= 1, '窄屏设置进入子页应触发容器转场');
+    await page.locator('.settings-subpage .project-back a[href="#settings"]').click();
+    await page.locator('.settings-hub').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0, null, { timeout: 3000 });
+  }
+  await page.evaluate(() => {
+    window.__zhiyuFlipObserver?.disconnect();
+    delete window.__zhiyuFlipObserver;
+    delete window.__zhiyuFlipVeilCount;
+  });
+
   // 设置页存储用量与删除结果一致，并能清理已删除项目遗留的残留数据。
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
   await page.locator('[data-settings-category="storage"]').click();

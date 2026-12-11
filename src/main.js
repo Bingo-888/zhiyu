@@ -1,7 +1,13 @@
 import './style.css';
 import { get } from './store.js';
 import { closeModal, heading, html, icon, notice, report } from './ui.js';
-import { initMotionInteractions } from './motion.js';
+import {
+  cancelActiveRouteTransition,
+  captureElementRect,
+  currentViewportRect,
+  initMotionInteractions,
+  runRouteTransition,
+} from './motion.js';
 import { resourceView } from './resource-view.js';
 import { importProjectSources } from './project-sources.js';
 import { settingsView } from './studio.js';
@@ -40,6 +46,9 @@ const state = {
 };
 let pageScope = new AbortController();
 let progressRenderTimer = 0;
+let previousRoute = null;
+let pendingNavIntent = null;
+let pendingIntentTimer = 0;
 
 function decodeSegment(segment) {
   try { return segment ? decodeURIComponent(segment) : ''; }
@@ -51,6 +60,28 @@ function currentRoute() {
   return [route || 'projects', decodeSegment(segment1), decodeSegment(segment2), decodeSegment(segment3)];
 }
 
+function currentRouteObj() {
+  const [route, id, subroute, detailId] = currentRoute();
+  return { route, id, subroute, detailId };
+}
+
+function normalizeTargetHash(rawHash) {
+  if (typeof rawHash !== 'string' || !rawHash || rawHash === '#') return '#projects';
+  return rawHash.startsWith('#') ? rawHash : '#' + rawHash;
+}
+
+function clearPendingIntent() {
+  if (pendingIntentTimer) {
+    clearTimeout(pendingIntentTimer);
+    pendingIntentTimer = 0;
+  }
+  pendingNavIntent = null;
+}
+
+function isWideViewport() {
+  return typeof matchMedia === 'function' ? matchMedia('(min-width: 720px)').matches : false;
+}
+
 // 复习页与作答页保存着本轮进度和当前题目；阅读器窗口的后台进度不应重新渲染它们。
 function inProgressStudyPage() {
   const [route, , subroute, detailId] = currentRoute();
@@ -58,11 +89,52 @@ function inProgressStudyPage() {
     && (subroute === 'review' || (subroute === 'quizzes' && Boolean(detailId)));
 }
 
-function render() {
+function consumeTransitionIntent(callTrigger) {
+  if (callTrigger !== 'hashchange' || !pendingNavIntent) {
+    clearPendingIntent();
+    return { trigger: callTrigger, intent: null };
+  }
+  const currentHash = normalizeTargetHash(location.hash);
+  if (pendingNavIntent.targetHash !== currentHash) {
+    clearPendingIntent();
+    return { trigger: callTrigger, intent: null };
+  }
+  const intent = pendingNavIntent;
+  clearPendingIntent();
+  return { trigger: 'click', intent };
+}
+
+function findReturnTarget(toRoute, flipKey) {
+  if (!flipKey) return null;
+  if (toRoute.route === 'projects') {
+    for (const card of content.querySelectorAll('.project-card')) {
+      if (card.dataset.projectId === flipKey) return card;
+    }
+    return null;
+  }
+  if (toRoute.route === 'settings' && !toRoute.id) {
+    for (const item of content.querySelectorAll('.settings-hub-item')) {
+      if (item.dataset.settingsCategory === flipKey) return item;
+    }
+    return null;
+  }
+  return null;
+}
+
+function render(options = {}) {
+  const callTrigger = options && typeof options === 'object' && typeof options.trigger === 'string'
+    ? options.trigger
+    : 'refresh';
+  cancelActiveRouteTransition();
   pageScope.abort();
   pageScope = new AbortController();
   const { signal } = pageScope;
-  const [route, id, subroute, detailId] = currentRoute();
+  const toRoute = currentRouteObj();
+  const { route, id, subroute, detailId } = toRoute;
+  const fromRoute = previousRoute;
+  const { trigger, intent } = consumeTransitionIntent(callTrigger);
+  const wide = isWideViewport();
+
   const resource = findReadingRecord(state, id);
   const project = state.projects.find(item => item.id === id);
   const readingResource = isReaderKind(resource?.kind);
@@ -81,6 +153,7 @@ function render() {
     if (link.hash === '#' + parent) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  let detailElement = null;
   switch (route) {
     case 'projects':
       projectsView(content, state, render);
@@ -94,10 +167,78 @@ function render() {
     case 'reader':
       resourceView(content, state, id, signal, { readerWindow: true }).catch(report);
       break;
-    case 'settings': settingsView(content, state, render, signal, id); break;
-    default: projectsView(content, state, render);
+    case 'settings': {
+      const outcome = settingsView(content, state, render, signal, id);
+      if (outcome?.reused && outcome.categoryChanged) {
+        detailElement = outcome.detailElement;
+      }
+      break;
+    }
+    default:
+      projectsView(content, state, render);
   }
+
+  previousRoute = toRoute;
+  runRouteTransition({
+    content,
+    fromRoute,
+    toRoute,
+    wide,
+    trigger,
+    intent,
+    findReturnTarget: key => findReturnTarget(toRoute, key),
+    detailElement,
+  });
 }
+
+document.getElementById('shell')?.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0) return;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const anchor = event.target?.closest?.('a[href^="#"]');
+  if (!anchor) return;
+  const rawHref = anchor.getAttribute('href') || '';
+  const targetHash = normalizeTargetHash(anchor.hash || rawHref);
+  if (targetHash.startsWith('#resource/') || targetHash.startsWith('#reader/')) {
+    clearPendingIntent();
+    return;
+  }
+
+  const from = currentRouteObj();
+  let flipKind = '';
+  let flipKey = '';
+  let sourceElement = null;
+
+  if (anchor.closest('.project-card-main') && from.route === 'projects' && targetHash.startsWith('#project/')) {
+    flipKind = 'project-card';
+    flipKey = decodeSegment(targetHash.slice('#project/'.length).split('/')[0]);
+    sourceElement = anchor.closest('.project-card') || anchor;
+  } else if (anchor.closest('.project-back') && from.route === 'project' && targetHash === '#projects') {
+    flipKind = 'project-back';
+    flipKey = from.id;
+    sourceElement = content.querySelector('.project-page') || content.querySelector('.page');
+  } else if (anchor.classList.contains('settings-hub-item') && from.route === 'settings' && !from.id && anchor.dataset.settingsCategory) {
+    flipKind = 'settings-category';
+    flipKey = anchor.dataset.settingsCategory;
+    sourceElement = anchor;
+  } else if (anchor.closest('.settings-subpage .project-back') && from.route === 'settings' && from.id && targetHash === '#settings') {
+    flipKind = 'settings-back';
+    flipKey = from.id;
+    sourceElement = content.querySelector('.settings-subpage') || content.querySelector('.page');
+  }
+
+  if (sourceElement) cancelActiveRouteTransition();
+  clearPendingIntent();
+  pendingNavIntent = {
+    trigger: 'click',
+    targetHash,
+    flipKind,
+    flipKey,
+    sourceRect: captureElementRect(sourceElement),
+    viewport: currentViewportRect(),
+    capturedAt: Date.now(),
+  };
+  pendingIntentTimer = setTimeout(clearPendingIntent, 200);
+});
 
 content.addEventListener('click', event => {
   const resourceLink = event.target.closest('a[href^="#resource/"]');
@@ -202,11 +343,11 @@ try {
       render();
     }, 300);
   });
-  render();
+  render({ trigger: 'initial' });
   addEventListener('hashchange', () => {
     closeModal({ immediate: true });
     scrollTo(0, 0);
-    render();
+    render({ trigger: 'hashchange' });
     if (!document.body.classList.contains('reader-active')) content.focus({ preventScroll: true });
   });
 } catch (error) {

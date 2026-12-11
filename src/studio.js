@@ -938,6 +938,33 @@ export function settingsView(content, state, refresh, signal, rawCategory = '') 
 
   const category = getSettingsCategory(resolved.category);
   const handler = CATEGORY_SECTIONS[category.id] || CATEGORY_SECTIONS.appearance;
+  const existingPage = content.querySelector('.settings-page:not(.settings-subpage)');
+  const existingLayout = existingPage?.querySelector('.settings-layout');
+  const existingDetail = existingLayout?.querySelector('.settings-detail');
+  if (existingLayout && existingDetail) {
+    const head = existingPage.querySelector('.page-heading');
+    if (head) {
+      const existingActions = head.querySelector('.actions');
+      const nextActions = handler.action();
+      if (nextActions) {
+        if (existingActions) existingActions.innerHTML = nextActions;
+        else head.insertAdjacentHTML('beforeend', '<div class="actions">' + nextActions + '</div>');
+      } else {
+        existingActions?.remove();
+      }
+    }
+    for (const item of existingLayout.querySelectorAll('.settings-nav-item')) {
+      if (item.dataset.settingsCategory === category.id) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
+    syncCategorySummaries(content, state);
+    const categoryChanged = existingDetail.dataset.settingsPanel !== category.id;
+    existingDetail.dataset.settingsPanel = category.id;
+    existingDetail.innerHTML = detailHeader(category) + renderCategorySection(category.id, state);
+    bindCategorySection(content, category.id, state, refresh, signal);
+    return { reused: true, categoryChanged, detailElement: existingDetail };
+  }
+
   content.innerHTML = '<div class="page settings-page">'
     + heading('设置', '管理外观、阅读排版、模型接口与本地存储。', handler.action())
     + '<div class="settings-layout">'
@@ -951,4 +978,5 @@ export function settingsView(content, state, refresh, signal, rawCategory = '') 
     + '</div>'
     + '</div>';
   bindCategorySection(content, category.id, state, refresh, signal);
+  return { reused: false, categoryChanged: false, detailElement: content.querySelector('.settings-detail') };
 }

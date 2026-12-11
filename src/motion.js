@@ -1,7 +1,9 @@
-import { isReducedMotion } from './appearance.js';
+import { isReducedMotion, onMotionChange } from './appearance.js';
 import {
+  computeFlipDelta,
   computeRippleGeometry,
   createPresenceState,
+  evaluateFlipEligibility,
   parseCssDurationMs,
 } from './motion-state.js';
 
@@ -246,6 +248,375 @@ export function pulseInPlace(element) {
   );
 }
 
+let activeRouteTransition = null;
+let motionWatcherStop = null;
+
+function readMotionTokens() {
+  const root = document.documentElement;
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(root) : null;
+  const readNum = (name, fallback) => {
+    const val = Number.parseFloat(style?.getPropertyValue(name));
+    return Number.isFinite(val) ? val : fallback;
+  };
+  return {
+    ui: root.dataset.ui || 'winui',
+    durEnter: Math.max(80, Math.round(parseCssDurationMs(style?.getPropertyValue('--motion-dur-enter'), 180))),
+    durSpatial: Math.max(120, Math.round(parseCssDurationMs(style?.getPropertyValue('--motion-dur-spatial'), 260))),
+    easeDecel: style?.getPropertyValue('--ease-decel').trim() || 'cubic-bezier(0.1, 0.9, 0.2, 1)',
+    easeEmphasized: style?.getPropertyValue('--ease-emphasized').trim()
+      || style?.getPropertyValue('--ease-decel').trim()
+      || 'cubic-bezier(0.2, 0, 0, 1)',
+    offsetSm: readNum('--motion-offset-sm', 4),
+    offsetMd: readNum('--motion-offset-md', 8),
+    offsetLg: readNum('--motion-offset-lg', 20),
+  };
+}
+
+export function captureElementRect(element) {
+  if (!element || typeof element.getBoundingClientRect !== 'function') return null;
+  const rect = element.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+export function currentViewportRect() {
+  return {
+    width: Number(window.innerWidth) || 0,
+    height: Number(window.innerHeight) || 0,
+  };
+}
+
+function clampRectToViewport(rect, viewport) {
+  if (!rect || !viewport) return rect;
+  const left = Math.max(0, Math.min(rect.left, viewport.width));
+  const top = Math.max(0, Math.min(rect.top, viewport.height));
+  const right = Math.min(viewport.width, rect.left + rect.width);
+  const bottom = Math.min(viewport.height, rect.top + rect.height);
+  const width = Math.max(1, right - left);
+  const height = Math.max(1, bottom - top);
+  return { left, top, width, height };
+}
+
+function clearTransitionStyles(element) {
+  if (!element) return;
+  element.style.removeProperty('transform');
+  element.style.removeProperty('transform-origin');
+  element.style.removeProperty('opacity');
+  element.style.removeProperty('will-change');
+  element.style.removeProperty('z-index');
+}
+
+function createFlipVeil(rect) {
+  for (const stale of document.querySelectorAll('.flip-container-veil')) stale.remove();
+  const veil = document.createElement('div');
+  veil.className = 'flip-container-veil';
+  veil.setAttribute('aria-hidden', 'true');
+  veil.style.left = rect.left + 'px';
+  veil.style.top = rect.top + 'px';
+  veil.style.width = rect.width + 'px';
+  veil.style.height = rect.height + 'px';
+  document.body.appendChild(veil);
+  return veil;
+}
+
+/**
+ * 立即中断并清理当前正在运行的路由或 FLIP 容器过渡，避免样式残留影响布局或固定定位。
+ */
+export function cancelActiveRouteTransition() {
+  if (activeRouteTransition) {
+    activeRouteTransition.cancel();
+    activeRouteTransition = null;
+  }
+  for (const stale of document.querySelectorAll('.flip-container-veil')) stale.remove();
+}
+
+function trackRouteAnimations({ animations = [], elements = [], page = null, veil = null }) {
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const anim of animations) {
+      try { anim?.cancel(); } catch { /* ignore */ }
+    }
+    veil?.remove();
+    for (const element of elements) clearTransitionStyles(element);
+    if (page?.isConnected && page.dataset.routeTransition && page.dataset.routeTransition !== 'none') {
+      page.dataset.routeTransition = 'settled';
+    }
+    if (activeRouteTransition === handle) activeRouteTransition = null;
+  };
+  const handle = { cancel: cleanup };
+  activeRouteTransition = handle;
+
+  const validAnimations = animations.filter(Boolean);
+  if (!validAnimations.length) {
+    cleanup();
+    return handle;
+  }
+  Promise.all(validAnimations.map(anim => anim.finished.catch(() => {}))).then(() => {
+    if (activeRouteTransition === handle) cleanup();
+  });
+  return handle;
+}
+
+function runFlipExpand({ page, sourceRect, targetRect, viewport, tokens }) {
+  if (typeof page?.animate !== 'function') return false;
+  const delta = computeFlipDelta(sourceRect, targetRect, viewport);
+  if (!delta || delta.isNoop) return false;
+
+  page.dataset.routeTransition = 'flip';
+  const veil = createFlipVeil(sourceRect);
+  const targetH = Math.min(targetRect.height, Math.max(viewport.height, sourceRect.height));
+  const veilDx = targetRect.left - sourceRect.left;
+  const veilDy = targetRect.top - sourceRect.top;
+  const veilSx = targetRect.width / Math.max(1, sourceRect.width);
+  const veilSy = targetH / Math.max(1, sourceRect.height);
+
+  veil.style.transformOrigin = 'top left';
+  veil.style.willChange = 'transform, opacity';
+  const veilAnim = typeof veil.animate === 'function'
+    ? veil.animate(
+      [
+        { transform: 'none', opacity: 0.94 },
+        {
+          transform: 'translate(' + veilDx + 'px, ' + veilDy + 'px) scale(' + veilSx + ', ' + veilSy + ')',
+          opacity: 0,
+        },
+      ],
+      { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
+    )
+    : null;
+
+  page.style.transformOrigin = 'top left';
+  page.style.willChange = 'transform, opacity';
+  const pageAnim = page.animate(
+    [
+      { opacity: 0.25, transform: delta.transform },
+      { opacity: 1, transform: 'none' },
+    ],
+    { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
+  );
+
+  trackRouteAnimations({
+    animations: [veilAnim, pageAnim],
+    elements: [page],
+    page,
+    veil,
+  });
+  return true;
+}
+
+function runFlipCollapse({ page, targetElement, sourceRect, targetRect, viewport, tokens }) {
+  if (typeof targetElement?.animate !== 'function') return false;
+  const clampedSource = clampRectToViewport(sourceRect, viewport);
+  if (!clampedSource || !targetRect) return false;
+
+  if (page) page.dataset.routeTransition = 'flip-back';
+  const veil = createFlipVeil(clampedSource);
+  const veilDx = targetRect.left - clampedSource.left;
+  const veilDy = targetRect.top - clampedSource.top;
+  const veilSx = targetRect.width / Math.max(1, clampedSource.width);
+  const veilSy = targetRect.height / Math.max(1, clampedSource.height);
+
+  veil.style.transformOrigin = 'top left';
+  veil.style.willChange = 'transform, opacity';
+  const veilAnim = typeof veil.animate === 'function'
+    ? veil.animate(
+      [
+        { transform: 'none', opacity: 0.85 },
+        {
+          transform: 'translate(' + veilDx + 'px, ' + veilDy + 'px) scale(' + veilSx + ', ' + veilSy + ')',
+          opacity: 0,
+        },
+      ],
+      { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
+    )
+    : null;
+
+  const pageAnim = typeof page?.animate === 'function'
+    ? page.animate(
+      [{ opacity: 0.45 }, { opacity: 1 }],
+      { duration: Math.round(tokens.durSpatial * 0.85), easing: tokens.easeDecel },
+    )
+    : null;
+
+  const sourceCenterX = clampedSource.left + clampedSource.width / 2;
+  const sourceCenterY = clampedSource.top + clampedSource.height / 2;
+  const targetCenterX = targetRect.left + targetRect.width / 2;
+  const targetCenterY = targetRect.top + targetRect.height / 2;
+  const cardDx = Math.round((sourceCenterX - targetCenterX) * 0.35 * 100) / 100;
+  const cardDy = Math.round((sourceCenterY - targetCenterY) * 0.35 * 100) / 100;
+  const cardScale = tokens.ui === 'md3' ? 1.08 : 1.04;
+
+  targetElement.style.transformOrigin = 'center center';
+  targetElement.style.willChange = 'transform, opacity';
+  targetElement.style.zIndex = '2';
+  const cardAnim = targetElement.animate(
+    [
+      { opacity: 0.55, transform: 'translate(' + cardDx + 'px, ' + cardDy + 'px) scale(' + cardScale + ')' },
+      { opacity: 1, transform: 'none' },
+    ],
+    { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
+  );
+
+  trackRouteAnimations({
+    animations: [veilAnim, pageAnim, cardAnim],
+    elements: [page, targetElement].filter(Boolean),
+    page,
+    veil,
+  });
+  return true;
+}
+
+function runFallbackTransition({ page, detailElement, fallback, kind, tokens }) {
+  if (fallback === 'detail-fade') {
+    if (!detailElement || typeof detailElement.animate !== 'function') {
+      return { mode: 'none', reason: 'no-detail-element' };
+    }
+    detailElement.style.willChange = 'transform, opacity';
+    const anim = detailElement.animate(
+      [
+        { opacity: 0, transform: 'translateY(' + tokens.offsetSm + 'px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: tokens.durEnter, easing: tokens.easeDecel },
+    );
+    trackRouteAnimations({ animations: [anim], elements: [detailElement] });
+    return { mode: 'detail-fade', kind };
+  }
+
+  if (!page) return { mode: 'none', kind };
+  if (kind === 'initial') {
+    // 首次加载沿用 CSS .page 默认 page-in，避免首屏等待 JS 后才补动画。
+    return { mode: 'initial', kind };
+  }
+  if (fallback === 'none' || kind === 'refresh') {
+    page.dataset.routeTransition = 'none';
+    return { mode: 'none', kind };
+  }
+
+  if (typeof page.animate !== 'function') {
+    page.dataset.routeTransition = 'settled';
+    return { mode: 'none', kind };
+  }
+
+  const isMd3 = tokens.ui === 'md3';
+  const slideOffset = isMd3 ? tokens.offsetLg : tokens.offsetMd;
+  const duration = fallback === 'push' && isMd3 ? tokens.durSpatial : tokens.durEnter;
+  let fromFrame;
+  if (fallback === 'push') {
+    page.dataset.routeTransition = 'push';
+    fromFrame = { opacity: 0, transform: 'translateX(' + slideOffset + 'px)' };
+  } else if (fallback === 'pop') {
+    page.dataset.routeTransition = 'pop';
+    fromFrame = { opacity: 0, transform: 'translateX(-' + slideOffset + 'px)' };
+  } else {
+    page.dataset.routeTransition = 'fade';
+    fromFrame = { opacity: 0, transform: 'translateY(' + tokens.offsetSm + 'px)' };
+  }
+
+  page.style.willChange = 'transform, opacity';
+  const anim = page.animate(
+    [fromFrame, { opacity: 1, transform: 'none' }],
+    { duration, easing: tokens.easeDecel },
+  );
+  trackRouteAnimations({ animations: [anim], elements: [page], page });
+  return { mode: fallback, kind };
+}
+
+/**
+ * 协调路由切换的 FLIP 容器转场与方向/淡入降级过渡，保证可中断且不残留内联变换。
+ */
+export function runRouteTransition({
+  content,
+  fromRoute = null,
+  toRoute = null,
+  wide = false,
+  trigger = 'hashchange',
+  intent = null,
+  findReturnTarget = null,
+  detailElement = null,
+} = {}) {
+  cancelActiveRouteTransition();
+  const page = content?.querySelector?.('.page') || null;
+  const reduced = isReducedMotion();
+  const viewport = currentViewportRect();
+
+  const isExpandFlip = intent?.flipKind === 'project-card' || intent?.flipKind === 'settings-category';
+  const isReturnFlip = intent?.flipKind === 'project-back' || intent?.flipKind === 'settings-back';
+  const returnTarget = isReturnFlip && typeof findReturnTarget === 'function'
+    ? findReturnTarget(intent.flipKey)
+    : null;
+  const flipTargetElement = isReturnFlip ? returnTarget : isExpandFlip ? page : null;
+  const targetRect = captureElementRect(flipTargetElement);
+
+  const decision = evaluateFlipEligibility({
+    reducedMotion: reduced,
+    trigger,
+    fromRoute,
+    toRoute,
+    wide,
+    intent,
+    sourceRect: intent?.sourceRect || null,
+    targetRect,
+    viewport,
+  });
+
+  if (reduced) {
+    if (page && decision.kind !== 'initial') page.dataset.routeTransition = 'none';
+    return { mode: 'reduced', reason: decision.reason, kind: decision.kind };
+  }
+
+  const tokens = readMotionTokens();
+  if (decision.eligible) {
+    const started = isExpandFlip
+      ? runFlipExpand({
+        page,
+        sourceRect: intent.sourceRect,
+        targetRect,
+        viewport,
+        tokens,
+      })
+      : runFlipCollapse({
+        page,
+        targetElement: returnTarget,
+        sourceRect: intent.sourceRect,
+        targetRect,
+        viewport,
+        tokens,
+      });
+    if (started) {
+      return {
+        mode: 'flip',
+        flipPair: decision.flipPair,
+        direction: decision.direction,
+        kind: decision.kind,
+      };
+    }
+  }
+
+  return {
+    ...runFallbackTransition({
+      page,
+      detailElement,
+      fallback: decision.fallback,
+      kind: decision.kind,
+      tokens,
+    }),
+    reason: decision.reason,
+  };
+}
+
 export function initMotionInteractions() {
   attachMd3Ripple(document);
+  if (!motionWatcherStop) {
+    motionWatcherStop = onMotionChange(snapshot => {
+      if (snapshot?.motion === 'reduce') cancelActiveRouteTransition();
+    });
+  }
 }
