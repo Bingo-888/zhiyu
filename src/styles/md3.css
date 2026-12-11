@@ -106,7 +106,7 @@ html[data-ui="md3"][data-motion="standard"] dialog[open][data-dialog-state="clos
     animation: md3-sheet-in var(--motion-dur-spatial) var(--ease-decel);
   }
 
-  html[data-ui="md3"][data-motion="standard"] dialog[open]::backdrop {
+  html[data-ui="md3"][data-motion="standard"] dialog[open]:not([data-dialog-state="closing"])::backdrop {
     animation-duration: var(--motion-dur-spatial, 320ms);
   }
 

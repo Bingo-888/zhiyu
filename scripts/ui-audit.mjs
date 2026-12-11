@@ -1001,7 +1001,9 @@ async function auditBasicMotion(page, spec, matrix) {
         openDuringExit: Boolean(dialog?.open),
         stateDuringExit: dialog?.dataset.dialogState || '',
         animName: style?.animationName || '',
+        animDuration: style?.animationDuration || '',
         backdropAnim: backdropStyle?.animationName || '',
+        backdropDuration: backdropStyle?.animationDuration || '',
       };
     });
     if (!exitInfo.openDuringExit || exitInfo.stateDuringExit !== 'closing') {
@@ -1017,6 +1019,10 @@ async function auditBasicMotion(page, spec, matrix) {
     }
     if (!exitInfo.backdropAnim.includes('backdrop-out')) {
       reportFailure(matrix, '基础动效: 背景遮罩应同步播放 backdrop-out，实际 ' + exitInfo.backdropAnim);
+    }
+    if (exitInfo.backdropDuration !== exitInfo.animDuration) {
+      reportFailure(matrix, '基础动效: 背景遮罩退场时长应与对话框同步（dialog='
+        + exitInfo.animDuration + ', backdrop=' + exitInfo.backdropDuration + '）');
     }
     await page.waitForFunction(() => !document.getElementById('dialog')?.open, null, { timeout: 3000 })
       .catch(() => reportFailure(matrix, '基础动效: 对话框退场后未关闭'));

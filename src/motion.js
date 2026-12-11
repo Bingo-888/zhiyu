@@ -16,6 +16,8 @@ const RIPPLE_SELECTOR = [
 
 const initializedRoots = new WeakSet();
 
+const EXIT_TIMEOUT_BUFFER_MS = 60;
+
 /**
  * 为可进退场的 DOM 元素提供可中断的退场收尾控制（先播退场动画，完成后再卸载/关闭）。
  */
@@ -26,7 +28,6 @@ export function createExitController(
     openValue = 'open',
     closingValue = 'closing',
     fallbackMs = 220,
-    timeoutBufferMs = 60,
   } = {},
 ) {
   const presence = createPresenceState();
@@ -52,7 +53,7 @@ export function createExitController(
       }
       return result;
     },
-    exit({ immediate = false, onBeforeExit, onComplete } = {}) {
+    exit({ immediate = false, onComplete } = {}) {
       const reduced = Boolean(immediate || isReducedMotion());
       const decision = presence.requestExit({ immediate: reduced });
       if (decision.action === 'noop') {
@@ -67,7 +68,6 @@ export function createExitController(
       }
 
       clearPending();
-      onBeforeExit?.();
       if (!element || !element.isConnected) {
         presence.finishExit(decision.token);
         onComplete?.();
@@ -129,7 +129,7 @@ export function createExitController(
         cleanupPending = abortPending;
         element.addEventListener('animationend', onAnimationEnd);
         element.addEventListener('animationcancel', onAnimationEnd);
-        timer = setTimeout(finish, Math.ceil(totalMs) + timeoutBufferMs);
+        timer = setTimeout(finish, Math.ceil(totalMs) + EXIT_TIMEOUT_BUFFER_MS);
       });
 
       return inFlightPromise;
@@ -223,6 +223,27 @@ export function attachMd3Ripple(root = document) {
     }
     spawnMd3Ripple(target, { clientX: event.clientX, clientY: event.clientY }, 'pointer');
   }, { capture: true, passive: true });
+}
+
+/**
+ * 在元素已可见时基于语义动效令牌执行一次克制的原地刷新过渡。
+ */
+export function pulseInPlace(element) {
+  if (!element || isReducedMotion() || typeof element.animate !== 'function') return null;
+  const rootStyle = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+  const duration = Math.max(
+    80,
+    Math.round(parseCssDurationMs(rootStyle?.getPropertyValue('--motion-dur-state'), 120)),
+  );
+  const easing = rootStyle?.getPropertyValue('--ease-standard').trim() || 'cubic-bezier(0.2, 0, 0, 1)';
+  const scale = Number.parseFloat(rootStyle?.getPropertyValue('--motion-scale-enter')) || 0.985;
+  return element.animate(
+    [
+      { opacity: 0.72, transform: 'scale(' + scale + ')' },
+      { opacity: 1, transform: 'none' },
+    ],
+    { duration, easing },
+  );
 }
 
 export function initMotionInteractions() {

@@ -1,5 +1,4 @@
-import { isReducedMotion } from './appearance.js';
-import { createExitController } from './motion.js';
+import { createExitController, pulseInPlace } from './motion.js';
 
 let modalSequence = 0;
 
@@ -119,13 +118,17 @@ function ensureToastController() {
   return toast;
 }
 
-function hideToast({ immediate = false } = {}) {
-  const toast = ensureToastController();
-  if (!toast) return;
+function resetToastSchedule() {
   clearTimeout(noticeTimer);
   noticeTimer = 0;
   toastUpdateAnimation?.cancel();
   toastUpdateAnimation = null;
+}
+
+function hideToast({ immediate = false } = {}) {
+  const toast = ensureToastController();
+  if (!toast) return;
+  resetToastSchedule();
   if (!toast.textContent) {
     toastController.cancel();
     toast.classList.remove('error');
@@ -149,25 +152,15 @@ export function notice(message, error = false) {
     return;
   }
   const wasOpen = Boolean(toast.textContent.trim()) && toastController.state() === 'open';
-  clearTimeout(noticeTimer);
-  noticeTimer = 0;
-  toastUpdateAnimation?.cancel();
-  toastUpdateAnimation = null;
+  resetToastSchedule();
   toast.classList.toggle('error', Boolean(error));
   toast.textContent = text;
   if (wasOpen) {
-    if (!isReducedMotion() && typeof toast.animate === 'function') {
-      toastUpdateAnimation = toast.animate(
-        [
-          { opacity: 0.72, transform: 'scale(0.985)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-      );
-      toastUpdateAnimation.finished?.catch(() => {}).finally(() => {
-        toastUpdateAnimation = null;
-      });
-    }
+    const anim = pulseInPlace(toast);
+    toastUpdateAnimation = anim;
+    anim?.finished?.catch(() => {}).finally(() => {
+      if (toastUpdateAnimation === anim) toastUpdateAnimation = null;
+    });
   } else {
     toastController.enter();
   }

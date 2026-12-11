@@ -95,9 +95,6 @@ export function createPresenceState() {
     state() {
       return current;
     },
-    token() {
-      return token;
-    },
     enter() {
       const interruptedExit = current === 'exiting';
       token += 1;

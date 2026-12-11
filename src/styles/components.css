@@ -94,8 +94,7 @@
   line-height: 1.2;
   text-decoration: none;
   transition: background-color var(--motion-dur-state) var(--ease-standard),
-    color var(--motion-dur-state) var(--ease-standard),
-    transform var(--motion-dur-micro) var(--ease-standard);
+    color var(--motion-dur-state) var(--ease-standard);
 }
 
 .nav-link:hover {
@@ -1062,13 +1061,14 @@ dialog {
 }
 
 dialog::backdrop {
-  background: var(--scrim, rgba(0, 0, 0, .32));
+  background: var(--scrim);
 }
 
 dialog[data-dialog-state="closing"] {
   pointer-events: none;
 }
 
+/* Chrome 107 ::backdrop 不继承根变量时的兜底时长与曲线 */
 html[data-motion="standard"] dialog[open]::backdrop {
   animation: backdrop-in var(--motion-dur-enter, 180ms) var(--ease-decel, cubic-bezier(.1, .9, .2, 1)) both;
 }
