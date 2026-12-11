@@ -4,6 +4,7 @@ import {
   computeRippleGeometry,
   createPresenceState,
   evaluateFlipEligibility,
+  flipPairMode,
   parseCssDurationMs,
 } from './motion-state.js';
 
@@ -364,33 +365,46 @@ function trackRouteAnimations({ animations = [], elements = [], page = null, vei
   return handle;
 }
 
-function runFlipExpand({ page, sourceRect, targetRect, viewport, tokens }) {
-  if (typeof page?.animate !== 'function') return false;
-  const delta = computeFlipDelta(sourceRect, targetRect, viewport);
-  if (!delta || delta.isNoop) return false;
-
-  page.dataset.routeTransition = 'flip';
-  const veil = createFlipVeil(sourceRect);
-  const targetH = Math.min(targetRect.height, Math.max(viewport.height, sourceRect.height));
-  const veilDx = targetRect.left - sourceRect.left;
-  const veilDy = targetRect.top - sourceRect.top;
-  const veilSx = targetRect.width / Math.max(1, sourceRect.width);
-  const veilSy = targetH / Math.max(1, sourceRect.height);
+function animateFlipVeil({ fromRect, toRect, initialOpacity = 0.9, tokens }) {
+  const veil = createFlipVeil(fromRect);
+  const dx = toRect.left - fromRect.left;
+  const dy = toRect.top - fromRect.top;
+  const sx = toRect.width / Math.max(1, fromRect.width);
+  const sy = toRect.height / Math.max(1, fromRect.height);
 
   veil.style.transformOrigin = 'top left';
   veil.style.willChange = 'transform, opacity';
-  const veilAnim = typeof veil.animate === 'function'
+  const anim = typeof veil.animate === 'function'
     ? veil.animate(
       [
-        { transform: 'none', opacity: 0.94 },
+        { transform: 'none', opacity: initialOpacity },
         {
-          transform: 'translate(' + veilDx + 'px, ' + veilDy + 'px) scale(' + veilSx + ', ' + veilSy + ')',
+          transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(' + sx + ', ' + sy + ')',
           opacity: 0,
         },
       ],
       { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
     )
     : null;
+  return { veil, anim };
+}
+
+function runFlipExpand({ page, sourceRect, targetRect, viewport, tokens }) {
+  if (typeof page?.animate !== 'function') return false;
+  const delta = computeFlipDelta(sourceRect, targetRect, viewport);
+  if (!delta || delta.isNoop) return false;
+
+  page.dataset.routeTransition = 'flip';
+  const clampedTarget = {
+    ...targetRect,
+    height: Math.min(targetRect.height, Math.max(viewport.height, sourceRect.height)),
+  };
+  const { veil, anim: veilAnim } = animateFlipVeil({
+    fromRect: sourceRect,
+    toRect: clampedTarget,
+    initialOpacity: 0.94,
+    tokens,
+  });
 
   page.style.transformOrigin = 'top left';
   page.style.willChange = 'transform, opacity';
@@ -417,26 +431,12 @@ function runFlipCollapse({ page, targetElement, sourceRect, targetRect, viewport
   if (!clampedSource || !targetRect) return false;
 
   if (page) page.dataset.routeTransition = 'flip-back';
-  const veil = createFlipVeil(clampedSource);
-  const veilDx = targetRect.left - clampedSource.left;
-  const veilDy = targetRect.top - clampedSource.top;
-  const veilSx = targetRect.width / Math.max(1, clampedSource.width);
-  const veilSy = targetRect.height / Math.max(1, clampedSource.height);
-
-  veil.style.transformOrigin = 'top left';
-  veil.style.willChange = 'transform, opacity';
-  const veilAnim = typeof veil.animate === 'function'
-    ? veil.animate(
-      [
-        { transform: 'none', opacity: 0.85 },
-        {
-          transform: 'translate(' + veilDx + 'px, ' + veilDy + 'px) scale(' + veilSx + ', ' + veilSy + ')',
-          opacity: 0,
-        },
-      ],
-      { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
-    )
-    : null;
+  const { veil, anim: veilAnim } = animateFlipVeil({
+    fromRect: clampedSource,
+    toRect: targetRect,
+    initialOpacity: 0.85,
+    tokens,
+  });
 
   const pageAnim = typeof page?.animate === 'function'
     ? page.animate(
@@ -547,8 +547,9 @@ export function runRouteTransition({
   const reduced = isReducedMotion();
   const viewport = currentViewportRect();
 
-  const isExpandFlip = intent?.flipKind === 'project-card' || intent?.flipKind === 'settings-category';
-  const isReturnFlip = intent?.flipKind === 'project-back' || intent?.flipKind === 'settings-back';
+  const flipMode = flipPairMode(intent?.flipKind);
+  const isExpandFlip = flipMode === 'expand';
+  const isReturnFlip = flipMode === 'collapse';
   const returnTarget = isReturnFlip && typeof findReturnTarget === 'function'
     ? findReturnTarget(intent.flipKey)
     : null;

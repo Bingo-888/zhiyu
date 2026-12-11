@@ -293,11 +293,21 @@ export function routeTransitionKind(fromRoute, toRoute, { wide = false } = {}) {
   return { kind: 'top-level', direction: 'none', fallback: 'fade', flipPair: null };
 }
 
+export const FLIP_PAIRS = Object.freeze({
+  'project-card': Object.freeze({ mode: 'expand', keySource: 'to' }),
+  'project-back': Object.freeze({ mode: 'collapse', keySource: 'from' }),
+  'settings-category': Object.freeze({ mode: 'expand', keySource: 'to' }),
+  'settings-back': Object.freeze({ mode: 'collapse', keySource: 'from' }),
+});
+
+export function flipPairMode(flipPair) {
+  return FLIP_PAIRS[flipPair]?.mode || '';
+}
+
 function expectedFlipKey(flipPair, fromRoute, toRoute) {
-  if (flipPair === 'project-card') return toRoute?.id || '';
-  if (flipPair === 'project-back') return fromRoute?.id || '';
-  if (flipPair === 'settings-category') return toRoute?.id || '';
-  if (flipPair === 'settings-back') return fromRoute?.id || '';
+  const source = FLIP_PAIRS[flipPair]?.keySource;
+  if (source === 'to') return toRoute?.id || '';
+  if (source === 'from') return fromRoute?.id || '';
   return '';
 }
 
