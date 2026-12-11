@@ -561,16 +561,18 @@ async function browse(page, destination) {
     await tabs.dispose();
   }
 
-  await checkOutlineOrder();
   const outlineHash = await page.evaluate(() => location.hash);
   async function setOutlineMotion(mode) {
+    const systemReduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
     await page.locator('#content [data-motion-mode="' + mode + '"]').click();
-    await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
-      mode === 'reduce' ? 'reduce' : 'standard');
+    const expected = mode === 'reduce' || (mode === 'auto' && systemReduced) ? 'reduce' : 'standard';
+    await page.waitForFunction(motion => document.documentElement.dataset.motion === motion, expected);
     await page.evaluate(hash => { location.hash = hash; }, outlineHash);
     await toggleChapter(true).waitFor();
   }
+  await setOutlineMotion('standard');
+  await checkOutlineOrder();
   await setOutlineMotion('reduce');
   await checkOutlineOrder();
   await setOutlineMotion('auto');
@@ -754,7 +756,27 @@ async function browse(page, destination) {
   await autoDialog.getByRole('button', { name: '创建', exact: true }).click();
   await autoDialog.waitFor({ state: 'hidden' });
   await page.locator('.outline-task-point', { hasText: '阅读讲义全部' }).waitFor();
+  async function watchProgressWidth(label) {
+    await page.evaluate(label => {
+      const onTransition = event => {
+        const bar = event.target.parentElement;
+        if (event.propertyName !== 'width' || bar?.getAttribute('aria-label') !== label) return;
+        bar.dataset.smokeWidthTransition = 'true';
+        document.removeEventListener('transitionrun', onTransition);
+      };
+      document.addEventListener('transitionrun', onTransition);
+    }, label);
+    return () => page.getByRole('progressbar', { name: label, exact: true })
+      .and(page.locator('[data-smoke-width-transition]')).waitFor();
+  }
+  let waitForHomeProgress;
   let readerPage = await openSourceReader(/阅读测试/, 'pdf');
+  if (destination === 'browser' && readerPage !== page) {
+    await page.getByRole('link', { name: '首页', exact: true }).click();
+    const label = projectName + ' 总体进度';
+    await page.getByRole('progressbar', { name: label }).waitFor();
+    waitForHomeProgress = await watchProgressWidth(label);
+  }
   await waitReaderReady(readerPage);
   await readerPage.waitForFunction(() => /第 \d+ \/ 2 页/.test(
     document.querySelector('[data-reader-page]')?.textContent || ''));
@@ -1014,6 +1036,7 @@ async function browse(page, destination) {
     };
     open.onerror = () => resolve(false);
   }), undefined, '等待阅读完成任务点超时');
+  await waitForHomeProgress?.();
   // 全文搜索：结果分页列出，点击第一条跳回第 1 页。
   readerNav = await readerTab(readerPage, 'nav', 'toc');
   await readerNav.getByLabel('搜索 PDF 全文').fill('A test');
@@ -1070,8 +1093,11 @@ async function browse(page, destination) {
   const wrongDeckDialog = page.getByRole('dialog');
   await wrongDeckDialog.getByLabel('任务点类型').selectOption({ label: '牌组' });
   await wrongDeckDialog.getByLabel('任务点名称').fill('错题牌组');
+  const waitForChapterProgress = destination === 'browser'
+    ? await watchProgressWidth('第一章 行列式 章节进度') : null;
   await wrongDeckDialog.getByRole('button', { name: '创建', exact: true }).click();
   await wrongDeckDialog.waitFor({ state: 'hidden' });
+  await waitForChapterProgress?.();
   await page.locator('.outline-task-point', { hasText: '错题牌组' }).waitFor();
 
   // 测验任务点：创建时自动生成测验，添加三种题型后作答、提交判分并记录成绩。

@@ -93,11 +93,13 @@ export function iconButton(label, glyph, attributes = '', className = '') {
     + '" title="' + html(label) + '">' + icon(glyph) + '</button>';
 }
 
-export function progressBar(value, label) {
+export function progressBar(value, label, key = null) {
   const percent = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
   return '<span class="progress" role="progressbar" aria-label="' + html(label)
     + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + percent
-    + '" aria-valuetext="' + percent + '%"><span style="width: ' + percent + '%"></span></span>';
+    + '" aria-valuetext="' + percent + '%"'
+    + (key === null ? '' : ' data-progress-key="' + html(key) + '"')
+    + '><span style="width: ' + percent + '%"></span></span>';
 }
 
 let noticeTimer = 0;

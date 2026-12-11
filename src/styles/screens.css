@@ -1242,8 +1242,13 @@ input[type="range"].setting-slider:focus {
   transition: visibility 0s var(--motion-dur-spatial);
 }
 
-html[data-motion="reduce"] .outline-branch[data-collapsed] > div {
-  transition-delay: 0s;
+html[data-motion="reduce"] :is(
+  .outline-branch,
+  .outline-branch[data-collapsed] > div,
+  .outline-toggle .icon,
+  [data-progress-key] > span
+) {
+  transition-property: none;
 }
 
 .outline-index {

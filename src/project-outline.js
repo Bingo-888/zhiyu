@@ -16,6 +16,7 @@ import {
   formatSeconds,
   outlineStats,
   parseTimeInput,
+  sortOrdered,
   taskPointTypeLabel,
 } from './outline.js';
 import { executeProjectOperation } from './project-store.js';
@@ -315,7 +316,7 @@ function chapterMarkup(node, path, context, state) {
     + '<div class="outline-main">'
     + '<strong class="outline-title">' + html(chapter.title) + '</strong>'
     + '<span class="outline-meta">' + html(meta) + '</span>'
-    + (progress.total ? progressBar(progress.percent, chapter.title + ' 章节进度') : '')
+    + (progress.total ? progressBar(progress.percent, chapter.title + ' 章节进度', 'chapter:' + chapter.id) : '')
     + '</div>'
     + '<div class="outline-actions">' + chapterActions(chapter) + '</div>'
     + '</div>'
@@ -623,61 +624,63 @@ export function openDeleteTaskPointModal(taskPoint, state, refresh) {
   );
 }
 
-function chapterIndex(item) {
+function chapterNumberLabel(item) {
   return item.querySelector(':scope > .outline-row .outline-index');
 }
 
-function renumberChapter(item, number) {
-  chapterIndex(item).textContent = number;
+function renumberChapter(item, path) {
+  chapterNumberLabel(item).textContent = path.join('.');
   const children = item.querySelectorAll(':scope > .outline-branch > div > .outline-children > li');
-  children.forEach((child, index) => renumberChapter(child, number + '.' + (index + 1)));
+  children.forEach((child, index) => renumberChapter(child, [...path, index + 1]));
 }
 
-async function moveOutlineItem(state, button, scope, refreshIfReplaced) {
+async function moveOutlineItem(state, button, scope, rowAnimations, findMountedItem) {
   if (pendingMoves.has(state)) return;
   const { moveChapter: chapterId, moveTaskPoint: taskPointId, direction } = button.dataset;
-  const item = button.closest(chapterId ? '.outline-chapter' : '.outline-task-point');
+  const key = chapterId ? 'data-chapter' : 'data-task-point';
   pendingMoves.add(state);
   try {
     await executeProjectOperation(state, chapterId
       ? { type: 'chapter.move', chapterId, direction }
       : { type: 'taskPoint.move', taskPointId, direction });
-    if (!item.isConnected) {
-      refreshIfReplaced();
-      return;
-    }
+    const item = findMountedItem(key, chapterId ?? taskPointId);
+    if (!item) return;
 
-    const sibling = direction === 'up' ? item.previousElementSibling : item.nextElementSibling;
-    const animate = !scope.reduced();
-    const pair = [item, sibling];
-    const first = animate ? pair.map(row => row.getBoundingClientRect().top) : [];
-    scope.cancel();
-    const focused = document.activeElement;
     const list = item.parentElement;
-    // 移动整个章节分支，保留子章节的展开状态与事件绑定。
-    list.insertBefore(...(direction === 'up' ? pair : [sibling, item]));
-    if (chapterId) {
-      const number = chapterIndex(item).textContent;
-      renumberChapter(item, chapterIndex(sibling).textContent);
-      renumberChapter(sibling, number);
-    }
+    const rows = [...list.children];
+    const byId = new Map(rows.map(row => [row.getAttribute(key), row]));
+    const records = chapterId ? state.chapters : state.taskPoints;
+    // 资料残留的无父章节也会显示在目录根层，按提交后的顺序同步整个同级列表。
+    const ordered = sortOrdered(records.filter(record => byId.has(record.id))).map(record => byId.get(record.id));
+    if (!ordered.some((row, index) => row !== rows[index])) return;
+    const animate = !scope.reduced();
+    const first = animate ? rows.map(row => row.getBoundingClientRect().top) : [];
+    for (const row of rows) rowAnimations.get(row)?.cancel();
+    const focused = document.activeElement;
+    const parentPath = chapterId ? chapterNumberLabel(item).textContent.split('.').slice(0, -1) : [];
+    ordered.forEach((row, index) => {
+      if (row !== list.children[index]) list.insertBefore(row, list.children[index]);
+      if (chapterId && row !== rows[index]) renumberChapter(row, [...parentPath, index + 1]);
+    });
     if (list.contains(focused) && document.activeElement !== focused) {
       focused.focus({ preventScroll: true });
     }
 
     if (!animate) return;
     const { durSpatial, easeStandard } = scope.tokens();
-    const offsets = pair.map((row, index) => first[index] - row.getBoundingClientRect().top);
-    pair.forEach((row, index) => {
+    const offsets = rows.map((row, index) => first[index] - row.getBoundingClientRect().top);
+    rows.forEach((row, index) => {
       const offset = offsets[index];
-      if (offset) scope.animate(row, [{ transform: 'translateY(' + offset + 'px)' }, { transform: 'none' }],
-        { duration: durSpatial, easing: easeStandard });
+      if (offset) rowAnimations.set(row, scope.animate(row,
+        [{ transform: 'translateY(' + offset + 'px)' }, { transform: 'none' }],
+        { duration: durSpatial, easing: easeStandard }));
     });
-    scope.animate(item.firstElementChild, [
+    rowAnimations.get(item.firstElementChild)?.cancel();
+    rowAnimations.set(item.firstElementChild, scope.animate(item.firstElementChild, [
       { backgroundColor: 'transparent' },
       { backgroundColor: 'var(--accent-soft)', offset: 0.5 },
       { backgroundColor: 'transparent' },
-    ], { duration: durSpatial * 2, easing: easeStandard });
+    ], { duration: durSpatial * 2, easing: easeStandard }));
   } catch (error) {
     report(error);
   } finally {
@@ -685,33 +688,36 @@ async function moveOutlineItem(state, button, scope, refreshIfReplaced) {
   }
 }
 
-export function bindProjectOutline(root, project, state, refresh, signal) {
+export function bindProjectOutline(root, project, state, refresh, { signal, onMove } = {}) {
   if (!root) return;
   const scope = createMotionScope(signal);
-  const refreshIfReplaced = () => {
+  const rowAnimations = new WeakMap();
+  const findMountedItem = (key, id) => {
     const shell = root.querySelector('[data-project-shell]');
-    if (shell?.dataset.projectShell === project.id && shell.querySelector('[data-project-tab="outline"]')) {
-      refresh();
-    }
+    if (shell?.dataset.projectShell !== project.id) return null;
+    onMove?.(shell);
+    return root.querySelector('[data-project-tab="outline"] [' + key + '="' + CSS.escape(id) + '"]');
   };
   for (const button of root.querySelectorAll('[data-outline-toggle]')) {
     button.onclick = () => {
       const row = button.closest('.outline-chapter');
-      const chapter = chapterOf(state, row.dataset.chapter);
+      const title = row.querySelector(':scope > .outline-row .outline-title').textContent;
       const branch = row.querySelector(':scope > .outline-branch');
-      const expanded = branch.inert;
+      const willExpand = branch.inert;
+      const { chapter: chapterId } = row.dataset;
       let collapsed = collapsedChapters.get(project.id);
-      if (expanded) {
-        collapsed?.delete(chapter.id);
+      if (willExpand) {
+        collapsed?.delete(chapterId);
         if (!collapsed?.size) collapsedChapters.delete(project.id);
       } else {
         if (!collapsed) collapsedChapters.set(project.id, collapsed = new Set());
-        collapsed.add(chapter.id);
+        collapsed.add(chapterId);
+        if (branch.contains(document.activeElement)) button.focus({ preventScroll: true });
       }
-      branch.inert = !expanded;
-      branch.toggleAttribute('data-collapsed', !expanded);
-      const label = collapseLabel(chapter.title, expanded);
-      button.setAttribute('aria-expanded', String(expanded));
+      branch.inert = !willExpand;
+      branch.toggleAttribute('data-collapsed', !willExpand);
+      const label = collapseLabel(title, willExpand);
+      button.setAttribute('aria-expanded', String(willExpand));
       button.setAttribute('aria-label', label);
       button.title = label;
     };
@@ -738,7 +744,7 @@ export function bindProjectOutline(root, project, state, refresh, signal) {
     };
   }
   for (const button of root.querySelectorAll('[data-move-chapter], [data-move-task-point]')) {
-    button.onclick = () => moveOutlineItem(state, button, scope, refreshIfReplaced);
+    button.onclick = () => moveOutlineItem(state, button, scope, rowAnimations, findMountedItem);
   }
   for (const button of root.querySelectorAll('[data-delete-chapter]')) {
     button.onclick = () => {

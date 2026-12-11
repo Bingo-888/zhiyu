@@ -84,7 +84,7 @@ function renderHomeTab(project, state, summary, encodedId) {
     + '<span class="tile sm">' + icon('folder') + '</span>'
     + '<div><h2>项目进度</h2><p>' + html(taskStatus) + ' · 最近活动：' + html(summary.lastActivityLabel) + '</p></div>'
     + '</div><strong class="project-percent">' + summary.percent + '%</strong></div>'
-    + progressBar(summary.percent, project.title + ' 总体进度')
+    + progressBar(summary.percent, project.title + ' 总体进度', 'project')
     + '<p class="project-summary-meta">' + html(metaParts.join(' · ')) + '</p>'
     + '</section>';
 
@@ -262,15 +262,23 @@ function syncAssistantToggle(root, open) {
   assistantButton.setAttribute('aria-pressed', String(open));
 }
 
+function projectSubtitle(summary) {
+  return '进度 ' + summary.percent + '% · ' + summary.sourceCount + ' 份资料 · 最近活动：' + summary.lastActivityLabel;
+}
+
+function syncProjectSubtitle(shell, subtitle) {
+  const subtitleEl = shell.querySelector('.page-heading p');
+  if (subtitleEl && subtitleEl.textContent !== subtitle) {
+    subtitleEl.textContent = subtitle;
+  }
+}
+
 function syncProjectHeader(shell, project, subtitle, primary, open) {
   const titleEl = shell.querySelector('.page-heading h1');
   if (titleEl && titleEl.textContent !== project.title) {
     titleEl.textContent = project.title;
   }
-  const subtitleEl = shell.querySelector('.page-heading p');
-  if (subtitleEl && subtitleEl.textContent !== subtitle) {
-    subtitleEl.textContent = subtitle;
-  }
+  syncProjectSubtitle(shell, subtitle);
   const actionsEl = shell.querySelector('.page-heading .actions');
   if (actionsEl) {
     const prevKey = actionsEl.dataset.primaryKey || '';
@@ -284,14 +292,13 @@ function syncProjectHeader(shell, project, subtitle, primary, open) {
 }
 
 function replaceProjectSubview(subview, body, animateProgress) {
-  const selector = '.project-summary-card .progress, .outline-chapter > .outline-row .progress';
-  const keyOf = bar => bar.closest('[data-chapter]')?.dataset.chapter ?? null;
+  const selector = '[data-progress-key]';
   const previous = new Map();
   if (animateProgress) {
     for (const bar of subview.querySelectorAll(selector)) {
       if (bar.closest('[inert]')) continue;
       const width = bar.getBoundingClientRect().width;
-      if (width) previous.set(keyOf(bar), 100 * bar.firstElementChild.getBoundingClientRect().width / width);
+      if (width) previous.set(bar.dataset.progressKey, 100 * bar.firstElementChild.getBoundingClientRect().width / width);
     }
   }
 
@@ -300,7 +307,7 @@ function replaceProjectSubview(subview, body, animateProgress) {
 
   const updates = [];
   for (const bar of subview.querySelectorAll(selector)) {
-    const start = previous.get(keyOf(bar));
+    const start = previous.get(bar.dataset.progressKey);
     const fill = bar.firstElementChild;
     if (start === undefined || Math.abs(start - Number(bar.getAttribute('aria-valuenow'))) < 0.1) continue;
     updates.push([fill, fill.style.width]);
@@ -343,7 +350,7 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
   const topTab = MORE_SECTION_IDS.includes(tab) ? 'more' : tab;
   const encodedId = encodeURIComponent(project.id);
   const summary = projectSummary(project, state);
-  const subtitle = '进度 ' + summary.percent + '% · ' + summary.sourceCount + ' 份资料 · 最近活动：' + summary.lastActivityLabel;
+  const subtitle = projectSubtitle(summary);
   const open = assistantOpen(project.id);
   const due = dueCards(cardsOfProject(state, project.id)).length;
   const primary = primaryActionSpec(project, tab, due);
@@ -450,7 +457,13 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
     });
   }
   if (tab === 'sources') bindProjectSources(content, project, state, () => refresh());
-  if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh(), signal);
+  if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh(), {
+    signal,
+    onMove(shell) {
+      if (shell.querySelector('[data-project-tab="home"]')) refresh();
+      else syncProjectSubtitle(shell, projectSubtitle(projectSummary(project, state)));
+    },
+  });
   if (tab === 'cards') bindProjectCards(content, project, state, () => refresh());
   if (tab === 'quizzes') bindProjectQuizzes(content, project, state, () => refresh());
 
