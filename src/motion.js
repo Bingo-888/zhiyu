@@ -2,6 +2,7 @@ import { isReducedMotion, onMotionChange } from './appearance.js';
 import {
   computeFlipDelta,
   computeRippleGeometry,
+  computeSegmentedIndicator,
   createPresenceState,
   evaluateFlipEligibility,
   flipPairMode,
@@ -620,4 +621,116 @@ export function initMotionInteractions() {
       if (snapshot?.motion === 'reduce') cancelActiveRouteTransition();
     });
   }
+}
+
+const segmentedStates = new WeakMap();
+
+export function captureSegmentedActiveBox(container) {
+  const active = container?.querySelector?.('.button[aria-current="page"], .button[aria-pressed="true"]');
+  if (!active || active.offsetWidth <= 0 || active.offsetHeight <= 0) return null;
+  return {
+    left: active.offsetLeft,
+    top: active.offsetTop,
+    width: active.offsetWidth,
+    height: active.offsetHeight,
+  };
+}
+
+function applyIndicatorBox(indicator, box) {
+  indicator.style.transform = 'translate(' + box.left + 'px, ' + box.top + 'px)';
+  indicator.style.width = box.width + 'px';
+  indicator.style.height = box.height + 'px';
+}
+
+/**
+ * 同步分段控件的激活胶囊位置；仅在位置确实改变且允许动效时启用横向滑动过渡。
+ */
+export function syncSegmentedIndicator(
+  container,
+  { animate = true, previousBox = null } = {},
+) {
+  if (!container) return null;
+  const activeBox = captureSegmentedActiveBox(container);
+  let indicator = container.querySelector(':scope > .segmented-indicator');
+  if (!activeBox) {
+    if (indicator) indicator.hidden = true;
+    container.removeAttribute('data-indicator-ready');
+    container.removeAttribute('data-indicator-animate');
+    const existing = segmentedStates.get(container);
+    if (existing) existing.box = null;
+    return null;
+  }
+
+  if (!indicator) {
+    indicator = document.createElement('span');
+    indicator.className = 'segmented-indicator';
+    indicator.setAttribute('aria-hidden', 'true');
+    container.prepend(indicator);
+  }
+
+  let state = segmentedStates.get(container);
+  if (!state) {
+    state = { box: null, observer: null };
+    segmentedStates.set(container, state);
+  }
+
+  const hasMountedBox = Boolean(state.box);
+  const layout = computeSegmentedIndicator(activeBox, {
+    previousBox: previousBox || state.box,
+    animate,
+    reducedMotion: isReducedMotion(),
+  });
+  if (!layout) return null;
+
+  indicator.hidden = false;
+  if (layout.animate && !hasMountedBox && previousBox) {
+    container.removeAttribute('data-indicator-animate');
+    applyIndicatorBox(indicator, previousBox);
+    void indicator.offsetWidth;
+  }
+
+  if (layout.animate) {
+    container.setAttribute('data-indicator-animate', 'true');
+  } else {
+    container.removeAttribute('data-indicator-animate');
+  }
+
+  applyIndicatorBox(indicator, layout);
+  container.setAttribute('data-indicator-ready', 'true');
+  state.box = {
+    left: layout.left,
+    top: layout.top,
+    width: layout.width,
+    height: layout.height,
+  };
+
+  if (!state.observer && typeof ResizeObserver === 'function') {
+    state.observer = new ResizeObserver(() => {
+      if (!container.isConnected) {
+        state.observer?.disconnect();
+        state.observer = null;
+        return;
+      }
+      syncSegmentedIndicator(container, { animate: false });
+    });
+    state.observer.observe(container);
+  }
+
+  return layout;
+}
+
+/**
+ * 在标准动效模式下为一次性入场/替换节点打上瞬态属性，动画结束后自动清理。
+ */
+export function markTransientAnimation(element, attr = 'data-assistant-enter') {
+  if (!element || isReducedMotion()) return;
+  element.setAttribute(attr, 'true');
+  const clear = event => {
+    if (event.target !== element) return;
+    element.removeAttribute(attr);
+    element.removeEventListener('animationend', clear);
+    element.removeEventListener('animationcancel', clear);
+  };
+  element.addEventListener('animationend', clear);
+  element.addEventListener('animationcancel', clear);
 }

@@ -1017,6 +1017,13 @@ input[type="range"].setting-slider:focus {
   max-width: 420px;
 }
 
+.project-subview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--page-gap);
+  min-width: 0;
+}
+
 .project-summary-card {
   display: grid;
   gap: var(--sp-3);
@@ -1891,6 +1898,95 @@ input[type="range"].setting-slider:focus {
   border-left: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--shadow-3);
+}
+
+.assistant-panel[hidden] {
+  display: none;
+}
+
+.assistant-panel[data-assistant-state="closing"] {
+  pointer-events: none;
+}
+
+html[data-motion="standard"] .assistant-panel[data-assistant-state="open"]:not([hidden]) {
+  animation: assistant-panel-in var(--motion-dur-spatial) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .assistant-panel[data-assistant-state="closing"]:not([hidden]) {
+  animation: assistant-panel-out var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
+@keyframes assistant-panel-in {
+  from {
+    opacity: .9;
+    transform: translateX(100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assistant-panel-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: .85;
+    transform: translateX(100%);
+  }
+}
+
+html[data-motion="standard"] .assistant-message[data-assistant-enter="true"] {
+  animation: assistant-bubble-in var(--motion-dur-enter) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .assistant-confirm[data-assistant-enter="true"] {
+  animation: assistant-confirm-in var(--motion-dur-enter) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .assistant-operations[data-assistant-replace="true"],
+html[data-motion="standard"] .assistant-undo-note[data-assistant-replace="true"] {
+  animation: assistant-result-in var(--motion-dur-enter) var(--ease-decel) both;
+}
+
+@keyframes assistant-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-md));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assistant-confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assistant-result-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .assistant-head {

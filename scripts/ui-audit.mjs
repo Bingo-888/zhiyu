@@ -420,7 +420,7 @@ async function settle(page) {
   await page.evaluate(() => Promise.all(
     document.getAnimations()
       .filter(animation => animation.effect?.getTiming?.().iterations !== Infinity)
-      .map(animation => animation.finished))).catch(() => {});
+      .map(animation => animation.finished.catch(() => {}))));
   await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
 }
 
@@ -1193,6 +1193,7 @@ async function auditBasicMotion(page, spec, matrix) {
   // 进入项目后打开 AI 助手面板，确认页面没有残留 transform 影响 fixed 定位。
   await page.locator('[data-command="toggle-assistant"]').click();
   await page.locator('#project-assistant').waitFor({ timeout: 5000 });
+  await settle(page);
   const panelBounds = await page.evaluate(() => {
     const r = document.getElementById('project-assistant')?.getBoundingClientRect();
     return r ? { right: Math.round(r.right), bottom: Math.round(r.bottom), vw: innerWidth, vh: innerHeight } : null;
@@ -1230,6 +1231,68 @@ async function auditBasicMotion(page, spec, matrix) {
   const backVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
   if (backVeils !== 0) {
     reportFailure(matrix, '路由转场: 浏览器后退不应触发 FLIP，实际 ' + backVeils);
+  }
+
+  // 7. 项目外壳复用、分段页签滑块与 AI 助手面板进退场连续性。
+  await page.evaluate(() => { location.hash = 'project/audit-project/home'; });
+  await page.locator('#content .project-summary-card').waitFor({ timeout: 10000 });
+  await settle(page);
+  await page.locator('[data-command="toggle-assistant"]').click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible', timeout: 5000 });
+  await settle(page);
+  const beforeTabSwitch = await page.evaluate(() => {
+    const pageEl = document.querySelector('#content .project-page');
+    const tabsEl = document.querySelector('#content .project-tabs');
+    const panelEl = document.getElementById('project-assistant');
+    const indicator = tabsEl?.querySelector('.segmented-indicator');
+    if (pageEl) pageEl.__zhiyuProjectShell = true;
+    if (tabsEl) tabsEl.__zhiyuProjectTabs = true;
+    if (panelEl) panelEl.__zhiyuAssistantPanel = true;
+    return {
+      indicatorTransform: indicator?.style.transform || '',
+      indicatorAnimate: tabsEl?.dataset.indicatorAnimate || '',
+    };
+  });
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content .outline-board').waitFor({ timeout: 10000 });
+  const afterOutline = await page.evaluate(() => {
+    const pageEl = document.querySelector('#content .project-page');
+    const tabsEl = document.querySelector('#content .project-tabs');
+    const panelEl = document.getElementById('project-assistant');
+    const indicator = tabsEl?.querySelector('.segmented-indicator');
+    return {
+      reusedShell: Boolean(pageEl?.__zhiyuProjectShell),
+      reusedTabs: Boolean(tabsEl?.__zhiyuProjectTabs),
+      reusedPanel: Boolean(panelEl?.__zhiyuAssistantPanel),
+      panelVisible: Boolean(panelEl && !panelEl.hidden),
+      indicatorTransform: indicator?.style.transform || '',
+      indicatorAnimate: tabsEl?.dataset.indicatorAnimate || '',
+    };
+  });
+  if (!afterOutline.reusedShell || !afterOutline.reusedTabs || !afterOutline.reusedPanel || !afterOutline.panelVisible) {
+    reportFailure(matrix, '项目外壳复用: 切换页签时外壳或 AI 面板未保持复用 ' + JSON.stringify(afterOutline));
+  }
+  if (!afterOutline.indicatorTransform || afterOutline.indicatorTransform === beforeTabSwitch.indicatorTransform
+    || afterOutline.indicatorAnimate !== 'true') {
+    reportFailure(matrix, '项目页签滑块: 切换页签后激活胶囊未横向滑动 '
+      + JSON.stringify({ beforeTabSwitch, afterOutline }));
+  }
+  await settle(page);
+  await page.locator('#project-assistant [data-assistant-close]').click();
+  const assistantClosing = await page.evaluate(() =>
+    document.getElementById('project-assistant')?.dataset.assistantState || '');
+  if (assistantClosing !== 'closing') {
+    reportFailure(matrix, 'AI 助手退场: 关闭时应进入 closing 退场状态，实际 ' + assistantClosing);
+  }
+  await page.locator('#project-assistant').waitFor({ state: 'hidden', timeout: 5000 });
+  const assistantClosed = await page.evaluate(() => ({
+    hidden: Boolean(document.getElementById('project-assistant')?.hidden),
+    state: document.getElementById('project-assistant')?.dataset.assistantState || '',
+  }));
+  if (!assistantClosed.hidden || assistantClosed.state) {
+    reportFailure(matrix, 'AI 助手退场: 退场完成后应隐藏并清理状态 ' + JSON.stringify(assistantClosed));
   }
 
   // 设置页：窄屏验证 Hub <-> Subpage 容器转场；宽屏验证 Master-Detail 外壳复用。

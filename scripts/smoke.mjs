@@ -1604,6 +1604,9 @@ async function browse(page, destination) {
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   const assistant = page.locator('[data-assistant-panel]');
   await assistant.waitFor({ state: 'visible' });
+  await page.evaluate(() => Promise.all(
+    (document.getElementById('project-assistant')?.getAnimations?.() || [])
+      .map(animation => animation.finished.catch(() => {}))));
   const assistantThread = assistant.getByRole('log', { name: '对话消息' });
   assert.equal(await assistant.getByRole('button', { name: '按资料生成目录' }).count(), 1,
     '空对话只显示一个按资料生成目录入口');
@@ -2005,6 +2008,9 @@ async function browse(page, destination) {
   assert.deepEqual(generatedQuiz.scores, ['3/3'], 'AI 生成的测验提交后应保存成绩');
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   await assistant.waitFor({ state: 'visible' });
+  await page.evaluate(() => Promise.all(
+    (document.getElementById('project-assistant')?.getAnimations?.() || [])
+      .map(animation => animation.finished.catch(() => {}))));
   await assistantThread.getByText('按讲义把目录拆成两章').waitFor();
   await assistantThread.getByText('先把目录拆成两章。').waitFor();
   if (destination === 'browser') {
@@ -2085,8 +2091,14 @@ async function browse(page, destination) {
   await assistant.getByLabel('向 AI 学习助手发送消息').fill('删除第四章');
   await assistant.getByRole('button', { name: '发送', exact: true }).click();
   await assistant.locator('.assistant-confirm').waitFor();
+  await page.evaluate(() => {
+    const msg = document.querySelector('.assistant-confirm')?.closest('.assistant-message');
+    if (msg) msg.__zhiyuPendingMessage = true;
+  });
   await assistant.locator('.assistant-confirm').getByRole('button', { name: '确认执行', exact: true }).click();
   await assistantThread.getByText('第四章已删除。').waitFor();
+  assert.equal(await page.evaluate(() => Boolean(document.querySelector('[data-message]') && [...document.querySelectorAll('.assistant-message')].some(node => node.__zhiyuPendingMessage))), true,
+    '确认危险操作后原消息气泡应原地替换结果而非整块重建');
   assert.equal(await page.locator('.outline-title', { hasText: '第四章 线性变换' }).count(), 0,
     '确认后危险操作才执行');
 
@@ -2250,13 +2262,53 @@ async function browse(page, destination) {
 
   // 确认 FLIP 落定后打开 AI 助手面板仍贴合视口（无残留 transform 影响 fixed 定位）。
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible' });
   const assistantRect = await page.evaluate(() => {
     const panel = document.getElementById('project-assistant');
     const r = panel?.getBoundingClientRect();
     return r ? { right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) } : null;
   });
   assert.ok(assistantRect && assistantRect.width > 0, 'FLIP 后打开 AI 助手面板应正常显示');
+
+  // 项目外壳复用、分段页签滑块与 AI 面板在切换页签时的连续性。
+  const beforeProjectTab = await page.evaluate(() => {
+    const shell = document.querySelector('#content .project-page');
+    const tabs = document.querySelector('#content .project-tabs');
+    const panel = document.getElementById('project-assistant');
+    const indicator = tabs?.querySelector('.segmented-indicator');
+    if (shell) shell.__zhiyuSmokeProjectShell = true;
+    if (tabs) tabs.__zhiyuSmokeProjectTabs = true;
+    if (panel) panel.__zhiyuSmokeAssistant = true;
+    return { transform: indicator?.style.transform || '' };
+  });
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content [data-project-tab="outline"]').waitFor();
+  const afterProjectTab = await page.evaluate(() => {
+    const shell = document.querySelector('#content .project-page');
+    const tabs = document.querySelector('#content .project-tabs');
+    const panel = document.getElementById('project-assistant');
+    const indicator = tabs?.querySelector('.segmented-indicator');
+    return {
+      reusedShell: Boolean(shell?.__zhiyuSmokeProjectShell),
+      reusedTabs: Boolean(tabs?.__zhiyuSmokeProjectTabs),
+      reusedPanel: Boolean(panel?.__zhiyuSmokeAssistant),
+      panelVisible: Boolean(panel && !panel.hidden),
+      transform: indicator?.style.transform || '',
+      animate: tabs?.dataset.indicatorAnimate || '',
+    };
+  });
+  assert.equal(afterProjectTab.reusedShell, true, '项目内切换页签应复用外层项目壳');
+  assert.equal(afterProjectTab.reusedTabs, true, '项目内切换页签应复用分段页签栏');
+  assert.equal(afterProjectTab.reusedPanel, true, '项目内切换页签应保持 AI 助手面板连续展开');
+  assert.equal(afterProjectTab.panelVisible, true, '切换页签后 AI 助手面板应保持可见');
+  assert.ok(afterProjectTab.transform && afterProjectTab.transform !== beforeProjectTab.transform,
+    '切换项目页签后激活胶囊应横向移动');
+  assert.equal(afterProjectTab.animate, 'true', '标准动效下项目页签胶囊应启用滑动过渡');
+
   await page.getByRole('button', { name: '关闭 AI 学习助手', exact: true }).click();
+  await page.locator('#project-assistant').waitFor({ state: 'hidden' });
 
   // 点击返回所有项目应触发收起 FLIP 并清理残留样式。
   await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });

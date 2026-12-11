@@ -1,13 +1,15 @@
 /**
  * 项目内 AI 学习助手面板。
  *
- * 桌面是右侧固定侧栏，窄屏是全屏面板。对话、消息、项目操作和执行结果都写入
- * IndexedDB；模型输出由 src/project-ai.js 校验和执行，面板只负责呈现与确认。
+ * 桌面是右侧固定侧栏，窄屏是全屏面板。面板容器在项目内切换页签或对话时保持复用，
+ * 对话、消息、项目操作和执行结果写入 IndexedDB；模型输出由 src/project-ai.js 校验和执行。
  */
 
 import {
   action, html, icon, iconButton, link, modal, notice, options, report,
 } from './ui.js';
+import { createExitController, markTransientAnimation } from './motion.js';
+import { messageRenderKey, planThreadPatch } from './motion-state.js';
 import { requestProvider } from './provider.js';
 import { commitChanges } from './store.js';
 import {
@@ -37,6 +39,7 @@ const runningProjects = new Set();
 let pendingSend = null;
 let focusRequested = false;
 let lastProfileId = '';
+let activePanelSession = null;
 
 export function assistantOpen(projectId) {
   return openProjects.has(projectId);
@@ -49,10 +52,11 @@ export function closeAssistant(projectId) {
 export function toggleAssistant(projectId) {
   if (openProjects.has(projectId)) {
     openProjects.delete(projectId);
-    return;
+    return false;
   }
   openProjects.add(projectId);
   focusRequested = true;
+  return true;
 }
 
 /**
@@ -64,6 +68,18 @@ export function prefillAssistant(projectId, text) {
   openProjects.add(projectId);
   drafts.set(projectId, String(text || ''));
   focusRequested = true;
+}
+
+/**
+ * 离开项目外壳（切换项目、进入专注页或跳出项目路由）时取消任何进行中的退场收尾。
+ */
+export function cleanupAssistantPanel() {
+  if (!activePanelSession) return;
+  activePanelSession.controller.cancel();
+  if (activePanelSession.panel.isConnected) {
+    activePanelSession.panel.remove();
+  }
+  activePanelSession = null;
 }
 
 function currentConversationOf(state, projectId) {
@@ -158,20 +174,27 @@ function undoNoteMarkup(message) {
     + (restored > 0 ? '（' + restored + ' 项改动）' : '') + '</p>';
 }
 
-function messageMarkup(message) {
+function messageClassName(message) {
   const role = message.role === 'user' ? 'user' : 'assistant';
+  return 'assistant-message is-' + role + (message.error ? ' is-error' : '');
+}
+
+function messageInnerMarkup(message) {
   const body = message.error
     ? '<p class="assistant-error">' + html(message.error) + '</p>'
     : message.text
       ? '<p class="assistant-text">' + html(message.text) + '</p>'
       : '';
-  return '<div class="assistant-message is-' + role + (message.error ? ' is-error' : '')
-    + '" data-message="' + html(message.id) + '">'
-    + body
+  return body
     + reviewMarkup(message)
     + operationsMarkup(message)
     + undoNoteMarkup(message)
-    + (message.status === 'pending' ? confirmMarkup(message) : '')
+    + (message.status === 'pending' ? confirmMarkup(message) : '');
+}
+
+function messageMarkup(message) {
+  return '<div class="' + messageClassName(message) + '" data-message="' + html(message.id) + '">'
+    + messageInnerMarkup(message)
     + '</div>';
 }
 
@@ -191,10 +214,9 @@ function threadEmptyMarkup(sources, project, conversation) {
     + '</div></div>';
 }
 
-function conversationsToolbar(conversations, conversation, sources, showOutline, undoable) {
+function toolbarInnerMarkup(conversations, conversation, sources, showOutline, undoable) {
   const hasConversation = Boolean(conversation);
-  return '<div class="assistant-toolbar">'
-    + '<select aria-label="当前对话" data-assistant-select>'
+  return '<select aria-label="当前对话" data-assistant-select>'
     + (conversations.length
       ? options(conversations.map(item => [item.id, item.title]), conversation?.id)
       : '<option value="">还没有对话</option>')
@@ -206,106 +228,269 @@ function conversationsToolbar(conversations, conversation, sources, showOutline,
     + (undoable ? iconButton('撤销上一次操作', 'undo', 'data-assistant-undo') : '')
     + iconButton('新建对话', 'plus', 'data-assistant-new')
     + iconButton('重命名对话', 'edit', 'data-assistant-rename' + (hasConversation ? '' : ' disabled'))
-    + iconButton('删除对话', 'trash', 'data-assistant-delete' + (hasConversation ? '' : ' disabled'), 'danger-icon')
-    + '</div>';
+    + iconButton('删除对话', 'trash', 'data-assistant-delete' + (hasConversation ? '' : ' disabled'), 'danger-icon');
 }
 
-function composerMarkup(state, conversation) {
+function composerInnerMarkup(state) {
   const profiles = Array.isArray(state.profiles) ? state.profiles : [];
   if (!profiles.length) {
-    return '<div class="assistant-composer assistant-composer-empty">'
-      + '<p class="muted smaller">配置模型接口后即可在项目内对话。</p>'
-      + link('前往设置', 'settings', 'soft small', 'settings')
-      + '</div>';
+    return {
+      empty: true,
+      key: 'empty',
+      html: '<p class="muted smaller">配置模型接口后即可在项目内对话。</p>'
+        + link('前往设置', 'settings', 'soft small', 'settings'),
+    };
   }
   const selected = profiles.find(profile => profile.id === lastProfileId) || profiles[0];
-  return '<form class="assistant-composer" data-assistant-form novalidate>'
-    + '<textarea name="message" rows="2" aria-label="向 AI 学习助手发送消息"'
-    + ' placeholder="例如：按讲义把目录草拟成三章，每章加一个阅读任务"></textarea>'
-    + '<div class="assistant-composer-actions">'
-    + (profiles.length > 1
-      ? '<select name="profile" aria-label="模型">'
-        + options(profiles.map(profile => [profile.id, profile.name]), selected.id) + '</select>'
-      : '<input type="hidden" name="profile" value="' + html(selected.id) + '">')
-    + '<span class="assistant-status" role="status" aria-live="polite"></span>'
-    + '<button type="submit" class="button primary small">发送</button>'
-    + '</div>'
-    + '<p class="error-text" role="alert" hidden></p>'
-    + '</form>';
-}
-
-export function projectAssistantPanel(project, state) {
-  const conversations = conversationsOf(state, project.id);
-  const conversation = currentConversationOf(state, project.id);
-  const messages = conversation ? messagesOf(state, conversation.id) : [];
-  const sources = projectSources(state, project.id);
-  const mode = projectPermissionMode(state, project.id);
-  return '<aside class="assistant-panel" id="project-assistant" data-assistant-panel'
-    + ' aria-label="AI 学习助手">'
-    + '<header class="assistant-head">'
-    + '<span class="tile sm">' + icon('ai') + '</span>'
-    + '<div class="assistant-heading"><h2>AI 学习助手</h2><p>'
-    + html(PERMISSION_MODE_LABELS[mode] + ' · ' + profileHint(state)) + '</p></div>'
-    + iconButton('关闭 AI 学习助手', 'close', 'data-assistant-close')
-    + '</header>'
-    + conversationsToolbar(conversations, conversation, sources, messages.length > 0,
-      Boolean(lastUndoableMessage(state, project.id)))
-    + '<div class="assistant-thread" data-assistant-thread role="log" aria-live="polite"'
-    + ' aria-label="对话消息">'
-    + (messages.length ? messages.map(messageMarkup).join('') : threadEmptyMarkup(sources, project, conversation))
-    + '</div>'
-    + composerMarkup(state, conversation)
-    + '</aside>';
+  return {
+    empty: false,
+    key: profiles.map(profile => profile.id + ':' + profile.name).join('|'),
+    html: '<form class="assistant-composer-form" data-assistant-form novalidate>'
+      + '<textarea name="message" rows="2" aria-label="向 AI 学习助手发送消息"'
+      + ' placeholder="例如：按讲义把目录草拟成三章，每章加一个阅读任务"></textarea>'
+      + '<div class="assistant-composer-actions">'
+      + (profiles.length > 1
+        ? '<select name="profile" aria-label="模型">'
+          + options(profiles.map(profile => [profile.id, profile.name]), selected.id) + '</select>'
+        : '<input type="hidden" name="profile" value="' + html(selected.id) + '">')
+      + '<span class="assistant-status" role="status" aria-live="polite"></span>'
+      + '<button type="submit" class="button primary small">发送</button>'
+      + '</div>'
+      + '<p class="error-text" role="alert" hidden></p>'
+      + '</form>',
+  };
 }
 
 function messageElement(thread, id) {
   return thread.querySelector('[data-message="' + CSS.escape(id) + '"]');
 }
 
-export function bindProjectAssistant(root, project, state, refresh) {
-  const panel = root.querySelector('[data-assistant-panel]');
-  if (!panel) return;
-  const thread = panel.querySelector('[data-assistant-thread]');
-  const form = panel.querySelector('[data-assistant-form]');
-  const status = panel.querySelector('.assistant-status');
-  const sources = projectSources(state, project.id);
+function createPanelElement(project) {
+  const panel = document.createElement('aside');
+  panel.className = 'assistant-panel';
+  panel.id = 'project-assistant';
+  panel.dataset.assistantPanel = '';
+  panel.dataset.projectId = project.id;
+  panel.setAttribute('aria-label', 'AI 学习助手');
+  panel.innerHTML = '<header class="assistant-head">'
+    + '<span class="tile sm">' + icon('ai') + '</span>'
+    + '<div class="assistant-heading"><h2>AI 学习助手</h2><p data-assistant-subtitle></p></div>'
+    + iconButton('关闭 AI 学习助手', 'close', 'data-assistant-close')
+    + '</header>'
+    + '<div class="assistant-toolbar" data-assistant-toolbar></div>'
+    + '<div class="assistant-thread" data-assistant-thread role="log" aria-live="polite"'
+    + ' aria-label="对话消息"></div>'
+    + '<div class="assistant-composer" data-assistant-composer></div>';
+  return panel;
+}
+
+function createPanelSession(root, project, initialState, initialRefresh, onClose) {
+  const panel = createPanelElement(project);
+  root.appendChild(panel);
+
+  const subtitleEl = panel.querySelector('[data-assistant-subtitle]');
+  const toolbarEl = panel.querySelector('[data-assistant-toolbar]');
+  const threadEl = panel.querySelector('[data-assistant-thread]');
+  const composerEl = panel.querySelector('[data-assistant-composer]');
+  const controller = createExitController(panel, {
+    attr: 'data-assistant-state',
+    openValue: 'open',
+    closingValue: 'closing',
+    fallbackMs: 220,
+  });
+
+  let state = initialState;
+  let refresh = initialRefresh;
+  let closeCallback = onClose;
   let busy = false;
   let busyControls = [];
+  let toolbarKey = '';
+  let composerKey = '';
+  let emptyThreadKey = '';
+  let renderedThread = { conversationId: '', items: [] };
 
-  // 面板关闭或页面重渲染后，正在进行的请求仍会把结果写回存储，
-  // 刷新/提示只针对当前项目路由，避免打断其他页面。
   const onProjectRoute = () => {
     const [route, id] = location.hash.slice(1).split('/');
     let decoded = '';
     try { decoded = decodeURIComponent(id || ''); } catch { decoded = ''; }
     return route === 'project' && decoded === project.id;
   };
+
   const refreshProject = () => {
     if (onProjectRoute()) refresh();
   };
+
+  const scrollToEnd = () => {
+    if (threadEl.isConnected) threadEl.scrollTop = threadEl.scrollHeight;
+  };
+
   const setBusy = value => {
+    busy = value;
     if (value) {
       busyControls = [...panel.querySelectorAll('button, textarea, select')]
         .filter(control => !control.disabled && control.dataset.assistantClose === undefined);
       for (const control of busyControls) control.disabled = true;
       return;
     }
-    for (const control of busyControls) control.disabled = false;
+    for (const control of busyControls) {
+      if (control.isConnected) control.disabled = false;
+    }
     busyControls = [];
   };
-  const scrollToEnd = () => {
-    if (thread.isConnected) thread.scrollTop = thread.scrollHeight;
+
+  const syncHeader = () => {
+    const mode = projectPermissionMode(state, project.id);
+    const nextSubtitle = PERMISSION_MODE_LABELS[mode] + ' · ' + profileHint(state);
+    if (subtitleEl && subtitleEl.textContent !== nextSubtitle) {
+      subtitleEl.textContent = nextSubtitle;
+    }
   };
-  const appendOrReplace = message => {
-    if (!thread.isConnected) return;
-    const existing = messageElement(thread, message.id);
-    if (existing) existing.outerHTML = messageMarkup(message);
-    else {
-      const placeholder = thread.querySelector('.assistant-empty');
+
+  const syncToolbar = () => {
+    const conversations = conversationsOf(state, project.id);
+    const conversation = currentConversationOf(state, project.id);
+    const messages = conversation ? messagesOf(state, conversation.id) : [];
+    const sources = projectSources(state, project.id);
+    const showOutline = messages.length > 0;
+    const undoable = Boolean(lastUndoableMessage(state, project.id));
+    const nextKey = JSON.stringify([
+      conversations.map(item => item.id + ':' + item.title),
+      conversation?.id || '',
+      sources.length,
+      showOutline,
+      undoable,
+    ]);
+    if (nextKey === toolbarKey) return;
+    toolbarKey = nextKey;
+    if (busy) {
+      for (const control of busyControls) control.disabled = false;
+      busyControls = [];
+    }
+    toolbarEl.innerHTML = toolbarInnerMarkup(conversations, conversation, sources, showOutline, undoable);
+    if (busy) setBusy(true);
+  };
+
+  const syncComposer = ({ forceDraft = false } = {}) => {
+    const next = composerInnerMarkup(state);
+    if (next.key !== composerKey) {
+      composerKey = next.key;
+      composerEl.classList.toggle('assistant-composer-empty', next.empty);
+      composerEl.innerHTML = next.html;
+      const textarea = composerEl.querySelector('textarea');
+      if (textarea) {
+        textarea.value = drafts.get(project.id) || '';
+      }
+      if (busy) setBusy(true);
+    } else if (forceDraft) {
+      const textarea = composerEl.querySelector('textarea');
+      if (textarea) textarea.value = drafts.get(project.id) || '';
+    }
+  };
+
+  const animateInsertedMessage = node => {
+    if (!node) return;
+    markTransientAnimation(node, 'data-assistant-enter');
+    const confirmCard = node.querySelector('.assistant-confirm');
+    if (confirmCard) markTransientAnimation(confirmCard, 'data-assistant-enter');
+  };
+
+  const updateMessageInPlace = (existing, message) => {
+    existing.className = messageClassName(message);
+    existing.innerHTML = messageInnerMarkup(message);
+    for (const target of existing.querySelectorAll('.assistant-operations, .assistant-undo-note, .assistant-review, .assistant-error')) {
+      markTransientAnimation(target, 'data-assistant-replace');
+    }
+    const confirmCard = existing.querySelector('.assistant-confirm');
+    if (confirmCard) markTransientAnimation(confirmCard, 'data-assistant-enter');
+  };
+
+  const syncThread = ({ animateNew = false } = {}) => {
+    const conversation = currentConversationOf(state, project.id);
+    const conversationId = conversation?.id || '';
+    const messages = conversation ? messagesOf(state, conversationId) : [];
+    const sources = projectSources(state, project.id);
+
+    if (!messages.length) {
+      const nextEmptyKey = JSON.stringify([
+        conversationId,
+        sources.length,
+        project.id,
+      ]);
+      if (renderedThread.items.length > 0 || emptyThreadKey !== nextEmptyKey) {
+        threadEl.innerHTML = threadEmptyMarkup(sources, project, conversation);
+        emptyThreadKey = nextEmptyKey;
+      }
+      renderedThread = { conversationId, items: [] };
+      return;
+    }
+
+    emptyThreadKey = '';
+    const patch = planThreadPatch(renderedThread, messages, conversationId);
+    if (patch.mode === 'replace') {
+      threadEl.innerHTML = patch.items.map(item => messageMarkup(item.message)).join('');
+      renderedThread = {
+        conversationId,
+        items: patch.items.map(item => ({ id: item.message.id, key: item.key })),
+      };
+      scrollToEnd();
+      return;
+    }
+
+    for (const update of patch.updates) {
+      const existing = messageElement(threadEl, update.message.id);
+      if (existing) updateMessageInPlace(existing, update.message);
+      renderedThread.items[update.index] = { id: update.message.id, key: update.key };
+    }
+
+    if (patch.appends.length) {
+      const placeholder = threadEl.querySelector('.assistant-empty');
       if (placeholder) placeholder.remove();
-      thread.insertAdjacentHTML('beforeend', messageMarkup(message));
+      for (const append of patch.appends) {
+        threadEl.insertAdjacentHTML('beforeend', messageMarkup(append.message));
+        if (animateNew) {
+          animateInsertedMessage(messageElement(threadEl, append.message.id));
+        }
+        renderedThread.items.push({ id: append.message.id, key: append.key });
+      }
+      scrollToEnd();
+    } else if (patch.updates.length) {
+      scrollToEnd();
+    }
+  };
+
+  const appendOrReplace = (message, { animate = true } = {}) => {
+    if (!threadEl.isConnected) return;
+    const conversationId = message.conversationId || '';
+    const existing = messageElement(threadEl, message.id);
+    const key = messageRenderKey(message);
+    if (existing) {
+      updateMessageInPlace(existing, message);
+      const idx = renderedThread.items.findIndex(item => item.id === message.id);
+      if (idx !== -1) renderedThread.items[idx] = { id: message.id, key };
+    } else {
+      const placeholder = threadEl.querySelector('.assistant-empty');
+      if (placeholder) placeholder.remove();
+      emptyThreadKey = '';
+      threadEl.insertAdjacentHTML('beforeend', messageMarkup(message));
+      if (animate) {
+        animateInsertedMessage(messageElement(threadEl, message.id));
+      }
+      if (renderedThread.conversationId === conversationId) {
+        renderedThread.items.push({ id: message.id, key });
+      } else {
+        renderedThread = { conversationId, items: [{ id: message.id, key }] };
+      }
     }
     scrollToEnd();
+  };
+
+  const requestPanelClose = () => {
+    if (panel.contains(document.activeElement)) {
+      document.querySelector('[data-command="toggle-assistant"]')?.focus({ preventScroll: true });
+    }
+    openProjects.delete(project.id);
+    if (typeof closeCallback === 'function') closeCallback();
+    else refreshProject();
   };
 
   async function runTurn({ conversationId, pending = null, sourceIds = null }) {
@@ -321,14 +506,14 @@ export function bindProjectAssistant(root, project, state, refresh) {
       return;
     }
     lastProfileId = profile.id;
-    busy = true;
-    runningProjects.add(project.id);
     setBusy(true);
+    runningProjects.add(project.id);
+    const status = composerEl.querySelector('.assistant-status');
     if (status) status.textContent = pending ? '正在执行操作…' : '正在思考…';
     let failed = false;
     const record = async message => {
       await saveRecords(state, { messages: [message] });
-      appendOrReplace(message);
+      appendOrReplace(message, { animate: true });
     };
     try {
       const permissionMode = projectPermissionMode(state, project.id);
@@ -360,21 +545,19 @@ export function bindProjectAssistant(root, project, state, refresh) {
       if (result.status === 'failed') notice(result.error?.message || 'AI 回复无法执行', true);
     } catch (error) {
       failed = true;
-      const errorText = form?.querySelector('.error-text');
-      if (errorText && form.isConnected) {
+      const errorText = composerEl.querySelector('.error-text');
+      if (errorText && composerEl.isConnected) {
         errorText.textContent = error.message;
         errorText.hidden = false;
       }
       if (onProjectRoute()) report(error);
     } finally {
-      busy = false;
+      setBusy(false);
+      const activeStatus = composerEl.querySelector('.assistant-status');
+      if (activeStatus) activeStatus.textContent = '';
       runningProjects.delete(project.id);
-      // 请求失败时保留输入区和错误提示，不重渲染；成功时刷新页面让目录/首页与存储同步。
+      // 请求失败时保留输入区和错误提示；成功时刷新项目外壳同步目录/首页进度并保持面板稳定。
       if (!failed) refreshProject();
-      else {
-        setBusy(false);
-        if (status) status.textContent = '';
-      }
     }
   }
 
@@ -394,13 +577,21 @@ export function bindProjectAssistant(root, project, state, refresh) {
     });
     await saveRecords(state, { messages: [message] });
     drafts.delete(project.id);
-    pendingSend = { projectId: project.id, conversationId: touched.id, sourceIds };
-    refreshProject();
+    const textarea = composerEl.querySelector('textarea');
+    if (textarea) textarea.value = '';
+    syncToolbar();
+    syncThread({ animateNew: true });
+    if (panel.isConnected && assistantOpen(project.id)) {
+      queueMicrotask(() => runTurn({ conversationId: touched.id, sourceIds }));
+    } else {
+      pendingSend = { projectId: project.id, conversationId: touched.id, sourceIds };
+      refreshProject();
+    }
   }
 
-  // 快捷入口：勾选全部或部分资料，生成一条带资料的目录请求；已有目录时按重新生成处理。
   function openOutlineModal() {
     if (busy) return;
+    const sources = projectSources(state, project.id);
     if (!(state.profiles || []).length) {
       notice(PROFILE_NOTICE, true);
       return;
@@ -435,32 +626,68 @@ export function bindProjectAssistant(root, project, state, refresh) {
     );
   }
 
-  for (const button of panel.querySelectorAll('[data-command="assistant-outline"]')) {
-    button.onclick = openOutlineModal;
-  }
-
-  panel.querySelector('[data-assistant-close]')?.addEventListener('click', () => {
-    openProjects.delete(project.id);
-    refreshProject();
-  });
-
   panel.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || document.getElementById('dialog')?.open) return;
-    openProjects.delete(project.id);
-    refreshProject();
+    requestPanelClose();
   });
 
-  const select = panel.querySelector('[data-assistant-select]');
-  if (select) {
-    select.onchange = () => {
-      setActiveConversation(project.id, select.value);
-      refreshProject();
-    };
-  }
+  panel.addEventListener('input', event => {
+    const textarea = event.target?.closest?.('.assistant-composer textarea');
+    if (textarea) drafts.set(project.id, textarea.value);
+  });
 
-  const newButton = panel.querySelector('[data-assistant-new]');
-  if (newButton) {
-    newButton.onclick = async () => {
+  panel.addEventListener('change', event => {
+    const select = event.target?.closest?.('[data-assistant-select]');
+    if (!select) return;
+    setActiveConversation(project.id, select.value);
+    syncToolbar();
+    syncThread({ animateNew: false });
+  });
+
+  panel.addEventListener('submit', async event => {
+    const form = event.target?.closest?.('[data-assistant-form]');
+    if (!form) return;
+    event.preventDefault();
+    if (busy) return;
+    if (runningProjects.has(project.id)) {
+      notice(BUSY_NOTICE);
+      return;
+    }
+    const textarea = form.querySelector('textarea');
+    const values = new FormData(form);
+    const text = String(values.get('message') || '').trim();
+    if (!text) {
+      textarea?.focus();
+      return;
+    }
+    const profileId = String(values.get('profile') || '');
+    if (profileId) lastProfileId = profileId;
+    const errorText = form.querySelector('.error-text');
+    if (errorText) errorText.hidden = true;
+    try {
+      await sendMessage(text);
+    } catch (error) {
+      report(error);
+      if (errorText && form.isConnected) {
+        errorText.textContent = error.message;
+        errorText.hidden = false;
+      }
+    }
+  });
+
+  panel.addEventListener('click', async event => {
+    if (event.target?.closest?.('[data-assistant-close]')) {
+      requestPanelClose();
+      return;
+    }
+
+    if (event.target?.closest?.('[data-command="assistant-outline"]')) {
+      openOutlineModal();
+      return;
+    }
+
+    const newButton = event.target?.closest?.('[data-assistant-new]');
+    if (newButton) {
       if (busy) return;
       newButton.disabled = true;
       try {
@@ -468,16 +695,22 @@ export function bindProjectAssistant(root, project, state, refresh) {
         await saveRecords(state, { conversations: [conversation] });
         setActiveConversation(project.id, conversation.id);
         drafts.delete(project.id);
-        refreshProject();
-      } catch (error) { report(error); newButton.disabled = false; }
-    };
-  }
+        const textarea = composerEl.querySelector('textarea');
+        if (textarea) textarea.value = '';
+        syncToolbar();
+        syncThread({ animateNew: false });
+      } catch (error) {
+        report(error);
+        if (newButton.isConnected) newButton.disabled = false;
+      }
+      return;
+    }
 
-  const conversation = currentConversationOf(state, project.id);
-  const renameButton = panel.querySelector('[data-assistant-rename]');
-  if (renameButton && conversation) {
-    renameButton.onclick = () => {
+    const renameButton = event.target?.closest?.('[data-assistant-rename]');
+    if (renameButton) {
       if (busy) return;
+      const conversation = currentConversationOf(state, project.id);
+      if (!conversation) return;
       modal('重命名对话', '<label>对话名称<input name="title" type="text" maxlength="60" required'
         + ' value="' + html(conversation.title) + '"></label>',
       '保存', async data => {
@@ -486,16 +719,17 @@ export function bindProjectAssistant(root, project, state, refresh) {
         await saveRecords(state, {
           conversations: [{ ...conversation, title, updatedAt: Date.now() }],
         });
-        refreshProject();
+        syncToolbar();
         notice('已重命名对话');
       });
-    };
-  }
+      return;
+    }
 
-  const deleteButton = panel.querySelector('[data-assistant-delete]');
-  if (deleteButton && conversation) {
-    deleteButton.onclick = () => {
+    const deleteButton = event.target?.closest?.('[data-assistant-delete]');
+    if (deleteButton) {
       if (busy) return;
+      const conversation = currentConversationOf(state, project.id);
+      if (!conversation) return;
       const count = messagesOf(state, conversation.id).length;
       modal('删除对话',
         '<p>确定删除对话 <strong>' + html(conversation.title) + '</strong> 吗？</p>'
@@ -513,56 +747,54 @@ export function bindProjectAssistant(root, project, state, refresh) {
           state.conversations = state.conversations.filter(item => item.id !== conversation.id);
           state.messages = state.messages.filter(item => item.conversationId !== conversation.id);
           setActiveConversation(project.id, '');
-          refreshProject();
+          syncToolbar();
+          syncThread({ animateNew: false });
           notice('已删除对话');
         }, { danger: true });
-    };
-  }
+      return;
+    }
 
-  for (const button of panel.querySelectorAll('[data-assistant-confirm]')) {
-    button.onclick = async () => {
+    const confirmButton = event.target?.closest?.('[data-assistant-confirm]');
+    if (confirmButton) {
       if (busy) return;
-      const message = (state.messages || []).find(item => item.id === button.dataset.assistantConfirm);
+      const message = (state.messages || []).find(item => item.id === confirmButton.dataset.assistantConfirm);
       if (!message || message.status !== 'pending') return;
       await runTurn({ conversationId: message.conversationId, pending: message });
-    };
-  }
+      return;
+    }
 
-  for (const button of panel.querySelectorAll('[data-assistant-cancel]')) {
-    button.onclick = async () => {
+    const cancelButton = event.target?.closest?.('[data-assistant-cancel]');
+    if (cancelButton) {
       if (busy) return;
-      const message = (state.messages || []).find(item => item.id === button.dataset.assistantCancel);
+      const message = (state.messages || []).find(item => item.id === cancelButton.dataset.assistantCancel);
       if (!message || message.status !== 'pending') return;
-      busy = true;
       setBusy(true);
       try {
         await cancelPendingTurn({
           message,
           record: async updated => {
             await saveRecords(state, { messages: [updated] });
-            appendOrReplace(updated);
+            appendOrReplace(updated, { animate: true });
           },
         });
         notice('已取消执行');
       } catch (error) {
         report(error);
       } finally {
-        busy = false;
+        setBusy(false);
         refreshProject();
       }
-    };
-  }
+      return;
+    }
 
-  // 撤销最近一次成功执行的批次：逆变更走项目操作层，撤销后消息标记为已撤销。
-  const undoButton = panel.querySelector('[data-assistant-undo]');
-  if (undoButton) {
-    undoButton.onclick = async () => {
+    const undoButton = event.target?.closest?.('[data-assistant-undo]');
+    if (undoButton) {
       if (busy) return;
       const message = lastUndoableMessage(state, project.id);
       if (!message?.undo) return;
-      busy = true;
-      runningProjects.add(project.id);
       setBusy(true);
+      runningProjects.add(project.id);
+      const status = composerEl.querySelector('.assistant-status');
       if (status) status.textContent = '正在撤销…';
       try {
         const outcome = await executeProjectOperation(state, {
@@ -583,57 +815,79 @@ export function bindProjectAssistant(root, project, state, refresh) {
       } catch (error) {
         report(error);
       } finally {
-        busy = false;
+        setBusy(false);
+        if (status) status.textContent = '';
         runningProjects.delete(project.id);
         refreshProject();
       }
-    };
-  }
-
-  if (form) {
-    const textarea = form.querySelector('textarea');
-    if (textarea) {
-      textarea.value = drafts.get(project.id) || '';
-      textarea.addEventListener('input', () => drafts.set(project.id, textarea.value));
     }
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (busy) return;
-      if (runningProjects.has(project.id)) {
-        notice(BUSY_NOTICE);
-        return;
+  });
+
+  const sync = (nextProject, nextState, nextRefresh, nextOnClose) => {
+    project = nextProject;
+    state = nextState;
+    refresh = nextRefresh;
+    if (nextOnClose) closeCallback = nextOnClose;
+    const open = assistantOpen(project.id);
+    if (open) {
+      const needsEnter = panel.hidden || controller.state() !== 'open';
+      panel.hidden = false;
+      panel.removeAttribute('aria-hidden');
+      syncHeader();
+      syncToolbar();
+      syncComposer({ forceDraft: focusRequested });
+      syncThread({ animateNew: false });
+      if (needsEnter) controller.enter();
+      if (pendingSend && pendingSend.projectId === project.id) {
+        const { conversationId, sourceIds } = pendingSend;
+        pendingSend = null;
+        queueMicrotask(() => runTurn({ conversationId, sourceIds }));
       }
-      const values = new FormData(form);
-      const text = String(values.get('message') || '').trim();
-      if (!text) {
-        textarea?.focus();
-        return;
+      if (focusRequested) {
+        focusRequested = false;
+        (composerEl.querySelector('textarea') || panel.querySelector('[data-assistant-close]'))
+          ?.focus({ preventScroll: true });
       }
-      const profileId = String(values.get('profile') || '');
-      if (profileId) lastProfileId = profileId;
-      const errorText = form.querySelector('.error-text');
-      if (errorText) errorText.hidden = true;
-      try {
-        await sendMessage(text);
-      } catch (error) {
-        report(error);
-        if (errorText && form.isConnected) {
-          errorText.textContent = error.message;
-          errorText.hidden = false;
-        }
-      }
-    };
+      if (needsEnter) scrollToEnd();
+    } else if (!panel.hidden && controller.state() !== 'idle') {
+      controller.exit({
+        onComplete: () => {
+          if (!assistantOpen(project.id) && panel.isConnected) {
+            panel.hidden = true;
+            panel.setAttribute('aria-hidden', 'true');
+          }
+        },
+      });
+    }
+  };
+
+  return {
+    root,
+    panel,
+    projectId: project.id,
+    controller,
+    sync,
+  };
+}
+
+/**
+ * 在项目壳层之外同步持久 AI 助手面板的展开、退场与局部内容更新。
+ */
+export function syncAssistantPanel(root, project, state, refresh, { onClose } = {}) {
+  if (!root || !project) return null;
+  const open = assistantOpen(project.id);
+  const reusable = activePanelSession
+    && activePanelSession.panel.isConnected
+    && activePanelSession.panel.parentNode === root
+    && activePanelSession.projectId === project.id;
+
+  if (!reusable) {
+    cleanupAssistantPanel();
+    for (const stale of root.querySelectorAll('[data-assistant-panel]')) stale.remove();
+    if (!open) return null;
+    activePanelSession = createPanelSession(root, project, state, refresh, onClose);
   }
 
-  if (pendingSend && pendingSend.projectId === project.id) {
-    const { conversationId, sourceIds } = pendingSend;
-    pendingSend = null;
-    queueMicrotask(() => runTurn({ conversationId, sourceIds }));
-  }
-
-  if (focusRequested) {
-    focusRequested = false;
-    form?.querySelector('textarea')?.focus();
-  }
-  scrollToEnd();
+  activePanelSession.sync(project, state, refresh, onClose);
+  return activePanelSession.panel;
 }

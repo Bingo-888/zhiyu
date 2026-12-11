@@ -87,6 +87,34 @@ export function computeRippleGeometry(rect, point) {
   };
 }
 
+/**
+ * 计算分段页签激活胶囊的位置、尺寸与是否启用横向滑动过渡。
+ */
+export function computeSegmentedIndicator(
+  activeBox,
+  { previousBox = null, animate = true, reducedMotion = false } = {},
+) {
+  const target = normalizeRect(activeBox);
+  if (!target) return null;
+  const left = Math.round(target.left * 100) / 100;
+  const top = Math.round(target.top * 100) / 100;
+  const width = Math.round(target.width * 100) / 100;
+  const height = Math.round(target.height * 100) / 100;
+  const prev = normalizeRect(previousBox);
+  const moved = Boolean(
+    prev
+    && (Math.abs(prev.left - left) >= 0.5 || Math.abs(prev.width - width) >= 0.5),
+  );
+  return {
+    left,
+    top,
+    width,
+    height,
+    transform: 'translate(' + left + 'px, ' + top + 'px)',
+    animate: Boolean(animate && !reducedMotion && moved),
+  };
+}
+
 export function createPresenceState() {
   let current = 'idle';
   let token = 0;
@@ -208,10 +236,14 @@ export function computeFlipDelta(sourceRect, targetRect, viewport, { minScale = 
   };
 }
 
+export function isProjectShellTab(subroute, detailId = '') {
+  const tab = String(subroute || '');
+  return tab !== 'review' && !(tab === 'quizzes' && Boolean(detailId));
+}
+
 function isFocusProjectRoute(routeInfo) {
   if (routeInfo?.route !== 'project') return false;
-  return routeInfo.subroute === 'review'
-    || (routeInfo.subroute === 'quizzes' && Boolean(routeInfo.detailId));
+  return !isProjectShellTab(routeInfo.subroute, routeInfo.detailId);
 }
 
 function normalizedProjectSubroute(subroute) {
@@ -274,7 +306,7 @@ export function routeTransitionKind(fromRoute, toRoute, { wide = false } = {}) {
     if (fromFocus && !toFocus) {
       return { kind: 'focus-exit', direction: 'backward', fallback: 'pop', flipPair: null };
     }
-    return { kind: 'project-tab', direction: 'none', fallback: 'fade', flipPair: null };
+    return { kind: 'project-tab', direction: 'none', fallback: 'detail-fade', flipPair: null };
   }
 
   if (fromRoute.route === 'settings' && toRoute?.route === 'settings') {
@@ -361,4 +393,66 @@ export function evaluateFlipEligibility({
     direction: classification.direction,
     fallback: classification.fallback,
   };
+}
+
+/**
+ * 为对话消息生成轻量渲染签名，用于识别无变化节点与原地更新节点。
+ */
+export function messageRenderKey(message) {
+  if (!message || typeof message !== 'object') return '';
+  const results = Array.isArray(message.results)
+    ? message.results.map(item => `${item?.ok ? 1 : 0}:${item?.skipped ? 1 : 0}:${item?.code || ''}:${item?.message || ''}`).join('|')
+    : '';
+  const review = message.review
+    ? `${message.review.approved ? 1 : 0}:${message.review.reason || ''}`
+    : '';
+  return JSON.stringify([
+    message.id || '',
+    message.role || '',
+    message.status || '',
+    message.text || '',
+    message.error || '',
+    Boolean(message.undone),
+    Number(message.undoRestored) || 0,
+    review,
+    Array.isArray(message.operations) ? message.operations.length : 0,
+    results,
+  ]);
+}
+
+/**
+ * 对比已渲染的消息列表与目标列表，规划最小更新策略（局部更新/追加或整段替换）。
+ */
+export function planThreadPatch(rendered, nextMessages, nextConversationId = '') {
+  const list = Array.isArray(nextMessages) ? nextMessages : [];
+  const prevItems = Array.isArray(rendered?.items) ? rendered.items : [];
+  const sameConversation = (rendered?.conversationId || '') === (nextConversationId || '');
+  const canPatch = sameConversation
+    && prevItems.length > 0
+    && list.length >= prevItems.length
+    && prevItems.every((item, index) => item?.id && item.id === list[index]?.id);
+
+  if (!canPatch) {
+    return {
+      mode: 'replace',
+      items: list.map(message => ({ message, key: messageRenderKey(message) })),
+      updates: [],
+      appends: [],
+    };
+  }
+
+  const updates = [];
+  for (let index = 0; index < prevItems.length; index += 1) {
+    const message = list[index];
+    const key = messageRenderKey(message);
+    if (key !== prevItems[index].key) {
+      updates.push({ index, message, key });
+    }
+  }
+  const appends = [];
+  for (let index = prevItems.length; index < list.length; index += 1) {
+    const message = list[index];
+    appends.push({ index, message, key: messageRenderKey(message) });
+  }
+  return { mode: 'patch', items: [], updates, appends };
 }

@@ -14,7 +14,7 @@ import { settingsView } from './studio.js';
 import { getSettingsCategory } from './settings-model.js';
 import { projectsView } from './projects-view.js';
 import { projectView } from './project-view.js';
-import { prefillAssistant } from './project-assistant.js';
+import { cleanupAssistantPanel, prefillAssistant } from './project-assistant.js';
 import { loadProjectWorkspace } from './project-store.js';
 import { normalizeReaderStore, watchReaderSettings } from './reader-preferences.js';
 import { watchReaderProgress } from './reader/progress.js';
@@ -153,14 +153,19 @@ function render(options = {}) {
     if (link.hash === '#' + parent) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  if (route !== 'project') cleanupAssistantPanel();
   let detailElement = null;
   switch (route) {
     case 'projects':
       projectsView(content, state, render);
       break;
-    case 'project':
-      projectView(content, state, id, subroute, render, detailId, signal);
+    case 'project': {
+      const outcome = projectView(content, state, id, subroute, render, detailId, signal);
+      if (outcome?.reused && outcome.tabChanged) {
+        detailElement = outcome.detailElement;
+      }
       break;
+    }
     case 'resource':
       resourceView(content, state, id, signal).catch(report);
       break;

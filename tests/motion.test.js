@@ -6,13 +6,17 @@ import {
   MOTION_STORAGE_KEY,
   computeFlipDelta,
   computeRippleGeometry,
+  computeSegmentedIndicator,
   createPresenceState,
   evaluateFlipEligibility,
+  isProjectShellTab,
   isRectInViewport,
+  messageRenderKey,
   motionStatusText,
   normalizeMotionMode,
   parseCssDurationMs,
   parseStoredMotionMode,
+  planThreadPatch,
   resolveMotionMode,
   routeTransitionKind,
   shouldReduceMotion,
@@ -439,4 +443,137 @@ test('evaluateFlipEligibility 严格校验触发源、路由配对、视口边�
     viewport,
     now: 5000,
   }).reason, 'stale-intent');
+});
+
+test('项目内页签与子页切换使用 detail-fade 局部过渡，专注页保持独立推拉', () => {
+  const home = { route: 'project', id: 'p1', subroute: 'home', detailId: '' };
+  const outline = { route: 'project', id: 'p1', subroute: 'outline', detailId: '' };
+  const more = { route: 'project', id: 'p1', subroute: 'more', detailId: '' };
+  const sources = { route: 'project', id: 'p1', subroute: 'sources', detailId: '' };
+  const cards = { route: 'project', id: 'p1', subroute: 'cards', detailId: '' };
+  const other = { route: 'project', id: 'p2', subroute: 'outline', detailId: '' };
+
+  assert.equal(isProjectShellTab('', ''), true);
+  assert.equal(isProjectShellTab('outline', ''), true);
+  assert.equal(isProjectShellTab('sources', ''), true);
+  assert.equal(isProjectShellTab('review', ''), false);
+  assert.equal(isProjectShellTab('quizzes', ''), true);
+  assert.equal(isProjectShellTab('quizzes', 'q1'), false);
+
+  const tabSwitch = routeTransitionKind(home, outline);
+  assert.equal(tabSwitch.kind, 'project-tab');
+  assert.equal(tabSwitch.fallback, 'detail-fade');
+  assert.equal(tabSwitch.flipPair, null);
+
+  const moreSub = routeTransitionKind(more, sources);
+  assert.equal(moreSub.kind, 'project-tab');
+  assert.equal(moreSub.fallback, 'detail-fade');
+
+  const subSwitch = routeTransitionKind(sources, cards);
+  assert.equal(subSwitch.kind, 'project-tab');
+  assert.equal(subSwitch.fallback, 'detail-fade');
+
+  const crossProject = routeTransitionKind(home, other);
+  assert.equal(crossProject.kind, 'project-switch');
+  assert.equal(crossProject.fallback, 'fade');
+});
+
+test('computeSegmentedIndicator 计算胶囊位置并在首次挂载、同位刷新或减弱动效时禁用滑动', () => {
+  const first = computeSegmentedIndicator({ left: 3, top: 3, width: 120, height: 34 });
+  assert.deepEqual(first, {
+    left: 3,
+    top: 3,
+    width: 120,
+    height: 34,
+    transform: 'translate(3px, 3px)',
+    animate: false,
+  });
+
+  // 切换到新页签：存在上一位置且非减弱动效 -> 启用横向滑动
+  const moved = computeSegmentedIndicator(
+    { left: 125, top: 3, width: 120, height: 34 },
+    { previousBox: first, animate: true, reducedMotion: false },
+  );
+  assert.equal(moved.transform, 'translate(125px, 3px)');
+  assert.equal(moved.animate, true);
+
+  // 同一位置刷新或仅尺寸未变：不重复滑动
+  const same = computeSegmentedIndicator(
+    { left: 125, top: 3, width: 120, height: 34 },
+    { previousBox: moved, animate: true, reducedMotion: false },
+  );
+  assert.equal(same.animate, false);
+
+  // 减弱动效：直接落位不滑动
+  const reduced = computeSegmentedIndicator(
+    { left: 247, top: 3, width: 120, height: 34 },
+    { previousBox: moved, animate: true, reducedMotion: true },
+  );
+  assert.equal(reduced.transform, 'translate(247px, 3px)');
+  assert.equal(reduced.animate, false);
+
+  // 非法或零尺寸几何返回 null
+  assert.equal(computeSegmentedIndicator({ left: 0, top: 0, width: 0, height: 34 }), null);
+  assert.equal(computeSegmentedIndicator(null), null);
+});
+
+test('planThreadPatch 识别同对话局部更新、追加与跨对话整段替换', () => {
+  const m1 = { id: 'm1', role: 'user', text: '拆分第一章', status: 'done', operations: [], results: [] };
+  const m2Pending = {
+    id: 'm2',
+    role: 'assistant',
+    text: '需要确认删除操作',
+    status: 'pending',
+    operations: [{ type: 'chapter.delete', chapterId: 'c1' }],
+    results: [],
+  };
+  const m2Done = {
+    ...m2Pending,
+    status: 'done',
+    results: [{ ok: true, type: 'chapter.delete', message: '已删除章节' }],
+  };
+  const m2Undone = { ...m2Done, undone: true, undoRestored: 1 };
+  const m3 = { id: 'm3', role: 'assistant', text: '已完成', status: 'done', operations: [], results: [] };
+
+  const rendered = {
+    conversationId: 'c1',
+    items: [
+      { id: m1.id, key: messageRenderKey(m1) },
+      { id: m2Pending.id, key: messageRenderKey(m2Pending) },
+    ],
+  };
+
+  // 同对话完全一致（如切换项目页签后同步）：零改动
+  const unchanged = planThreadPatch(rendered, [m1, m2Pending], 'c1');
+  assert.equal(unchanged.mode, 'patch');
+  assert.equal(unchanged.updates.length, 0);
+  assert.equal(unchanged.appends.length, 0);
+
+  // 确认执行后 m2 更新且追加 m3：保留 m1，原地更新 m2，追加 m3
+  const confirmed = planThreadPatch(rendered, [m1, m2Done, m3], 'c1');
+  assert.equal(confirmed.mode, 'patch');
+  assert.equal(confirmed.updates.length, 1);
+  assert.equal(confirmed.updates[0].index, 1);
+  assert.equal(confirmed.updates[0].message.id, 'm2');
+  assert.equal(confirmed.appends.length, 1);
+  assert.equal(confirmed.appends[0].message.id, 'm3');
+
+  // 撤销操作后 m2 key 变化：触发原地更新
+  const afterConfirm = {
+    conversationId: 'c1',
+    items: [
+      { id: m1.id, key: messageRenderKey(m1) },
+      { id: m2Done.id, key: messageRenderKey(m2Done) },
+    ],
+  };
+  const undonePatch = planThreadPatch(afterConfirm, [m1, m2Undone], 'c1');
+  assert.equal(undonePatch.mode, 'patch');
+  assert.equal(undonePatch.updates.length, 1);
+  assert.equal(undonePatch.updates[0].message.undone, true);
+
+  // 切换对话或清空消息：整段替换
+  const switched = planThreadPatch(rendered, [m1], 'c2');
+  assert.equal(switched.mode, 'replace');
+  const cleared = planThreadPatch(rendered, [], 'c1');
+  assert.equal(cleared.mode, 'replace');
 });

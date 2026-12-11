@@ -37,6 +37,16 @@ html[data-ui="md3"][data-mode="dark"] .segmented .button:is([aria-pressed="true"
   --btn-hover-bg: var(--md-secondary-container);
 }
 
+html[data-ui="md3"][data-mode="dark"] .segmented-indicator {
+  background: var(--md-secondary-container);
+}
+
+html[data-ui="md3"][data-mode="dark"] .segmented[data-indicator-ready="true"] .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: transparent;
+  --btn-hover-bg: transparent;
+  box-shadow: none;
+}
+
 /* Dynamic coordinate ripple layer (spawned by src/motion.js). */
 html[data-ui="md3"] .md3-ripple {
   position: absolute;

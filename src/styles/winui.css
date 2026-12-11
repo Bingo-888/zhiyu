@@ -94,6 +94,18 @@ html[data-ui="winui"] .segmented .button:is([aria-pressed="true"], [aria-current
   font-weight: 600;
 }
 
+html[data-ui="winui"] .segmented-indicator {
+  border-radius: 4px;
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+
+html[data-ui="winui"] .segmented[data-indicator-ready="true"] .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: transparent;
+  --btn-hover-bg: transparent;
+  box-shadow: none;
+}
+
 html[data-ui="winui"] .surface {
   border-radius: var(--radius-card);
 }

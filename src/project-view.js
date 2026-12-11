@@ -1,6 +1,7 @@
 import {
   action, empty, heading, html, icon, link, progressBar,
 } from './ui.js';
+import { captureSegmentedActiveBox, syncSegmentedIndicator } from './motion.js';
 import { formatActivityTime, formatTaskProgress, projectSummary } from './project-summary.js';
 import { nextIncompleteTask, recentActivity } from './project-progress.js';
 import { formatMaterialGoal } from './outline.js';
@@ -14,7 +15,7 @@ import { projectReviewView, reviewRoute } from './project-review.js';
 import { bindProjectQuizzes, projectQuizView, projectQuizzesSection, quizRoute } from './project-quizzes.js';
 import { formatQuizScore, quizLatestSubmission, quizOfTaskPoint, quizQuestionCounts } from './quizzes.js';
 import {
-  assistantOpen, bindProjectAssistant, closeAssistant, projectAssistantPanel, toggleAssistant,
+  assistantOpen, cleanupAssistantPanel, closeAssistant, syncAssistantPanel, toggleAssistant,
 } from './project-assistant.js';
 
 const PROJECT_TABS = [
@@ -56,10 +57,12 @@ function normalizeTab(rawTab) {
   return 'home';
 }
 
-function segmentedNav(label, items, activeKey, encodedId, className = '') {
-  return '<nav class="' + (className ? className + ' ' : '') + 'segmented" aria-label="' + html(label) + '">'
+function segmentedNav(label, items, activeKey, encodedId, className = '', attrs = '') {
+  return '<nav class="' + (className ? className + ' ' : '') + 'segmented"'
+    + (attrs ? ' ' + attrs : '') + ' aria-label="' + html(label) + '">'
     + items.map(([key, text, itemClass = '']) => '<a class="button' + (itemClass ? ' ' + itemClass : '')
       + '" href="#project/' + encodedId + '/' + key + '"'
+      + ' data-tab-key="' + html(key) + '"'
       + (activeKey === key ? ' aria-current="page"' : '')
       + '>' + html(text) + '</a>').join('')
     + '</nav>';
@@ -206,6 +209,8 @@ function renderMoreSubSection(section, project, state, encodedId) {
       MORE_ENTRIES.map(entry => [entry.id, entry.title, 'small']),
       section,
       encodedId,
+      '',
+      'data-project-subtabs',
     )
     + '</div>';
 
@@ -220,9 +225,64 @@ function renderMoreSubSection(section, project, state, encodedId) {
   return subNav + body;
 }
 
+function primaryActionSpec(project, tab, due) {
+  if (tab === 'sources') {
+    return {
+      key: 'sources:' + project.id,
+      markup: action('上传资料', 'import', 'primary', 'upload',
+        'data-project="' + html(project.id) + '" data-project-primary'),
+    };
+  }
+  if (tab === 'outline') {
+    return {
+      key: 'outline',
+      markup: action('新建章节', 'create-chapter', 'primary', 'plus', 'data-project-primary'),
+    };
+  }
+  if (tab === 'cards') {
+    if (due) {
+      return {
+        key: 'cards-review:' + project.id,
+        markup: link('开始复习', reviewRoute(project.id), 'primary', 'clock', 'data-project-primary'),
+      };
+    }
+    return {
+      key: 'cards-add',
+      markup: action('新增卡片', 'create-card', 'primary', 'plus', 'data-project-primary'),
+    };
+  }
+  return { key: '', markup: '' };
+}
+
+function syncProjectHeader(shell, project, subtitle, primary, open) {
+  const titleEl = shell.querySelector('.page-heading h1');
+  if (titleEl && titleEl.textContent !== project.title) {
+    titleEl.textContent = project.title;
+  }
+  const subtitleEl = shell.querySelector('.page-heading p');
+  if (subtitleEl && subtitleEl.textContent !== subtitle) {
+    subtitleEl.textContent = subtitle;
+  }
+  const actionsEl = shell.querySelector('.page-heading .actions');
+  if (actionsEl) {
+    const prevKey = actionsEl.dataset.primaryKey || '';
+    if (prevKey !== primary.key) {
+      actionsEl.querySelector('[data-project-primary]')?.remove();
+      if (primary.markup) actionsEl.insertAdjacentHTML('afterbegin', primary.markup);
+      actionsEl.dataset.primaryKey = primary.key;
+    }
+    const assistantButton = actionsEl.querySelector('[data-command="toggle-assistant"]');
+    if (assistantButton) {
+      assistantButton.classList.toggle('soft', open);
+      assistantButton.setAttribute('aria-pressed', String(open));
+    }
+  }
+}
+
 export function projectView(content, state, projectId, rawTab, refresh, detailId = '', signal) {
   const project = state.projects.find(item => item.id === projectId);
   if (!project) {
+    cleanupAssistantPanel();
     content.innerHTML = '<div class="page">'
       + empty(
         '找不到项目',
@@ -231,17 +291,19 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
         link('返回项目列表', 'projects', 'primary', 'arrow'),
       )
       + '</div>';
-    return;
+    return { reused: false, tabChanged: false, detailElement: null };
   }
 
   // 复习页和作答页是项目内的专注页面，不显示页签、项目级操作与 AI 面板，只保留返回入口。
   if (rawTab === 'review') {
+    cleanupAssistantPanel();
     projectReviewView(content, project, state, detailId, signal);
-    return;
+    return { reused: false, tabChanged: false, detailElement: null };
   }
   if (rawTab === 'quizzes' && detailId) {
+    cleanupAssistantPanel();
     projectQuizView(content, project, state, detailId, signal);
-    return;
+    return { reused: false, tabChanged: false, detailElement: null };
   }
 
   const tab = normalizeTab(rawTab);
@@ -249,8 +311,9 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
   const encodedId = encodeURIComponent(project.id);
   const summary = projectSummary(project, state);
   const subtitle = '进度 ' + summary.percent + '% · ' + summary.sourceCount + ' 份资料 · 最近活动：' + summary.lastActivityLabel;
-  const backLink = '<div class="project-back"><a class="button ghost small" href="#projects">'
-    + icon('chevronLeft') + '<span>所有项目</span></a></div>';
+  const open = assistantOpen(project.id);
+  const due = dueCards(cardsOfProject(state, project.id)).length;
+  const primary = primaryActionSpec(project, tab, due);
 
   let body = '';
   if (tab === 'home') body = renderHomeTab(project, state, summary, encodedId);
@@ -258,43 +321,88 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
   else if (tab === 'more') body = renderMoreTab(summary, encodedId);
   else body = renderMoreSubSection(tab, project, state, encodedId);
 
-  const open = assistantOpen(project.id);
+  const existingShell = content.querySelector('.project-page[data-project-shell]');
+  const existingSubview = existingShell?.querySelector('[data-project-subview]');
+  const canReuse = Boolean(
+    existingShell
+    && existingSubview
+    && existingShell.dataset.projectShell === project.id,
+  );
 
-  // 资料页的主操作是上传，目录页的主操作是新建章节；卡片页有到期卡片时主操作改为复习。
-  const due = dueCards(cardsOfProject(state, project.id)).length;
-  const headerActions = (tab === 'sources'
-    ? action('上传资料', 'import', 'primary', 'upload', 'data-project="' + html(project.id) + '"')
-    : tab === 'outline'
-      ? action('新建章节', 'create-chapter', 'primary', 'plus')
-      : tab === 'cards'
-        ? (due
-          ? link('开始复习', reviewRoute(project.id), 'primary', 'clock')
-          : action('新增卡片', 'create-card', 'primary', 'plus'))
-        : '')
-    + action('AI 助手', 'toggle-assistant', open ? 'soft' : '', 'ai',
-      'aria-pressed="' + open + '" aria-controls="project-assistant"')
-    + action('项目设置', 'project-settings', '', 'settings')
-    + action('重命名', 'rename-project', '', 'edit')
-    + action('删除项目', 'delete-project', 'danger', 'trash');
+  let reused = false;
+  let tabChanged = false;
+  let subview = existingSubview;
+  let prevSubNavBox = null;
 
-  content.innerHTML = '<div class="page project-page">'
-    + heading(
-      project.title,
-      subtitle,
-      headerActions,
-      backLink,
-    )
-    + segmentedNav('项目页签', PROJECT_TABS, topTab, encodedId, 'project-tabs')
-    + body
-    + '</div>'
-    // 面板放在 .page 之外，避免页面入场动画的 transform 影响 fixed 定位。
-    + (open ? projectAssistantPanel(project, state) : '');
+  if (canReuse) {
+    reused = true;
+    tabChanged = existingSubview.dataset.projectTab !== tab;
+    if (MORE_SECTION_IDS.includes(tab)) {
+      prevSubNavBox = captureSegmentedActiveBox(existingSubview.querySelector('[data-project-subtabs]'));
+    }
+    syncProjectHeader(existingShell, project, subtitle, primary, open);
+    const tabsEl = existingShell.querySelector('[data-project-tabs]');
+    if (tabsEl) {
+      for (const tabLink of tabsEl.querySelectorAll('[data-tab-key]')) {
+        if (tabLink.dataset.tabKey === topTab) tabLink.setAttribute('aria-current', 'page');
+        else tabLink.removeAttribute('aria-current');
+      }
+      syncSegmentedIndicator(tabsEl, { animate: true });
+    }
+    existingSubview.dataset.projectTab = tab;
+    existingSubview.innerHTML = body;
+  } else {
+    cleanupAssistantPanel();
+    const backLink = '<div class="project-back"><a class="button ghost small" href="#projects">'
+      + icon('chevronLeft') + '<span>所有项目</span></a></div>';
+    const headerActions = primary.markup
+      + action('AI 助手', 'toggle-assistant', open ? 'soft' : '', 'ai',
+        'aria-pressed="' + open + '" aria-controls="project-assistant"')
+      + action('项目设置', 'project-settings', '', 'settings')
+      + action('重命名', 'rename-project', '', 'edit')
+      + action('删除项目', 'delete-project', 'danger', 'trash');
+
+    content.innerHTML = '<div class="page project-page" data-project-shell="' + html(project.id) + '">'
+      + heading(
+        project.title,
+        subtitle,
+        headerActions,
+        backLink,
+      )
+      + segmentedNav('项目页签', PROJECT_TABS, topTab, encodedId, 'project-tabs', 'data-project-tabs')
+      + '<div class="project-subview" data-project-subview data-project-tab="' + html(tab) + '">'
+      + body
+      + '</div>'
+      + '</div>';
+    const actionsEl = content.querySelector('.project-page .page-heading .actions');
+    if (actionsEl) actionsEl.dataset.primaryKey = primary.key;
+    subview = content.querySelector('[data-project-subview]');
+    syncSegmentedIndicator(content.querySelector('[data-project-tabs]'), { animate: false });
+  }
+
+  const subTabsEl = subview?.querySelector('[data-project-subtabs]');
+  if (subTabsEl) {
+    syncSegmentedIndicator(subTabsEl, {
+      animate: Boolean(prevSubNavBox),
+      previousBox: prevSubNavBox,
+    });
+  }
+
+  const syncAssistantOnly = () => {
+    const nowOpen = assistantOpen(project.id);
+    const assistantButton = content.querySelector('[data-command="toggle-assistant"]');
+    if (assistantButton) {
+      assistantButton.classList.toggle('soft', nowOpen);
+      assistantButton.setAttribute('aria-pressed', String(nowOpen));
+    }
+    syncAssistantPanel(content, project, state, refresh, { onClose: syncAssistantOnly });
+  };
 
   const assistantButton = content.querySelector('[data-command="toggle-assistant"]');
   if (assistantButton) {
     assistantButton.onclick = () => {
       toggleAssistant(project.id);
-      refresh();
+      syncAssistantOnly();
     };
   }
   const renameButton = content.querySelector('[data-command="rename-project"]');
@@ -309,6 +417,7 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
   if (deleteButton) {
     deleteButton.onclick = () => openDeleteProjectModal(project, state, () => {
       closeAssistant(project.id);
+      cleanupAssistantPanel();
       location.hash = 'projects';
     });
   }
@@ -316,5 +425,12 @@ export function projectView(content, state, projectId, rawTab, refresh, detailId
   if (tab === 'outline') bindProjectOutline(content, project, state, () => refresh());
   if (tab === 'cards') bindProjectCards(content, project, state, () => refresh());
   if (tab === 'quizzes') bindProjectQuizzes(content, project, state, () => refresh());
-  if (open) bindProjectAssistant(content, project, state, refresh);
+
+  syncAssistantPanel(content, project, state, refresh, { onClose: syncAssistantOnly });
+
+  return {
+    reused,
+    tabChanged,
+    detailElement: reused && tabChanged ? subview : null,
+  };
 }

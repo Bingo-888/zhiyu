@@ -1011,6 +1011,7 @@ details[open] > summary {
 
 /* Segmented control ----------------------------------------------------- */
 .segmented {
+  position: relative;
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
@@ -1022,11 +1023,38 @@ details[open] > summary {
   background: var(--surface-2);
 }
 
+.segmented-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--seg-radius, var(--radius-sm));
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.segmented-indicator[hidden] {
+  display: none;
+}
+
+html[data-motion="standard"] .segmented[data-indicator-animate="true"] .segmented-indicator {
+  transition: transform var(--motion-dur-enter) var(--ease-emphasized),
+    width var(--motion-dur-enter) var(--ease-emphasized);
+}
+
+html[data-motion="reduce"] .segmented-indicator {
+  transition: none;
+}
+
 .segmented .button {
   --btn-radius: var(--seg-radius, var(--radius-sm));
   --btn-border: transparent;
   --btn-bg: transparent;
   --btn-fg: var(--text-2);
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-height: calc(var(--control-h) - 6px);
   border: 0;
@@ -1041,10 +1069,16 @@ details[open] > summary {
   box-shadow: var(--card-shadow);
 }
 
+.segmented[data-indicator-ready="true"] .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: transparent;
+  --btn-hover-bg: transparent;
+  box-shadow: none;
+}
+
 .segmented .button:focus-visible {
   outline-offset: -3px;
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 .appearance-modes {
