@@ -3,6 +3,7 @@ import {
   computeFlipDelta,
   computeRippleGeometry,
   computeSegmentedIndicator,
+  createMotionSession,
   createPresenceState,
   evaluateFlipEligibility,
   flipPairMode,
@@ -263,8 +264,11 @@ function readMotionTokens() {
   return {
     ui: root.dataset.ui || 'winui',
     durEnter: Math.max(80, Math.round(parseCssDurationMs(style?.getPropertyValue('--motion-dur-enter'), 180))),
+    durExit: Math.max(80, Math.round(parseCssDurationMs(style?.getPropertyValue('--motion-dur-exit'), 140))),
     durSpatial: Math.max(120, Math.round(parseCssDurationMs(style?.getPropertyValue('--motion-dur-spatial'), 260))),
+    easeStandard: style?.getPropertyValue('--ease-standard').trim() || 'cubic-bezier(0.2, 0, 0, 1)',
     easeDecel: style?.getPropertyValue('--ease-decel').trim() || 'cubic-bezier(0.1, 0.9, 0.2, 1)',
+    easeAccel: style?.getPropertyValue('--ease-accel').trim() || 'cubic-bezier(0.7, 0, 1, 0.5)',
     easeEmphasized: style?.getPropertyValue('--ease-emphasized').trim()
       || style?.getPropertyValue('--ease-decel').trim()
       || 'cubic-bezier(0.2, 0, 0, 1)',
@@ -733,4 +737,95 @@ export function markTransientAnimation(element, attr = 'data-assistant-enter') {
   };
   element.addEventListener('animationend', clear);
   element.addEventListener('animationcancel', clear);
+}
+
+/**
+ * 为学习页等局部交互提供可中断、可随页面 AbortSignal 自动销毁的 WAAPI 动效作用域。
+ */
+export function createMotionScope(signal) {
+  const session = createMotionSession();
+  const animations = new Set();
+  const cleanups = new Set();
+  const transients = new Set();
+  let disposed = Boolean(signal?.aborted);
+  if (disposed) session.dispose();
+
+  function runCleanups() {
+    for (const animation of animations) {
+      try { animation.cancel(); } catch { /* ignore */ }
+    }
+    animations.clear();
+    for (const cleanup of [...cleanups]) {
+      cleanups.delete(cleanup);
+      try { cleanup(); } catch { /* ignore */ }
+    }
+    for (const node of transients) {
+      try { node.remove(); } catch { /* ignore */ }
+    }
+    transients.clear();
+  }
+
+  function cancel() {
+    session.cancel();
+    runCleanups();
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    session.dispose();
+    runCleanups();
+    stopMotionWatcher?.();
+    signal?.removeEventListener('abort', onAbort);
+  }
+
+  const onAbort = () => dispose();
+  const stopMotionWatcher = onMotionChange(snapshot => {
+    if (snapshot?.motion === 'reduce') cancel();
+  });
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  return {
+    reduced() {
+      return disposed || isReducedMotion();
+    },
+    tokens() {
+      return readMotionTokens();
+    },
+    begin() {
+      return session.begin();
+    },
+    cancel,
+    dispose,
+    animate(element, keyframes, options, { onFinish = null, transient = null } = {}) {
+      if (transient) transients.add(transient);
+      if (disposed || isReducedMotion() || !element || typeof element.animate !== 'function') {
+        onFinish?.();
+        if (transient) {
+          transients.delete(transient);
+          transient.remove();
+        }
+        return null;
+      }
+
+      const animation = element.animate(keyframes, options);
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        animations.delete(animation);
+        cleanups.delete(finish);
+        onFinish?.();
+        if (transient) {
+          transients.delete(transient);
+          transient.remove();
+        }
+      };
+
+      animations.add(animation);
+      cleanups.add(finish);
+      animation.finished.catch(() => {}).finally(finish);
+      return animation;
+    },
+  };
 }

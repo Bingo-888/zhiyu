@@ -620,8 +620,18 @@ async function browse(page, destination) {
   await page.locator('.flashcard').waitFor();
   assert.match(await page.locator('.flashcard .question').textContent(), /什么是行列式？/);
   assert.equal(await page.locator('.flashcard .answer').count(), 0, '答案应在评分前隐藏');
+  await page.evaluate(() => {
+    const card = document.querySelector('.flashcard');
+    const question = card?.querySelector('.question');
+    if (card) card.__zhiyuSmokeCard = true;
+    if (question) question.__zhiyuSmokeQuestion = true;
+  });
   await page.getByRole('button', { name: '显示答案', exact: true }).click();
   assert.match(await page.locator('.flashcard .answer').textContent(), /按一定顺序排列的数表/);
+  assert.deepEqual(await page.evaluate(() => ({
+    sameCard: Boolean(document.querySelector('.flashcard')?.__zhiyuSmokeCard),
+    sameQuestion: Boolean(document.querySelector('.flashcard .question')?.__zhiyuSmokeQuestion),
+  })), { sameCard: true, sameQuestion: true }, '点击显示答案应保留卡片与正面题面稳态，不整页重绘');
   await page.getByRole('button', { name: /^良好/ }).click();
   await page.getByText('本轮复习完成').waitFor();
   assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '复习完成后应提示牌组任务点完成');
@@ -998,14 +1008,20 @@ async function browse(page, destination) {
   await page.getByRole('button', { name: '提交测验', exact: true }).click();
   await page.locator('#toast').filter({ hasText: '未作答' }).waitFor();
   assert.match(await page.locator('#toast').textContent(), /还有 3 道题未作答/);
+  assert.equal(await page.locator('.quiz-question.is-missing').count(), 3, '未作答提交应高亮全部未答题目');
 
   // 第一题故意答错，第二题和第三题答对：得分 2 / 3。
   await quizQuestions.nth(0).getByRole('radio').nth(1).check();
+  assert.equal(await page.locator('.quiz-question.is-missing').count(), 2, '作答后应清除对应题目的缺失高亮');
+  assert.equal(await quizQuestions.nth(0).locator('.quiz-option.is-selected').count(), 1,
+    '勾选选项后应切换选中状态样式');
   await quizQuestions.nth(1).getByRole('checkbox').nth(0).check();
   await quizQuestions.nth(1).getByRole('checkbox').nth(1).check();
   await quizQuestions.nth(2).getByRole('radio').nth(0).check();
   await page.getByRole('button', { name: '提交测验', exact: true }).click();
   await page.locator('.quiz-score').waitFor();
+  assert.equal(await page.locator('.quiz-score-card .progress').getAttribute('aria-valuenow'), '67',
+    '结果页得分进度条应呈现目标百分比');
   assert.match(await page.locator('.quiz-score').textContent(), /2 \/ 3 分/, '提交后应显示总分');
   assert.match(await page.locator('.quiz-score').textContent(), /67%/, '提交后应显示得分百分比');
   assert.equal(await page.locator('.quiz-result-question.is-wrong').count(), 1, '应逐题标记错误');

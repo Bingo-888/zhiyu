@@ -1358,6 +1358,180 @@ async function auditBasicMotion(page, spec, matrix) {
     reportFailure(matrix, '路由转场: 打断过渡后存在样式或遮罩残留 ' + JSON.stringify(interruptCleanup));
   }
 
+  // 7. 抽认卡复习与测验作答动效闭环：翻面保稳态、切卡与进度条插值、快速离页中止、测验校验轻晃与成绩填充，以及减弱动效瞬时落位。
+  await page.evaluate(() => { location.hash = 'project/audit-project/review'; });
+  await page.locator('#content .flashcard').waitFor({ timeout: 10000 });
+  await settle(page);
+  await page.evaluate(() => {
+    const card = document.querySelector('#content .flashcard');
+    const question = card?.querySelector('.question');
+    const progress = document.querySelector('#content .study-progress');
+    if (card) card.__zhiyuAuditCard = true;
+    if (question) question.__zhiyuAuditQuestion = true;
+    if (progress) progress.__zhiyuAuditProgress = true;
+  });
+  await page.locator('#content [data-command="flip"]').click();
+  await page.locator('#content .flashcard .answer').waitFor({ timeout: 5000 });
+  await settle(page);
+  const reviewFlipState = await page.evaluate(() => {
+    const card = document.querySelector('#content .flashcard');
+    const question = card?.querySelector('.question');
+    const answer = card?.querySelector('.answer');
+    const progress = document.querySelector('#content .study-progress');
+    const buttons = [...document.querySelectorAll('#content .review-actions [data-rating]')];
+    return {
+      sameCard: Boolean(card?.__zhiyuAuditCard),
+      sameQuestion: Boolean(question?.__zhiyuAuditQuestion),
+      sameProgress: Boolean(progress?.__zhiyuAuditProgress),
+      ratings: buttons.length,
+      cardHeight: card?.style.height || '',
+      cardOverflow: card?.style.overflow || '',
+      answerStyle: (answer?.style.opacity || '') + (answer?.style.transform || ''),
+      buttonOpacity: buttons.some(btn => btn.style.opacity || btn.style.transform),
+    };
+  });
+  if (!reviewFlipState.sameCard || !reviewFlipState.sameQuestion || !reviewFlipState.sameProgress
+    || reviewFlipState.ratings !== 4 || reviewFlipState.cardHeight || reviewFlipState.cardOverflow
+    || reviewFlipState.answerStyle || reviewFlipState.buttonOpacity) {
+    reportFailure(matrix, '复习翻面动效异常 ' + JSON.stringify(reviewFlipState));
+  }
+
+  await page.locator('#content .review-actions [data-rating="3"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('#content .study-progress .progress')?.getAttribute('aria-valuenow') === '50',
+  null, { timeout: 5000 });
+  await settle(page);
+  const reviewAdvanceState = await page.evaluate(() => {
+    const card = document.querySelector('#content .flashcard');
+    return {
+      ghosts: document.querySelectorAll('#content .study-card-ghost').length,
+      question: card?.querySelector('.question')?.textContent || '',
+      cardStyle: (card?.style.transform || '') + (card?.style.opacity || ''),
+    };
+  });
+  if (reviewAdvanceState.ghosts !== 0 || !/矩阵可对角化/.test(reviewAdvanceState.question)
+    || reviewAdvanceState.cardStyle) {
+    reportFailure(matrix, '复习切卡动效异常 ' + JSON.stringify(reviewAdvanceState));
+  }
+
+  // 快速翻面并立即跳转离开：不应残留内联样式或幽灵卡片，且保留第 2 张卡供减弱动效校验。
+  await page.locator('#content [data-command="flip"]').click();
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  const afterAbortGhosts = await page.evaluate(() => document.querySelectorAll('.study-card-ghost').length);
+  if (afterAbortGhosts !== 0) {
+    reportFailure(matrix, '复习离页打断后残留幽灵卡片 ' + afterAbortGhosts);
+  }
+
+  // 测验作答页：未答校验高亮与轻晃、选项过渡、提交后得分条填充与结果揭晓。
+  await page.evaluate(() => { location.hash = 'project/audit-project/quizzes/audit-quiz1'; });
+  await page.locator('#content .quiz-question').first().waitFor({ timeout: 10000 });
+  await settle(page);
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  await settle(page);
+  const quizMissingState = await page.evaluate(() => ({
+    missing: document.querySelectorAll('#content .quiz-question.is-missing').length,
+    transforms: [...document.querySelectorAll('#content .quiz-question')].some(node => node.style.transform),
+  }));
+  if (quizMissingState.missing !== 3 || quizMissingState.transforms) {
+    reportFailure(matrix, '测验漏答校验异常 ' + JSON.stringify(quizMissingState));
+  }
+  await page.locator('#content .quiz-question').nth(0).getByRole('radio').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(1).check();
+  await page.locator('#content .quiz-question').nth(2).getByRole('radio').nth(0).check();
+  const quizSelectedState = await page.evaluate(() => ({
+    missing: document.querySelectorAll('#content .quiz-question.is-missing').length,
+    selected: document.querySelectorAll('#content .quiz-option.is-selected').length,
+  }));
+  if (quizSelectedState.missing !== 0 || quizSelectedState.selected !== 4) {
+    reportFailure(matrix, '测验选项选中态同步异常 ' + JSON.stringify(quizSelectedState));
+  }
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  await page.locator('#content .quiz-score-card').waitFor({ timeout: 5000 });
+  await settle(page);
+  const quizResultState = await page.evaluate(() => {
+    const scoreCard = document.querySelector('#content .quiz-score-card');
+    const bar = scoreCard?.querySelector('.progress');
+    const fill = bar?.querySelector('span');
+    return {
+      valuenow: bar?.getAttribute('aria-valuenow') || '',
+      width: fill?.style.width || '',
+      results: document.querySelectorAll('#content .quiz-result-question').length,
+      residualStyle: Boolean(scoreCard?.style.opacity || scoreCard?.style.transform),
+    };
+  });
+  if (quizResultState.valuenow !== '100' || quizResultState.width !== '100%'
+    || quizResultState.results !== 3 || quizResultState.residualStyle) {
+    reportFailure(matrix, '测验结果揭晓异常 ' + JSON.stringify(quizResultState));
+  }
+
+  // 减弱动效模式下复习与测验校验/提交结果均瞬时落位（不启动任何 >1ms 的动画）。
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="reduce"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce', null, { timeout: 5000 });
+
+  await page.evaluate(() => { location.hash = 'project/audit-project/review'; });
+  await page.locator('#content .flashcard').waitFor({ timeout: 10000 });
+  await page.locator('#content [data-command="flip"]').click();
+  await page.locator('#content .flashcard .answer').waitFor({ timeout: 5000 });
+  const reducedReviewFlip = await page.evaluate(() => ({
+    ratings: document.querySelectorAll('#content .review-actions [data-rating]').length,
+    running: document.getAnimations().filter(a => {
+      const t = a.effect?.getComputedTiming?.();
+      return t && t.iterations !== Infinity && Number(t.duration) > 1;
+    }).length,
+  }));
+  if (reducedReviewFlip.ratings !== 4 || reducedReviewFlip.running !== 0) {
+    reportFailure(matrix, '减弱动效下复习翻面未瞬时落位 ' + JSON.stringify(reducedReviewFlip));
+  }
+  await page.locator('#content .review-actions [data-rating="3"]').click();
+  await page.getByText('本轮复习完成').waitFor({ timeout: 5000 });
+  const reducedReviewDone = await page.evaluate(() => ({
+    ghosts: document.querySelectorAll('#content .study-card-ghost').length,
+    running: document.getAnimations().filter(a => {
+      const t = a.effect?.getComputedTiming?.();
+      return t && t.iterations !== Infinity && Number(t.duration) > 1;
+    }).length,
+  }));
+  if (reducedReviewDone.ghosts !== 0 || reducedReviewDone.running !== 0) {
+    reportFailure(matrix, '减弱动效下复习完成未瞬时落位 ' + JSON.stringify(reducedReviewDone));
+  }
+
+  await page.evaluate(() => { location.hash = 'project/audit-project/quizzes/audit-quiz1'; });
+  await page.locator('#content .quiz-question').first().waitFor({ timeout: 10000 });
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  const reducedQuizAnimations = await page.evaluate(() => ({
+    missing: document.querySelectorAll('#content .quiz-question.is-missing').length,
+    running: document.getAnimations().filter(a => {
+      const t = a.effect?.getComputedTiming?.();
+      return t && t.iterations !== Infinity && Number(t.duration) > 1;
+    }).length,
+  }));
+  if (reducedQuizAnimations.missing !== 3 || reducedQuizAnimations.running !== 0) {
+    reportFailure(matrix, '减弱动效下测验校验未瞬时落位 ' + JSON.stringify(reducedQuizAnimations));
+  }
+  await page.locator('#content .quiz-question').nth(0).getByRole('radio').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(1).check();
+  await page.locator('#content .quiz-question').nth(2).getByRole('radio').nth(0).check();
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  await page.locator('#content .quiz-score-card').waitFor({ timeout: 5000 });
+  const reducedQuizResult = await page.evaluate(() => ({
+    valuenow: document.querySelector('#content .quiz-score-card .progress')?.getAttribute('aria-valuenow') || '',
+    running: document.getAnimations().filter(a => {
+      const t = a.effect?.getComputedTiming?.();
+      return t && t.iterations !== Infinity && Number(t.duration) > 1;
+    }).length,
+  }));
+  if (reducedQuizResult.valuenow !== '100' || reducedQuizResult.running !== 0) {
+    reportFailure(matrix, '减弱动效下测验结果未瞬时落位 ' + JSON.stringify(reducedQuizResult));
+  }
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="auto"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard', null, { timeout: 5000 });
+
   await page.evaluate(() => {
     window.__zhiyuFlipObserver?.disconnect();
     delete window.__zhiyuFlipObserver;
