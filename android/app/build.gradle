@@ -1,6 +1,12 @@
 apply plugin: 'com.android.application'
 
 def releaseVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def keystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def releaseKeystoreFile = keystorePath ? (new File(keystorePath).isAbsolute() ? file(keystorePath) : rootProject.file("../${keystorePath}")) : null
+def hasReleaseSigning = releaseKeystoreFile?.exists() && keystorePassword && releaseKeyAlias && releaseKeyPassword
 
 android {
     namespace "org.zhiyu.study"
@@ -18,8 +24,21 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile releaseKeystoreFile
+                storePassword keystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
