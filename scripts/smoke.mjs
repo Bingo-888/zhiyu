@@ -9,6 +9,8 @@ import { chromium, _android, _electron } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 
 const pdfText = 'A test for PDF.js';
+const appVersion = JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version;
+const reducedMotionMode = process.argv.includes('--reduced-motion');
 const packageName = process.platform === 'win32' ? '知屿.exe' : 'electron';
 const scratch = await mkdtemp(join(tmpdir(), 'zhiyu-smoke-'));
 console.log('Evidence directory: ' + scratch);
@@ -136,7 +138,7 @@ async function upload(page, destination, trigger, input, files) {
 }
 
 async function browse(page, destination) {
-  console.log('Verifying ' + destination);
+  console.log('Verifying ' + destination + (reducedMotionMode ? ' (reduced-motion)' : ''));
   page.setDefaultTimeout(30_000);
   const errors = [];
   page.on('pageerror', error => {
@@ -402,6 +404,7 @@ async function browse(page, destination) {
   }
   if (destination === 'browser') await page.goto(base);
   await heading('项目').waitFor();
+  const isSystemReduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (destination === 'browser') {
     for (const [width, height] of [[1280, 800], [768, 900], [375, 812]]) {
       await page.setViewportSize({ width, height });
@@ -757,6 +760,9 @@ async function browse(page, destination) {
   await autoDialog.waitFor({ state: 'hidden' });
   await page.locator('.outline-task-point', { hasText: '阅读讲义全部' }).waitFor();
   async function watchProgressWidth(label) {
+    if (isSystemReduced) {
+      return () => page.getByRole('progressbar', { name: label, exact: true }).waitFor();
+    }
     await page.evaluate(label => {
       const onTransition = event => {
         const bar = event.target.parentElement;
@@ -1335,8 +1341,10 @@ async function browse(page, destination) {
   await waitBookText(readerPage, '第一章正文');
   assert.equal(
     await readerPage.evaluate(() => Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'))),
-    true,
-    '标准动效与默认偏好下电子书应启用内置平滑滑动翻页',
+    !isSystemReduced,
+    isSystemReduced
+      ? '系统减弱动效下电子书默认应关闭翻页动画'
+      : '标准动效与默认偏好下电子书应启用内置平滑滑动翻页',
   );
   if (readerPage !== page) {
     // 跨窗口同步：设置页切换「翻页动画」与「界面动效」实时同步到已打开的电子书阅读器。
@@ -1347,21 +1355,28 @@ async function browse(page, destination) {
       document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
     await readerPage.waitForFunction(() =>
       !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+    const expectedAutoAnim = !isSystemReduced;
     await page.locator('.reader-settings-form [data-reading-page-animation="slide"]').click();
     await page.waitForFunction(() =>
       document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
-    await readerPage.waitForFunction(() =>
-      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
+    await readerPage.waitForFunction(expected =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')) === expected,
+    expectedAutoAnim);
 
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-motion-mode="standard"]').click();
+    await readerPage.waitForFunction(() =>
+      document.documentElement.dataset.motion === 'standard'
+      && Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
     await page.locator('#content [data-motion-mode="reduce"]').click();
     await readerPage.waitForFunction(() =>
       document.documentElement.dataset.motion === 'reduce'
       && !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
     await page.locator('#content [data-motion-mode="auto"]').click();
-    await readerPage.waitForFunction(() =>
-      document.documentElement.dataset.motion === 'standard'
-      && Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
+    await readerPage.waitForFunction(expected =>
+      document.documentElement.dataset.motion === (expected ? 'standard' : 'reduce')
+      && Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')) === expected,
+    expectedAutoAnim);
     await page.evaluate(hash => { location.hash = hash; }, returnHash);
     await page.locator('.source-row', { hasText: '电子书测试' }).waitFor();
   }
@@ -1369,11 +1384,12 @@ async function browse(page, destination) {
     await readerPage.waitForFunction(() => document.querySelector('.reader-screen')?.dataset.chrome !== 'visible');
     await checkAndroidBookTap(readerPage);
   }
-  // 翻页：底栏下一页进入第二章。
+  // 翻页：底栏下一页进入第二章（等待 Foliate #turnPage 的 100ms 防连击锁释放后再点目录跳转）。
   await revealChrome(readerPage);
   await readerPage.locator('.reader-bottombar [data-turn="1"]').click();
   await waitBookText(readerPage, '第二章正文');
   await waitBookChapter(readerPage, '第二章');
+  await readerPage.waitForTimeout(150);
   // 目录：导航面板 -> 章节目录树，点第二章再回第一章。
   let bookNav = await readerTab(readerPage, 'nav', 'toc');
   const toc = bookNav.locator('[aria-label="章节目录"]');
@@ -1456,8 +1472,9 @@ async function browse(page, destination) {
     !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
   await bookSettings.locator('[aria-label="翻页动画"]')
     .getByRole('button', { name: '平滑滑动', exact: true }).click();
-  await readerPage.waitForFunction(() =>
-    Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
+  await readerPage.waitForFunction(expected =>
+    Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')) === expected,
+  !isSystemReduced);
   await bookSettings.locator('[aria-label="阅读布局"]')
     .getByRole('button', { name: '滚动', exact: true }).click();
   await readerPage.waitForFunction(() =>
@@ -1481,6 +1498,19 @@ async function browse(page, destination) {
     };
     open.onerror = () => resolve(false);
   }), { id: resourceId, size: fontSize }, '等待单文件阅读设置写入超时');
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction('sources').objectStore('sources').get(id);
+      req.onsuccess = () => {
+        resolve(Boolean(req.result?.position) && req.result?.chapter === '第二章');
+        db.close();
+      };
+      req.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), resourceId, '等待电子书第二章阅读进度写入超时');
   // 重载后单文件排版、标注与书签都还在（annotations store 持久化）。
   await readerPage.reload();
   await readerPage.locator('.reader-screen').waitFor();
@@ -1522,6 +1552,7 @@ async function browse(page, destination) {
   await visiblePane.locator('.reader-annotation-row').first().waitFor();
   assert.equal(await visiblePane.locator('.reader-annotation-row').count(), 1, '重载后书签应仍然存在');
   // 阅读器抽屉双向滑入滑出与快速打断恢复：退场期间重新打开不丢失状态，关闭后完全隐藏并归还焦点。
+  await closeReaderPanel(readerPage, 'nav');
   await closeReaderPanel(readerPage, 'settings');
   await revealChrome(readerPage);
   await navTrigger(readerPage).click();
@@ -1540,7 +1571,11 @@ async function browse(page, destination) {
     };
   });
   assert.ok(['left', 'right', 'bottom'].includes(rapidDrawer.edge), '阅读器面板应记录停靠边');
-  assert.equal(rapidDrawer.closingState, 'closing', '标准动效下关闭面板应先进入 closing 退场态');
+  if (isSystemReduced) {
+    assert.equal(rapidDrawer.closingState, '', '减弱动效下关闭面板应立即完成而不停留 closing 态');
+  } else {
+    assert.equal(rapidDrawer.closingState, 'closing', '标准动效下关闭面板应先进入 closing 退场态');
+  }
   assert.equal(rapidDrawer.reopenedState, 'open', '退场中断重新打开后应恢复为 open 状态');
   assert.equal(rapidDrawer.hidden, false);
   await readerPage.waitForTimeout(260);
@@ -2412,9 +2447,14 @@ async function browse(page, destination) {
     dialog?.querySelector('[data-close].button')?.click();
     return { open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
   });
-  assert.equal(cancelCloseState.open, true, '标准动效下点击取消应先播放退场再关闭原生弹窗');
-  assert.equal(cancelCloseState.state, 'closing', '点击取消后应进入 closing 退场状态');
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  if (isSystemReduced) {
+    assert.equal(cancelCloseState.open, false, '系统减弱动效下点击取消应立即关闭弹窗');
+    assert.equal(cancelCloseState.state, '', '系统减弱动效下关闭后不应残留状态');
+  } else {
+    assert.equal(cancelCloseState.open, true, '标准动效下点击取消应先播放退场再关闭原生弹窗');
+    assert.equal(cancelCloseState.state, 'closing', '点击取消后应进入 closing 退场状态');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  }
 
   await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
   await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
@@ -2425,22 +2465,27 @@ async function browse(page, destination) {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
 
-  // 退场中断：旧弹窗退场期间立即打开重命名弹窗，不应被旧定时器关闭。
-  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
-  await page.getByRole('dialog').waitFor();
-  const interrupted = await page.evaluate(() => {
-    const dialog = document.getElementById('dialog');
-    dialog?.querySelector('[data-close]')?.click();
-    const wasClosing = dialog?.dataset.dialogState === 'closing';
-    document.querySelector('[data-project-action="rename"]')?.click();
-    return { wasClosing, open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
-  });
-  assert.equal(interrupted.wasClosing, true, '中断前弹窗应处于退场态');
-  assert.equal(interrupted.open, true, '中断后新弹窗应保持打开');
-  assert.equal(interrupted.state, 'open', '中断后新弹窗应重置为 open 状态');
-  await page.waitForTimeout(260);
-  assert.equal(await page.evaluate(() => Boolean(document.getElementById('dialog')?.open)), true,
-    '旧退场动画结束时不应误关新弹窗');
+  if (!isSystemReduced) {
+    // 退场中断：旧弹窗退场期间立即打开重命名弹窗，不应被旧定时器关闭。
+    await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+    await page.getByRole('dialog').waitFor();
+    const interrupted = await page.evaluate(() => {
+      const dialog = document.getElementById('dialog');
+      dialog?.querySelector('[data-close]')?.click();
+      const wasClosing = dialog?.dataset.dialogState === 'closing';
+      document.querySelector('[data-project-action="rename"]')?.click();
+      return { wasClosing, open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+    });
+    assert.equal(interrupted.wasClosing, true, '中断前弹窗应处于退场态');
+    assert.equal(interrupted.open, true, '中断后新弹窗应保持打开');
+    assert.equal(interrupted.state, 'open', '中断后新弹窗应重置为 open 状态');
+    await page.waitForTimeout(260);
+    assert.equal(await page.evaluate(() => Boolean(document.getElementById('dialog')?.open)), true,
+      '旧退场动画结束时不应误关新弹窗');
+  } else {
+    await page.locator('[data-project-action="rename"]').first().click();
+    await page.getByRole('dialog').waitFor();
+  }
 
   // 提交重命名触发 Toast，再立即改回原名验证原地更新不堆叠并自动退场隐藏。
   const renameProjectDialog = page.getByRole('dialog');
@@ -2466,7 +2511,7 @@ async function browse(page, destination) {
     return Boolean(toast && !toast.textContent && getComputedStyle(toast).display === 'none');
   }, null, { timeout: 6000 });
 
-  // 减弱动效模式：弹窗退场立即关闭，之后恢复跟随系统。
+  // 减弱动效模式：弹窗、FLIP 降级、AI 助手固定定位与页签即时切换验证，之后恢复跟随系统。
   await page.evaluate(() => { location.hash = 'settings/appearance'; });
   await page.locator('#content [data-motion-mode="reduce"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce');
@@ -2480,9 +2525,44 @@ async function browse(page, destination) {
   });
   assert.equal(syncClose.open, false, '减弱动效模式下弹窗退场应立即关闭');
   assert.equal(syncClose.state, '', '减弱动效模式下关闭后不应残留状态属性');
+
+  await page.locator('.project-card-main').first().click();
+  await heading(secondProjectName).waitFor();
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.flip-container-veil').length), 0,
+    '减弱动效模式下进入项目不应生成 FLIP 遮罩');
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible' });
+  const reducedAssistantBounds = await page.evaluate(() => {
+    const r = document.getElementById('project-assistant')?.getBoundingClientRect();
+    return r ? {
+      right: Math.round(r.right), bottom: Math.round(r.bottom),
+      vw: innerWidth, vh: innerHeight,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    } : null;
+  });
+  assert.ok(reducedAssistantBounds
+    && Math.abs(reducedAssistantBounds.right - reducedAssistantBounds.vw) <= 2
+    && Math.abs(reducedAssistantBounds.bottom - reducedAssistantBounds.vh) <= 2
+    && reducedAssistantBounds.overflow <= 1,
+  '减弱动效模式下 AI 助手面板应固定贴合视口且无横向溢出');
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content [data-project-tab="outline"]').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('#content .project-tabs')?.dataset.indicatorAnimate || ''), '',
+    '减弱动效模式下页签胶囊不应启用滑动动画');
+  await page.getByRole('button', { name: '关闭 AI 学习助手', exact: true }).click();
+  const reducedAssistantHidden = await page.evaluate(() => ({
+    hidden: Boolean(document.getElementById('project-assistant')?.hidden),
+    state: document.getElementById('project-assistant')?.dataset.assistantState || '',
+  }));
+  assert.equal(reducedAssistantHidden.hidden, true, '减弱动效模式下关闭 AI 助手应立即隐藏');
+  assert.equal(reducedAssistantHidden.state, '', '减弱动效模式下关闭 AI 助手不应残留状态');
+
   await page.evaluate(() => { location.hash = 'settings/appearance'; });
   await page.locator('#content [data-motion-mode="auto"]').click();
-  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard');
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+    isSystemReduced ? 'reduce' : 'standard');
 
   // 容器 FLIP 转场、浏览器后退降级、快速打断清理与宽屏设置外壳复用。
   await page.evaluate(() => {
@@ -2509,7 +2589,11 @@ async function browse(page, destination) {
     && !document.querySelector('#content .page')?.style.transform,
   null, { timeout: 3000 });
   const enterFlipCount = await page.evaluate(() => window.__zhiyuFlipVeilCount);
-  assert.ok(enterFlipCount >= 1, '从项目列表点击卡片进入项目应触发 FLIP 容器过渡');
+  if (isSystemReduced) {
+    assert.equal(enterFlipCount, 0, '系统减弱动效下进入项目不应触发 FLIP 遮罩');
+  } else {
+    assert.ok(enterFlipCount >= 1, '从项目列表点击卡片进入项目应触发 FLIP 容器过渡');
+  }
 
   // 确认 FLIP 落定后打开 AI 助手面板仍贴合视口（无残留 transform 影响 fixed 定位）。
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
@@ -2556,7 +2640,8 @@ async function browse(page, destination) {
   assert.equal(afterProjectTab.panelVisible, true, '切换页签后 AI 助手面板应保持可见');
   assert.ok(afterProjectTab.transform && afterProjectTab.transform !== beforeProjectTab.transform,
     '切换项目页签后激活胶囊应横向移动');
-  assert.equal(afterProjectTab.animate, 'true', '标准动效下项目页签胶囊应启用滑动过渡');
+  assert.equal(afterProjectTab.animate, isSystemReduced ? '' : 'true',
+    isSystemReduced ? '减弱动效下项目页签胶囊不应启用滑动过渡' : '标准动效下项目页签胶囊应启用滑动过渡');
 
   await page.getByRole('button', { name: '关闭 AI 学习助手', exact: true }).click();
   await page.locator('#project-assistant').waitFor({ state: 'hidden' });
@@ -2611,7 +2696,11 @@ async function browse(page, destination) {
     await page.locator('.settings-hub-item[data-settings-category="reading"]').click();
     await page.locator('.settings-subpage[data-settings-panel="reading"]').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0, null, { timeout: 3000 });
-    assert.ok(await page.evaluate(() => window.__zhiyuFlipVeilCount) >= 1, '窄屏设置进入子页应触发容器转场');
+    if (isSystemReduced) {
+      assert.equal(await page.evaluate(() => window.__zhiyuFlipVeilCount), 0, '减弱动效下窄屏设置不应生成 FLIP 遮罩');
+    } else {
+      assert.ok(await page.evaluate(() => window.__zhiyuFlipVeilCount) >= 1, '窄屏设置进入子页应触发容器转场');
+    }
     await page.locator('.settings-subpage .project-back a[href="#settings"]').click();
     await page.locator('.settings-hub').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0, null, { timeout: 3000 });
@@ -2700,6 +2789,20 @@ async function browse(page, destination) {
     chapter: true, conversation: true, message: true,
   }, '清理残留应删除记录、文件、标注、章节、对话与消息');
 
+  // 关于与许可：校验当前版本号展示与许可证弹窗加载。
+  await page.locator('[data-settings-category="about"]').click();
+  await page.locator('[data-settings-panel="about"] .about-card').waitFor();
+  assert.match(await page.locator('[data-settings-panel="about"] .about-card').textContent(),
+    new RegExp('v' + appVersion.replace(/\./g, '\\.')),
+    '设置关于页应展示与包配置一致的版本号 v' + appVersion);
+  await page.getByRole('button', { name: '查看许可证', exact: true }).click();
+  const licenseDialog = page.getByRole('dialog');
+  await licenseDialog.locator('.license-viewer').waitFor();
+  assert.match(await licenseDialog.locator('.license-viewer').textContent(), /MIT|知屿/,
+    '开源许可证弹窗应显示许可证正文');
+  await licenseDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
+  await licenseDialog.waitFor({ state: 'hidden' });
+
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
@@ -2737,7 +2840,10 @@ try {
     await page.screenshot({ path: join(scratch, 'android.png') });
   } else {
     browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL || 'msedge', headless: true });
-    page = await browser.newPage();
+    const context = await browser.newContext({
+      reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference',
+    });
+    page = await context.newPage();
     await browse(page, 'browser');
   }
   console.log('Evidence directory: ' + scratch);

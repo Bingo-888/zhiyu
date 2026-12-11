@@ -5,7 +5,10 @@ import { chromium } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 import { createCard } from '../src/cards.js';
 
-const shotsDir = resolve('.slim/deepwork/ui-refresh-0.5.0/shots');
+const reducedMotionMode = process.argv.includes('--reduced-motion');
+const shotsDir = resolve(
+  reducedMotionMode ? '.slim/deepwork/ui-refresh-0.5.0/shots-reduced' : '.slim/deepwork/ui-refresh-0.5.0/shots',
+);
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -754,11 +757,15 @@ async function assertHierarchy(page, matrix, route) {
     const about = await page.evaluate(() => ({
       card: Boolean(document.querySelector('#content .about-card')),
       text: document.querySelector('#content .about-card')?.textContent || '',
+      summary: document.querySelector('#content [data-settings-summary="about"]')?.textContent || '',
       viewBtn: Boolean(document.querySelector('#content [data-command="view-licenses"]')),
       downloadLink: Boolean(document.querySelector('#content .license-card a[download]')),
     }));
-    if (!about.card || !/0\.5\.1/.test(about.text)) {
-      reportFailure(matrix, '关于与许可: 未显示 0.5.1 版本信息');
+    if (!about.card || !/0\.5\.2/.test(about.text)) {
+      reportFailure(matrix, '关于与许可: 未显示 0.5.2 版本信息');
+    }
+    if (about.summary && !/0\.5\.2/.test(about.summary)) {
+      reportFailure(matrix, '关于与许可: 分类摘要未显示 0.5.2 版本信息（' + about.summary + '）');
     }
     if (!about.viewBtn || !about.downloadLink) {
       reportFailure(matrix, '关于与许可: 缺少查看或下载许可证入口');
@@ -795,8 +802,9 @@ async function assertOutlineCollapse(page, matrix) {
     await page.getByRole('button', { name: '编辑「第一节 二阶行列式」', exact: true }).waitFor();
     await settle(page);
   }
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard');
+  const restoreMotion = reducedMotionMode ? 'reduce' : 'standard';
+  await page.emulateMedia({ reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference' });
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected, restoreMotion);
 }
 
 async function appearanceState(page) {
@@ -957,12 +965,14 @@ async function auditAppearance(page, spec, matrix) {
     reportFailure(matrix, '动效交互: 刷新后 auto(reduce) 未保持（stored=' + state.motionStored + ', motion=' + state.motion + '）');
   }
 
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard',
-    null, { timeout: 5000 }).catch(() => {});
+  const restoreSystemMotion = reducedMotionMode ? 'reduce' : 'no-preference';
+  const expectedRestoredMotion = reducedMotionMode ? 'reduce' : 'standard';
+  await page.emulateMedia({ reducedMotion: restoreSystemMotion });
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+    expectedRestoredMotion, { timeout: 5000 }).catch(() => {});
   state = await appearanceState(page);
-  if (state.motion !== 'standard') {
-    reportFailure(matrix, '动效交互: auto 跟随系统恢复标准动效失败，实际 ' + state.motion);
+  if (state.motion !== expectedRestoredMotion) {
+    reportFailure(matrix, '动效交互: auto 跟随系统恢复动效失败，期望 ' + expectedRestoredMotion + '，实际 ' + state.motion);
   }
   console.log('外观交互通过: ' + combo);
 }
@@ -1160,6 +1170,11 @@ async function auditBasicMotion(page, spec, matrix) {
   await page.evaluate(() => { window.__zhiyuRippleLog.splice(0); });
   await createBtn.click();
   await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+  await assertDialogBounds(page, matrix, '减弱动效-新建项目');
+  const reducedDialogOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  if (reducedDialogOverflow > 1) {
+    reportFailure(matrix, '减弱动效: 弹窗打开时横向溢出 ' + reducedDialogOverflow + 'px');
+  }
   const reducedCheck = await page.evaluate(() => {
     const ripples = window.__zhiyuRippleLog.splice(0);
     const dialog = document.getElementById('dialog');
@@ -1558,9 +1573,60 @@ async function auditBasicMotion(page, spec, matrix) {
   if (reducedQuizResult.valuenow !== '100' || !/100%/.test(reducedQuizResult.heading) || reducedQuizResult.running !== 0) {
     reportFailure(matrix, '减弱动效下测验结果未瞬时落位 ' + JSON.stringify(reducedQuizResult));
   }
+
+  // 减弱动效下验证项目卡片无 FLIP 遮罩、AI 助手固定定位无偏移、页签不滑动且无横向溢出。
+  await page.evaluate(() => {
+    window.__zhiyuFlipLog.splice(0);
+    location.hash = 'projects';
+  });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  await page.locator('.project-card-main').first().click();
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .project-page')),
+    null, { timeout: 10000 });
+  const reducedProjectCheck = await page.evaluate(() => {
+    const p = document.querySelector('#content .page');
+    return {
+      veils: window.__zhiyuFlipLog.length,
+      transform: p?.style.transform || '',
+      willChange: p?.style.willChange || '',
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  if (reducedProjectCheck.veils !== 0 || reducedProjectCheck.transform || reducedProjectCheck.willChange
+    || reducedProjectCheck.overflow > 1) {
+    reportFailure(matrix, '减弱动效项目进入异常 ' + JSON.stringify(reducedProjectCheck));
+  }
+  await page.locator('[data-command="toggle-assistant"]').click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible', timeout: 5000 });
+  await assertAssistantPanel(page, matrix, spec);
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content .outline-board').waitFor({ timeout: 10000 });
+  const reducedTabCheck = await page.evaluate(() => {
+    const tabs = document.querySelector('#content .project-tabs');
+    return {
+      animate: tabs?.dataset.indicatorAnimate || '',
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  if (reducedTabCheck.animate || reducedTabCheck.overflow > 1) {
+    reportFailure(matrix, '减弱动效页签切换异常 ' + JSON.stringify(reducedTabCheck));
+  }
+  await page.locator('#project-assistant [data-assistant-close]').click();
+  const reducedAssistantClosed = await page.evaluate(() => ({
+    hidden: Boolean(document.getElementById('project-assistant')?.hidden),
+    state: document.getElementById('project-assistant')?.dataset.assistantState || '',
+  }));
+  if (!reducedAssistantClosed.hidden || reducedAssistantClosed.state) {
+    reportFailure(matrix, '减弱动效 AI 助手应立即隐藏 ' + JSON.stringify(reducedAssistantClosed));
+  }
+
   await page.evaluate(() => { location.hash = 'settings/appearance'; });
   await page.locator('#content [data-motion-mode="auto"]').click();
-  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard', null, { timeout: 5000 });
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+    reducedMotionMode ? 'reduce' : 'standard', { timeout: 5000 });
 
   await page.evaluate(() => {
     window.__zhiyuFlipObserver?.disconnect();
@@ -1661,7 +1727,10 @@ async function auditMatrix(browser, spec) {
   const matrix = { ...spec, label: label.join('-') };
   console.log('审计矩阵: ' + matrix.label);
   const errors = [];
-  const context = await browser.newContext({ viewport: { width: spec.width, height: spec.height } });
+  const context = await browser.newContext({
+    viewport: { width: spec.width, height: spec.height },
+    reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference',
+  });
   const page = await context.newPage();
   page.on('console', message => {
     if (message.type() === 'error') errors.push('console: ' + message.text());
@@ -1767,7 +1836,7 @@ async function auditMatrix(browser, spec) {
       reportFailure(matrix, '删除项目: 勾选二次确认后提交按钮应可用');
     }
     await closeDialog(page, matrix, '删除项目');
-    if (spec.mode === 'light' && (spec.width === 412 || spec.width === 1280)) {
+    if (!reducedMotionMode && spec.mode === 'light' && (spec.width === 412 || spec.width === 1280)) {
       await auditBasicMotion(page, spec, matrix);
     }
     await auditAppearance(page, spec, matrix);
@@ -2652,7 +2721,11 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     if (liveBefore !== beforeMode) {
       reportFailure(matrix, '实时主题: 阅读页初始模式异常（' + liveBefore + '）');
     }
-    if (!liveAnimBefore) {
+    if (reducedMotionMode) {
+      if (liveAnimBefore) {
+        reportFailure(matrix, '实时动效: 系统减弱动效下阅读页初始不应启用翻页动画');
+      }
+    } else if (!liveAnimBefore) {
       reportFailure(matrix, '实时动效: 阅读页初始应启用翻页动画');
     }
     if (liveAfter !== other) {
@@ -2663,6 +2736,20 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     }
     if (liveAnimAfter) {
       reportFailure(matrix, '实时动效: 减弱动效模式下电子书翻页动画未关闭');
+    }
+    if (await ensureReaderChrome(liveReader, matrix, '减弱动效阅读面板')) {
+      const reducedReaderPanel = await openReaderPanel(liveReader, 'nav', 'toc');
+      if (!reducedReaderPanel) {
+        reportFailure(matrix, '实时动效: 减弱动效模式下无法打开阅读导航面板');
+      } else {
+        const reducedNavState = await readerPanelState(liveReader, 'nav');
+        checkReaderPanel(reducedNavState, matrix, '减弱动效阅读面板');
+        const reducedReaderOverflow = await liveReader.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        if (reducedReaderOverflow > 1) {
+          reportFailure(matrix, '实时动效: 减弱动效阅读面板打开时横向溢出 ' + reducedReaderOverflow + 'px');
+        }
+        await closeReaderPanel(liveReader, 'nav', matrix, { via: 'button' });
+      }
     }
     if (!liveBeforeBg || !liveAfterBg || liveAfterBg === liveBeforeBg) {
       reportFailure(matrix, '实时主题: EPUB iframe 背景未刷新（' + liveBeforeBg + ' -> ' + liveAfterBg + '）');
@@ -2711,7 +2798,10 @@ async function auditReaderMatrix(browser, spec) {
   const matrix = { ...spec, label: [spec.ui, spec.mode, spec.width, 'reader'].join('-') };
   const errors = [];
   let expectingReaderError = false;
-  const context = await browser.newContext({ viewport: { width: spec.width, height: spec.height } });
+  const context = await browser.newContext({
+    viewport: { width: spec.width, height: spec.height },
+    reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference',
+  });
   const page = await context.newPage();
   page.on('console', message => {
     if (message.type() === 'error' && !expectingReaderError) errors.push('console: ' + message.text());

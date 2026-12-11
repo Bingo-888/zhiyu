@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  APP_VERSION,
   DEFAULT_SETTINGS_CATEGORY,
   SETTINGS_CATEGORIES,
   getSettingsCategory,
@@ -74,6 +75,12 @@ test('子路由规范化与响应式 Master-Detail / Hub-and-Spoke 路由解析'
   });
 });
 
+test('默认应用版本为 0.5.2 且摘要缺省使用当前版本', () => {
+  assert.equal(APP_VERSION, '0.5.2');
+  const defaults = settingsCategorySummaries();
+  assert.equal(defaults.about, 'v0.5.2 · 开源许可证');
+});
+
 test('生成各分类状态摘要（外观模式、阅读偏好、接口数量、存储总量与版本）', () => {
   const initial = settingsCategorySummaries({
     appearancePreference: 'auto',
@@ -81,14 +88,14 @@ test('生成各分类状态摘要（外观模式、阅读偏好、接口数量�
     reader: undefined,
     profiles: [],
     storage: null,
-    version: '0.5.1',
+    version: '0.5.2',
   });
   assert.deepEqual(initial, {
     appearance: '跟随系统（当前深色）',
     reading: '宋体 · 18 px · 跟随外观',
     models: '尚未配置模型接口',
     storage: '正在统计…',
-    about: 'v0.5.1 · 开源许可证',
+    about: 'v0.5.2 · 开源许可证',
   });
 
   const configured = settingsCategorySummaries({
@@ -97,14 +104,14 @@ test('生成各分类状态摘要（外观模式、阅读偏好、接口数量�
     reader: { global: { fontFamily: 'kai', fontSize: 22, theme: 'sepia' } },
     profiles: [{ id: '1' }, { id: '2' }],
     storage: { usageBytes: 2048, orphans: { total: 4 } },
-    version: '0.5.1',
+    version: '0.5.2',
   });
   assert.deepEqual(configured, {
     appearance: '始终浅色',
     reading: '楷体 · 22 px · 米黄',
     models: '已配置 2 个接口',
     storage: '2 KB · 发现 4 项残留',
-    about: 'v0.5.1 · 开源许可证',
+    about: 'v0.5.2 · 开源许可证',
   });
 
   const cleanStorage = settingsCategorySummaries({
@@ -112,7 +119,7 @@ test('生成各分类状态摘要（外观模式、阅读偏好、接口数量�
     resolvedMode: 'dark',
     profiles: [{ id: '1' }],
     storage: { usageBytes: 0, orphans: { total: 0 } },
-    version: '0.5.1',
+    version: '0.5.2',
   });
   assert.equal(cleanStorage.appearance, '始终深色');
   assert.equal(cleanStorage.models, '已配置 1 个接口');
