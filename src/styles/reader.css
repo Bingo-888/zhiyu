@@ -511,6 +511,38 @@ html[data-ui="winui"] input.reader-progress[type="range"]::-webkit-slider-thumb 
   background: var(--scrim);
 }
 
+.reader-scrim[data-scrim-state="closing"] {
+  pointer-events: none;
+}
+
+html[data-motion="standard"] .reader-scrim[data-scrim-state="open"]:not([hidden]) {
+  animation: reader-scrim-in var(--motion-dur-enter) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .reader-scrim[data-scrim-state="closing"]:not([hidden]) {
+  animation: reader-scrim-out var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
+@keyframes reader-scrim-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes reader-scrim-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
 .reader-panel {
   position: absolute;
   z-index: 30;
@@ -525,18 +557,103 @@ html[data-ui="winui"] input.reader-progress[type="range"]::-webkit-slider-thumb 
   box-shadow: var(--shadow-2);
 }
 
-html[data-motion="standard"] .reader-panel.is-open {
-  animation: reader-panel-in var(--motion-dur-enter) var(--ease-decel);
+.reader-panel[data-panel-state="closing"] {
+  pointer-events: none;
 }
 
-@keyframes reader-panel-in {
+html[data-motion="standard"] .reader-panel[data-panel-state="open"]:not([hidden]) {
+  animation: reader-drawer-in-right var(--motion-dur-spatial) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .reader-panel[data-panel-state="closing"]:not([hidden]) {
+  animation: reader-drawer-out-right var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
+html[data-motion="standard"] .reader-panel[data-drawer-edge="left"][data-panel-state="open"]:not([hidden]) {
+  animation-name: reader-drawer-in-left;
+}
+
+html[data-motion="standard"] .reader-panel[data-drawer-edge="left"][data-panel-state="closing"]:not([hidden]) {
+  animation-name: reader-drawer-out-left;
+}
+
+html[data-motion="standard"] .reader-panel[data-drawer-edge="bottom"][data-panel-state="open"]:not([hidden]) {
+  animation-name: reader-drawer-in-bottom;
+}
+
+html[data-motion="standard"] .reader-panel[data-drawer-edge="bottom"][data-panel-state="closing"]:not([hidden]) {
+  animation-name: reader-drawer-out-bottom;
+}
+
+@keyframes reader-drawer-in-left {
   from {
-    opacity: 0;
-    transform: translateY(var(--motion-offset-md));
+    opacity: .92;
+    transform: translateX(calc(-100% - 16px));
   }
+
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes reader-drawer-out-left {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: .88;
+    transform: translateX(calc(-100% - 16px));
+  }
+}
+
+@keyframes reader-drawer-in-right {
+  from {
+    opacity: .92;
+    transform: translateX(calc(100% + 16px));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes reader-drawer-out-right {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: .88;
+    transform: translateX(calc(100% + 16px));
+  }
+}
+
+@keyframes reader-drawer-in-bottom {
+  from {
+    opacity: .88;
+    transform: translateY(100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes reader-drawer-out-bottom {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: .88;
+    transform: translateY(100%);
   }
 }
 
@@ -1518,6 +1635,7 @@ body.reader-active #toast {
 
 html[data-motion="reduce"] .reader-chrome,
 html[data-motion="reduce"] .reader-panel,
+html[data-motion="reduce"] .reader-scrim,
 html[data-motion="reduce"] .reader-selection-menu,
 html[data-motion="reduce"] .reader-fullscreen-exit,
 html[data-motion="reduce"] .reader-icon-button,
@@ -1525,7 +1643,8 @@ html[data-motion="reduce"] .reader-tab {
   transition: none;
 }
 
-html[data-motion="reduce"] .reader-panel.is-open,
+html[data-motion="reduce"] .reader-panel,
+html[data-motion="reduce"] .reader-scrim,
 html[data-motion="reduce"] .reader-status.is-busy::before {
   animation: none;
 }

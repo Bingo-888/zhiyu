@@ -791,6 +791,29 @@ async function browse(page, destination) {
   await closeReaderPanel(readerPage, 'settings');
   await readerPage.locator('.reader-pdf-scroll[data-pdf-mode="single"] .pdf-page canvas').waitFor();
   assert.equal(await readerPage.locator('.pdf-page').count(), 1);
+  // PDF 单页翻页过渡：默认启用平滑滑动，切页后仍保持单页占位且无残留变换。
+  await readerTab(readerPage, 'settings', 'page');
+  assert.equal(
+    await layoutSettings.locator('[data-pdf-page-animation="slide"]').getAttribute('aria-pressed'),
+    'true',
+    'PDF 阅读设置默认应启用翻页平滑滑动',
+  );
+  await closeReaderPanel(readerPage, 'settings');
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-bottombar [data-turn="1"]').click();
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'));
+  await readerPage.locator('.pdf-page[data-page="2"] canvas').waitFor();
+  await readerPage.waitForFunction(() => {
+    const scroll = document.querySelector('.reader-pdf-scroll');
+    const pageNode = document.querySelector('.pdf-page[data-page="2"]');
+    return !scroll?.hasAttribute('data-pdf-turning') && !pageNode?.style.transform;
+  });
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-bottombar [data-turn="-1"]').click();
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 1 / 2 页'));
+  await readerPage.locator('.pdf-page[data-page="1"] canvas').waitFor();
   await checkPdfZoom();
   await readerTab(readerPage, 'settings', 'page');
   if (destination === 'browser') {
@@ -1173,6 +1196,38 @@ async function browse(page, destination) {
   readerPage = await openSourceReader(/电子书测试/, 'book');
   await waitReaderReady(readerPage);
   await waitBookText(readerPage, '第一章正文');
+  assert.equal(
+    await readerPage.evaluate(() => Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'))),
+    true,
+    '标准动效与默认偏好下电子书应启用内置平滑滑动翻页',
+  );
+  if (readerPage !== page) {
+    // 跨窗口同步：设置页切换「翻页动画」与「界面动效」实时同步到已打开的电子书阅读器。
+    const returnHash = await page.evaluate(() => location.hash);
+    await page.evaluate(() => { location.hash = 'settings/reading'; });
+    await page.locator('.reader-settings-form [data-reading-page-animation="none"]').click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+    await readerPage.waitForFunction(() =>
+      !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+    await page.locator('.reader-settings-form [data-reading-page-animation="slide"]').click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+    await readerPage.waitForFunction(() =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
+
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-motion-mode="reduce"]').click();
+    await readerPage.waitForFunction(() =>
+      document.documentElement.dataset.motion === 'reduce'
+      && !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+    await page.locator('#content [data-motion-mode="auto"]').click();
+    await readerPage.waitForFunction(() =>
+      document.documentElement.dataset.motion === 'standard'
+      && Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
+    await page.evaluate(hash => { location.hash = hash; }, returnHash);
+    await page.locator('.source-row', { hasText: '电子书测试' }).waitFor();
+  }
   if (destination === 'android') {
     await readerPage.waitForFunction(() => document.querySelector('.reader-screen')?.dataset.chrome !== 'visible');
     await checkAndroidBookTap(readerPage);
@@ -1258,6 +1313,14 @@ async function browse(page, destination) {
     .some(({ doc }) => getComputedStyle(doc.documentElement).fontSize === size + 'px'
       && /Kaiti|KaiTi/.test(getComputedStyle(doc.body).fontFamily)), fontSize);
   await readerTab(readerPage, 'settings', 'layout');
+  await bookSettings.locator('[aria-label="翻页动画"]')
+    .getByRole('button', { name: '无动画', exact: true }).click();
+  await readerPage.waitForFunction(() =>
+    !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+  await bookSettings.locator('[aria-label="翻页动画"]')
+    .getByRole('button', { name: '平滑滑动', exact: true }).click();
+  await readerPage.waitForFunction(() =>
+    Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
   await bookSettings.locator('[aria-label="阅读布局"]')
     .getByRole('button', { name: '滚动', exact: true }).click();
   await readerPage.waitForFunction(() =>
@@ -1321,8 +1384,33 @@ async function browse(page, destination) {
   visiblePane = bookNav.locator('.reader-pane:not([hidden])');
   await visiblePane.locator('.reader-annotation-row').first().waitFor();
   assert.equal(await visiblePane.locator('.reader-annotation-row').count(), 1, '重载后书签应仍然存在');
-  // 更多：设为全局默认。
-  bookSettings = await readerTab(readerPage, 'settings', 'more');
+  // 阅读器抽屉双向滑入滑出与快速打断恢复：退场期间重新打开不丢失状态，关闭后完全隐藏并归还焦点。
+  await closeReaderPanel(readerPage, 'settings');
+  await revealChrome(readerPage);
+  await navTrigger(readerPage).click();
+  await readerPage.locator('[data-reader-panel="nav"]').waitFor({ state: 'visible' });
+  const rapidDrawer = await readerPage.evaluate(() => {
+    const panel = document.querySelector('[data-reader-panel="nav"]');
+    const edge = panel?.dataset.drawerEdge || '';
+    panel?.querySelector('.reader-panel-close')?.click();
+    const closingState = panel?.dataset.panelState || '';
+    document.querySelector('.reader-actions [data-reader-action="nav"]')?.click();
+    return {
+      edge,
+      closingState,
+      reopenedState: panel?.dataset.panelState || '',
+      hidden: Boolean(panel?.hidden),
+    };
+  });
+  assert.ok(['left', 'right', 'bottom'].includes(rapidDrawer.edge), '阅读器面板应记录停靠边');
+  assert.equal(rapidDrawer.closingState, 'closing', '标准动效下关闭面板应先进入 closing 退场态');
+  assert.equal(rapidDrawer.reopenedState, 'open', '退场中断重新打开后应恢复为 open 状态');
+  assert.equal(rapidDrawer.hidden, false);
+  await readerPage.waitForTimeout(260);
+  assert.equal(await readerPage.locator('[data-reader-panel="nav"]').isVisible(), true,
+    '退场中断后面板应保持打开不被旧定时器关闭');
+  await closeReaderPanel(readerPage, 'nav');
+  await readerTab(readerPage, 'settings', 'more');
   await bookSettings.getByRole('button', { name: '设为全局默认' }).click();
   await readerPage.getByText('本书跟随全局阅读设置。', { exact: true }).waitFor();
   await closeReader(readerPage);
@@ -1340,8 +1428,12 @@ async function browse(page, destination) {
   assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'kai');
   assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), String(fontSize));
   assert.equal(await page.locator('.reader-settings-form [name=layout]').inputValue(), 'scroll');
-  // 新控件交互并自动保存：切换对齐方式与拖动字号滑块，等待自动保存完成并验证 IndexedDB 落盘。
+  assert.equal(await page.locator('.reader-settings-form [name=pageAnimation]').inputValue(), 'slide');
+  // 新控件交互并自动保存：切换对齐方式、翻页动画与拖动行高滑块，等待自动保存完成并验证 IndexedDB 落盘。
   await page.locator('.reader-settings-form [data-reading-align="start"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+  await page.locator('.reader-settings-form [data-reading-page-animation="none"]').click();
   await page.waitForFunction(() =>
     document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
   await page.locator('.reader-settings-form [name=lineHeight]').evaluate(input => {
@@ -1365,6 +1457,7 @@ async function browse(page, destination) {
     return value;
   });
   assert.equal(savedReader?.global?.textAlign, 'start', '分段控件应立即自动保存对齐方式');
+  assert.equal(savedReader?.global?.pageAnimation, 'none', '分段控件应立即自动保存翻页动画');
   assert.equal(savedReader?.global?.lineHeight, 1.9, '滑块防抖后应自动保存行高');
   if (destination === 'browser') {
     // 跨断点缩放：从宽屏切到窄屏再切回宽屏，保留当前分类且状态不回退。
@@ -1381,6 +1474,7 @@ async function browse(page, destination) {
     assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), '18');
     assert.equal(await page.locator('.reader-settings-form [name=lineHeight]').inputValue(), '1.75');
     assert.equal(await page.locator('.reader-settings-form [name=textAlign]').inputValue(), 'justify');
+    assert.equal(await page.locator('.reader-settings-form [name=pageAnimation]').inputValue(), 'slide');
   }
   if (destination === 'browser') {
     await page.setViewportSize({ width: 375, height: 812 });

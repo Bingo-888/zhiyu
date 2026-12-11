@@ -11,9 +11,10 @@ import { cleanupChanges, storageSummary } from './storage.js';
 import {
   DEFAULT_PDF_SETTINGS, DEFAULT_READER_PREFERENCES, READER_COLUMN_GAP, READER_FONTS,
   READER_FONT_SIZE, READER_LETTER_SPACING, READER_LAYOUTS, READER_LINE_HEIGHT,
-  READER_MARGIN, READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING, READER_TEXT_ALIGNS,
-  READER_THEMES, READER_THEME_PALETTES, normalizeReaderStore, publishReaderSettings,
-  readerFont, readerThemePalette, withGlobalReaderSettings, withPdfReaderSettings,
+  READER_MARGIN, READER_PAGE_ANIMATIONS, READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING,
+  READER_TEXT_ALIGNS, READER_THEMES, READER_THEME_PALETTES, normalizeReaderStore,
+  publishReaderSettings, readerFont, readerThemePalette, withGlobalReaderSettings,
+  withPdfReaderSettings,
 } from './reader-preferences.js';
 import {
   APP_VERSION, SETTINGS_CATEGORIES, formatStorageBytes, getSettingsCategory,
@@ -329,6 +330,17 @@ function readingSection(state) {
       control: segmentedControl('layout', '阅读布局', READER_LAYOUTS, global.layout, 'reading-layout'),
     })
     + settingRow({
+      title: '翻页动画',
+      subtitle: '控制电子书与 PDF 单页翻页过渡；减弱动效时自动关闭',
+      control: segmentedControl(
+        'pageAnimation',
+        '翻页动画',
+        READER_PAGE_ANIMATIONS,
+        global.pageAnimation,
+        'reading-page-animation',
+      ),
+    })
+    + settingRow({
       title: '对齐方式',
       subtitle: '两端对齐适合中文长文阅读',
       control: segmentedControl('textAlign', '对齐方式', READER_TEXT_ALIGNS, global.textAlign, 'reading-align'),
@@ -414,6 +426,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
       pageWidth: numeric('pageWidth', reader.global.pageWidth),
       columnGap: numeric('columnGap', reader.global.columnGap),
       textAlign: values.get('textAlign'),
+      pageAnimation: values.get('pageAnimation'),
     });
     return withPdfReaderSettings(withGlobal, {
       mode: values.get('pdfMode'),
@@ -514,6 +527,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
 
   bindSegmentedGroup('reading-theme', 'theme');
   bindSegmentedGroup('reading-layout', 'layout');
+  bindSegmentedGroup('reading-page-animation', 'pageAnimation');
   bindSegmentedGroup('reading-align', 'textAlign');
   bindSegmentedGroup('pdf-mode', 'pdfMode');
   bindSegmentedGroup('pdf-fit', 'pdfFit');

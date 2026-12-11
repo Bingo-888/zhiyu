@@ -1980,6 +1980,8 @@ async function readerPanelState(page, name) {
     return {
       hidden: panel.hidden,
       layout: screen?.dataset.panelLayout || '',
+      drawerEdge: panel.dataset.drawerEdge || '',
+      panelState: panel.dataset.panelState || '',
       role: panel.getAttribute('role') || '',
       modal: panel.getAttribute('aria-modal') || '',
       scrimVisible: Boolean(scrim && !scrim.hidden
@@ -2009,6 +2011,10 @@ function checkReaderPanel(state, matrix, label) {
     return false;
   }
   let ok = true;
+  if (!['left', 'right', 'bottom'].includes(state.drawerEdge)) {
+    reportFailure(matrix, label + ': 缺少有效的停靠边标记（' + state.drawerEdge + '）');
+    ok = false;
+  }
   if (!state.inside) {
     reportFailure(matrix, label + ': 面板超出视口 ' + JSON.stringify(state.rect));
     ok = false;
@@ -2401,6 +2407,27 @@ async function assertPdfSingle(page, matrix, spec) {
       + state.canvas.pageWidth + ' / ' + state.canvas.scrollWidth + '）');
   }
   await readerScreenshot(page, spec, 'pdf-single');
+  const pageTurnCount = await page.locator('.pdf-page').count();
+  if (pageTurnCount === 1) {
+    await page.locator('.reader-bottombar [data-turn="1"]').click().catch(() => {});
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'),
+    null, { timeout: 8000 }).catch(() => {});
+    await settle(page);
+    const turnResidual = await page.evaluate(() => ({
+      pages: document.querySelectorAll('.pdf-page').length,
+      turning: Boolean(document.querySelector('.reader-pdf-scroll')?.hasAttribute('data-pdf-turning')),
+      transform: document.querySelector('.pdf-page')?.style.transform || '',
+    }));
+    if (turnResidual.pages !== 1 || turnResidual.turning || turnResidual.transform) {
+      reportFailure(matrix, 'PDF 单页翻页后状态残留: ' + JSON.stringify(turnResidual));
+    }
+    await page.locator('.reader-bottombar [data-turn="-1"]').click().catch(() => {});
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 1 / 2 页'),
+    null, { timeout: 8000 }).catch(() => {});
+    await settle(page);
+  }
 }
 
 async function assertFullscreen(page, matrix, spec) {
@@ -2561,6 +2588,8 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     await liveReader.waitForFunction(mode => document.documentElement.dataset.mode === mode, beforeMode,
       { timeout: 10000 }).catch(() => {});
     const liveBefore = await liveReader.evaluate(() => document.documentElement.dataset.mode || '');
+    const liveAnimBefore = await liveReader.evaluate(() =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
     const liveBeforeBg = await epubBackground(liveReader);
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
     await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 });
@@ -2570,6 +2599,9 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
       { timeout: 8000 }).catch(() => {});
     await liveReader.waitForFunction(() => document.documentElement.dataset.motion === 'reduce',
       null, { timeout: 8000 }).catch(() => {});
+    await liveReader.waitForFunction(() =>
+      !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'),
+    null, { timeout: 8000 }).catch(() => {});
     await liveReader.waitForFunction(previous => {
       const view = document.querySelector('foliate-view');
       for (const { doc } of view?.renderer?.getContents?.() ?? []) {
@@ -2580,15 +2612,23 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     }, liveBeforeBg, { timeout: 8000 }).catch(() => {});
     const liveAfter = await liveReader.evaluate(() => document.documentElement.dataset.mode || '');
     const liveMotionAfter = await liveReader.evaluate(() => document.documentElement.dataset.motion || '');
+    const liveAnimAfter = await liveReader.evaluate(() =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
     const liveAfterBg = await epubBackground(liveReader);
     if (liveBefore !== beforeMode) {
       reportFailure(matrix, '实时主题: 阅读页初始模式异常（' + liveBefore + '）');
+    }
+    if (!liveAnimBefore) {
+      reportFailure(matrix, '实时动效: 阅读页初始应启用翻页动画');
     }
     if (liveAfter !== other) {
       reportFailure(matrix, '实时主题: 阅读页 data-mode 未同步（' + liveBefore + ' -> ' + liveAfter + '）');
     }
     if (liveMotionAfter !== 'reduce') {
       reportFailure(matrix, '实时动效: 阅读页 data-motion 未同步（实际 ' + liveMotionAfter + '）');
+    }
+    if (liveAnimAfter) {
+      reportFailure(matrix, '实时动效: 减弱动效模式下电子书翻页动画未关闭');
     }
     if (!liveBeforeBg || !liveAfterBg || liveAfterBg === liveBeforeBg) {
       reportFailure(matrix, '实时主题: EPUB iframe 背景未刷新（' + liveBeforeBg + ' -> ' + liveAfterBg + '）');

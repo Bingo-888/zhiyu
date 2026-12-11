@@ -40,6 +40,11 @@ export const READER_TEXT_ALIGNS = Object.freeze([
   ['start', '左对齐'],
 ]);
 
+export const READER_PAGE_ANIMATIONS = Object.freeze([
+  ['slide', '平滑滑动'],
+  ['none', '无动画'],
+]);
+
 export const READER_FONT_SIZE = Object.freeze({ min: 14, max: 32, step: 1, default: 18 });
 export const READER_LINE_HEIGHT = Object.freeze({ min: 1.2, max: 2.4, step: 0.1, default: 1.75 });
 export const READER_PARAGRAPH_SPACING = Object.freeze({ min: 0, max: 2, step: 0.1, default: 0.6 });
@@ -60,6 +65,7 @@ export const DEFAULT_READER_PREFERENCES = Object.freeze({
   pageWidth: READER_PAGE_WIDTH.default,
   columnGap: READER_COLUMN_GAP.default,
   textAlign: 'justify',
+  pageAnimation: 'slide',
 });
 
 export const DEFAULT_PDF_SETTINGS = Object.freeze({
@@ -113,6 +119,7 @@ const fontIds = new Set(READER_FONTS.map(font => font.id));
 const layoutIds = new Set(READER_LAYOUTS.map(([id]) => id));
 const themeIds = new Set(READER_THEMES.map(([id]) => id));
 const alignIds = new Set(READER_TEXT_ALIGNS.map(([id]) => id));
+const pageAnimationIds = new Set(READER_PAGE_ANIMATIONS.map(([id]) => id));
 const pdfModeIds = new Set(['continuous', 'single']);
 const pdfFitIds = new Set(['width', 'page']);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -188,8 +195,19 @@ export function normalizeReaderPreferences(input, fallback = DEFAULT_READER_PREF
     pageWidth: numericField(value.pageWidth, base.pageWidth, READER_PAGE_WIDTH),
     columnGap: numericField(value.columnGap, base.columnGap, READER_COLUMN_GAP),
     textAlign: choiceField(value.textAlign, base.textAlign, alignIds, DEFAULT_READER_PREFERENCES.textAlign),
+    pageAnimation: choiceField(
+      value.pageAnimation,
+      base.pageAnimation,
+      pageAnimationIds,
+      DEFAULT_READER_PREFERENCES.pageAnimation,
+    ),
   };
   return normalized;
+}
+
+export function resolveReaderPageAnimation(preferences, { reducedMotion = false } = {}) {
+  if (reducedMotion) return 'none';
+  return normalizeReaderPreferences(preferences).pageAnimation;
 }
 
 function normalizePdfSettings(input) {

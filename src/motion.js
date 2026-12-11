@@ -271,6 +271,9 @@ function readMotionTokens() {
     easeEmphasized: style?.getPropertyValue('--ease-emphasized').trim()
       || style?.getPropertyValue('--ease-decel').trim()
       || 'cubic-bezier(0.2, 0, 0, 1)',
+    easeSpring: style?.getPropertyValue('--ease-spring').trim()
+      || style?.getPropertyValue('--ease-decel').trim()
+      || 'cubic-bezier(0.22, 1.15, 0.36, 1)',
     offsetSm: readNum('--motion-offset-sm', 4),
     offsetMd: readNum('--motion-offset-md', 8),
     offsetLg: readNum('--motion-offset-lg', 20),

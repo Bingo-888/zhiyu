@@ -30,6 +30,10 @@ html[data-motion="standard"] .reader-pdf-scroll .pdf-wheel-zoom {
   transition: transform var(--motion-dur-micro) var(--ease-decel);
 }
 
+.reader-pdf-scroll[data-pdf-turning="true"] {
+  overflow-x: hidden;
+}
+
 .reader-pdf-scroll .pdf-pages-single {
   justify-content: flex-start;
   min-height: 100%;

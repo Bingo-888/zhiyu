@@ -522,3 +522,27 @@ export function computeScoreFillPlan(percent, { reducedMotion = false } = {}) {
     animate,
   };
 }
+
+/**
+ * 解析阅读器抽屉面板的滑入滑出停靠边。
+ */
+export function readerDrawerEdge({ side = 'left', layout = 'docked', ui = 'md3' } = {}) {
+  if (ui === 'md3' && layout === 'sheet') return 'bottom';
+  if (ui === 'winui' && layout === 'modal') return 'right';
+  return side === 'right' ? 'right' : 'left';
+}
+
+/**
+ * 判断 PDF 单页翻页是否需要方向过渡（1 前进 / -1 后退 / 0 瞬时切换）。
+ */
+export function computePdfTurnDirection(
+  fromPage,
+  toPage,
+  { mode = 'single', pageAnimation = 'slide', reducedMotion = false } = {},
+) {
+  if (reducedMotion || pageAnimation !== 'slide' || mode !== 'single') return 0;
+  const from = Math.round(Number(fromPage));
+  const to = Math.round(Number(toPage));
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from < 1 || to < 1 || from === to) return 0;
+  return to > from ? 1 : -1;
+}

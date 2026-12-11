@@ -5,6 +5,7 @@ import {
   MOTION_MODES,
   MOTION_STORAGE_KEY,
   computeFlipDelta,
+  computePdfTurnDirection,
   computeRevealGeometry,
   computeReviewProgress,
   computeRippleGeometry,
@@ -21,6 +22,7 @@ import {
   parseCssDurationMs,
   parseStoredMotionMode,
   planThreadPatch,
+  readerDrawerEdge,
   resolveMotionMode,
   routeTransitionKind,
   shouldReduceMotion,
@@ -659,4 +661,28 @@ test('computeScoreFillPlan 规划得分进度条从零填充到目标百分比�
     targetPercent: 67,
     animate: false,
   });
+});
+
+test('readerDrawerEdge 按平台、布局形态与面板停靠边解析滑入滑出方向', () => {
+  assert.equal(readerDrawerEdge({ side: 'left', layout: 'docked', ui: 'md3' }), 'left');
+  assert.equal(readerDrawerEdge({ side: 'right', layout: 'docked', ui: 'md3' }), 'right');
+  assert.equal(readerDrawerEdge({ side: 'left', layout: 'modal', ui: 'md3' }), 'left');
+  assert.equal(readerDrawerEdge({ side: 'right', layout: 'modal', ui: 'md3' }), 'right');
+  assert.equal(readerDrawerEdge({ side: 'left', layout: 'sheet', ui: 'md3' }), 'bottom');
+  assert.equal(readerDrawerEdge({ side: 'right', layout: 'sheet', ui: 'md3' }), 'bottom');
+  assert.equal(readerDrawerEdge({ side: 'left', layout: 'docked', ui: 'winui' }), 'left');
+  assert.equal(readerDrawerEdge({ side: 'right', layout: 'docked', ui: 'winui' }), 'right');
+  // WinUI 模态下左右面板均停靠在右侧
+  assert.equal(readerDrawerEdge({ side: 'left', layout: 'modal', ui: 'winui' }), 'right');
+  assert.equal(readerDrawerEdge({ side: 'right', layout: 'modal', ui: 'winui' }), 'right');
+});
+
+test('computePdfTurnDirection 仅在单页模式、启用翻页动画且非减弱动效时返回翻页方向', () => {
+  assert.equal(computePdfTurnDirection(1, 2, { mode: 'single', pageAnimation: 'slide', reducedMotion: false }), 1);
+  assert.equal(computePdfTurnDirection(3, 1, { mode: 'single', pageAnimation: 'slide', reducedMotion: false }), -1);
+  assert.equal(computePdfTurnDirection(2, 2, { mode: 'single', pageAnimation: 'slide', reducedMotion: false }), 0);
+  assert.equal(computePdfTurnDirection(1, 2, { mode: 'continuous', pageAnimation: 'slide', reducedMotion: false }), 0);
+  assert.equal(computePdfTurnDirection(1, 2, { mode: 'single', pageAnimation: 'none', reducedMotion: false }), 0);
+  assert.equal(computePdfTurnDirection(1, 2, { mode: 'single', pageAnimation: 'slide', reducedMotion: true }), 0);
+  assert.equal(computePdfTurnDirection(0, 2, { mode: 'single', pageAnimation: 'slide', reducedMotion: false }), 0);
 });
