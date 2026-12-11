@@ -1467,6 +1467,12 @@ async function auditBasicMotion(page, spec, matrix) {
     reportFailure(matrix, '测验结果揭晓异常 ' + JSON.stringify(quizResultState));
   }
 
+  const countRunningAnimations = () => page.evaluate(() =>
+    document.getAnimations().filter(a => {
+      const t = a.effect?.getComputedTiming?.();
+      return t && t.iterations !== Infinity && Number(t.duration) > 1;
+    }).length);
+
   // 减弱动效模式下复习与测验校验/提交结果均瞬时落位（不启动任何 >1ms 的动画）。
   await page.evaluate(() => { location.hash = 'settings/appearance'; });
   await page.locator('#content [data-motion-mode="reduce"]').click();
@@ -1476,39 +1482,31 @@ async function auditBasicMotion(page, spec, matrix) {
   await page.locator('#content .flashcard').waitFor({ timeout: 10000 });
   await page.locator('#content [data-command="flip"]').click();
   await page.locator('#content .flashcard .answer').waitFor({ timeout: 5000 });
-  const reducedReviewFlip = await page.evaluate(() => ({
-    ratings: document.querySelectorAll('#content .review-actions [data-rating]').length,
-    running: document.getAnimations().filter(a => {
-      const t = a.effect?.getComputedTiming?.();
-      return t && t.iterations !== Infinity && Number(t.duration) > 1;
-    }).length,
-  }));
+  const reducedReviewFlip = {
+    ratings: await page.locator('#content .review-actions [data-rating]').count(),
+    running: await countRunningAnimations(),
+  };
   if (reducedReviewFlip.ratings !== 4 || reducedReviewFlip.running !== 0) {
     reportFailure(matrix, '减弱动效下复习翻面未瞬时落位 ' + JSON.stringify(reducedReviewFlip));
   }
   await page.locator('#content .review-actions [data-rating="3"]').click();
   await page.getByText('本轮复习完成').waitFor({ timeout: 5000 });
-  const reducedReviewDone = await page.evaluate(() => ({
-    ghosts: document.querySelectorAll('#content .study-card-ghost').length,
-    running: document.getAnimations().filter(a => {
-      const t = a.effect?.getComputedTiming?.();
-      return t && t.iterations !== Infinity && Number(t.duration) > 1;
-    }).length,
-  }));
-  if (reducedReviewDone.ghosts !== 0 || reducedReviewDone.running !== 0) {
+  const reducedReviewDone = {
+    ghosts: await page.locator('#content .study-card-ghost').count(),
+    progress: await page.locator('#content .study-progress .progress').getAttribute('aria-valuenow') || '',
+    running: await countRunningAnimations(),
+  };
+  if (reducedReviewDone.ghosts !== 0 || reducedReviewDone.progress !== '100' || reducedReviewDone.running !== 0) {
     reportFailure(matrix, '减弱动效下复习完成未瞬时落位 ' + JSON.stringify(reducedReviewDone));
   }
 
   await page.evaluate(() => { location.hash = 'project/audit-project/quizzes/audit-quiz1'; });
   await page.locator('#content .quiz-question').first().waitFor({ timeout: 10000 });
   await page.locator('#content [data-command="submit-quiz"]').click();
-  const reducedQuizAnimations = await page.evaluate(() => ({
-    missing: document.querySelectorAll('#content .quiz-question.is-missing').length,
-    running: document.getAnimations().filter(a => {
-      const t = a.effect?.getComputedTiming?.();
-      return t && t.iterations !== Infinity && Number(t.duration) > 1;
-    }).length,
-  }));
+  const reducedQuizAnimations = {
+    missing: await page.locator('#content .quiz-question.is-missing').count(),
+    running: await countRunningAnimations(),
+  };
   if (reducedQuizAnimations.missing !== 3 || reducedQuizAnimations.running !== 0) {
     reportFailure(matrix, '减弱动效下测验校验未瞬时落位 ' + JSON.stringify(reducedQuizAnimations));
   }
@@ -1518,14 +1516,12 @@ async function auditBasicMotion(page, spec, matrix) {
   await page.locator('#content .quiz-question').nth(2).getByRole('radio').nth(0).check();
   await page.locator('#content [data-command="submit-quiz"]').click();
   await page.locator('#content .quiz-score-card').waitFor({ timeout: 5000 });
-  const reducedQuizResult = await page.evaluate(() => ({
-    valuenow: document.querySelector('#content .quiz-score-card .progress')?.getAttribute('aria-valuenow') || '',
-    running: document.getAnimations().filter(a => {
-      const t = a.effect?.getComputedTiming?.();
-      return t && t.iterations !== Infinity && Number(t.duration) > 1;
-    }).length,
-  }));
-  if (reducedQuizResult.valuenow !== '100' || reducedQuizResult.running !== 0) {
+  const reducedQuizResult = {
+    valuenow: await page.locator('#content .quiz-score-card .progress').getAttribute('aria-valuenow') || '',
+    heading: (await page.locator('#content .page-heading p').textContent()) || '',
+    running: await countRunningAnimations(),
+  };
+  if (reducedQuizResult.valuenow !== '100' || !/100%/.test(reducedQuizResult.heading) || reducedQuizResult.running !== 0) {
     reportFailure(matrix, '减弱动效下测验结果未瞬时落位 ' + JSON.stringify(reducedQuizResult));
   }
   await page.evaluate(() => { location.hash = 'settings/appearance'; });

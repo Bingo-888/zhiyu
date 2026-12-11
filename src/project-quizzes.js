@@ -322,8 +322,18 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
   let submitting = false;
   let addingWrong = false;
 
+  function answeringDetail() {
+    const counts = quizQuestionCounts(quiz);
+    return {
+      counts,
+      text: questionTypeSummary(counts)
+        + (counts.multiple ? ' · 多选题全部选对才得分' : '')
+        + ' · 全部作答后提交',
+    };
+  }
+
   content.innerHTML = '<div class="page study-page quiz-page">'
-    + heading(quiz.title || '测验', '', '', back)
+    + heading(quiz.title || '测验', answeringDetail().text, '', back)
     + '<div class="quiz-stage" data-quiz-stage></div>'
     + '</div>';
 
@@ -338,13 +348,10 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
     }
   }
 
-  function renderAnswering({ animate = false } = {}) {
+  function renderAnswering() {
     scope.cancel();
-    const counts = quizQuestionCounts(quiz);
-    const detail = questionTypeSummary(counts)
-      + (counts.multiple ? ' · 多选题全部选对才得分' : '')
-      + ' · 全部作答后提交';
-    if (headingDetailEl) headingDetailEl.textContent = detail;
+    const { counts, text } = answeringDetail();
+    if (headingDetailEl) headingDetailEl.textContent = text;
     stageEl.innerHTML = '<div class="quiz-board">'
       + questions.map((question, index) => answeringQuestionMarkup(question, index)).join('')
       + '</div>'
@@ -360,17 +367,6 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
     }
     const submit = stageEl.querySelector('[data-command="submit-quiz"]');
     if (submit) submit.onclick = () => submitQuiz();
-    if (animate && !scope.reduced()) {
-      const tokens = scope.tokens();
-      scope.animate(
-        stageEl,
-        [
-          { opacity: 0, transform: 'translateY(' + tokens.offsetSm + 'px)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        { duration: tokens.durEnter, easing: tokens.easeDecel },
-      );
-    }
   }
 
   function renderResult() {
@@ -457,7 +453,7 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
         result = null;
         resultSummary = null;
         currentSubmission = null;
-        renderAnswering({ animate: true });
+        renderAnswering();
         stageEl.querySelector('.quiz-question')?.scrollIntoView({
           block: 'start',
           behavior: scope.reduced() ? 'auto' : 'smooth',

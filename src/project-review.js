@@ -116,16 +116,14 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
   let cursor = 0;
   let shown = false;
   let rating = false;
-  let lastProgressPercent = 0;
-
   content.innerHTML = '<div class="page study-page">'
     + heading(title, headerDetail(project, deck, initialTaskPoint, total), '', backToCards(project))
-    + '<div class="study-stage" data-study-body>'
     + '<div class="study">'
     + '<div class="study-progress" data-study-progress>'
     + '<span data-progress-label>已完成 0 / ' + total + '</span>'
     + progressBar(0, '本轮复习进度')
     + '</div>'
+    + '<div class="study-stage" data-study-body>'
     + '<div class="study-card-stage" data-study-card-stage>'
     + flashcardMarkup(snapshot[0], deckTitleById.get(snapshot[0].deckId))
     + '</div>'
@@ -141,11 +139,11 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
   const progressLabelEl = content.querySelector('[data-progress-label]');
   const progressBarEl = content.querySelector('[data-study-progress] .progress');
   const progressFillEl = progressBarEl?.querySelector('span');
-  const cardStage = content.querySelector('[data-study-card-stage]');
-  const actionsEl = content.querySelector('[data-study-actions]');
+  const getCardStage = () => studyBody.querySelector('[data-study-card-stage]');
+  const getActionsEl = () => studyBody.querySelector('[data-study-actions]');
 
   function focusPrimary() {
-    content.querySelector('.study .primary, .study a, .study-stage .empty a')?.focus({ preventScroll: true });
+    content.querySelector('.study .primary, .study a')?.focus({ preventScroll: true });
   }
 
   function createCardGhost(cardEl, rect, offset = { top: 0, left: 0 }) {
@@ -160,13 +158,29 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
     return ghost;
   }
 
+  function slideOutGhost(container, ghost, tokens) {
+    if (!container || !ghost || !tokens) return;
+    container.appendChild(ghost);
+    scope.animate(
+      ghost,
+      [
+        { opacity: 1, transform: 'none' },
+        { opacity: 0, transform: 'translateX(-' + tokens.offsetLg + 'px)' },
+      ],
+      { duration: tokens.durExit, easing: tokens.easeAccel, fill: 'forwards' },
+      { transient: ghost },
+    );
+  }
+
   function bindFlip() {
-    const flipButton = actionsEl.querySelector('[data-command=flip]');
+    const flipButton = getActionsEl()?.querySelector('[data-command=flip]');
     if (!flipButton) return;
     flipButton.onclick = () => revealAnswer();
   }
 
   function bindRatings(card) {
+    const actionsEl = getActionsEl();
+    if (!actionsEl) return;
     for (const button of actionsEl.querySelectorAll('[data-rating]')) {
       button.onclick = async () => {
         if (rating) return;
@@ -199,64 +213,50 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
 
   function revealAnswer() {
     const card = snapshot[cursor];
-    if (!card || shown || rating) return;
+    const cardStage = getCardStage();
+    const actionsEl = getActionsEl();
+    if (!card || shown || rating || !cardStage || !actionsEl) return;
     scope.cancel();
     const reduced = scope.reduced();
     const cardEl = cardStage.querySelector('.flashcard');
-    const deckEl = cardEl?.querySelector('.deck-label') || null;
-    const frontEl = cardEl?.querySelector('.question') || null;
-    const cardBefore = !reduced ? captureElementRect(cardEl) : null;
-    const frontBefore = !reduced ? captureElementRect(frontEl) : null;
 
     shown = true;
+    const answerSlot = document.createElement('div');
+    answerSlot.className = 'flashcard-answer-slot';
     const answerEl = document.createElement('p');
     answerEl.className = 'answer';
     answerEl.textContent = String(card.back ?? '');
-    cardEl?.appendChild(answerEl);
+    answerSlot.appendChild(answerEl);
+    cardEl?.appendChild(answerSlot);
 
     actionsEl.innerHTML = ratingActionsMarkup(card);
     bindRatings(card);
 
     if (!reduced && cardEl) {
-      const cardAfter = captureElementRect(cardEl);
-      const frontAfter = captureElementRect(frontEl);
-      const reveal = computeRevealGeometry(cardBefore, cardAfter, frontBefore, frontAfter, { reducedMotion: false });
+      const cardStyle = typeof getComputedStyle === 'function' ? getComputedStyle(cardEl) : null;
+      const gapPx = Number.parseFloat(cardStyle?.rowGap || cardStyle?.gap) || 16;
+      const reveal = computeRevealGeometry(captureElementRect(answerSlot), {
+        gapPx,
+        reducedMotion: false,
+      });
       const tokens = scope.tokens();
 
-      if (reveal.animateHeight) {
-        cardEl.style.height = reveal.fromHeight + 'px';
-        cardEl.style.overflow = 'hidden';
+      if (reveal.animate) {
+        answerSlot.style.overflow = 'hidden';
         scope.animate(
-          cardEl,
-          [{ height: reveal.fromHeight + 'px' }, { height: reveal.toHeight + 'px' }],
+          answerSlot,
+          [
+            { height: '0px', marginTop: '-' + reveal.gapOffset + 'px', opacity: 0 },
+            { height: reveal.targetHeight + 'px', marginTop: '0px', opacity: 1 },
+          ],
           { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
           {
             onFinish: () => {
-              cardEl.style.removeProperty('height');
-              cardEl.style.removeProperty('overflow');
+              answerSlot.style.removeProperty('overflow');
             },
           },
         );
       }
-
-      if (reveal.animateFrontShift) {
-        for (const node of [deckEl, frontEl].filter(Boolean)) {
-          scope.animate(
-            node,
-            [{ transform: 'translateY(' + reveal.frontDeltaY + 'px)' }, { transform: 'none' }],
-            { duration: tokens.durSpatial, easing: tokens.easeEmphasized },
-          );
-        }
-      }
-
-      scope.animate(
-        answerEl,
-        [
-          { opacity: 0, transform: 'translateY(' + tokens.offsetSm + 'px)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        { duration: tokens.durEnter, easing: tokens.easeDecel, fill: 'backwards' },
-      );
 
       const buttons = [...actionsEl.querySelectorAll('.button')];
       const delays = computeStaggerDelays(buttons.length, {
@@ -293,7 +293,18 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
       headingDetailEl.textContent = headerDetail(project, deck, taskPoint, total);
     }
 
-    const outgoingCard = cardStage.querySelector('.flashcard');
+    const done = Math.min(cursor, total);
+    const prog = computeReviewProgress(done, total);
+    if (progressLabelEl) progressLabelEl.textContent = '已完成 ' + prog.done + ' / ' + prog.total;
+    if (progressBarEl) {
+      progressBarEl.setAttribute('aria-valuenow', String(prog.percent));
+      progressBarEl.setAttribute('aria-valuetext', prog.percent + '%');
+    }
+    if (progressFillEl) progressFillEl.style.width = prog.percent + '%';
+
+    const cardStage = getCardStage();
+    const actionsEl = getActionsEl();
+    const outgoingCard = cardStage?.querySelector('.flashcard') || null;
     const outRect = !reduced ? captureElementRect(outgoingCard) : null;
     const nextCard = snapshot[cursor];
 
@@ -316,19 +327,8 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
         link('返回卡片', 'project/' + encodedProject + '/cards', 'primary', 'cards'));
 
       if (!reduced && tokens) {
+        slideOutGhost(studyBody, ghost, tokens);
         const doneCard = studyBody.querySelector('.empty');
-        if (ghost) {
-          studyBody.appendChild(ghost);
-          scope.animate(
-            ghost,
-            [
-              { opacity: 1, transform: 'none' },
-              { opacity: 0, transform: 'translateX(-' + tokens.offsetLg + 'px)' },
-            ],
-            { duration: tokens.durExit, easing: tokens.easeAccel, fill: 'forwards' },
-            { transient: ghost },
-          );
-        }
         if (doneCard) {
           scope.animate(
             doneCard,
@@ -346,37 +346,14 @@ export function projectReviewView(content, project, state, rawDeckId, signal) {
     }
 
     const ghost = !reduced && outRect ? createCardGhost(outgoingCard, outRect) : null;
-    const done = Math.min(cursor, total);
-    const prog = computeReviewProgress(done, total, {
-      previousPercent: lastProgressPercent,
-      reducedMotion: reduced,
-    });
-    lastProgressPercent = prog.percent;
-    if (progressLabelEl) progressLabelEl.textContent = '已完成 ' + prog.done + ' / ' + prog.total;
-    if (progressBarEl) {
-      progressBarEl.setAttribute('aria-valuenow', String(prog.percent));
-      progressBarEl.setAttribute('aria-valuetext', prog.percent + '%');
-    }
-    if (progressFillEl) progressFillEl.style.width = prog.percent + '%';
-
+    if (!cardStage || !actionsEl) return;
     cardStage.innerHTML = flashcardMarkup(nextCard, deckTitleById.get(nextCard.deckId));
     actionsEl.innerHTML = action('显示答案', 'flip', 'primary');
     bindFlip();
 
     if (!reduced && tokens) {
+      slideOutGhost(cardStage, ghost, tokens);
       const incomingCard = cardStage.querySelector('.flashcard');
-      if (ghost) {
-        cardStage.appendChild(ghost);
-        scope.animate(
-          ghost,
-          [
-            { opacity: 1, transform: 'none' },
-            { opacity: 0, transform: 'translateX(-' + tokens.offsetLg + 'px)' },
-          ],
-          { duration: tokens.durExit, easing: tokens.easeAccel, fill: 'forwards' },
-          { transient: ghost },
-        );
-      }
       if (incomingCard) {
         scope.animate(
           incomingCard,

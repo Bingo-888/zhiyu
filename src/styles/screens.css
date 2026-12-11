@@ -127,6 +127,11 @@ dialog .stat-grid,
   overflow-wrap: anywhere;
 }
 
+.flashcard-answer-slot {
+  width: 100%;
+  min-width: 0;
+}
+
 .flashcard .answer {
   width: 100%;
   margin: 0;

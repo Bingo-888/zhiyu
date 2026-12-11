@@ -3,7 +3,6 @@ import {
   computeFlipDelta,
   computeRippleGeometry,
   computeSegmentedIndicator,
-  createMotionSession,
   createPresenceState,
   evaluateFlipEligibility,
   flipPairMode,
@@ -743,12 +742,24 @@ export function markTransientAnimation(element, attr = 'data-assistant-enter') {
  * 为学习页等局部交互提供可中断、可随页面 AbortSignal 自动销毁的 WAAPI 动效作用域。
  */
 export function createMotionScope(signal) {
-  const session = createMotionSession();
+  if (signal?.aborted) {
+    return {
+      reduced: () => true,
+      tokens: () => readMotionTokens(),
+      cancel() {},
+      dispose() {},
+      animate(element, keyframes, options, { onFinish = null, transient = null } = {}) {
+        onFinish?.();
+        transient?.remove?.();
+        return null;
+      },
+    };
+  }
+
   const animations = new Set();
   const cleanups = new Set();
   const transients = new Set();
-  let disposed = Boolean(signal?.aborted);
-  if (disposed) session.dispose();
+  let disposed = false;
 
   function runCleanups() {
     for (const animation of animations) {
@@ -766,14 +777,12 @@ export function createMotionScope(signal) {
   }
 
   function cancel() {
-    session.cancel();
     runCleanups();
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    session.dispose();
     runCleanups();
     stopMotionWatcher?.();
     signal?.removeEventListener('abort', onAbort);
@@ -791,9 +800,6 @@ export function createMotionScope(signal) {
     },
     tokens() {
       return readMotionTokens();
-    },
-    begin() {
-      return session.begin();
     },
     cancel,
     dispose,

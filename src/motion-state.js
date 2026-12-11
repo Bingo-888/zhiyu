@@ -458,62 +458,36 @@ export function planThreadPatch(rendered, nextMessages, nextConversationId = '')
 }
 
 /**
- * 计算复习本轮进度百分比并判定是否需要执行平滑进度插值。
+ * 计算复习本轮的已完成数、总题数与夹取后的百分比。
  */
-export function computeReviewProgress(done, total, { previousPercent = null, reducedMotion = false } = {}) {
+export function computeReviewProgress(done, total) {
   const safeTotal = Math.max(0, Math.round(Number(total) || 0));
   const safeDone = safeTotal > 0 ? clamp(Math.round(Number(done) || 0), 0, safeTotal) : 0;
   const percent = safeTotal > 0 ? clamp(Math.round((safeDone / safeTotal) * 100), 0, 100) : 0;
-  const prev = previousPercent === null || previousPercent === undefined
-    ? null
-    : clamp(Math.round(Number(previousPercent) || 0), 0, 100);
   return {
     done: safeDone,
     total: safeTotal,
     percent,
-    animate: Boolean(!reducedMotion && prev !== null && prev !== percent),
   };
 }
 
 /**
- * 计算抽认卡展开答案时的容器高度插值与正面题面稳态偏移，兼容长内容不跳变。
+ * 计算抽认卡展开答案时的展开区域尺寸，减弱动效下返回不动画标识。
  */
 export function computeRevealGeometry(
-  cardBefore,
-  cardAfter,
-  frontBefore,
-  frontAfter,
-  { reducedMotion = false } = {},
+  slotBox,
+  { gapPx = 0, reducedMotion = false } = {},
 ) {
-  const none = {
-    animateHeight: false,
-    fromHeight: 0,
-    toHeight: 0,
-    animateFrontShift: false,
-    frontDeltaY: 0,
-  };
-  if (reducedMotion) return none;
-  const beforeBox = normalizeRect(cardBefore);
-  const afterBox = normalizeRect(cardAfter);
-  if (!beforeBox || !afterBox) return none;
-
-  const fromHeight = Math.round(beforeBox.height * 100) / 100;
-  const toHeight = Math.round(afterBox.height * 100) / 100;
-  const animateHeight = Math.abs(toHeight - fromHeight) >= 1;
-
-  const frontA = normalizeRect(frontBefore);
-  const frontB = normalizeRect(frontAfter);
-  const frontDeltaY = frontA && frontB
-    ? Math.round((frontA.top - frontB.top) * 100) / 100
-    : 0;
-  const animateFrontShift = Math.abs(frontDeltaY) >= 0.5;
-
+  const box = normalizeRect(slotBox);
+  if (reducedMotion || !box) {
+    return { animate: false, targetHeight: 0, gapOffset: 0 };
+  }
+  const targetHeight = Math.round(box.height * 100) / 100;
+  const gapOffset = Math.max(0, Math.round((Number(gapPx) || 0) * 100) / 100);
   return {
-    animateHeight,
-    fromHeight,
-    toHeight,
-    animateFrontShift,
-    frontDeltaY,
+    animate: targetHeight >= 1,
+    targetHeight,
+    gapOffset,
   };
 }
 
@@ -546,33 +520,5 @@ export function computeScoreFillPlan(percent, { reducedMotion = false } = {}) {
     fromPercent: animate ? 0 : targetPercent,
     targetPercent,
     animate,
-  };
-}
-
-/**
- * 追踪可中断学习动效代次，确保快速连击或离开页面时旧收尾回调不生效。
- */
-export function createMotionSession() {
-  let token = 0;
-  let disposed = false;
-  return {
-    begin() {
-      if (disposed) {
-        return { token, isCurrent: () => false };
-      }
-      token += 1;
-      const captured = token;
-      return {
-        token: captured,
-        isCurrent: () => !disposed && token === captured,
-      };
-    },
-    cancel() {
-      token += 1;
-    },
-    dispose() {
-      disposed = true;
-      token += 1;
-    },
   };
 }

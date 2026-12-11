@@ -11,7 +11,6 @@ import {
   computeScoreFillPlan,
   computeSegmentedIndicator,
   computeStaggerDelays,
-  createMotionSession,
   createPresenceState,
   evaluateFlipEligibility,
   isProjectShellTab,
@@ -583,81 +582,52 @@ test('planThreadPatch 识别同对话局部更新、追加与跨对话整段替�
   assert.equal(cleared.mode, 'replace');
 });
 
-test('computeReviewProgress 计算百分比并只在进度变化且非减弱动效时启用插值', () => {
+test('computeReviewProgress 计算百分比并夹取边界与空队列', () => {
   assert.deepEqual(computeReviewProgress(0, 4), {
     done: 0,
     total: 4,
     percent: 0,
-    animate: false,
   });
-  assert.deepEqual(computeReviewProgress(1, 4, { previousPercent: 0 }), {
+  assert.deepEqual(computeReviewProgress(1, 4), {
     done: 1,
     total: 4,
     percent: 25,
-    animate: true,
   });
-  assert.deepEqual(computeReviewProgress(1, 4, { previousPercent: 25 }), {
-    done: 1,
-    total: 4,
-    percent: 25,
-    animate: false,
-  });
-  assert.deepEqual(computeReviewProgress(2, 4, { previousPercent: 25, reducedMotion: true }), {
-    done: 2,
-    total: 4,
-    percent: 50,
-    animate: false,
-  });
-  // 边界夹取与空队列保护
-  assert.deepEqual(computeReviewProgress(9, 4, { previousPercent: 75 }), {
+  assert.deepEqual(computeReviewProgress(9, 4), {
     done: 4,
     total: 4,
     percent: 100,
-    animate: true,
   });
   assert.deepEqual(computeReviewProgress(-2, 0), {
     done: 0,
     total: 0,
     percent: 0,
-    animate: false,
   });
 });
 
-test('computeRevealGeometry 计算抽认卡翻面展开高度差与正面稳态偏移并在减弱动效时关闭', () => {
-  const expanded = computeRevealGeometry(
-    { left: 100, top: 120, width: 640, height: 280 },
-    { left: 100, top: 120, width: 640, height: 420 },
-    { left: 160, top: 230, width: 520, height: 40 },
-    { left: 160, top: 184, width: 520, height: 40 },
+test('computeRevealGeometry 计算抽认卡答案槽展开高度与间距偏移并在减弱动效时关闭', () => {
+  assert.deepEqual(
+    computeRevealGeometry({ left: 100, top: 200, width: 640, height: 180 }, { gapPx: 16 }),
+    {
+      animate: true,
+      targetHeight: 180,
+      gapOffset: 16,
+    },
   );
-  assert.deepEqual(expanded, {
-    animateHeight: true,
-    fromHeight: 280,
-    toHeight: 420,
-    animateFrontShift: true,
-    frontDeltaY: 46,
-  });
-
-  // 长内容仅位移、高度未变（或仅高度变化）时按各自阈值独立控制
-  const steadyHeight = computeRevealGeometry(
-    { left: 100, top: 120, width: 640, height: 300 },
-    { left: 100, top: 120, width: 640, height: 300.4 },
-    { left: 160, top: 220, width: 520, height: 40 },
-    { left: 160, top: 220, width: 520, height: 40 },
+  // 极长答案同样按实际测量高度展开，不截断或跳变
+  assert.deepEqual(
+    computeRevealGeometry({ left: 100, top: 200, width: 640, height: 960.5 }, { gapPx: 16 }),
+    {
+      animate: true,
+      targetHeight: 960.5,
+      gapOffset: 16,
+    },
   );
-  assert.equal(steadyHeight.animateHeight, false);
-  assert.equal(steadyHeight.animateFrontShift, false);
-
-  // 减弱动效或无效矩形：不启用动画
-  assert.equal(computeRevealGeometry(
-    { left: 100, top: 120, width: 640, height: 280 },
-    { left: 100, top: 120, width: 640, height: 420 },
-    { left: 160, top: 230, width: 520, height: 40 },
-    { left: 160, top: 184, width: 520, height: 40 },
-    { reducedMotion: true },
-  ).animateHeight, false);
-
-  assert.equal(computeRevealGeometry(null, null, null, null).animateHeight, false);
+  assert.equal(
+    computeRevealGeometry({ left: 100, top: 200, width: 640, height: 180 }, { gapPx: 16, reducedMotion: true }).animate,
+    false,
+  );
+  assert.equal(computeRevealGeometry(null).animate, false);
 });
 
 test('computeStaggerDelays 生成依次浮现延迟并限制长列表上限，减弱动效全为 0', () => {
@@ -689,27 +659,4 @@ test('computeScoreFillPlan 规划得分进度条从零填充到目标百分比�
     targetPercent: 67,
     animate: false,
   });
-});
-
-test('createMotionSession 追踪可中断动效代次并在快速连击或销毁后拦截过期收尾', () => {
-  const session = createMotionSession();
-  const step1 = session.begin();
-  assert.equal(step1.isCurrent(), true);
-
-  // 快速发起下一次过渡：旧代次立即失效
-  const step2 = session.begin();
-  assert.equal(step1.isCurrent(), false);
-  assert.equal(step2.isCurrent(), true);
-
-  // 中止当前过渡：step2 失效，但仍可开启新过渡
-  session.cancel();
-  assert.equal(step2.isCurrent(), false);
-  const step3 = session.begin();
-  assert.equal(step3.isCurrent(), true);
-
-  // 销毁会话（离开页面）：当前过渡失效，且后续 begin() 也保持失效
-  session.dispose();
-  assert.equal(step3.isCurrent(), false);
-  const afterDispose = session.begin();
-  assert.equal(afterDispose.isCurrent(), false);
 });

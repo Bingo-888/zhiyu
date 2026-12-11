@@ -634,6 +634,8 @@ async function browse(page, destination) {
   })), { sameCard: true, sameQuestion: true }, '点击显示答案应保留卡片与正面题面稳态，不整页重绘');
   await page.getByRole('button', { name: /^良好/ }).click();
   await page.getByText('本轮复习完成').waitFor();
+  assert.equal(await page.locator('.study-progress .progress').getAttribute('aria-valuenow'), '100',
+    '完成本轮全部卡片后进度条应达到 100%');
   assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '复习完成后应提示牌组任务点完成');
   await page.locator('.page-heading').getByRole('link', { name: '返回卡片', exact: true }).click();
   const reviewedRow = page.locator('.card-row', { hasText: '什么是行列式？' });
@@ -1022,6 +1024,8 @@ async function browse(page, destination) {
   await page.locator('.quiz-score').waitFor();
   assert.equal(await page.locator('.quiz-score-card .progress').getAttribute('aria-valuenow'), '67',
     '结果页得分进度条应呈现目标百分比');
+  assert.match(await page.locator('.page-heading p').textContent(), /得分 2 \/ 3 分（67%）/,
+    '提交后测验页头副标题应更新为得分摘要');
   assert.match(await page.locator('.quiz-score').textContent(), /2 \/ 3 分/, '提交后应显示总分');
   assert.match(await page.locator('.quiz-score').textContent(), /67%/, '提交后应显示得分百分比');
   assert.equal(await page.locator('.quiz-result-question.is-wrong').count(), 1, '应逐题标记错误');
