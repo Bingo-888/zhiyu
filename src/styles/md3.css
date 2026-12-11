@@ -173,7 +173,7 @@ html[data-ui="md3"][data-motion="standard"] dialog[open] {
     width: 64px;
     height: 32px;
     border-radius: var(--radius-pill);
-    transition: background-color var(--dur-1) var(--ease-standard);
+    transition: background-color var(--motion-dur-state) var(--ease-standard);
   }
 
   html[data-ui="md3"] .nav-link[aria-current="page"] {
@@ -277,7 +277,7 @@ html[data-ui="md3"][data-motion="standard"] dialog[open] {
     width: 56px;
     height: 32px;
     border-radius: var(--radius-pill);
-    transition: background-color var(--dur-1) var(--ease-standard);
+    transition: background-color var(--motion-dur-state) var(--ease-standard);
   }
 
   html[data-ui="md3"] .nav-link[aria-current="page"] {

@@ -25,7 +25,7 @@ html[data-ui="winui"] .nav-link {
 
 html[data-ui="winui"] .nav-link .icon {
   color: var(--text-2);
-  transition: color var(--dur-1) var(--ease-standard);
+  transition: color var(--motion-dur-state) var(--ease-standard);
 }
 
 html[data-ui="winui"] .nav-link::before {
@@ -40,8 +40,8 @@ html[data-ui="winui"] .nav-link::before {
   background: var(--nav-indicator);
   opacity: 0;
   transform: scaleY(.4);
-  transition: opacity var(--dur-1) var(--ease-standard),
-    transform var(--dur-1) var(--ease-standard);
+  transition: opacity var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-state) var(--ease-standard);
 }
 
 html[data-ui="winui"] .nav-link[aria-current="page"]::before {
@@ -282,8 +282,8 @@ html[data-ui="winui"] .settings-nav-item::before {
   background: var(--nav-indicator);
   opacity: 0;
   transform: scaleY(.4);
-  transition: opacity var(--dur-1) var(--ease-standard),
-    transform var(--dur-1) var(--ease-standard);
+  transition: opacity var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-state) var(--ease-standard);
 }
 
 html[data-ui="winui"] .settings-nav-item[aria-current="page"]::before {

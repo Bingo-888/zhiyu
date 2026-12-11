@@ -77,12 +77,12 @@ function apply() {
   return { ui, mode, motion };
 }
 
-function storeLocally(mode) {
-  try { localStorage.setItem(STORAGE_KEY, mode); } catch { /* best effort */ }
+function readLocal(key, parser) {
+  try { return parser(localStorage.getItem(key)); } catch { return null; }
 }
 
-function storeMotionLocally(mode) {
-  try { localStorage.setItem(MOTION_STORAGE_KEY, mode); } catch { /* best effort */ }
+function storeLocal(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* best effort */ }
 }
 
 function warnAboutIdb(error) {
@@ -127,22 +127,13 @@ export function onAppearanceChange(fn) {
 
 export const onMotionChange = onAppearanceChange;
 
-export async function setAppearanceMode(mode) {
-  if (!APPEARANCE_MODES.some(([id]) => id === mode)) return false;
-  preference = mode;
-  apply();
-  storeLocally(mode);
-  try { await put('settings', 'appearance', { mode }); } catch (error) { warnAboutIdb(error); }
-  return true;
-}
-
-export async function setMotionMode(mode) {
-  const normalized = parseStoredMotionMode(mode);
+async function savePreference({ mode, parser, storageKey, dbKey, setValue }) {
+  const normalized = parser(mode);
   if (!normalized) return false;
-  motionPreference = normalized;
+  setValue(normalized);
   apply();
-  storeMotionLocally(normalized);
-  try { await put('settings', 'motion', { mode: normalized }); } catch (error) { warnAboutIdb(error); }
+  storeLocal(storageKey, normalized);
+  try { await put('settings', dbKey, { mode: normalized }); } catch (error) { warnAboutIdb(error); }
   return true;
 }
 
@@ -151,44 +142,76 @@ function storedMode(value) {
   return APPEARANCE_MODES.some(([id]) => id === mode) ? mode : null;
 }
 
-function syncFromStorage(value) {
-  if (sessionMode) return;
-  const next = storedMode(value);
-  if (!next || next === preference) return;
-  preference = next;
+export async function setAppearanceMode(mode) {
+  return savePreference({
+    mode,
+    parser: storedMode,
+    storageKey: STORAGE_KEY,
+    dbKey: 'appearance',
+    setValue: value => { preference = value; },
+  });
+}
+
+export async function setMotionMode(mode) {
+  return savePreference({
+    mode,
+    parser: parseStoredMotionMode,
+    storageKey: MOTION_STORAGE_KEY,
+    dbKey: 'motion',
+    setValue: value => { motionPreference = value; },
+  });
+}
+
+function syncPreferenceFromStorage({ value, sessionValue, parser, currentValue, setValue }) {
+  if (sessionValue) return;
+  const next = parser(value);
+  if (!next || next === currentValue()) return;
+  setValue(next);
   apply();
 }
 
-function syncMotionFromStorage(value) {
-  if (sessionMotion) return;
-  const next = parseStoredMotionMode(value);
-  if (!next || next === motionPreference) return;
-  motionPreference = next;
-  apply();
+async function hydratePreference({ sessionValue, storageKey, dbKey, parser, currentValue, setValue }) {
+  if (sessionValue) return;
+  let stored = readLocal(storageKey, parser);
+  if (!stored) {
+    try { stored = parser(await get('settings', dbKey)); } catch { /* fall through */ }
+  }
+  const next = stored || currentValue();
+  setValue(next);
+  storeLocal(storageKey, next);
 }
 
 export async function initAppearance() {
   try {
-    apply();
+    // Hydrate synchronously from localStorage before first apply() so an awaiting
+    // IndexedDB fallback cannot briefly reset data-mode or data-motion.
     if (!sessionMode) {
-      // localStorage is the newer source of truth; IndexedDB is only a fallback.
-      let stored = null;
-      try { stored = storedMode(localStorage.getItem(STORAGE_KEY)); } catch { /* fall through */ }
-      if (!stored) {
-        try { stored = storedMode(await get('settings', 'appearance')); } catch { /* fall through */ }
-      }
-      if (stored) preference = stored;
-      storeLocally(preference);
+      const localMode = readLocal(STORAGE_KEY, storedMode);
+      if (localMode) preference = localMode;
     }
     if (!sessionMotion) {
-      let storedMotion = null;
-      try { storedMotion = parseStoredMotionMode(localStorage.getItem(MOTION_STORAGE_KEY)); } catch { /* fall through */ }
-      if (!storedMotion) {
-        try { storedMotion = parseStoredMotionMode(await get('settings', 'motion')); } catch { /* fall through */ }
-      }
-      if (storedMotion) motionPreference = storedMotion;
-      storeMotionLocally(motionPreference);
+      const localMotion = readLocal(MOTION_STORAGE_KEY, parseStoredMotionMode);
+      if (localMotion) motionPreference = localMotion;
     }
+    apply();
+    await Promise.all([
+      hydratePreference({
+        sessionValue: sessionMode,
+        storageKey: STORAGE_KEY,
+        dbKey: 'appearance',
+        parser: storedMode,
+        currentValue: () => preference,
+        setValue: value => { preference = value; },
+      }),
+      hydratePreference({
+        sessionValue: sessionMotion,
+        storageKey: MOTION_STORAGE_KEY,
+        dbKey: 'motion',
+        parser: parseStoredMotionMode,
+        currentValue: () => motionPreference,
+        setValue: value => { motionPreference = value; },
+      }),
+    ]);
     apply();
     try {
       media?.addEventListener('change', () => {
@@ -202,8 +225,23 @@ export async function initAppearance() {
     } catch { /* ignore unsupported listeners */ }
     try {
       window.addEventListener('storage', event => {
-        if (event.key === STORAGE_KEY) syncFromStorage(event.newValue);
-        else if (event.key === MOTION_STORAGE_KEY) syncMotionFromStorage(event.newValue);
+        if (event.key === STORAGE_KEY) {
+          syncPreferenceFromStorage({
+            value: event.newValue,
+            sessionValue: sessionMode,
+            parser: storedMode,
+            currentValue: () => preference,
+            setValue: value => { preference = value; },
+          });
+        } else if (event.key === MOTION_STORAGE_KEY) {
+          syncPreferenceFromStorage({
+            value: event.newValue,
+            sessionValue: sessionMotion,
+            parser: parseStoredMotionMode,
+            currentValue: () => motionPreference,
+            setValue: value => { motionPreference = value; },
+          });
+        }
       });
     } catch { /* ignore unsupported listeners */ }
   } catch { /* appearance must never block the app */ }

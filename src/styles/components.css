@@ -93,8 +93,8 @@
   font-size: var(--fs-body);
   line-height: 1.2;
   text-decoration: none;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard);
 }
 
 .nav-link:hover {
@@ -285,10 +285,10 @@ html[data-motion="standard"] .page {
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    border-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard),
-    box-shadow var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    border-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard);
 }
 
 .button:hover {
@@ -377,8 +377,8 @@ html[data-motion="standard"] .page {
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard);
 }
 
 .icon-button:hover {
@@ -433,9 +433,9 @@ html[data-motion="standard"] .page {
 
 @media (hover: hover) and (pointer: fine) {
   .surface.interactive {
-    transition: transform var(--dur-2) var(--ease-standard),
-      box-shadow var(--dur-2) var(--ease-standard),
-      background-color var(--dur-2) var(--ease-standard);
+    transition: transform var(--motion-dur-enter) var(--ease-standard),
+      box-shadow var(--motion-dur-enter) var(--ease-standard),
+      background-color var(--motion-dur-enter) var(--ease-standard);
   }
 
   .surface.interactive:hover {
@@ -452,7 +452,7 @@ html[data-motion="standard"] .page {
   min-width: 0;
   min-height: var(--row-h);
   padding: var(--sp-2) var(--sp-4);
-  transition: background-color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard);
 }
 
 .row:hover {
@@ -545,7 +545,7 @@ html[data-motion="standard"] .page {
   width: 100%;
   height: 100%;
   opacity: 0;
-  transition: opacity var(--dur-2) var(--ease-standard);
+  transition: opacity var(--motion-dur-enter) var(--ease-standard);
 }
 
 .cover-img {
@@ -586,7 +586,7 @@ html[data-motion="standard"] .page {
   background: var(--cover-book-bg);
   color: var(--text-2);
   text-align: center;
-  transition: opacity var(--dur-2) var(--ease-standard);
+  transition: opacity var(--motion-dur-enter) var(--ease-standard);
 }
 
 .cover-frame[data-kind="video"] .cover-fallback {
@@ -721,7 +721,7 @@ html[data-motion="standard"] .page {
   z-index: 1;
   background: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent);
   background-size: 200% 100%;
-  animation: skeleton-sweep 1.4s linear infinite;
+  animation: skeleton-sweep var(--motion-dur-skeleton) linear infinite;
   pointer-events: none;
 }
 
@@ -742,13 +742,6 @@ html[data-motion="standard"] .page {
 html[data-motion="reduce"] .cover-frame.is-loading::after {
   display: none;
   animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html:not([data-motion]) .cover-frame.is-loading::after {
-    display: none;
-    animation: none;
-  }
 }
 
 .tile {
@@ -854,7 +847,7 @@ html[data-motion="reduce"] .cover-frame.is-loading::after {
   height: 100%;
   border-radius: inherit;
   background: var(--progress-fill);
-  transition: width var(--dur-2) var(--ease-standard);
+  transition: width var(--motion-dur-enter) var(--ease-standard);
 }
 
 /* Search ---------------------------------------------------------------- */
@@ -897,9 +890,9 @@ textarea {
   color: var(--text);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
-  transition: background-color var(--dur-1) var(--ease-standard),
-    border-color var(--dur-1) var(--ease-standard),
-    box-shadow var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    border-color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard);
 }
 
 select {

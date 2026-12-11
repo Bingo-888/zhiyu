@@ -23,24 +23,8 @@
   --sp-10: 64px;
 
   --dur-micro: 65ms;
-  --dur-1: 100ms;
-  --dur-2: 167ms;
-  --dur-3: 240ms;
-  --dur-4: 280ms;
-  --motion-dur-state: var(--dur-1);
-  --motion-dur-enter: var(--dur-2);
-  --motion-dur-exit: 120ms;
-  --motion-dur-spatial: var(--dur-3);
-  --ease-standard: cubic-bezier(.33, 0, 0, 1);
-  --ease-decel: cubic-bezier(.1, .9, .2, 1);
-  --ease-accel: cubic-bezier(.7, 0, 1, .5);
-  --ease-emphasized: cubic-bezier(.1, .9, .2, 1);
-  --ease-spring: cubic-bezier(.1, .9, .2, 1);
-  --motion-offset-sm: 4px;
-  --motion-offset-md: 8px;
-  --motion-offset-lg: 12px;
-  --motion-scale-enter: .985;
-  --motion-scale-exit: .985;
+  --motion-dur-skeleton: 1.4s;
+  --motion-dur-spin: .9s;
 
   --radius-pill: 9999px;
   --focus-width: 2px;
@@ -402,6 +386,7 @@ html[data-ui="winui"] {
   --dur-2: 167ms;
   --dur-3: 240ms;
   --dur-4: 280ms;
+  --motion-dur-micro: var(--dur-micro);
   --motion-dur-state: var(--dur-1);
   --motion-dur-enter: var(--dur-2);
   --motion-dur-exit: 120ms;
@@ -613,6 +598,7 @@ html[data-ui="md3"] {
   --dur-2: 220ms;
   --dur-3: 320ms;
   --dur-4: 400ms;
+  --motion-dur-micro: var(--dur-micro);
   --motion-dur-state: var(--dur-1);
   --motion-dur-enter: var(--dur-2);
   --motion-dur-exit: 180ms;
@@ -722,45 +708,6 @@ html[data-ui="md3"] {
   --storage-other: var(--md-outline);
 }
 
-/* --------------------------------------------------------------------------
-   4. Reduced-motion semantic token collapse
-   -------------------------------------------------------------------------- */
-html[data-motion="reduce"] {
-  --dur-micro: 0ms;
-  --dur-1: 0ms;
-  --dur-2: 0ms;
-  --dur-3: 0ms;
-  --dur-4: 0ms;
-  --motion-dur-state: 0ms;
-  --motion-dur-enter: 0ms;
-  --motion-dur-exit: 0ms;
-  --motion-dur-spatial: 0ms;
-  --motion-offset-sm: 0px;
-  --motion-offset-md: 0px;
-  --motion-offset-lg: 0px;
-  --motion-scale-enter: 1;
-  --motion-scale-exit: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html:not([data-motion]) {
-    --dur-micro: 0ms;
-    --dur-1: 0ms;
-    --dur-2: 0ms;
-    --dur-3: 0ms;
-    --dur-4: 0ms;
-    --motion-dur-state: 0ms;
-    --motion-dur-enter: 0ms;
-    --motion-dur-exit: 0ms;
-    --motion-dur-spatial: 0ms;
-    --motion-offset-sm: 0px;
-    --motion-offset-md: 0px;
-    --motion-offset-lg: 0px;
-    --motion-scale-enter: 1;
-    --motion-scale-exit: 1;
-  }
-}
-
 /* MD3 dark overrides for hardcoded 0.4.0 surface values. */
 html[data-ui="md3"][data-mode="dark"] {
   --nav-bg: var(--md-surface-container-low);
@@ -789,32 +736,16 @@ html[data-motion="reduce"] {
   --dur-2: 0ms;
   --dur-3: 0ms;
   --dur-4: 0ms;
+  --motion-dur-micro: 0ms;
   --motion-dur-state: 0ms;
   --motion-dur-enter: 0ms;
   --motion-dur-exit: 0ms;
   --motion-dur-spatial: 0ms;
+  --motion-dur-skeleton: 0ms;
+  --motion-dur-spin: 0ms;
   --motion-offset-sm: 0px;
   --motion-offset-md: 0px;
   --motion-offset-lg: 0px;
   --motion-scale-enter: 1;
   --motion-scale-exit: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html:not([data-motion]) {
-    --dur-micro: 0ms;
-    --dur-1: 0ms;
-    --dur-2: 0ms;
-    --dur-3: 0ms;
-    --dur-4: 0ms;
-    --motion-dur-state: 0ms;
-    --motion-dur-enter: 0ms;
-    --motion-dur-exit: 0ms;
-    --motion-dur-spatial: 0ms;
-    --motion-offset-sm: 0px;
-    --motion-offset-md: 0px;
-    --motion-offset-lg: 0px;
-    --motion-scale-enter: 1;
-    --motion-scale-exit: 1;
-  }
 }

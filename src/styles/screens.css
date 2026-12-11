@@ -270,9 +270,9 @@ dialog .stat-grid,
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-standard),
-    background-color var(--dur-1) var(--ease-standard),
-    box-shadow var(--dur-1) var(--ease-standard);
+  transition: border-color var(--motion-dur-state) var(--ease-standard),
+    background-color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard);
 }
 
 .appearance-card:hover {
@@ -405,8 +405,8 @@ dialog .stat-grid,
   color: var(--on-accent);
   opacity: 0;
   transform: scale(.8);
-  transition: opacity var(--dur-1) var(--ease-standard),
-    transform var(--dur-1) var(--ease-standard);
+  transition: opacity var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-state) var(--ease-standard);
 }
 
 .appearance-check .icon svg {
@@ -543,8 +543,8 @@ dialog .stat-grid,
   letter-spacing: var(--preview-tracking, 0em);
   text-align: var(--preview-align, justify);
   overflow-wrap: anywhere;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard);
 }
 
 .reader-preview-page h3 {
@@ -644,8 +644,8 @@ input[type="range"].setting-slider:focus {
   font: inherit;
   font-size: var(--fs-label-sm);
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-standard),
-    background-color var(--dur-1) var(--ease-standard);
+  transition: border-color var(--motion-dur-state) var(--ease-standard),
+    background-color var(--motion-dur-state) var(--ease-standard);
 }
 
 .theme-swatch-btn:hover {
@@ -752,7 +752,7 @@ input[type="range"].setting-slider:focus {
 .storage-bar-seg {
   min-width: 4px;
   height: 100%;
-  transition: width var(--dur-2) var(--ease-standard);
+  transition: width var(--motion-dur-enter) var(--ease-standard);
 }
 
 .storage-bar-seg.is-sources,
