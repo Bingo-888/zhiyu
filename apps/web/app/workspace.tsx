@@ -39,11 +39,10 @@ export function Center({ project, back }: { project: Project; back: () => void }
       await action?.(repo);
       const view = await repo.workspace(id);
       set(view);
-      for (const item of view.sources.filter((s) => s.thumb_state === 'pending')) {
-        void generate(repo, id, item)
-          .then(() => run())
-          .catch((e) => fail(e.message));
-      }
+      repo.scheduleCovers(id, view.sources, (s) => generate(repo, id, s), {
+        refresh: () => void run(),
+        fail: (e) => fail(e.message),
+      });
     } catch (e) {
       fail(e instanceof Error ? e.message : '操作失败');
     }
@@ -60,7 +59,14 @@ export function Center({ project, back }: { project: Project; back: () => void }
     const fields = new FormData(form);
     const get = (key: string) => String(fields.get(key) || '');
     void run(async (repo) => {
-      if (task) await repo.task(id, get('parent'), get('title'), get('source'), get('range'), point?.id);
+      if (task)
+        await repo.saveTask(id, {
+          chapter: get('parent'),
+          title: get('title'),
+          source: get('source'),
+          range: get('range'),
+          id: point?.id,
+        });
       else await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
       form.reset();
       select('');
@@ -179,10 +185,15 @@ export function Center({ project, back }: { project: Project; back: () => void }
                 const refs = data.tasks.filter((t) => t.source_id === s.id);
                 return (
                   <article className="surface bar" key={s.id}>
+                    {s.thumb_state === 'deleting' && <span>请重试移除</span>}
                     {s.thumb_state === 'ready' && <Cover id={s.id} video={s.kind === 'video'} />}
                     <strong>{s.title}</strong>
                     <span>
-                      {meta.pages ? meta.pages + ' 页' : meta.duration ? meta.duration + ' 秒' : meta.author}
+                      {meta.pages
+                        ? meta.pages + ' 页'
+                        : meta.duration
+                          ? Number(meta.duration.toFixed(2)) + ' 秒'
+                          : meta.author}
                     </span>
                     {s.thumb_state === 'pending' && '正在生成封面…'}
                     {s.thumb_state === 'failed' && (

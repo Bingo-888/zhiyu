@@ -107,4 +107,10 @@ export function getNativeStorage() {
   });
 }
 
-export const material = (op:string,id:string,argument='') => native.material(op,id,argument);
+export async function material(op: string, id: string, argument = '') {
+  try {
+    return await native.material(op, id, argument);
+  } catch (cause) {
+    throw new Error(op === 'pick' ? '无法选择或复制资料' : '无法读取资料或生成封面', { cause });
+  }
+}

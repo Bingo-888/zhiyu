@@ -8,7 +8,7 @@ type Read = (offset: number, length: number) => Promise<Uint8Array>;
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const limit = 8 * 1024 * 1024;
 
-// Only transfer the archive directory, metadata and selected image across the bridge.
+// Read the EPUB directory, metadata and cover without transferring the full archive.
 async function epub(read: Read, size: number, meta: Metadata) {
   const tail = await read(Math.max(0, size - 65557), Math.min(size, 65557));
   const end = view(tail);
@@ -41,6 +41,7 @@ async function epub(read: Read, size: number, meta: Metadata) {
   if (!opf) throw new Error('缺少电子书清单');
   const xml = strFromU8(await entries.get(opf)!());
   meta.author = xml.match(/<dc:creator\b[^>]*>([^<]+)/i)?.[1];
+  meta.chapters = xml.match(/<itemref\b/gi)?.length;
   const coverId = xml.match(/<meta\b[^>]*name=["']cover["'][^>]*content=["']([^"']+)/i)?.[1];
   const item = xml
     .match(/<item\b[^>]+>/gi)
@@ -55,12 +56,82 @@ async function epub(read: Read, size: number, meta: Metadata) {
   return entries.get(image)!();
 }
 
+// Match Foliate's MOBI6 page-break sections. PalmDOC references only point
+// inside their current record, so decoded text can be discarded after each scan.
+function palmText(input: Uint8Array) {
+  const out = new Uint8Array(65536);
+  let used = 0;
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i];
+    if (b > 0 && b <= 8) {
+      out.set(input.subarray(i + 1, i + 1 + b), used);
+      i += b;
+      used += b;
+    } else if (b < 128) out[used++] = b;
+    else if (b >= 192) {
+      out[used++] = 32;
+      out[used++] = b ^ 128;
+    } else {
+      const code = (b << 8) | input[++i];
+      const back = (code & 16383) >>> 3;
+      if (!back || back > used) throw new Error('电子书压缩数据无效');
+      for (let n = (code & 7) + 3; n > 0; n--) {
+        out[used] = out[used - back];
+        used++;
+      }
+    }
+    if (used > out.length) throw new Error('电子书记录超长');
+  }
+  return out.subarray(0, used);
+}
+
+async function kindleSections(read: Read, offset: (index: number) => number, data: DataView, base: number) {
+  if (data.getUint32(36) >= 8) {
+    const index = base + data.getUint32(252);
+    const directory = view(await read(offset(index), 40));
+    if (directory.getUint32(0) === 0x494e4458) return directory.getUint32(36);
+    return;
+  }
+  const compression = data.getUint16(0);
+  if (data.getUint16(12) !== 0 || (compression !== 1 && compression !== 2)) return;
+  let sections = 1,
+    carry = '';
+  const flags = data.byteLength >= 244 ? data.getUint32(240) : 0;
+  const end = base + data.getUint16(8);
+  for (let first = base + 1; first <= end; first += 32) {
+    const next = Math.min(end + 1, first + 32);
+    const group = await read(offset(first), offset(next) - offset(first));
+    for (let i = first; i < next; i++) {
+      const raw = group.subarray(offset(i) - offset(first), offset(i + 1) - offset(first));
+      let length = raw.length;
+      for (let mask = flags >>> 1; mask; mask >>>= 1) {
+        if (!(mask & 1)) continue;
+        let skip = 0;
+        for (let j = 0; j < 4; j++) {
+          const byte = raw[length - 1 - j];
+          skip |= (byte & 127) << (j * 7);
+          if (byte & 128) break;
+        }
+        length -= skip;
+      }
+      if (flags & 1) length -= (raw[length - 1] & 3) + 1;
+      if (length < 0) throw new Error('电子书记录无效');
+      const bytes = raw.subarray(0, length);
+      const text = carry + strFromU8(compression === 2 ? palmText(bytes) : bytes, true);
+      sections += text.match(/<\s*(?:mbp:)?pagebreak[^>]*>/gi)?.length ?? 0;
+      carry = text.slice(-256).split('>').pop() || '';
+    }
+  }
+  return sections;
+}
+
 async function kindle(read: Read, size: number, meta: Metadata) {
   const count = view(await read(76, 2)).getUint16(0);
   const records = view(await read(78, count * 8));
   const offset = (n: number) => (n === count ? size : records.getUint32(n * 8));
   const header = await read(offset(0), offset(1) - offset(0));
   const data = view(header);
+  let base = 0;
   let image = data.getUint32(108);
   let p = 16 + data.getUint32(20);
   if (data.getUint32(p) === 0x45585448) {
@@ -71,10 +142,13 @@ async function kindle(read: Read, size: number, meta: Metadata) {
         length = data.getUint32(p + 4);
       if (length < 8 || p + length > header.length) break;
       if (type === 100) meta.author = strFromU8(header.subarray(p + 8, p + length));
+      if (type === 121 && data.getUint32(p + 8) < count) base = data.getUint32(p + 8);
       if (type === 201) image += data.getUint32(p + 8);
       p += length;
     }
   }
+  const content = base ? view(await read(offset(base), offset(base + 1) - offset(base))) : data;
+  meta.chapters = await kindleSections(read, offset, content, base).catch(() => undefined);
   return read(offset(image), offset(image + 1) - offset(image));
 }
 

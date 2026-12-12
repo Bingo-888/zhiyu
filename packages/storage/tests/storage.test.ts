@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from '@tursodatabase/database';
-import { adaptTursoDatabase } from '../dist/index.js';
+import { adaptTursoDatabase, createProjectRepository } from '../dist/index.js';
 import { storageContract } from './contract.ts';
 
 storageContract(test, assert, async () => {
@@ -20,7 +20,6 @@ storageContract(test, assert, async () => {
     },
   };
 });
-import { createProjectRepository } from '../dist/index.js';
 
 test('移动整棵子树时拒绝第四级和循环，排序、改名与删除持久化', async () => {
   const db = adaptTursoDatabase(await connect(':memory:'));
@@ -71,11 +70,11 @@ test('跨项目独立导入，范围校验、进度和移除仅影响当前项�
     files.add('thumb:' + x);
     await repo.cover(a, x, { pages: 10 }, 42);
     const c = await repo.chapter(a, '阅读');
-    await assert.rejects(repo.task(a, c, '读', y, '1-2'), /资料/);
-    await assert.rejects(repo.task(a, c, '读', x, '5-4'), /范围/);
-    await assert.rejects(repo.task(a, c, '读', x, '1-11'), /范围/);
-    await repo.task(a, c, '读', x, '1-5');
-    await repo.task(a, c, '续', x, '6-10');
+    await assert.rejects(repo.saveTask(a, { chapter: c, title: '读', source: y, range: '1-2' }), /资料/);
+    await assert.rejects(repo.saveTask(a, { chapter: c, title: '读', source: x, range: '5-4' }), /范围/);
+    await assert.rejects(repo.saveTask(a, { chapter: c, title: '读', source: x, range: '1-11' }), /范围/);
+    await repo.saveTask(a, { chapter: c, title: '读', source: x, range: '1-5' });
+    await repo.saveTask(a, { chapter: c, title: '续', source: x, range: '6-10' });
     await repo.progress(a, x, 5);
     const view = await repo.workspace(a);
     assert.equal(view.done, 1);
@@ -104,15 +103,19 @@ test('重开数据库后保留视频进度和跨章移动的电子书任务', as
     await repo.cover(id, video, { duration: 60 }, 4);
     await repo.cover(id, book, { chapters: 3 }, 4);
     for (const invalid of ['0%', '101%', '23-23', '0-61', '-1-4']) {
-      await assert.rejects(repo.task(id, chapter, '错误', video, invalid));
+      await assert.rejects(
+        repo.saveTask(id, { chapter: chapter, title: '错误', source: video, range: invalid }),
+      );
     }
     for (const invalid of ['0', '4', '1-2'])
-      await assert.rejects(repo.task(id, chapter, '错误', book, invalid));
-    await repo.task(id, chapter, '整段', video, '');
-    await repo.task(id, chapter, '片段', video, '10-20');
-    await repo.task(id, chapter, '阅读', book, '2');
+      await assert.rejects(
+        repo.saveTask(id, { chapter: chapter, title: '错误', source: book, range: invalid }),
+      );
+    await repo.saveTask(id, { chapter: chapter, title: '整段', source: video, range: '' });
+    await repo.saveTask(id, { chapter: chapter, title: '片段', source: video, range: '10-20' });
+    await repo.saveTask(id, { chapter: chapter, title: '阅读', source: book, range: '2' });
     const reading = (await repo.workspace(id)).tasks[2];
-    await repo.task(id, other, '第二章', book, '2', reading.id);
+    await repo.saveTask(id, { chapter: other, title: '第二章', source: book, range: '2', id: reading.id });
     await repo.progress(id, video, 20, 89);
     assert.equal((await repo.workspace(id)).done, 1);
     await repo.progress(id, video, 54, 90);
@@ -156,6 +159,37 @@ test('孤儿清理跳过正在复制的文件，封面迟到不会恢复已移�
     files.add('thumb:' + source);
     await repo.cover(id, source, {}, 1);
     assert.equal(files.size, 0);
+  } finally {
+    await db.close?.();
+  }
+});
+test('资料元信息就绪前不能保存未经校验的页码，文件删除失败后可重试', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  let busy = true;
+  try {
+    const repo = createProjectRepository(db, {
+      fileStore: {
+        listFiles: async () => [],
+        deleteFiles: async () => {
+          if (busy) throw new Error('文件占用');
+        },
+      },
+    });
+    await repo.migrate();
+    const { id } = await repo.createProject({ title: '重试' });
+    const chapter = await repo.chapter(id, '第一章');
+    const source = await repo.importSource(id, async () => ({ filename: '数学.pdf', size: 5 }));
+    await assert.rejects(
+      repo.saveTask(id, { chapter: chapter, title: '读', source: source, range: '1-999' }),
+      /解析/,
+    );
+    await repo.cover(id, source, { pages: 1 }, 1);
+    await repo.saveTask(id, { chapter: chapter, title: '读', source: source, range: '1-1' });
+    await assert.rejects(repo.removeSource(id, source), /重试/);
+    assert.equal((await repo.workspace(id)).tasks.length, 1);
+    busy = false;
+    await repo.removeSource(id, source);
+    assert.equal((await repo.workspace(id)).tasks.length, 0);
   } finally {
     await db.close?.();
   }

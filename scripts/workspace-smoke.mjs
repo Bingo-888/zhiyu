@@ -35,6 +35,39 @@ try {
     .locator('input[type=file]')
     .setInputFiles({ name: '教材.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
   await page.getByText('1 页', { exact: true }).waitFor();
+  const counts = () =>
+    page.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('zhiyu-files');
+      return Promise.all(
+        ['sources', 'covers'].map(
+          async (name) => (await Array.fromAsync((await root.getDirectoryHandle(name)).keys())).length,
+        ),
+      );
+    });
+  assert.deepEqual(await counts(), [1, 1]);
+  const cover = page.locator('.workspace img');
+  await cover.waitFor();
+  await cover.evaluate((img) => img.decode());
+  assert.equal(await cover.evaluate((img) => img.naturalWidth / img.naturalHeight), 2 / 3);
+  await click('返回项目');
+  await click('新建项目');
+  await page.getByRole('textbox').fill('几何');
+  await click('创建');
+  await click('几何');
+  await click('更多');
+  await click('资料');
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: '教材.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
+  await page.getByText('1 页', { exact: true }).waitFor();
+  assert.deepEqual(await counts(), [2, 2]);
+  await click('返回项目');
+  await click('删除 几何');
+  await page.getByRole('checkbox').check();
+  await click('确认删除');
+  await page.getByText('已删除项目', { exact: true }).waitFor();
+  assert.deepEqual(await counts(), [1, 1]);
+  await click('代数');
   await click('目录');
   await page.getByLabel('章节名称').fill('第一章');
   await click('添加章节');
@@ -55,17 +88,7 @@ try {
   await click('移除');
   await page.getByText('暂无资料').waitFor();
   assert.match(message, /读第一页/);
-  assert.deepEqual(
-    await page.evaluate(async () => {
-      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('zhiyu-files');
-      return Promise.all(
-        ['sources', 'covers'].map(async (name) =>
-          Array.fromAsync((await root.getDirectoryHandle(name)).keys()),
-        ),
-      );
-    }),
-    [[], []],
-  );
+  assert.deepEqual(await counts(), [0, 0]);
   await click('首页');
   await page.getByText('已完成 0 / 0').waitFor();
   console.log('项目资料与目录冒烟通过');

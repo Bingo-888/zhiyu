@@ -87,11 +87,10 @@ export function Center({
       await action?.();
       const next = await repo.workspace(id);
       set(next);
-      for (const s of next.sources.filter((s) => s.thumb_state === 'pending')) {
-        void generate(repo, id, s)
-          .then(() => run())
-          .catch((e) => fail(e.message));
-      }
+      repo.scheduleCovers(id, next.sources, (s) => generate(repo, id, s), {
+        refresh: () => void run(),
+        fail: (e) => fail(e.message),
+      });
     } catch (e) {
       fail(e instanceof Error ? e.message : '操作失败');
     }
@@ -210,10 +209,15 @@ export function Center({
                 const refs = data.tasks.filter((t) => t.source_id === s.id).map((t) => t.title);
                 return (
                   <View key={s.id} style={panel}>
+                    {s.thumb_state === 'deleting' && <Text style={ink}>请重试移除</Text>}
                     {s.thumb_state === 'ready' && <Thumbnail id={s.id} video={s.kind === 'video'} />}
                     <Text style={ink}>
                       {s.title}{' '}
-                      {meta.pages ? meta.pages + ' 页' : meta.duration ? meta.duration + ' 秒' : meta.author}
+                      {meta.pages
+                        ? meta.pages + ' 页'
+                        : meta.duration
+                          ? Number(meta.duration.toFixed(2)) + ' 秒'
+                          : meta.author}
                     </Text>
                     {s.thumb_state === 'pending' && <Text style={ink}>正在生成封面…</Text>}
                     {s.thumb_state === 'failed' &&
@@ -270,7 +274,8 @@ export function Center({
                   )}
                   {button('保存', () =>
                     run(async () => {
-                      if (editor.task) await repo.task(id, parent, title, source, range, editor.key);
+                      if (editor.task)
+                        await repo.saveTask(id, { chapter: parent, title, source, range, id: editor.key });
                       else await repo.chapter(id, title, parent || null, editor.key);
                       edit(undefined);
                     }),

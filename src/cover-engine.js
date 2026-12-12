@@ -102,7 +102,7 @@ async function videoCover(file) {
     const height = video.videoHeight * scale;
     context.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
     const blob = await canvasBlob(canvas);
-    return { blob, meta: { duration: Math.round(video.duration || 0) } };
+    return { blob, meta: { duration: video.duration || 0 } };
   } finally {
     video.removeAttribute('src');
     video.load();

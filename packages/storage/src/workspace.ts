@@ -79,7 +79,38 @@ export function learning(
   importing: Set<string>,
   files?: FileStoreAdapter,
 ) {
+  type Listener = { refresh: () => void; fail: (error: Error) => void };
+  const queued = new Map<string, Listener>();
+  let tail = Promise.resolve();
+  function scheduleCovers(
+    project: string,
+    sources: Source[],
+    generate: (source: Source) => Promise<void>,
+    listener: Listener,
+  ) {
+    for (const source of sources) {
+      if (source.thumb_state !== 'pending') continue;
+      const waiting = queued.has(source.id);
+      queued.set(source.id, listener);
+      if (waiting) continue;
+      tail = tail.then(async () => {
+        try {
+          const pending = await db.get(
+            "SELECT id FROM sources WHERE project_id=? AND id=? AND thumb_state='pending'",
+            [project, source.id],
+          );
+          if (pending) await generate(source);
+          queued.get(source.id)?.refresh();
+        } catch (error) {
+          queued.get(source.id)?.fail(error instanceof Error ? error : new Error('无法生成资料封面'));
+        } finally {
+          queued.delete(source.id);
+        }
+      });
+    }
+  }
   return {
+    scheduleCovers,
     async importSource(project: string, copy: (id: string) => Promise<{ filename: string; size: number }>) {
       const id = generateId();
       importing.add(id);
@@ -112,26 +143,39 @@ export function learning(
     },
     async cover(project: string, id: string, meta: Metadata, bytes: number) {
       const result = await db.run(
-        'UPDATE sources SET thumb_state=?,thumb_bytes=?,meta_json=? WHERE project_id=? AND id=?',
+        "UPDATE sources SET thumb_state=?,thumb_bytes=?,meta_json=? WHERE project_id=? AND id=? AND thumb_state<>'deleting'",
         [bytes ? 'ready' : 'failed', bytes, JSON.stringify(meta), project, id],
       );
       if (!result.changes && bytes) await files?.deleteFiles(['thumb:' + id]);
     },
     async removeSource(project: string, id: string) {
+      // Persist intent before touching either file. A failure or crash leaves a retryable row.
+      const marked = await db.run("UPDATE sources SET thumb_state='deleting' WHERE project_id=? AND id=?", [
+        project,
+        id,
+      ]);
+      if (!marked.changes) throw new Error('资料不存在');
+      try {
+        await files?.deleteFiles([id, 'thumb:' + id]);
+      } catch {
+        throw new Error('本地文件未能全部删除，请关闭占用文件的程序后重试移除');
+      }
       await db.transaction(async (tx) => {
-        if (!(await read(tx, project)).sources.some((s) => s.id === id)) throw new Error('资料不存在');
         await tx.run('DELETE FROM annotations WHERE source_id=?', [id]);
         await tx.run('DELETE FROM task_points WHERE project_id=? AND source_id=?', [project, id]);
         await tx.run('DELETE FROM sources WHERE id=? AND project_id=?', [id, project]);
       });
-      await files?.deleteFiles([id, 'thumb:' + id]);
     },
-    task(project: string, chapter: string, title: string, source: string, range: string, id?: string) {
+    saveTask(
+      project: string,
+      input: { chapter: string; title: string; source: string; range: string; id?: string },
+    ) {
+      const { chapter, title, source, range, id } = input;
       return db.transaction(async (tx) => {
         const view = await read(tx, project);
         if (!view.chapters.some((c) => c.id === chapter)) throw new Error('请选择章节');
         const item = view.sources.find((s) => s.id === source);
-        if (!item) throw new Error('请选择项目内资料');
+        if (!item || item.thumb_state === 'deleting') throw new Error('请选择项目内资料');
         const material = JSON.stringify(parseRange(item, range.trim()));
         const old = view.tasks.find((t) => t.id === id);
         const order = Math.max(0, ...view.tasks.map((t) => Number(t.sort_order))) + 1;
@@ -272,6 +316,7 @@ function parseRange(source: Source, input: string) {
   const book = source.kind === 'book';
   const [start, end = start] = input.split('-').map(Number);
   const limit = video ? meta.duration : book ? meta.chapters : meta.pages;
+  if (!limit) throw new Error('尚未解析出资料范围，请等待生成完成或重试');
   if (
     !(book ? /^\d+$/ : /^\d+-\d+$/).test(input) ||
     !Number.isSafeInteger(start) ||
