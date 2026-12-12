@@ -1,0 +1,38 @@
+{
+  "name": "@zhiyu/native",
+  "version": "0.6.0",
+  "private": true,
+  "scripts": {
+    "start": "react-native start",
+    "android": "react-native run-android",
+    "windows": "react-native run-windows",
+    "build:android": "node ../../scripts/build-native-android.mjs",
+    "build:windows": "react-native run-windows --release --bundle --no-packager --no-deploy --no-launch --arch x64",
+    "typecheck": "tsrs -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@zhiyu/appearance": "workspace:*",
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-windows": "0.85.4"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.1.0",
+    "@react-native-community/cli-platform-android": "20.1.0",
+    "@react-native/babel-preset": "0.85.3",
+    "@react-native/jest-preset": "0.85.3",
+    "@react-native/metro-config": "0.85.3",
+    "@types/react": "^19.2.0"
+  },
+  "codegenConfig": {
+    "name": "ZhiyuAppearanceSpec",
+    "type": "modules",
+    "jsSrcsDir": "specs",
+    "android": {
+      "javaPackageName": "org.zhiyu.study"
+    }
+  }
+}

@@ -6,7 +6,28 @@
 - [开源许可证](LICENSE)
 - [第三方组件](THIRD-PARTY.md)
 
-## 开发与打包
+## 0.6.0 开发与构建
+
+安装 Node.js 24 和 `package.json` 中固定的 pnpm 版本，然后在仓库根目录运行：
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+pnpm dev:web
+```
+
+`apps/web` 是 Next.js 应用，`apps/native` 共用 Android 和 Windows 的 React Native 界面，`packages/appearance` 提供共享外观设置。`tsrs` 检查工作区的 TypeScript 并发射共享包，Turborepo 在打包前运行相应任务。
+
+| 平台 | 构建 | 启动或产物 |
+| --- | --- | --- |
+| Web | `pnpm build:web` | `pnpm --filter @zhiyu/web start`，访问 `http://127.0.0.1:3000` |
+| Android | `pnpm build:android` | `apps/native/android/app/build/outputs/apk/release/app-release.apk`，使用调试签名，可直接安装到模拟器 |
+| Windows | `pnpm build:windows` | `apps/native/windows/bin/x64/Release/Zhiyu.exe`，从完整输出目录运行 |
+
+Android 构建需要 JDK 17、SDK Platform 36、Build Tools 36.0.0、NDK 27.1.12297006 和 CMake 3.22.1。Windows 构建需要 Visual Studio 2026 的 C++ 桌面开发工具（v145）以及 Windows SDK。三端的构建与启动冒烟由 GitHub Actions 执行。
+
+## 0.5.2 旧版开发与打包
 
 - **基础：Node.js 24 & npm**
 - Android 构建：Java 17 & Android SDK Platform 34 & Build Tools 34.0.0。

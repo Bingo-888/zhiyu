@@ -9,3 +9,5 @@
 - fflate、fzstd、zip.js · MIT、MIT、BSD-3-Clause。Anki 和电子书压缩数据。
 - Electron · MIT。Windows 应用运行时及附带的 Chromium 等组件保留原始声明。
 - Capacitor · MIT。Android 应用桥接。
+- React Native Android 工程基于 `@react-native-community/template` 0.85.3。MIT，Copyright (c) 2018 react-native-community。
+- React Native Windows 工程基于 `react-native-windows` 0.85.4 的 `cpp-app` 模板。MIT，Copyright (c) Microsoft Corporation and contributors。部分源码源自 React Native，Copyright (c) 2015-present, Facebook, Inc.。两套工程模板均适用 [MIT 许可证全文](LICENSE)。

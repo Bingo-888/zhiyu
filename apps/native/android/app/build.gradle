@@ -1,0 +1,48 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+react {
+    def workspaceModules = rootProject.file("../../../node_modules")
+    reactNativeDir = new File(workspaceModules, "react-native")
+    codegenDir = new File(workspaceModules, "@react-native/codegen")
+    cliFile = new File(workspaceModules, "react-native/cli.js")
+    entryFile = rootProject.file("../index.ts")
+    autolinkLibrariesWithApp()
+}
+
+android {
+    namespace "org.zhiyu.study"
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "org.zhiyu.study"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "0.6.0"
+    }
+
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        release {
+            // A self-contained APK for CI and local smoke testing.
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+}

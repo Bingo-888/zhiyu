@@ -1,0 +1,17 @@
+packages:
+  - apps/*
+  - packages/*
+
+nodeLinker: hoisted
+
+# Keep the React singleton aligned across Next.js and both native targets.
+overrides:
+  react: 19.2.3
+  react-dom: 19.2.3
+
+allowBuilds:
+  electron: false
+  electron-winstaller: false
+  esbuild: true
+  sharp: true
+  unrs-resolver: true

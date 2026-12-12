@@ -1,4 +1,9 @@
 node_modules/
+.turbo/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.pnpm-store/
 dist/
 release/
 .tools/
@@ -6,5 +11,7 @@ release/
 *.local
 android/.gradle/
 android/local.properties
+apps/native/android/**/build/
+apps/native/android/**/.cxx/
 
 .slim/deepwork/

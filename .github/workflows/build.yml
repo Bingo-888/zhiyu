@@ -13,94 +13,93 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  windows:
-    name: Windows ZIP
-    runs-on: windows-latest
-    timeout-minutes: 40
+  web:
+    name: Web · Next.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
-      - name: 安装依赖
-        run: npm ci
-      - name: 单元测试
-        run: npm test
-      - name: 打包 Windows ZIP
-        run: npm run package:windows
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - uses: actions/upload-artifact@v5
-        with:
-          name: zhiyu-windows
-          path: release/Zhiyu-*.zip
-          if-no-files-found: error
-          retention-days: 14
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build:web
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - name: Web 冒烟
+        run: |
+          pnpm --filter @zhiyu/web start &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ -o /dev/null
+          node apps/web/scripts/smoke.mjs
 
   android:
-    name: Android APK
+    name: Android · React Native
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
+          cache: pnpm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
-      # 运行器镜像里没有把 cmdline-tools 加进 PATH，直接调用 sdkmanager 会 command not found。
-      # 这里按 ANDROID_HOME 定位，并显式安装 compileSdk/targetSdk 34 需要的组件。
+      - uses: gradle/actions/setup-gradle@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
       - name: 准备 Android SDK
         run: |
-          set -euo pipefail
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          sdkmanager="$(command -v sdkmanager || true)"
-          if [ -z "$sdkmanager" ]; then
-            for candidate in \
-              "$sdk_root/cmdline-tools/latest/bin/sdkmanager" \
-              "$sdk_root/cmdline-tools/bin/sdkmanager" \
-              "$sdk_root/tools/bin/sdkmanager"; do
-              if [ -x "$candidate" ]; then
-                sdkmanager="$candidate"
-                break
-              fi
-            done
-          fi
-          if [ -z "$sdkmanager" ]; then
-            echo "未找到 sdkmanager，Android SDK 可能未安装" >&2
-            exit 1
-          fi
-          echo "使用 sdkmanager: $sdkmanager"
-          yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools"
-          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
-
-      # Gradle 的 wrapper 与依赖下载占大头，命中缓存后 APK 构建通常在 1 分钟内完成。
-      - name: 缓存 Gradle
-        uses: actions/cache@v5
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - run: pnpm build:android
+        env:
+          ZHIYU_ANDROID_ARCHITECTURES: arm64-v8a,x86_64
+      - name: 启用模拟器硬件加速
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 冒烟
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
-      - name: 安装依赖
-        run: npm ci
-      - name: 单元测试
-        run: npm test
-      - name: 构建 Android 调试 APK
-        run: npm run package:android
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 scripts/smoke-native-android.py apps/native/android/app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v5
         with:
           name: zhiyu-android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: apps/native/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-          retention-days: 14
+
+  windows:
+    name: Windows · React Native Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build:windows
+      - name: Windows 冒烟
+        shell: pwsh
+        run: ./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe
+      - uses: actions/upload-artifact@v5
+        with:
+          name: zhiyu-windows
+          path: apps/native/windows/bin/x64/Release/
+          if-no-files-found: error
