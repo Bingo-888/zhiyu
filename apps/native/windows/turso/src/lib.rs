@@ -3,7 +3,8 @@ use std::{
     env,
     ffi::{c_char, CStr, CString},
     fs,
-    path::PathBuf,
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 use turso::{Builder, Connection, Value};
@@ -35,15 +36,21 @@ fn encode(v: Value) -> Json {
     }
 }
 
-fn files(root: &PathBuf, delete: Option<&Vec<Json>>) -> Result<Json> {
+fn ensure_directory(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    if dir.symlink_metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err("invalid storage directory".into());
+    }
+    Ok(())
+}
+
+fn files(root: &Path, delete: Option<&[Json]>) -> Result<Json> {
     let mut entries = vec![];
     // Match keys against actual directory entries. Never join JS-supplied paths.
     for (folder, prefix) in [("sources", ""), ("covers", "thumb:")] {
         let dir = root.join(folder);
-        fs::create_dir_all(&dir)?;
-        if dir.symlink_metadata()?.is_symlink() {
-            return Err("invalid storage directory".into());
-        }
+        ensure_directory(&dir)?;
         for item in fs::read_dir(dir)? {
             let item = item?;
             if !item.file_type()?.is_file() {
@@ -70,12 +77,12 @@ async fn dispatch(req: Json) -> Result<Json> {
     if let Some(id) = &smoke {
         root = root.join("smoke").join(id);
     }
+    ensure_directory(&root)?;
     let op = req["op"].as_str().ok_or("missing operation")?;
     let mut slot = CONNECTION.lock().map_err(|_| "connection failed")?;
     match op {
         "smoke" => return Ok(json!(smoke.is_some())),
         "open" => {
-            fs::create_dir_all(&root)?;
             let name = match req["test"].as_u64() {
                 Some(id) if smoke.is_some() => format!("contract-{}-{id}.db", std::process::id()),
                 Some(_) => return Err("test disabled".into()),

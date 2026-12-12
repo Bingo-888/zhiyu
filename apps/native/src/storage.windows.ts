@@ -1,7 +1,7 @@
 import { TurboModuleRegistry, type TurboModule } from 'react-native';
 import {
   adaptTursoDatabase, createProjectRepository, type ProjectRepository,
-  type SqlDatabase, type SqlRow, type SqlValue,
+  type FileEntry, type SqlDatabase, type SqlRow, type SqlRunResult, type SqlValue,
 } from '@zhiyu/storage';
 import { runStorageContract } from './storage-contract.windows';
 
@@ -17,9 +17,29 @@ function encode(value: SqlValue) {
   return value instanceof Uint8Array ? { blob: Array.from(value) } : value;
 }
 
-async function request<T>(op: string, args: object = {}): Promise<T> {
-  const result = JSON.parse(await native.request(JSON.stringify({ op, ...args })));
-  if (result.error) throw new Error(result.error);
+type Statement = { sql: string; params: ReturnType<typeof encode>[] };
+type Operations = {
+  smoke: [[], boolean];
+  open: [[{ test?: number }], void];
+  close: [[], void];
+  files: [[], FileEntry[]];
+  delete: [[{ keys: string[] }], void];
+  size: [[], number];
+  exec: [[Statement], void];
+  run: [[Statement], SqlRunResult];
+  all: [[Statement], SqlRow[]];
+};
+
+async function request<K extends keyof Operations>(
+  op: K, ...args: Operations[K][0]
+): Promise<Operations[K][1]> {
+  const result = JSON.parse(await native.request(JSON.stringify({ op, ...args[0] })));
+  if (result.error) {
+    const message = op === 'delete' ? '无法删除本地资料或封面'
+      : op === 'files' || op === 'size' ? '无法读取本地存储用量'
+      : op === 'open' ? '无法打开本地数据库' : '本地数据库操作失败';
+    throw new Error(message, { cause: result.error });
+  }
   const rows = op === 'all' ? result.value : op === 'run' ? [result.value] : [];
   for (const row of rows) {
     for (const key of Object.keys(row)) {
@@ -34,7 +54,7 @@ async function request<T>(op: string, args: object = {}): Promise<T> {
 async function openDatabase(test?: number): Promise<SqlDatabase> {
   await request('open', { test });
   const query = (sql: string, ...params: unknown[]) =>
-    request<SqlRow[]>('all', { sql, params: (params as SqlValue[]).map(encode) });
+    request('all', { sql, params: (params as SqlValue[]).map(encode) });
   const db = adaptTursoDatabase({
     exec: (sql) => request('exec', { sql, params: [] }),
     run: (sql, ...params) => request('run', { sql, params: (params as SqlValue[]).map(encode) }),
@@ -55,7 +75,7 @@ async function openDatabase(test?: number): Promise<SqlDatabase> {
     get: <T extends SqlRow>(sql: string, params?: readonly SqlValue[]) => enqueue(() => db.get<T>(sql, params)),
     all: <T extends SqlRow>(sql: string, params?: readonly SqlValue[]) => enqueue(() => db.all<T>(sql, params)),
     transaction: fn => enqueue(() => db.transaction(fn)),
-    close: () => enqueue(() => request<void>('close')),
+    close: () => enqueue(() => request('close')),
   };
 }
 
@@ -64,7 +84,7 @@ export type NativeStorageHandle =
   | { available: false; reason: string };
 
 async function initialize(): Promise<NativeStorageHandle> {
-  if (await request<boolean>('smoke')) await runStorageContract(openDatabase);
+  if (await request('smoke')) await runStorageContract(openDatabase);
   const db = await openDatabase();
   const repo = createProjectRepository(db, {
     fileStore: {

@@ -60,17 +60,23 @@ function Set-ProjectName($Process, $Title, $Action) {
     $null = Wait-Control $Process "重命名 $Title"
 }
 
-$env:ZHIYU_STORAGE_SMOKE = [guid]::NewGuid().ToString("N")
-$root = Join-Path $env:LOCALAPPDATA "Zhiyu\smoke\$env:ZHIYU_STORAGE_SMOKE"
-foreach ($folder in 'sources', 'covers') {
-    $null = New-Item -ItemType Directory -Path (Join-Path $root $folder) -Force
-    Set-Content -LiteralPath (Join-Path $root "$folder\orphan") -Value 'fixture'
-}
+$previousSmoke = $env:ZHIYU_STORAGE_SMOKE
+$id = [guid]::NewGuid().ToString("N")
+$parent = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Zhiyu\smoke'))
+$root = Join-Path $parent $id
 $options = @('MD3', '深色', '减弱动效')
 $radio = [System.Windows.Automation.ControlType]::RadioButton
-$app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
+$app = $null
+$null = New-Item -ItemType Directory -Path $root
 try {
+    $env:ZHIYU_STORAGE_SMOKE = $id
+    foreach ($folder in 'sources', 'covers') {
+        $null = New-Item -ItemType Directory -Path (Join-Path $root $folder)
+        Set-Content -LiteralPath (Join-Path $root "$folder\orphan") -Value 'fixture'
+    }
+    $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
     Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
+    if (-not (Test-Path -LiteralPath "$root\zhiyu.db")) { throw '测试数据库未创建' }
     Set-ProjectName $app '代数' '创建'
     Invoke-Control (Wait-Control $app '重命名 代数')
     Set-ProjectName $app '线性代数' '保存'
@@ -91,11 +97,20 @@ try {
     if (-not $app.WaitForExit(10000)) { throw '知屿未关闭' }
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
     Invoke-Control (Wait-Control $app '删除 线性代数')
+    if ((Wait-Control $app '确认删除').Current.IsEnabled) { throw '未确认时不应允许删除' }
     Invoke-Control (Wait-Control $app '我已知晓，删除后无法恢复')
     Start-Sleep -Milliseconds 300
     Invoke-Control (Wait-Control $app '确认删除')
     Open-Settings $app '暂无项目'
     foreach ($name in $options) { Assert-Checked (Wait-Control $app $name $radio) }
 } finally {
-    if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+    $env:ZHIYU_STORAGE_SMOKE = $previousSmoke
+    if ($app -and -not $app.HasExited) {
+        Stop-Process -Id $app.Id
+        $app.WaitForExit()
+    }
+    $resolved = (Resolve-Path -LiteralPath $root).Path
+    if ((Split-Path $resolved) -eq $parent -and (Split-Path $resolved -Leaf) -eq $id) {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
 }
