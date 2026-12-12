@@ -1,9 +1,37 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { goalText, type Project, type ProjectRepository, type Workspace } from '@zhiyu/storage';
 import { getWebRepository } from './lib/storage';
-import { generate, save, thumbnail } from './lib/materials';
+import { generate, save, thumbnail, original } from './lib/materials';
+
+type Source = Workspace['sources'][number];
+
+function Reader({ source, project, close }: { source: Source; project: string; close: () => void }) {
+  const [error, fail] = useState('');
+  useEffect(() => {
+    const root = document.createElement('dialog');
+    document.body.append(root);
+    root.showModal();
+    root.style.cssText = 'margin:0;border:0;padding:0;width:100%;height:100%;max-width:none;max-height:none';
+    let active = true;
+    let dispose: (() => void) | undefined;
+    let writes = Promise.resolve();
+    const exit = () => { void writes.then(close); };
+    root.oncancel = e => { e.preventDefault(); exit(); };
+    Promise.all([import('../../../reader/core.js'), original(source), getWebRepository()])
+      .then(([reader, file, repo]) => {
+        if (!active) return;
+        dispose = reader.mount(root, file, source, (page: number, percent: number,
+          location?: { cfi: string; starts: number[] }) => {
+          writes = writes.then(() => repo.progress(project, source.id, page, percent, location))
+            .catch(() => { root.close(); fail('阅读进度保存失败'); });
+        }, exit);
+      }).catch(() => { root.close(); fail('无法打开资料'); });
+    return () => { active = false; dispose?.(); root.remove(); };
+  }, [source, project, close]);
+  return error ? <button onClick={close}>{error}，返回项目</button> : null;
+}
 
 function Cover({ id, video }: { id: string; video: boolean }) {
   const [url, set] = useState('');
@@ -50,6 +78,10 @@ export function Center({ project, back }: { project: Project; back: () => void }
   useEffect(() => {
     void run();
   }, [id]);
+  const [reading, open] = useState<Source>();
+  const exit = useCallback(() => { open(undefined); void run(); }, [id]);
+  if (reading) return <Reader source={reading} project={id} close={exit} />;
+  const next = data?.sources.find(s => s.id === data.next?.source_id);
   const chapter = data?.chapters.find((c) => c.id === edit);
   const point = data?.tasks.find((t) => t.id === edit);
   const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
@@ -129,6 +161,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
               </h2>
               <progress value={data.done} max={data.tasks.length || 1} />
               <p>下一项 · {data.next?.title || '暂无待完成任务'}</p>
+              {next && next.kind !== 'video' && <button onClick={() => open(next)}>阅读</button>}
               <h3>最近活动</h3>
               {data.recent.map((row) => (
                 <p key={row.id}>
@@ -171,7 +204,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                 <input
                   type="file"
                   multiple
-                  accept=".pdf,.epub,.azw3,.mobi,.mp4,.webm,.mov,.mkv,.avi,.m4v"
+                  accept=".pdf,.epub,.azw,.azw3,.mobi,.mp4,.webm,.mov,.mkv,.avi,.m4v"
                   onChange={async (e) => {
                     const files = Array.from(e.target.files || []);
                     e.target.value = '';
@@ -188,6 +221,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                     {s.thumb_state === 'deleting' && <span>请重试移除</span>}
                     {s.thumb_state === 'ready' && <Cover id={s.id} video={s.kind === 'video'} />}
                     <strong>{s.title}</strong>
+                    {s.kind !== 'video' && <button onClick={() => open(s)}>阅读</button>}
                     <span>
                       {meta.pages
                         ? meta.pages + ' 页'
@@ -282,7 +316,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
               {data.chapters.map((c) => (
                 <article className="surface" style={{ marginInlineStart: (c.depth - 1) * 16 }} key={c.id}>
                   <div className="bar">
-                    <strong>{c.title}</strong>
+                    <strong>{c.title}</strong><small>已完成 {c.done} / {c.total}</small>
                     {actions(c.id)}
                   </div>
                   {data.tasks

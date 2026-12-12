@@ -3,11 +3,11 @@
   "version": "0.6.0",
   "private": true,
   "scripts": {
-    "start": "pnpm --dir ../.. typecheck && react-native start",
-    "android": "pnpm --dir ../.. typecheck && react-native run-android",
-    "windows": "pnpm --dir ../.. typecheck && react-native run-windows",
-    "build:android": "node ../../scripts/build-native-android.mjs",
-    "build:windows": "react-native run-windows --release --no-packager --no-deploy --no-launch --arch x64",
+    "start": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native start",
+    "android": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native run-android",
+    "windows": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native run-windows",
+    "build:android": "node ../../scripts/build-reader.mjs && node ../../scripts/build-native-android.mjs",
+    "build:windows": "node ../../scripts/build-reader.mjs && react-native run-windows --release --no-packager --no-deploy --no-launch --arch x64 --msbuildprops WindowsTargetPlatformVersion=10.0.26100.0,PlatformToolset=v145",
     "typecheck": "tsrs -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "react": "19.2.3",
     "react-native": "0.85.3",
     "react-native-safe-area-context": "5.11.1",
+    "react-native-webview": "15.0.0",
     "react-native-windows": "0.85.4"
   },
   "devDependencies": {

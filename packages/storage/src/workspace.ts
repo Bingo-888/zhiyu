@@ -13,6 +13,8 @@ type Task = Entry & {
   material_json: string;
 };
 type Source = Entry & {
+  position: string | null;
+  percent: number;
   size_bytes: number;
   filename: string;
   kind: string;
@@ -51,7 +53,11 @@ async function read(tx: SqlQueryExecutor, project: string) {
     .sort((a, b) => Number(b.updated_at) - Number(a.updated_at))
     .slice(0, 5);
   return {
-    chapters,
+    chapters: chapters.map(c => {
+      const ids = new Set(branch(chapters, c.id).map(row => row.id));
+      const children = tasks.filter(t => ids.has(t.chapter_id));
+      return { ...c, total: children.length, done: children.filter(t => Number(t.completed)).length };
+    }),
     tasks,
     sources,
     recent,
@@ -120,7 +126,7 @@ export function learning(
         const kind =
           ext === 'pdf'
             ? 'pdf'
-            : ['epub', 'mobi', 'azw3'].includes(ext)
+            : ['epub', 'mobi', 'azw', 'azw3'].includes(ext)
               ? 'book'
               : ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi'].includes(ext)
                 ? 'video'
@@ -203,7 +209,7 @@ export function learning(
           );
       });
     },
-    progress(project: string, source: string, position: number, percent = 0) {
+    progress(project: string, source: string, position: number, percent = 0, location?: { cfi: string; starts: number[] }) {
       return db.transaction(async (tx) => {
         const view = await read(tx, project);
         if (!view.sources.some((s) => s.id === source)) throw new Error('资料不存在');
@@ -217,14 +223,15 @@ export function learning(
           throw new Error('进度无效');
         const time = now();
         await tx.run('UPDATE sources SET position=?,percent=?,updated_at=? WHERE id=?', [
-          String(position),
+          location ? JSON.stringify(location) : String(position),
           percent,
           time,
           source,
         ]);
         for (const t of view.tasks.filter((t) => t.source_id === source && !Number(t.completed))) {
           const goal = JSON.parse(t.material_json);
-          if (goal.percent ? percent >= goal.percent : position >= goal.end) {
+          const end = location ? (location.starts[goal.end] ?? 100) : goal.percent;
+          if (location ? percent >= end : goal.percent ? percent >= goal.percent : position >= goal.end) {
             await tx.run('UPDATE task_points SET completed=1,completed_at=?,updated_at=? WHERE id=?', [
               time,
               time,

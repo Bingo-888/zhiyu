@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Image, Pressable, Text, TextInput, View } from 'react-native';
 import { goalText, type ProjectRepository, type Workspace, type Project } from '@zhiyu/storage';
 import { material } from './storage';
+import { Reader } from './reader';
 import { generate } from './materials';
 import type { ThemeColors } from './theme';
 
@@ -120,6 +121,10 @@ export function Center({
       </View>
     );
   }
+  const [reading, setReading] = useState<Workspace['sources'][number]>();
+  const next = data?.sources.find(s => s.id === data.next?.source_id);
+  if (reading) return <Reader source={reading} project={id} repo={repo}
+    close={() => { setReading(undefined); void run(); }} />;
   const kind = data?.sources.find((x) => x.id === source)?.kind;
   return (
     <View style={{ gap: 12 }}>
@@ -164,6 +169,7 @@ export function Center({
                 已完成 {data.done} / {data.tasks.length}
               </Text>
               <Text style={ink}>下一项 · {data.next?.title || '暂无待完成任务'}</Text>
+              {next && next.kind !== 'video' && button('阅读', () => setReading(next))}
               <Text style={ink}>最近活动</Text>
               {data.recent.map((x) => (
                 <Text key={x.id} style={ink}>
@@ -222,6 +228,7 @@ export function Center({
                     {s.thumb_state === 'pending' && <Text style={ink}>正在生成封面…</Text>}
                     {s.thumb_state === 'failed' &&
                       button('重试生成封面', () => run(() => generate(repo, id, s)))}
+                    {s.kind !== 'video' && button('阅读', () => setReading(s))}
                     {button('移除', () =>
                       ask({
                         message:
@@ -285,7 +292,7 @@ export function Center({
               )}
               {data.chapters.map((c) => (
                 <View key={c.id} style={[panel, { marginLeft: (c.depth - 1) * 12 }]}>
-                  <Text style={ink}>{c.title}</Text>
+                  <Text style={ink}>{c.title} · 已完成 {c.done} / {c.total}</Text>
                   {actions(c.id, false)}
                   {data.tasks
                     .filter((t) => t.chapter_id === c.id)

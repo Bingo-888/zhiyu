@@ -13,6 +13,11 @@ export async function save(id: string, file: Blob, cover = false) {
   return { filename: file instanceof File ? file.name : id, size: file.size };
 }
 
+export async function original(item: Workspace['sources'][number]) {
+  const file = await (await handle(item.id, false, false)).getFile();
+  return new File([file], item.filename);
+}
+
 export async function thumbnail(id: string) {
   return URL.createObjectURL(await (await handle(id, true, false)).getFile());
 }

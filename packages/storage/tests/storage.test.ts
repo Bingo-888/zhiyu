@@ -127,7 +127,11 @@ test('重开数据库后保留视频进度和跨章移动的电子书任务', as
     assert.equal(home.next?.title, '第二章');
     assert.equal(home.next?.chapter_id, other);
     assert.ok(home.recent.some((row) => row.id === video));
-    await reopened.progress(id, book, 2);
+    await reopened.progress(id, book, 1, 48, { cfi: 'epubcfi(/6/4)', starts: [0, 30, 70] });
+    const partial = await reopened.workspace(id);
+    assert.equal(partial.done, 2);
+    assert.equal(JSON.parse(partial.sources.find(s => s.id === book)!.position!).cfi, 'epubcfi(/6/4)');
+    await reopened.progress(id, book, 2, 70, { cfi: 'epubcfi(/6/6)', starts: [0, 30, 70] });
     assert.equal((await reopened.workspace(id)).done, 3);
     await reopened.removeNode(id, other);
     assert.equal((await reopened.workspace(id)).tasks.length, 2);

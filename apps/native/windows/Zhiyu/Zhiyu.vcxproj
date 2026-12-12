@@ -139,6 +139,12 @@
     <Exec WorkingDirectory="$(ProjectDir)..\turso" Command="cargo build --release --locked --target-dir target" />
     <Copy SourceFiles="$(ProjectDir)..\turso\target\release\zhiyu_turso.dll" DestinationFolder="$(TargetDir)" />
   </Target>
+  <Target Name="CopyReader" AfterTargets="Build">
+    <ItemGroup>
+      <ReaderFile Include="$(ProjectDir)..\..\reader-dist\reader\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ReaderFile)" DestinationFiles="@(ReaderFile->'$(TargetDir)reader\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
   <Target Name="CopyAppBundle" AfterTargets="Build" Condition="'$(UseBundle)' == 'true'">
     <ItemGroup>
       <AppBundleFile Include="$(BundleContentRoot)\**\*" />

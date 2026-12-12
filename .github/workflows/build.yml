@@ -35,6 +35,7 @@ jobs:
           trap 'kill "$server"' EXIT
           curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ -o /dev/null
           node apps/web/scripts/smoke.mjs
+          ZHIYU_BROWSER_CHANNEL=chromium ZHIYU_URL=http://127.0.0.1:3000 node scripts/workspace-smoke.mjs
 
   android:
     name: Android · React Native
