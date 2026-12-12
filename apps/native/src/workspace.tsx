@@ -1,0 +1,303 @@
+import { useEffect, useState } from 'react';
+import { Image, Pressable, Text, TextInput, View } from 'react-native';
+import { goalText, type ProjectRepository, type Workspace, type Project } from '@zhiyu/storage';
+import { material } from './storage';
+import { generate } from './materials';
+import type { ThemeColors } from './theme';
+
+function Thumbnail({ id, video }: { id: string; video: boolean }) {
+  const [uri, set] = useState('');
+  useEffect(() => {
+    void material('thumbnail', id)
+      .then(set)
+      .catch(() => {});
+  }, [id]);
+  return uri ? (
+    <Image source={{ uri }} style={{ width: video ? 160 : 72, height: video ? 90 : 108 }} />
+  ) : null;
+}
+
+export function Center({
+  repo,
+  project,
+  colors,
+  back,
+}: {
+  repo: ProjectRepository;
+  project: Project;
+  colors: ThemeColors;
+  back: () => void;
+}) {
+  const [tab, go] = useState('首页');
+  const [name, rename] = useState(project.title);
+  const [draft, setDraft] = useState(name);
+  const [data, set] = useState<Workspace>();
+  const [error, fail] = useState('');
+  const [confirm, ask] = useState<{ message: string; action: () => Promise<unknown> }>();
+  const [editor, edit] = useState<{ task: boolean; key?: string }>();
+  const [title, label] = useState('');
+  const [parent, move] = useState('');
+  const [source, choose] = useState('');
+  const [range, change] = useState('');
+  const id = project.id;
+  const ink = { color: colors.ink };
+  const panel = {
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderWidth: 1,
+    padding: 12,
+    borderRadius: 12,
+    gap: 10,
+  };
+  const row = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const;
+  function button(text: string, press: () => void, active = false) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        onPress={press}
+        style={{
+          padding: 11,
+          minHeight: 44,
+          borderRadius: 10,
+          backgroundColor: active ? colors.selected : colors.surface,
+          borderColor: colors.line,
+          borderWidth: 1,
+        }}
+      >
+        <Text style={{ color: colors.accent }}>{text}</Text>
+      </Pressable>
+    );
+  }
+  function field(hint: string, value: string, onChangeText: (text: string) => void) {
+    return (
+      <TextInput
+        accessibilityLabel={hint}
+        placeholder={hint}
+        placeholderTextColor={colors.muted}
+        style={[panel, ink]}
+        value={value}
+        onChangeText={onChangeText}
+      />
+    );
+  }
+  async function run(action?: () => Promise<unknown>) {
+    try {
+      fail('');
+      await action?.();
+      const next = await repo.workspace(id);
+      set(next);
+      for (const s of next.sources.filter((s) => s.thumb_state === 'pending')) {
+        void generate(repo, id, s)
+          .then(() => run())
+          .catch((e) => fail(e.message));
+      }
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '操作失败');
+    }
+  }
+  useEffect(() => {
+    void run();
+  }, [id]);
+  function open(task: boolean, key?: string) {
+    const c = data?.chapters.find((x) => x.id === key);
+    const t = data?.tasks.find((x) => x.id === key);
+    const s = data?.sources.find((x) => x.id === t?.source_id) ?? data?.sources[0];
+    edit({ task, key });
+    label(c?.title || t?.title || '');
+    move(c?.parent_id || t?.chapter_id || (task ? data?.chapters[0]?.id : '') || '');
+    choose(s?.id || '');
+    change(t ? goalText(t) : '');
+  }
+  function actions(key: string, task: boolean) {
+    return (
+      <View style={row}>
+        {button('编辑', () => open(task, key))}
+        {button('上移', () => run(() => repo.shift(id, key, -1)))}
+        {button('下移', () => run(() => repo.shift(id, key, 1)))}
+        {button('删除', () =>
+          ask({ message: '删除此项及其全部下级内容？', action: () => repo.removeNode(id, key) }),
+        )}
+      </View>
+    );
+  }
+  const kind = data?.sources.find((x) => x.id === source)?.kind;
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={row}>
+        {button('返回项目', back)}
+        {button('项目设置', () => go('项目设置'))}
+      </View>
+      <Text accessibilityRole="header" style={[ink, { fontSize: 22 }]}>
+        {name}
+      </Text>
+      <View style={row}>
+        {['首页', '目录', '更多'].map((t) => (
+          <View key={t}>
+            {button(
+              t,
+              () => {
+                go(t);
+                ask(undefined);
+                edit(undefined);
+              },
+              tab === t,
+            )}
+          </View>
+        ))}
+      </View>
+      {!!error && <Text style={{ color: colors.danger }}>{error}</Text>}
+      {confirm && (
+        <View style={panel}>
+          <Text style={ink}>{confirm.message}</Text>
+          {button('确认删除', () => {
+            void run(confirm.action);
+            ask(undefined);
+          })}
+          {button('取消', () => ask(undefined))}
+        </View>
+      )}
+      {data && (
+        <>
+          {tab === '首页' && (
+            <View style={panel}>
+              <Text style={ink}>
+                已完成 {data.done} / {data.tasks.length}
+              </Text>
+              <Text style={ink}>下一项 · {data.next?.title || '暂无待完成任务'}</Text>
+              <Text style={ink}>最近活动</Text>
+              {data.recent.map((x) => (
+                <Text key={x.id} style={ink}>
+                  {x.title} · {new Date(Number(x.updated_at)).toLocaleString()}
+                </Text>
+              ))}
+            </View>
+          )}
+          {tab === '项目设置' && (
+            <View style={panel}>
+              {field('项目名称', draft, setDraft)}
+              {button('保存名称', () => run(async () => rename((await repo.renameProject(id, draft)).title)))}
+              <Text style={ink}>
+                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点
+              </Text>
+            </View>
+          )}
+          {['更多', '资料', '卡片', '测验'].includes(tab) && (
+            <View style={row}>
+              {['资料', '卡片', '测验'].map((t) => (
+                <View key={t}>{button(t, () => go(t), tab === t)}</View>
+              ))}
+            </View>
+          )}
+          {['卡片', '测验'].includes(tab) && <Text style={ink}>暂无{tab}</Text>}
+          {tab === '资料' && (
+            <>
+              {button('导入资料', () =>
+                run(async () => {
+                  try {
+                    await repo.importSource(id, async (key) => {
+                      const picked = await material('pick', key);
+                      if (!picked) throw new Error('已取消选择');
+                      return JSON.parse(picked);
+                    });
+                  } catch (e) {
+                    if (!(e instanceof Error && e.message === '已取消选择')) throw e;
+                  }
+                }),
+              )}
+              {data.sources.map((s) => {
+                const meta = JSON.parse(s.meta_json || '{}');
+                const refs = data.tasks.filter((t) => t.source_id === s.id).map((t) => t.title);
+                return (
+                  <View key={s.id} style={panel}>
+                    {s.thumb_state === 'ready' && <Thumbnail id={s.id} video={s.kind === 'video'} />}
+                    <Text style={ink}>
+                      {s.title}{' '}
+                      {meta.pages ? meta.pages + ' 页' : meta.duration ? meta.duration + ' 秒' : meta.author}
+                    </Text>
+                    {s.thumb_state === 'pending' && <Text style={ink}>正在生成封面…</Text>}
+                    {s.thumb_state === 'failed' &&
+                      button('重试生成封面', () => run(() => generate(repo, id, s)))}
+                    {button('移除', () =>
+                      ask({
+                        message:
+                          '移除「' +
+                          s.title +
+                          '」、文件、封面、标注和引用任务点？' +
+                          (refs.join('、') || '无引用'),
+                        action: () => repo.removeSource(id, s.id),
+                      }),
+                    )}
+                  </View>
+                );
+              })}
+            </>
+          )}
+          {tab === '目录' && (
+            <>
+              <View style={row}>
+                {button('添加章节', () => open(false))}
+                {button('添加任务', () => open(true))}
+              </View>
+              {editor && (
+                <View style={panel}>
+                  {field(editor.task ? '任务名称' : '章节名称', title, label)}
+                  <Text style={ink}>所属章节</Text>
+                  <View style={row}>
+                    {!editor.task && button('顶级章节', () => move(''), !parent)}
+                    {data.chapters.map((c) => (
+                      <View key={c.id}>
+                        {button('　'.repeat(c.depth - 1) + c.title, () => move(c.id), parent === c.id)}
+                      </View>
+                    ))}
+                  </View>
+                  {editor.task && (
+                    <>
+                      <Text style={ink}>引用资料</Text>
+                      {data.sources.map((s) => (
+                        <View key={s.id}>{button(s.title, () => choose(s.id), s.id === source)}</View>
+                      ))}
+                      {field(
+                        kind === 'video'
+                          ? '秒数 0-60 或 90%'
+                          : kind === 'book'
+                            ? '章节序号，例如 2'
+                            : '页码，例如 1-5',
+                        range,
+                        change,
+                      )}
+                    </>
+                  )}
+                  {button('保存', () =>
+                    run(async () => {
+                      if (editor.task) await repo.task(id, parent, title, source, range, editor.key);
+                      else await repo.chapter(id, title, parent || null, editor.key);
+                      edit(undefined);
+                    }),
+                  )}
+                  {button('取消', () => edit(undefined))}
+                </View>
+              )}
+              {data.chapters.map((c) => (
+                <View key={c.id} style={[panel, { marginLeft: (c.depth - 1) * 12 }]}>
+                  <Text style={ink}>{c.title}</Text>
+                  {actions(c.id, false)}
+                  {data.tasks
+                    .filter((t) => t.chapter_id === c.id)
+                    .map((t) => (
+                      <View key={t.id}>
+                        <Text style={ink}>
+                          {t.title} · {data.sources.find((s) => s.id === t.source_id)?.title} · {goalText(t)}
+                        </Text>
+                        {actions(t.id, true)}
+                      </View>
+                    ))}
+                </View>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </View>
+  );
+}

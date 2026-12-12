@@ -18,3 +18,4 @@ apps/native/android/.kotlin/
 apps/native/android/local.properties
 
 .slim/deepwork/
+apps/web/public/pdf-assets/

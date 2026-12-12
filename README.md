@@ -33,6 +33,14 @@ Windows x64 还需要 Rust stable（`x86_64-pc-windows-msvc`）和 PATH 中的 C
 
 在 Windows 上构建 Android 时，请通过仅含 ASCII 字符的路径访问仓库、SDK 和 Gradle 缓存。Android NDK 的 Prefab 会通过批处理调用原生工具。
 
+### 项目资料与学习目录
+
+点击项目名称进入首页，在「更多 → 资料」选择 PDF、EPUB、MOBI、AZW3 或视频。每次导入都保存独立拷贝，封面在后台生成。移除前会列出一并删除的任务点。生成失败时可在资料旁重试。
+
+在「目录」添加章节，最多三级。编辑时可重新选择父章节或任务所属章节。PDF 使用含首尾的页码范围（如 `1-5`），电子书填写从 1 开始的章节序号，视频填写起止秒数（如 `0-60`）或完成百分比（如 `80%`），视频留空按 90% 计算。
+
+运行 `pnpm --filter @zhiyu/web dev --port 3219` 后，在另一终端执行 `node scripts/workspace-smoke.mjs`。默认使用 Edge，可通过 `ZHIYU_URL` 和 `ZHIYU_BROWSER_CHANNEL` 指定本地服务地址与浏览器通道。
+
 ## 0.5.2 旧版开发与打包
 
 - **基础：Node.js 24 & npm**

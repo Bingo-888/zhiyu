@@ -6,6 +6,7 @@ import {
 import { runStorageContract } from './storage-contract.windows';
 
 interface NativeStorage extends TurboModule {
+  material(op:string,id:string,argument:string):Promise<string>;
   request(input: string): Promise<string>;
 }
 
@@ -105,3 +106,5 @@ export function getNativeStorage() {
     throw error;
   });
 }
+
+export const material = (op:string,id:string,argument='') => native.material(op,id,argument);

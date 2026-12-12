@@ -1,0 +1,296 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { goalText, type Project, type ProjectRepository, type Workspace } from '@zhiyu/storage';
+import { getWebRepository } from './lib/storage';
+import { generate, save, thumbnail } from './lib/materials';
+
+function Cover({ id, video }: { id: string; video: boolean }) {
+  const [url, set] = useState('');
+  useEffect(() => {
+    let active = true,
+      src = '';
+    thumbnail(id)
+      .then((value) => {
+        if (active) set((src = value));
+        else URL.revokeObjectURL(value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      URL.revokeObjectURL(src);
+    };
+  }, [id]);
+  return url ? <img width={video ? 144 : 72} src={url} alt="" /> : null;
+}
+
+export function Center({ project, back }: { project: Project; back: () => void }) {
+  const [tab, go] = useState('首页');
+  const [name, rename] = useState(project.title);
+  const [data, set] = useState<Workspace>();
+  const [error, fail] = useState('');
+  const [edit, select] = useState('');
+  const [source, choose] = useState('');
+  const id = project.id;
+  async function run(action?: (repo: ProjectRepository) => Promise<unknown>) {
+    try {
+      fail('');
+      const repo = await getWebRepository();
+      await action?.(repo);
+      const view = await repo.workspace(id);
+      set(view);
+      for (const item of view.sources.filter((s) => s.thumb_state === 'pending')) {
+        void generate(repo, id, item)
+          .then(() => run())
+          .catch((e) => fail(e.message));
+      }
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '操作失败');
+    }
+  }
+  useEffect(() => {
+    void run();
+  }, [id]);
+  const chapter = data?.chapters.find((c) => c.id === edit);
+  const point = data?.tasks.find((t) => t.id === edit);
+  const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
+  function submit(event: FormEvent<HTMLFormElement>, task: boolean) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const get = (key: string) => String(fields.get(key) || '');
+    void run(async (repo) => {
+      if (task) await repo.task(id, get('parent'), get('title'), get('source'), get('range'), point?.id);
+      else await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
+      form.reset();
+      select('');
+    });
+  }
+  function actions(key: string) {
+    return (
+      <>
+        <button
+          onClick={() => {
+            select(key);
+            choose(data?.tasks.find((t) => t.id === key)?.source_id || '');
+          }}
+        >
+          编辑
+        </button>
+        <button onClick={() => run((r) => r.shift(id, key, -1))}>上移</button>
+        <button onClick={() => run((r) => r.shift(id, key, 1))}>下移</button>
+        <button
+          onClick={() => {
+            if (confirm('删除此项及其全部下级内容？')) void run((r) => r.removeNode(id, key));
+          }}
+        >
+          删除
+        </button>
+      </>
+    );
+  }
+  const options = data?.chapters.map((c) => (
+    <option value={c.id} key={c.id}>
+      {'　'.repeat(c.depth - 1)}
+      {c.title}
+    </option>
+  ));
+  return (
+    <section className="workspace">
+      <div className="bar">
+        <button onClick={back}>返回项目</button>
+        <h1>{name}</h1>
+        <button onClick={() => go('项目设置')}>项目设置</button>
+      </div>
+      <nav className="bar">
+        {['首页', '目录', '更多'].map((t) => (
+          <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
+            {t}
+          </button>
+        ))}
+      </nav>
+      {error && (
+        <p role="alert" className="danger-text">
+          {error}
+        </p>
+      )}
+      {data && (
+        <>
+          {tab === '首页' && (
+            <article className="surface">
+              <h2>
+                已完成 {data.done} / {data.tasks.length}
+              </h2>
+              <progress value={data.done} max={data.tasks.length || 1} />
+              <p>下一项 · {data.next?.title || '暂无待完成任务'}</p>
+              <h3>最近活动</h3>
+              {data.recent.map((row) => (
+                <p key={row.id}>
+                  {row.title} · {new Date(Number(row.updated_at)).toLocaleString()}
+                </p>
+              ))}
+            </article>
+          )}
+          {tab === '项目设置' && (
+            <article className="surface">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const value = String(new FormData(e.currentTarget).get('name'));
+                  void run(async (r) => rename((await r.renameProject(id, value)).title));
+                }}
+              >
+                <input aria-label="项目名称" name="name" defaultValue={name} />
+                <button>保存名称</button>
+              </form>
+              <p>
+                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点
+              </p>
+            </article>
+          )}
+          {['更多', '资料', '卡片', '测验'].includes(tab) && (
+            <div className="bar">
+              {['资料', '卡片', '测验'].map((t) => (
+                <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
+          {['卡片', '测验'].includes(tab) && <p>暂无{tab}</p>}
+          {tab === '资料' && (
+            <>
+              <label>
+                导入资料{' '}
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.epub,.azw3,.mobi,.mp4,.webm,.mov,.mkv,.avi,.m4v"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    for (const file of files) await run((r) => r.importSource(id, (key) => save(key, file)));
+                  }}
+                />
+              </label>
+              {!data.sources.length && <p>暂无资料</p>}
+              {data.sources.map((s) => {
+                const meta = JSON.parse(s.meta_json || '{}');
+                const refs = data.tasks.filter((t) => t.source_id === s.id);
+                return (
+                  <article className="surface bar" key={s.id}>
+                    {s.thumb_state === 'ready' && <Cover id={s.id} video={s.kind === 'video'} />}
+                    <strong>{s.title}</strong>
+                    <span>
+                      {meta.pages ? meta.pages + ' 页' : meta.duration ? meta.duration + ' 秒' : meta.author}
+                    </span>
+                    {s.thumb_state === 'pending' && '正在生成封面…'}
+                    {s.thumb_state === 'failed' && (
+                      <button onClick={() => run((r) => generate(r, id, s))}>重试生成封面</button>
+                    )}
+                    <button
+                      onClick={() => {
+                        if (
+                          confirm(
+                            '移除「' +
+                              s.title +
+                              '」并删除本地文件、封面、标注与以下任务点？\n' +
+                              (refs.map((t) => t.title).join('、') || '无引用'),
+                          )
+                        )
+                          void run((r) => r.removeSource(id, s.id));
+                      }}
+                    >
+                      移除
+                    </button>
+                  </article>
+                );
+              })}
+            </>
+          )}
+          {tab === '目录' && (
+            <>
+              <article className="surface" key={edit}>
+                <form onSubmit={(e) => submit(e, false)}>
+                  <input
+                    name="title"
+                    aria-label="章节名称"
+                    placeholder="章节名称"
+                    defaultValue={chapter?.title}
+                    required
+                  />
+                  <select aria-label="父章节" name="parent" defaultValue={chapter?.parent_id || ''}>
+                    <option value="">顶级章节</option>
+                    {options}
+                  </select>
+                  <button>{chapter ? '保存章节' : '添加章节'}</button>
+                </form>
+                {material && data.chapters.length ? (
+                  <form onSubmit={(e) => submit(e, true)}>
+                    <input
+                      name="title"
+                      aria-label="任务名称"
+                      placeholder="任务名称"
+                      defaultValue={point?.title}
+                      required
+                    />
+                    <select name="parent" aria-label="所属章节" defaultValue={point?.chapter_id}>
+                      {options}
+                    </select>
+                    <select
+                      name="source"
+                      aria-label="引用资料"
+                      value={material.id}
+                      onChange={(e) => choose(e.target.value)}
+                    >
+                      {data.sources.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      name="range"
+                      aria-label="学习范围"
+                      defaultValue={point ? goalText(point) : ''}
+                      placeholder={
+                        material.kind === 'video'
+                          ? '秒数 0-60 或 90%'
+                          : material.kind === 'book'
+                            ? '章节序号，例如 2'
+                            : '页码，例如 1-5'
+                      }
+                    />
+                    <button>{point ? '保存任务' : '添加任务'}</button>
+                  </form>
+                ) : (
+                  <p>添加章节并导入资料后即可创建任务点。</p>
+                )}
+                {edit && <button onClick={() => select('')}>取消编辑</button>}
+              </article>
+              {data.chapters.map((c) => (
+                <article className="surface" style={{ marginInlineStart: (c.depth - 1) * 16 }} key={c.id}>
+                  <div className="bar">
+                    <strong>{c.title}</strong>
+                    {actions(c.id)}
+                  </div>
+                  {data.tasks
+                    .filter((t) => t.chapter_id === c.id)
+                    .map((t) => (
+                      <div className="bar" key={t.id}>
+                        <span>{t.title}</span>
+                        <small>
+                          {data.sources.find((s) => s.id === t.source_id)?.title} · {goalText(t)}
+                        </small>
+                        {actions(t.id)}
+                      </div>
+                    ))}
+                </article>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

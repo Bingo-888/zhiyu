@@ -24,6 +24,7 @@ import {
 } from '@zhiyu/storage';
 import NativeAppearance from '../specs/NativeZhiyuAppearance';
 import { Insets } from './insets';
+import { Center } from './workspace';
 import { ProjectsSection, type ProjectDialogState } from './projects-section';
 import { SettingsSection } from './settings-section';
 import { getNativeStorage } from './storage';
@@ -42,6 +43,7 @@ export function App() {
   const [repo, setRepo] = useState<ProjectRepository | null>(null);
   const [storageReady, setStorageReady] = useState(false);
   const [storageUnavailableReason, setStorageUnavailableReason] = useState('');
+  const [active,open]=useState<Project>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
   const [projectMessage, setProjectMessage] = useState('');
@@ -250,7 +252,7 @@ export function App() {
             <Animated.View style={[styles.content, { opacity }]}>
               <View style={styles.pageHeader}>
                 <Text accessibilityRole="header" style={[styles.title, ink]}>{page}</Text>
-                {page === '项目' && repo && (
+                {page === '项目' && !active && repo && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="新建项目"
@@ -263,7 +265,7 @@ export function App() {
                 )}
               </View>
 
-              {page === '项目' && Boolean(projectMessage) && (
+              {page === '项目' && !active && Boolean(projectMessage) && (
                 <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.line }]}>
                   <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{projectMessage}</Text>
                 </View>
@@ -274,7 +276,7 @@ export function App() {
               )}
 
               {page === '项目' ? (
-                <ProjectsSection
+                active && repo ? <Center project={active} repo={repo} colors={colors} back={()=>{open(undefined);void refreshData(repo);}}/> : <ProjectsSection onOpen={open}
                   ready={storageReady}
                   repo={repo}
                   unavailableReason={storageUnavailableReason}

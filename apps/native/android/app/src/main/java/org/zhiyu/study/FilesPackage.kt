@@ -8,6 +8,9 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
+import android.graphics.*
+import android.util.Base64
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
@@ -31,6 +34,130 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
   override fun getName() = FILES_MODULE_NAME
 
   private fun filesRoot(): File = File(reactApplicationContext.filesDir, FILES_ROOT)
+
+  private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private var selection: Pair<File, Promise>? = null
+
+  init {
+    context.addActivityEventListener(object : com.facebook.react.bridge.BaseActivityEventListener() {
+      override fun onActivityResult(activity: android.app.Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (requestCode != 4501) return
+        val (file, promise) = selection ?: return
+        selection = null
+        val uri = data?.data
+        if (uri == null || resultCode != android.app.Activity.RESULT_OK) {
+          promise.resolve("")
+          return
+        }
+        worker.execute {
+          try {
+            val resolver = context.contentResolver
+            val column = android.provider.OpenableColumns.DISPLAY_NAME
+            val name = resolver.query(uri, arrayOf(column), null, null, null)?.use {
+              if (it.moveToFirst()) it.getString(0) else null
+            } ?: throw IOException("文件名不可用")
+            requireNotNull(resolver.openInputStream(uri)).use { input ->
+              file.outputStream().use { output -> input.copyTo(output) }
+            }
+            promise.resolve(JSONObject().put("filename", name).put("size", file.length()).toString())
+          } catch (e: Exception) {
+            promise.reject("IMPORT", "无法复制资料", e)
+          }
+        }
+      }
+    })
+  }
+
+  override fun material(op: String, id: String, argument: String, promise: Promise) {
+    if (!id.matches(Regex("[a-zA-Z0-9_-]+"))) {
+      promise.reject("ID", "资料标识无效")
+      return
+    }
+    val source = File(File(filesRoot(), SOURCES_DIR).apply { mkdirs() }, id)
+    val cover = File(File(filesRoot(), COVERS_DIR).apply { mkdirs() }, id)
+    if (op == "pick") {
+      reactApplicationContext.runOnUiQueueThread {
+        if (selection != null) {
+          promise.reject("BUSY", "正在选择资料")
+          return@runOnUiQueueThread
+        }
+        try {
+          selection = Pair(source, promise)
+          val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+          requireNotNull(reactApplicationContext.currentActivity).startActivityForResult(intent, 4501)
+        } catch (e: Exception) {
+          selection = null
+          promise.reject("PICK", "无法选择文件", e)
+        }
+      }
+      return
+    }
+    worker.execute {
+      try {
+        when (op) {
+          "read" -> {
+            val fields = argument.split(",")
+            val length = fields[1].toInt()
+            require(length in 1..8388608)
+            val bytes = ByteArray(length)
+            java.io.RandomAccessFile(source, "r").use {
+              it.seek(fields[0].toLong())
+              it.readFully(bytes)
+            }
+            promise.resolve(Base64.encodeToString(bytes, Base64.NO_WRAP))
+          }
+          "thumbnail" -> promise.resolve("data:image/jpeg;base64," + Base64.encodeToString(cover.readBytes(), Base64.NO_WRAP))
+          else -> promise.resolve(render(source, cover, op, argument))
+        }
+      } catch (e: Exception) {
+        promise.reject("COVER", "无法读取资料封面", e)
+      }
+    }
+  }
+
+  private fun render(source: File, cover: File, kind: String, image: String): String {
+    val meta = JSONObject()
+    val w = if (kind == "video") 640 else 480
+    val h = if (kind == "video") 360 else 720
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(if (kind == "video") Color.BLACK else Color.WHITE)
+    fun fit(width: Int, height: Int) = Matrix().apply {
+      setRectToRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), RectF(0f, 0f, w.toFloat(), h.toFloat()), Matrix.ScaleToFit.CENTER)
+    }
+    if (kind == "pdf") {
+      val fd = android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+      android.graphics.pdf.PdfRenderer(fd).use { pdf ->
+        meta.put("pages", pdf.pageCount)
+        pdf.openPage(0).use { page ->
+          page.render(bitmap, null, fit(page.width, page.height), android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        }
+      }
+    } else {
+      val frame = if (kind == "video") {
+        val media = android.media.MediaMetadataRetriever()
+        try {
+          media.setDataSource(source.path)
+          meta.put("duration", media.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toDouble()?.div(1000))
+          media.frameAtTime
+        } finally { media.release() }
+      } else {
+        val bytes = Base64.decode(image, Base64.DEFAULT)
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        opts.inJustDecodeBounds = false
+        opts.inSampleSize = maxOf(1, opts.outWidth / w, opts.outHeight / h)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+      }
+      requireNotNull(frame)
+      canvas.drawBitmap(frame, fit(frame.width, frame.height), Paint(Paint.FILTER_BITMAP_FLAG))
+      frame.recycle()
+    }
+    cover.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+    bitmap.recycle()
+    return meta.put("bytes", cover.length()).toString()
+  }
 
   override fun getDatabaseSizeBytes(dbFilename: String, promise: Promise) {
     try {

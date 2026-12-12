@@ -8,6 +8,7 @@
 
 #include "NativeModules.h"
 #include <string>
+#include "Materials.h"
 #include <string_view>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -19,6 +20,12 @@ extern "C" void zhiyu_free(char *response);
 
 REACT_MODULE(ZhiyuStorage, L"NativeZhiyuStorage")
 struct ZhiyuStorage {
+  REACT_METHOD(material)
+  void material(std::string op, std::string id, std::string argument,
+      winrt::Microsoft::ReactNative::ReactPromise<std::string> result) noexcept {
+    materials::perform(std::move(op), std::move(id), std::move(argument), std::move(result));
+  }
+
   REACT_METHOD(request)
   void request(std::string input, winrt::Microsoft::ReactNative::ReactPromise<std::string> result) noexcept {
     execute(std::move(input), std::move(result));
@@ -169,6 +176,7 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   // Get the AppWindow so we can configure its initial title and size
   auto appWindow{reactNativeWin32App.AppWindow()};
   appWindow.Title(L"\u77e5\u5c7f");
+  materials::owner = winrt::Microsoft::UI::GetWindowFromWindowId(appWindow.Id());
   appWindow.Resize({1000, 720});
   const auto island = reactNativeWin32App.ReactNativeWindow().ReactNativeIsland();
   if (const auto root = island.RootVisual().try_as<winrt::Microsoft::UI::Composition::SpriteVisual>()) {

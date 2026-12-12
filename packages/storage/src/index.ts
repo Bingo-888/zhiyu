@@ -22,3 +22,4 @@ export {
   type ProjectRepository,
   type RepositoryOptions,
 } from './repository.js';
+export { goalText, type Workspace, type Metadata } from './workspace.js';

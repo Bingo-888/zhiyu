@@ -63,3 +63,8 @@ export function getNativeStorage(): Promise<NativeStorageHandle> {
   }
   return cachedHandle;
 }
+
+export async function material(op:string,id:string,argument='') {
+  if (!NativeZhiyuFiles) throw new Error('无法访问本地资料');
+  return NativeZhiyuFiles.material(op,id,argument);
+}

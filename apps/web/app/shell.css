@@ -229,3 +229,11 @@ legend { padding: 0; margin-bottom: 8px; color: var(--muted); }
   border: 1px solid var(--danger);
   background: var(--danger-bg);
 }
+.workspace { display:grid; gap:16px; min-width:0; }
+.workspace article { padding:20px; display:grid; gap:12px; overflow-wrap:anywhere; }
+.workspace .bar, .workspace form { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.workspace strong, .workspace h1 { flex:1; min-width:120px; overflow-wrap:anywhere; }
+.workspace :is(button,input,select) { max-width:100%; min-height:42px; padding:8px 12px; border:1px solid var(--line); background:var(--surface); color:inherit; border-radius:10px; font:inherit; }
+.workspace button { cursor:pointer; }
+.workspace button:hover, .workspace [aria-pressed=true] { background:var(--selected); color:var(--accent); }
+.workspace progress { width:100%; accent-color:var(--accent); }

@@ -8,6 +8,7 @@ export interface NativeFileEntry {
 
 export interface Spec extends TurboModule {
   getDatabaseSizeBytes(dbFilename: string): Promise<number>;
+  material(op: string, id: string, argument: string): Promise<string>;
   listFiles(): Promise<Array<NativeFileEntry>>;
   deleteFiles(keys: ReadonlyArray<string>): Promise<boolean>;
 }

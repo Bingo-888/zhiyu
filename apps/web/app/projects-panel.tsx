@@ -9,6 +9,7 @@ import {
   type Project,
   type ProjectDeletionSummary,
 } from '@zhiyu/storage';
+import { Center } from './workspace';
 import { getWebRepository } from './lib/storage';
 
 type DialogState =
@@ -18,6 +19,7 @@ type DialogState =
   | { kind: 'delete'; summary: ProjectDeletionSummary; acknowledged: boolean; error: string };
 
 export function ProjectsPanel() {
+  const [activeProject,open]=useState<Project>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -149,6 +151,7 @@ export function ProjectsPanel() {
     }
   }
 
+  if(activeProject) return <Center project={activeProject} back={()=>{open(undefined);void loadProjects();}}/>;
   const deletionLines = dialog.kind === 'delete' ? formatProjectDeletionLines(dialog.summary) : [];
 
   return (
@@ -188,7 +191,7 @@ export function ProjectsPanel() {
           {projects.map((project) => (
             <article key={project.id} className="surface project-card" role="listitem">
               <div className="project-card-body">
-                <h2>{project.title}</h2>
+                <h2><button className="button soft" onClick={()=>open(project)}>{project.title}</button></h2>
                 <p className="muted smaller">AI 权限模式：{PERMISSION_MODE_LABELS[project.permissionMode]}</p>
               </div>
               <div className="card-actions">

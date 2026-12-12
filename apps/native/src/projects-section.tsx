@@ -27,6 +27,7 @@ interface ProjectsSectionProps {
   colors: ThemeColors;
   surface: { backgroundColor: string; borderColor: string; borderRadius: number };
   controlRadius: { borderRadius: number };
+  onOpen: (project: Project) => void;
   onRename: (project: Project) => void;
   onDelete: (project: Project) => void;
   onDialogChange: (next: ProjectDialogState) => void;
@@ -45,6 +46,7 @@ export function ProjectsSection({
   colors,
   surface,
   controlRadius,
+  onOpen,
   onRename,
   onDelete,
   onDialogChange,
@@ -74,7 +76,7 @@ export function ProjectsSection({
           {projects.map((project) => (
             <View key={project.id} style={[styles.surface, styles.projectCard, surface]}>
               <View style={styles.projectInfo}>
-                <Text accessibilityRole="header" style={[styles.heading, ink]}>{project.title}</Text>
+                <Pressable accessibilityRole="button" onPress={()=>onOpen(project)}><Text style={[styles.heading, ink]}>{project.title}</Text></Pressable>
                 <Text style={muted}>AI 权限模式：{PERMISSION_MODE_LABELS[project.permissionMode]}</Text>
               </View>
               <View style={styles.choices}>

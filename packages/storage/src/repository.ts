@@ -1,3 +1,4 @@
+import { learning } from './workspace.js';
 import { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 import {
   deleteOrphanRecords,
@@ -59,6 +60,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
   const migrations = options.migrations ?? DEFAULT_MIGRATIONS;
   const now = options.now ?? (() => Date.now());
   const fileStore = options.fileStore;
+  const importing = new Set<string>();
 
   async function requireProject(executor: SqlQueryExecutor, rawId: string): Promise<Project> {
     const id = typeof rawId === 'string' ? rawId.trim() : '';
@@ -76,6 +78,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
   }
 
   return {
+    ...learning(db, now, importing, fileStore),
     migrate(): Promise<number[]> {
       return runMigrations(db, migrations, now);
     },
@@ -204,7 +207,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
     async cleanupOrphans(): Promise<CleanupResult> {
       const fileEntries = fileStore ? await fileStore.listFiles() : [];
       const orphans = await db.transaction(async (tx) => {
-        const detected = await inspectOrphans(tx, fileEntries);
+        const detected = await inspectOrphans(tx, fileEntries.filter(entry => !importing.has(entry.key)));
         await deleteOrphanRecords(tx);
         return detected;
       });

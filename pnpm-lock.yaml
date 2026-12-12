@@ -76,6 +76,12 @@ importers:
       '@zhiyu/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      base64-js:
+        specifier: 1.5.1
+        version: 1.5.1
+      fflate:
+        specifier: 0.8.4
+        version: 0.8.4
       react:
         specifier: 19.2.3
         version: 19.2.3
