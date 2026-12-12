@@ -123,6 +123,16 @@ try {
   await page.getByText(/第 2 \/ 2 章/).waitFor();
   await click('退出阅读');
   await page.getByText('已完成 1 / 1').waitFor();
+  await page.reload();
+  await click('代数');
+  await page.getByText('已完成 1 / 1').waitFor();
+  await click('更多');
+  await click('资料');
+  await click('阅读');
+  await page.getByText(/第 2 \/ 2 章/).waitFor();
+  await page.getByLabel('阅读目录').selectOption({ label: '第一章' });
+  await page.getByText(/第 1 \/ 2 章/).waitFor();
+  await click('退出阅读');
   console.log('项目资料与目录冒烟通过');
 } finally {
   await browser.close();

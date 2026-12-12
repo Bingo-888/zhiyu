@@ -23,11 +23,13 @@ export function Center({
   project,
   colors,
   back,
+  showReader,
 }: {
   repo: ProjectRepository;
   project: Project;
   colors: ThemeColors;
   back: () => void;
+  showReader: (reader?: React.ReactElement) => void;
 }) {
   const [tab, go] = useState('首页');
   const [name, rename] = useState(project.title);
@@ -55,6 +57,8 @@ export function Center({
     return (
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={text}
+        onAccessibilityTap={press}
         accessibilityState={{ selected: active }}
         onPress={press}
         style={{
@@ -121,10 +125,14 @@ export function Center({
       </View>
     );
   }
-  const [reading, setReading] = useState<Workspace['sources'][number]>();
   const next = data?.sources.find(s => s.id === data.next?.source_id);
-  if (reading) return <Reader source={reading} project={id} repo={repo}
-    close={() => { setReading(undefined); void run(); }} />;
+  function setReading(source: Workspace['sources'][number]) {
+    showReader(<Reader source={source} project={id} repo={repo}
+      close={() => {
+        showReader();
+        void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
+      }} />);
+  }
   const kind = data?.sources.find((x) => x.id === source)?.kind;
   return (
     <View style={{ gap: 12 }}>

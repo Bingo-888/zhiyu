@@ -76,7 +76,14 @@ export function ProjectsSection({
           {projects.map((project) => (
             <View key={project.id} style={[styles.surface, styles.projectCard, surface]}>
               <View style={styles.projectInfo}>
-                <Pressable accessibilityRole="button" onPress={()=>onOpen(project)}><Text style={[styles.heading, ink]}>{project.title}</Text></Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={project.title}
+                  onPress={() => onOpen(project)}
+                  onAccessibilityTap={() => onOpen(project)}
+                >
+                  <Text style={[styles.heading, ink]}>{project.title}</Text>
+                </Pressable>
                 <Text style={muted}>AI 权限模式：{PERMISSION_MODE_LABELS[project.permissionMode]}</Text>
               </View>
               <View style={styles.choices}>

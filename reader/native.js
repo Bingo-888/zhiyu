@@ -4,6 +4,22 @@ const source = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 const bridge = window.ReactNativeWebView ?? window.chrome.webview;
 const send = data => bridge.postMessage(JSON.stringify(data));
 const size = source.size;
+const chunk = 512 * 1024;
+let cached;
+async function read(offset, limit) {
+  const windows = Boolean(window.chrome?.webview);
+  const origin = windows ? 'https://sources.invalid' : '';
+  // Android's WebView may seek a second time on an already sliced Range stream.
+  const header = windows ? 'Range' : 'X-Zhiyu-Range';
+  const response = await fetch(origin + '/sources/' + source.id, {
+    headers: { [header]: 'bytes=' + offset + '-' + (limit - 1) },
+  }).catch(() => { throw Error('无法请求资料片段 ' + offset); });
+  if (response.status !== (windows ? 206 : 200)) throw Error('无法读取资料片段');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length !== limit - offset) throw Error('资料片段不完整');
+  return bytes;
+}
+
 const file = {
   size, name: source.filename, type: '',
   slice(start = 0, end = size) {
@@ -12,15 +28,14 @@ const file = {
     return {
       async arrayBuffer() {
         const result = new Uint8Array(Math.max(0, end - start));
-        for (let offset = start; offset < end; offset += 524288) {
-          const limit = Math.min(offset + 524288, end);
-          const response = await fetch('/sources/' + source.id, {
-            headers: { Range: 'bytes=' + offset + '-' + (limit - 1) },
-          });
-          if (response.status !== 206) throw Error('无法读取资料片段');
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          if (bytes.length !== limit - offset) throw Error('资料片段不完整');
-          result.set(bytes, offset - start);
+        // Reuse adjacent PalmDOC records during the MOBI index scan.
+        for (let offset = start; offset < end;) {
+          const base = Math.floor(offset / chunk) * chunk;
+          if (cached?.base !== base) cached = { base, bytes: read(base, Math.min(size, base + chunk)) };
+          const bytes = await cached.bytes;
+          const limit = Math.min(end, base + chunk);
+          result.set(bytes.subarray(offset - base, limit - base), offset - start);
+          offset = limit;
         }
         return result.buffer;
       },
@@ -28,7 +43,7 @@ const file = {
   },
   // zip.js uses this for small archives whose directory fits in the first chunk.
   arrayBuffer() {
-    if (size > 524288) throw Error('资料需分段读取');
+    if (size > chunk) throw Error('资料需分段读取');
     return this.slice().arrayBuffer();
   },
 };

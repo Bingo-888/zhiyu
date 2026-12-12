@@ -1,6 +1,16 @@
 import { generateId } from './project.js';
 import type { FileStoreAdapter, SqlDatabase, SqlQueryExecutor } from './types.js';
 
+export type BookLocation = { cfi: string; starts: number[]; titles?: string[] };
+
+function reachedChapter(location: BookLocation, current: number, percent: number, target: number) {
+  const start = location.starts[target - 1];
+  if (start === undefined || current < target) return false;
+  const end = location.starts[target] ?? 100;
+  // Anchors in the same spine item share its percentage. Wait for the next anchor.
+  return current > target || percent === 100 || (end > start && percent >= end);
+}
+
 type Entry = { id: string; title: string; updated_at: number };
 type Chapter = Entry & { sort_order: number; parent_id: string | null; depth: number };
 type Task = Entry & {
@@ -209,11 +219,18 @@ export function learning(
           );
       });
     },
-    progress(project: string, source: string, position: number, percent = 0, location?: { cfi: string; starts: number[] }) {
+    progress(project: string, source: string, position: number, percent = 0, location?: BookLocation) {
       return db.transaction(async (tx) => {
         const view = await read(tx, project);
-        if (!view.sources.some((s) => s.id === source)) throw new Error('资料不存在');
+        const item = view.sources.find(s => s.id === source);
+        if (!item) throw new Error('资料不存在');
         if (
+          (location !== undefined && (
+            item.kind !== 'book' || !location || typeof location.cfi !== 'string' || !location.cfi ||
+            !Array.isArray(location.starts) || !location.starts.length ||
+            location.starts.some(n => !Number.isFinite(n) || n < 0 || n > 100) ||
+            !Number.isInteger(position) || position > location.starts.length
+          )) ||
           !Number.isFinite(position) ||
           position < 0 ||
           !Number.isFinite(percent) ||
@@ -230,8 +247,10 @@ export function learning(
         ]);
         for (const t of view.tasks.filter((t) => t.source_id === source && !Number(t.completed))) {
           const goal = JSON.parse(t.material_json);
-          const end = location ? (location.starts[goal.end] ?? 100) : goal.percent;
-          if (location ? percent >= end : goal.percent ? percent >= goal.percent : position >= goal.end) {
+          const reached = location
+            ? reachedChapter(location, position, percent, goal.end)
+            : goal.percent ? percent >= goal.percent : position >= goal.end;
+          if (reached) {
             await tx.run('UPDATE task_points SET completed=1,completed_at=?,updated_at=? WHERE id=?', [
               time,
               time,
@@ -322,7 +341,8 @@ function parseRange(source: Source, input: string) {
   }
   const book = source.kind === 'book';
   const [start, end = start] = input.split('-').map(Number);
-  const limit = video ? meta.duration : book ? meta.chapters : meta.pages;
+  const outline = book && source.position ? JSON.parse(source.position)?.starts : undefined;
+  const limit = video ? meta.duration : book ? outline?.length ?? meta.chapters : meta.pages;
   if (!limit) throw new Error('尚未解析出资料范围，请等待生成完成或重试');
   if (
     !(book ? /^\d+$/ : /^\d+-\d+$/).test(input) ||

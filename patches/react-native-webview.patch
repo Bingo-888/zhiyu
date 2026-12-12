@@ -16,8 +16,8 @@ index 209b855..6387ca8 100644
 +            if (!"GET".equals(request.getMethod()) || path == null || path.contains(".."))
 +                throw new java.io.IOException();
 +            if (path.matches("/sources/[a-zA-Z0-9_-]+")) {
-+                String range = request.getRequestHeaders().get("Range");
-+                if (range == null) range = request.getRequestHeaders().get("range");
++                String range = request.getRequestHeaders().get("X-Zhiyu-Range");
++                if (range == null) range = request.getRequestHeaders().get("x-zhiyu-range");
 +                if (range == null || !range.matches("bytes=[0-9]+-[0-9]+")) throw new java.io.IOException();
 +                String[] parts = range.substring(6).split("-");
 +                long start = Long.parseLong(parts[0]), end = Long.parseLong(parts[1]);
@@ -30,9 +30,9 @@ index 209b855..6387ca8 100644
 +                    input.readFully(bytes);
 +                }
 +                java.util.Map<String,String> headers = new java.util.HashMap<>();
-+                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + size);
++                headers.put("Content-Length", Integer.toString(bytes.length));
 +                headers.put("Cache-Control", "no-store");
-+                return new WebResourceResponse("application/octet-stream", null, 206, "Partial Content",
++                return new WebResourceResponse("application/octet-stream", null, 200, "OK",
 +                    headers, new java.io.ByteArrayInputStream(bytes));
 +            }
 +            if (!path.matches("/[a-zA-Z0-9_./-]+")) throw new java.io.IOException();
@@ -84,7 +84,7 @@ index 3910258..d1d89f0 100644
 +    auto reader = std::filesystem::path(exe).parent_path() / L"reader";
 +    auto core = m_webView.CoreWebView2();
 +    core.SetVirtualHostNameToFolderMapping(L"reader.invalid", reader.c_str(), CoreWebView2HostResourceAccessKind::Deny);
-+    core.AddWebResourceRequestedFilter(L"https://reader.invalid/sources/*", CoreWebView2WebResourceContext::All);
++    core.AddWebResourceRequestedFilter(L"https://sources.invalid/sources/*", CoreWebView2WebResourceContext::All);
 +    if (m_readerUri) m_webView.Source(m_readerUri);
      
      // Apply user agent if set
@@ -107,7 +107,7 @@ index 3910258..d1d89f0 100644
 +        std::wstring uri(request.Uri()), range(request.Headers().GetHeader(L"Range"));
 +        std::wsmatch match, bytes;
 +        if (request.Method() != L"GET" ||
-+            !std::regex_match(uri, match, std::wregex(L"https://reader[.]invalid/sources/([a-zA-Z0-9_-]+)")) ||
++            !std::regex_match(uri, match, std::wregex(L"https://sources[.]invalid/sources/([a-zA-Z0-9_-]+)")) ||
 +            !std::regex_match(range, bytes, std::wregex(L"bytes=([0-9]+)-([0-9]+)"))) throw winrt::hresult_invalid_argument();
 +        auto start = std::stoll(bytes[1].str()), end = std::stoll(bytes[2].str());
 +        co_await winrt::resume_background();
@@ -125,7 +125,7 @@ index 3910258..d1d89f0 100644
 +
 +        DataWriter writer(stream);
 +        writer.WriteBytes(data);
-+        headers = L"Cache-Control: no-store\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes " +
++        headers = L"Access-Control-Allow-Origin: https://reader.invalid\r\nCache-Control: no-store\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes " +
 +            std::to_wstring(start) + L"-" + std::to_wstring(end) + L"/" + std::to_wstring(size);
 +        co_await writer.StoreAsync();
 +        writer.DetachStream();

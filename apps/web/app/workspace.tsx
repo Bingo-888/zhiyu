@@ -79,7 +79,10 @@ export function Center({ project, back }: { project: Project; back: () => void }
     void run();
   }, [id]);
   const [reading, open] = useState<Source>();
-  const exit = useCallback(() => { open(undefined); void run(); }, [id]);
+  const exit = useCallback(() => {
+    open(undefined);
+    void getWebRepository().then(repo => repo.getProject(id)).then(p => p ? run() : back()).catch(() => void run());
+  }, [id, back]);
   if (reading) return <Reader source={reading} project={id} close={exit} />;
   const next = data?.sources.find(s => s.id === data.next?.source_id);
   const chapter = data?.chapters.find((c) => c.id === edit);

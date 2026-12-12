@@ -44,6 +44,7 @@ export function App() {
   const [storageReady, setStorageReady] = useState(false);
   const [storageUnavailableReason, setStorageUnavailableReason] = useState('');
   const [active,open]=useState<Project>();
+  const [reader, showReader] = useState<React.ReactElement>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
   const [projectMessage, setProjectMessage] = useState('');
@@ -276,7 +277,7 @@ export function App() {
               )}
 
               {page === '项目' ? (
-                active && repo ? <Center project={active} repo={repo} colors={colors} back={()=>{open(undefined);void refreshData(repo);}}/> : <ProjectsSection onOpen={open}
+                active && repo ? <Center project={active} repo={repo} colors={colors} showReader={showReader} back={()=>{open(undefined);void refreshData(repo);}}/> : <ProjectsSection onOpen={open}
                   ready={storageReady}
                   repo={repo}
                   unavailableReason={storageUnavailableReason}
@@ -320,6 +321,7 @@ export function App() {
           {!wide && navigation}
         </View>
       </Insets>
+      {reader}
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Modal, Pressable, Text } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { Workspace, ProjectRepository } from '@zhiyu/storage';
 
@@ -19,10 +19,14 @@ export function Reader({ source, repo, project, close }: {
   const uri = 'https://reader.invalid/index.html#' + encodeURIComponent(JSON.stringify({
     id, filename, kind, position: resume, size: Number(source.size_bytes),
   }));
-  return (
-    <Modal visible onRequestClose={exit}>
+  const content = (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'white' }]}>
       {error ? <Pressable onPress={exit}><Text>{error}，返回项目</Text></Pressable> :
-        <WebView source={{ uri }} allowFileAccess={false} originWhitelist={['https://reader.invalid']}
+        <WebView source={{ uri }} allowFileAccess={false}
+          originWhitelist={['https://reader.invalid', 'blob:https:']}
+          onShouldStartLoadWithRequest={({ url }) =>
+            url === 'about:blank' || url.startsWith('https://reader.invalid/') ||
+            url.startsWith('blob:https://reader.invalid/')}
           onError={() => fail('无法打开阅读器')}
           onMessage={({ nativeEvent }) => {
             try {
@@ -34,6 +38,8 @@ export function Reader({ source, repo, project, close }: {
             } catch { fail('阅读位置无效'); }
           }}
         />}
-    </Modal>
+    </View>
   );
+  // WebView2 needs the main window's ContentIsland to attach its XAML child.
+  return Platform.OS === 'windows' ? content : <Modal visible onRequestClose={exit}>{content}</Modal>;
 }

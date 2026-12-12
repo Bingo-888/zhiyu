@@ -29,6 +29,7 @@ export function mount(root, file, source, report, exit) {
     if (signal.aborted) return;
     console.error(error);
     status.textContent = '无法阅读，请检查文件是否完整或受 DRM 保护';
+    if (error?.message) status.textContent += '（' + error.message.slice(0, 160) + '）';
   }
   function controls(step, resize, jump) {
     const run = action => () => Promise.resolve().then(action).catch(failed);
@@ -62,7 +63,17 @@ export function mount(root, file, source, report, exit) {
     const js = await import('pdfjs-dist/legacy/build/pdf.mjs');
     signal.throwIfAborted();
     const base = new URL('/pdf-assets/', location.href).href;
-    js.GlobalWorkerOptions.workerSrc = base + 'legacy/build/pdf.worker.min.mjs';
+    const worker = base + 'legacy/build/pdf.worker.min.mjs';
+    // Android WebView intercepts page requests but worker scripts can bypass its asset handler.
+    let workerURL;
+    if (location.hostname === 'reader.invalid' && /Android/.test(navigator.userAgent)) {
+      const response = await fetch(worker, { signal }).catch(() => { throw Error('无法请求 PDF 阅读组件'); });
+      if (!response.ok) throw Error('无法加载 PDF 阅读组件');
+      const script = await response.blob();
+      signal.throwIfAborted();
+      workerURL = URL.createObjectURL(script);
+    }
+    js.GlobalWorkerOptions.workerSrc = workerURL ?? worker;
     const range = new js.PDFDataRangeTransport(file.size, new Uint8Array());
     range.requestDataRange = (start, end) => {
       file.slice(start, end).arrayBuffer().then(bytes => {
@@ -74,7 +85,10 @@ export function mount(root, file, source, report, exit) {
       cMapUrl: base + 'cmaps/', cMapPacked: true,
       standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/',
     });
-    dispose = () => loading.destroy();
+    dispose = () => {
+      if (workerURL) URL.revokeObjectURL(workerURL);
+      return loading.destroy();
+    };
     const doc = await loading.promise;
     let page = Number(source.position) || 1, revision = 0, task;
     const canvas = document.createElement('canvas');
@@ -123,17 +137,39 @@ export function mount(root, file, source, report, exit) {
     await view.open(file);
     dispose = () => { view.close(); view.book?.destroy?.(); };
     if (signal.aborted) return dispose();
-    const starts = view.getSectionFractions().slice(0, -1).map(x => Math.round(x * 1e8) / 1e6);
+    const fractions = view.getSectionFractions().map(x => Math.round(x * 1e8) / 1e6);
     const targets = outline(view.book.toc, 'subitems', x => x.label);
+    const indices = [];
+    for (const target of targets) {
+      signal.throwIfAborted();
+      const resolved = await view.resolveNavigation(target.href);
+      const index = resolved?.index ?? resolved;
+      indices.push(Number.isInteger(index) && index >= 0 ? index : indices.at(-1) ?? 0);
+    }
+    const starts = targets.length ? indices.map(i => fractions[i]) : fractions.slice(0, -1);
+    const titles = targets.map(item => item.label);
     if (!targets.length) starts.forEach((_, i) => menu.add(new Option('第 ' + (i + 1) + ' 章')));
-    view.addEventListener('relocate', ({ detail: { section, fraction, cfi } }) => {
-      const percent = Math.min(100, Math.round(fraction * 1e8) / 1e6);
-      const chapter = section.current + 1;
-      status.textContent = '第 ' + chapter + ' / ' + section.total + ' 章 · ' + Math.round(percent) + '%';
-      report(chapter, percent, { cfi, starts });
+    let previous;
+    view.addEventListener('relocate', ({ detail: { section, fraction, cfi, tocItem, range } }) => {
+      // During pagination Foliate can emit a transient invalid or overshooting fraction.
+      if (!Number.isFinite(fraction) || !section || !cfi) return;
+      const percent = Math.min(fractions[section.current + 1], Math.round(fraction * 1e8) / 1e6);
+      let chapter = section.current + 1;
+      if (targets.length) {
+        const end = range?.cloneRange();
+        end?.collapse(false);
+        const visible = end && view.getProgressOf(section.current, end).tocItem;
+        chapter = (visible?.id ?? tocItem?.id ?? indices.findLastIndex(i => i <= section.current)) + 1;
+      }
+      const key = [chapter, percent, cfi].join('|');
+      if (key === previous || !Number.isFinite(percent)) return;
+      previous = key;
+      status.textContent = chapter ? '第 ' + chapter + ' / ' + starts.length + ' 章 · ' + Math.round(percent) + '%' : '前言';
+      report(chapter, percent, { cfi, starts, titles });
     }, { signal });
     controls(n => n > 0 ? view.next() : view.prev(),
-      () => view.renderer.setStyles?.('html { font-size:' + zoom * 100 + '% !important }'),
+      () => view.isFixedLayout ? view.renderer.setAttribute('zoom', String(zoom))
+        : view.renderer.setStyles('html { font-size:' + zoom * 100 + '% !important }'),
       i => view.goTo(targets[i]?.href ?? i));
     await view.init({ lastLocation: JSON.parse(source.position || '{}').cfi, showTextStart: true });
   }

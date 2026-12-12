@@ -9,7 +9,7 @@ overrides:
   react-dom: 19.2.3
 
 patchedDependencies:
-  react-native-webview@15.0.0: 226d2a57b0d10af515f5fa4ec1a90f2ba4e44c798c42542d8acc09deb4dee824
+  react-native-webview@15.0.0: a8b142b241b6d673c6f73d4634b4e45c065d7d5bec2f5d730ed875d521743e6b
 
 importers:
 
@@ -96,7 +96,7 @@ importers:
         version: 5.11.1(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       react-native-webview:
         specifier: 15.0.0
-        version: 15.0.0(patch_hash=226d2a57b0d10af515f5fa4ec1a90f2ba4e44c798c42542d8acc09deb4dee824)(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+        version: 15.0.0(patch_hash=a8b142b241b6d673c6f73d4634b4e45c065d7d5bec2f5d730ed875d521743e6b)(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       react-native-windows:
         specifier: 0.85.4
         version: 0.85.4(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(tslib@2.9.1)(typescript@5.9.3)
@@ -8646,7 +8646,7 @@ snapshots:
       react: 19.2.3
       react-native: 0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1)
 
-  react-native-webview@15.0.0(patch_hash=226d2a57b0d10af515f5fa4ec1a90f2ba4e44c798c42542d8acc09deb4dee824)(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3):
+  react-native-webview@15.0.0(patch_hash=a8b142b241b6d673c6f73d4634b4e45c065d7d5bec2f5d730ed875d521743e6b)(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3):
     dependencies:
       escape-string-regexp: 4.0.0
       invariant: 2.2.4
