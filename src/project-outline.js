@@ -1,5 +1,5 @@
 import {
-  action, empty, html, icon, iconButton, link, modal, notice, report,
+  action, empty, html, icon, iconButton, link, modal, notice, progressBar, report,
 } from './ui.js';
 import { kindLabel } from './resource-state.js';
 import {
@@ -16,9 +16,11 @@ import {
   formatSeconds,
   outlineStats,
   parseTimeInput,
+  sortOrdered,
   taskPointTypeLabel,
 } from './outline.js';
 import { executeProjectOperation } from './project-store.js';
+import { createMotionScope } from './motion.js';
 import { chapterProgress, materialProgress } from './project-progress.js';
 import { deckOfTaskPoint, deckProgress, linkedDeckRecords } from './decks.js';
 import { dueCards } from './cards.js';
@@ -28,6 +30,13 @@ import {
   quizOfTaskPoint,
   quizQuestionCounts,
 } from './quizzes.js';
+
+const collapsedChapters = new Map();
+const pendingMoves = new WeakSet();
+
+function collapseLabel(title, expanded) {
+  return (expanded ? '折叠' : '展开') + '「' + title + '」';
+}
 
 function sourcesOf(state, projectId) {
   return (Array.isArray(state?.sources) ? state.sources : [])
@@ -289,19 +298,30 @@ function taskPointMarkup(taskPoint, context) {
 
 function chapterMarkup(node, path, context, state) {
   const { chapter, children, taskPoints } = node;
+  const hasChildren = children.length > 0 || taskPoints.length > 0;
+  const expanded = !context.collapsed?.has(chapter.id);
+  const branchId = 'outline-branch-' + chapter.id;
   const progress = chapterProgress(state, chapter.id);
   const meta = progress.total
     ? '已完成 ' + progress.completed + ' / ' + progress.total + ' 个任务点（' + progress.percent + '%）'
     : '暂无任务点';
   return '<li class="outline-chapter" data-chapter="' + html(chapter.id) + '" data-level="' + path.length + '">'
     + '<div class="outline-row">'
+    + '<div class="outline-chapter-marker">'
+    + (hasChildren ? iconButton(collapseLabel(chapter.title, expanded), 'chevronDown',
+      'data-outline-toggle aria-expanded="' + expanded + '" aria-controls="' + html(branchId) + '"',
+      'outline-toggle') : '')
     + '<span class="outline-index" aria-hidden="true">' + html(path.join('.')) + '</span>'
+    + '</div>'
     + '<div class="outline-main">'
     + '<strong class="outline-title">' + html(chapter.title) + '</strong>'
     + '<span class="outline-meta">' + html(meta) + '</span>'
+    + (progress.total ? progressBar(progress.percent, chapter.title + ' 章节进度', 'chapter:' + chapter.id) : '')
     + '</div>'
     + '<div class="outline-actions">' + chapterActions(chapter) + '</div>'
     + '</div>'
+    + (hasChildren ? '<div class="outline-branch" id="' + html(branchId)
+      + '"' + (expanded ? '' : ' data-collapsed inert') + '><div>' : '')
     + (taskPoints.length
       ? '<ul class="outline-task-points" aria-label="「' + html(chapter.title) + '」的任务点">'
         + taskPoints.map(taskPoint => taskPointMarkup(taskPoint, context)).join('')
@@ -312,6 +332,7 @@ function chapterMarkup(node, path, context, state) {
         + children.map((child, index) => chapterMarkup(child, [...path, index + 1], context, state)).join('')
         + '</ol>'
       : '')
+    + (hasChildren ? '</div></div>' : '')
     + '</li>';
 }
 
@@ -340,7 +361,7 @@ export function projectOutlineSection(project, state) {
     .filter(card => card?.projectId === project.id);
   const quizzes = (Array.isArray(state?.quizzes) ? state.quizzes : [])
     .filter(quiz => quiz?.projectId === project.id);
-  const context = { sourceById, deckById, cards, quizzes };
+  const context = { sourceById, deckById, cards, quizzes, collapsed: collapsedChapters.get(project.id) };
   return '<section class="section project-outline">'
     + '<div class="section-title"><div class="section-heading">'
     + '<span class="tile sm">' + icon('toc') + '</span>'
@@ -603,26 +624,104 @@ export function openDeleteTaskPointModal(taskPoint, state, refresh) {
   );
 }
 
-async function moveChapter(state, chapterId, direction, refresh) {
+function chapterNumberLabel(item) {
+  return item.querySelector(':scope > .outline-row .outline-index');
+}
+
+function renumberChapter(item, path) {
+  chapterNumberLabel(item).textContent = path.join('.');
+  const children = item.querySelectorAll(':scope > .outline-branch > div > .outline-children > li');
+  children.forEach((child, index) => renumberChapter(child, [...path, index + 1]));
+}
+
+async function moveOutlineItem(state, button, scope, rowAnimations, findMountedItem) {
+  if (pendingMoves.has(state)) return;
+  const { moveChapter: chapterId, moveTaskPoint: taskPointId, direction } = button.dataset;
+  const key = chapterId ? 'data-chapter' : 'data-task-point';
+  pendingMoves.add(state);
   try {
-    await executeProjectOperation(state, { type: 'chapter.move', chapterId, direction });
-    refresh();
+    await executeProjectOperation(state, chapterId
+      ? { type: 'chapter.move', chapterId, direction }
+      : { type: 'taskPoint.move', taskPointId, direction });
+    const item = findMountedItem(key, chapterId ?? taskPointId);
+    if (!item) return;
+
+    const list = item.parentElement;
+    const rows = [...list.children];
+    const byId = new Map(rows.map(row => [row.getAttribute(key), row]));
+    const records = chapterId ? state.chapters : state.taskPoints;
+    // 资料残留的无父章节也会显示在目录根层，按提交后的顺序同步整个同级列表。
+    const ordered = sortOrdered(records.filter(record => byId.has(record.id))).map(record => byId.get(record.id));
+    if (!ordered.some((row, index) => row !== rows[index])) return;
+    const animate = !scope.reduced();
+    const first = animate ? rows.map(row => row.getBoundingClientRect().top) : [];
+    for (const row of rows) rowAnimations.get(row)?.cancel();
+    const focused = document.activeElement;
+    const parentPath = chapterId ? chapterNumberLabel(item).textContent.split('.').slice(0, -1) : [];
+    ordered.forEach((row, index) => {
+      if (row !== list.children[index]) list.insertBefore(row, list.children[index]);
+      if (chapterId && row !== rows[index]) renumberChapter(row, [...parentPath, index + 1]);
+    });
+    if (list.contains(focused) && document.activeElement !== focused) {
+      focused.focus({ preventScroll: true });
+    }
+
+    if (!animate) return;
+    const { durSpatial, easeStandard } = scope.tokens();
+    const offsets = rows.map((row, index) => first[index] - row.getBoundingClientRect().top);
+    rows.forEach((row, index) => {
+      const offset = offsets[index];
+      if (offset) rowAnimations.set(row, scope.animate(row,
+        [{ transform: 'translateY(' + offset + 'px)' }, { transform: 'none' }],
+        { duration: durSpatial, easing: easeStandard }));
+    });
+    rowAnimations.get(item.firstElementChild)?.cancel();
+    rowAnimations.set(item.firstElementChild, scope.animate(item.firstElementChild, [
+      { backgroundColor: 'transparent' },
+      { backgroundColor: 'var(--accent-soft)', offset: 0.5 },
+      { backgroundColor: 'transparent' },
+    ], { duration: durSpatial * 2, easing: easeStandard }));
   } catch (error) {
     report(error);
+  } finally {
+    pendingMoves.delete(state);
   }
 }
 
-async function moveTaskPoint(state, taskPointId, direction, refresh) {
-  try {
-    await executeProjectOperation(state, { type: 'taskPoint.move', taskPointId, direction });
-    refresh();
-  } catch (error) {
-    report(error);
-  }
-}
-
-export function bindProjectOutline(root, project, state, refresh) {
+export function bindProjectOutline(root, project, state, refresh, { signal, onMove } = {}) {
   if (!root) return;
+  const scope = createMotionScope(signal);
+  const rowAnimations = new WeakMap();
+  const findMountedItem = (key, id) => {
+    const shell = root.querySelector('[data-project-shell]');
+    if (shell?.dataset.projectShell !== project.id) return null;
+    onMove?.(shell);
+    return root.querySelector('[data-project-tab="outline"] [' + key + '="' + CSS.escape(id) + '"]');
+  };
+  for (const button of root.querySelectorAll('[data-outline-toggle]')) {
+    button.onclick = () => {
+      const row = button.closest('.outline-chapter');
+      const title = row.querySelector(':scope > .outline-row .outline-title').textContent;
+      const branch = row.querySelector(':scope > .outline-branch');
+      const willExpand = branch.inert;
+      const { chapter: chapterId } = row.dataset;
+      let collapsed = collapsedChapters.get(project.id);
+      if (willExpand) {
+        collapsed?.delete(chapterId);
+        if (!collapsed?.size) collapsedChapters.delete(project.id);
+      } else {
+        if (!collapsed) collapsedChapters.set(project.id, collapsed = new Set());
+        collapsed.add(chapterId);
+        if (branch.contains(document.activeElement)) button.focus({ preventScroll: true });
+      }
+      branch.inert = !willExpand;
+      branch.toggleAttribute('data-collapsed', !willExpand);
+      const label = collapseLabel(title, willExpand);
+      button.setAttribute('aria-expanded', String(willExpand));
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    };
+  }
   for (const button of root.querySelectorAll('[data-command="create-chapter"]')) {
     button.onclick = () => openChapterModal(project, state, refresh);
   }
@@ -644,13 +743,8 @@ export function bindProjectOutline(root, project, state, refresh) {
       if (chapter) openChapterModal(project, state, refresh, { chapter });
     };
   }
-  for (const button of root.querySelectorAll('[data-move-chapter]')) {
-    button.onclick = () => moveChapter(
-      state,
-      button.dataset.moveChapter,
-      button.dataset.direction,
-      refresh,
-    );
+  for (const button of root.querySelectorAll('[data-move-chapter], [data-move-task-point]')) {
+    button.onclick = () => moveOutlineItem(state, button, scope, rowAnimations, findMountedItem);
   }
   for (const button of root.querySelectorAll('[data-delete-chapter]')) {
     button.onclick = () => {
@@ -665,14 +759,6 @@ export function bindProjectOutline(root, project, state, refresh) {
       const chapter = chapterOf(state, taskPoint.chapterId);
       if (chapter) openTaskPointModal(project, chapter, state, refresh, taskPoint);
     };
-  }
-  for (const button of root.querySelectorAll('[data-move-task-point]')) {
-    button.onclick = () => moveTaskPoint(
-      state,
-      button.dataset.moveTaskPoint,
-      button.dataset.direction,
-      refresh,
-    );
   }
   for (const button of root.querySelectorAll('[data-delete-task-point]')) {
     button.onclick = () => {

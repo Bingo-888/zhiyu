@@ -5,7 +5,7 @@
  * 阅读器窗口的「AI 学习」把摘录作为草稿发给项目 AI 助手（见 assistant-draft.js），
  * 关闭后回到项目资料页。
  */
-import { heading, link, modal, notice, options, report } from './ui.js';
+import { closeModal, heading, link, modal, notice, options, report } from './ui.js';
 import { put } from './store.js';
 import { mountResource } from './media.js';
 import { transcribeVideo } from './video-transcribe.js';
@@ -88,6 +88,10 @@ export async function resourceView(content, state, id, signal, readerOptions = {
     ui: state.reader.ui,
     save: preferences => persistReader(
       withResourceReaderSettings(state.reader, resource.id, preferences)),
+    saveGlobal: async patch => {
+      await persistReader(withGlobalReaderSettings(state.reader, patch));
+      return state.reader.global;
+    },
     reset: () => persistReader(withoutResourceReaderSettings(state.reader, resource.id)),
     makeGlobal: preferences => persistReader(withoutResourceReaderSettings(
       withGlobalReaderSettings(state.reader, preferences), resource.id)),
@@ -170,7 +174,7 @@ export async function resourceView(content, state, id, signal, readerOptions = {
     const abort = () => recording.abort();
     signal.addEventListener('abort', abort, { once: true, signal: recording.signal });
     dialog.addEventListener('close', abort, { once: true, signal: recording.signal });
-    dialog.querySelector('a')?.addEventListener('click', () => dialog.close());
+    dialog.querySelector('a')?.addEventListener('click', () => closeModal({ immediate: true }));
   }
   try {
     await mountResource(view, resource, {

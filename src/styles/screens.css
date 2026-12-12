@@ -77,7 +77,25 @@ dialog .stat-grid,
   flex: 1 1 auto;
 }
 
-.study > .button {
+.study-progress .progress > span {
+  transition: width var(--motion-dur-spatial) var(--ease-decel);
+}
+
+.study-stage,
+.study-card-stage {
+  position: relative;
+  min-width: 0;
+}
+
+.study-card-ghost {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  pointer-events: none;
+}
+
+.study > .button,
+.study-actions > .button {
   width: 100%;
   min-height: 52px;
 }
@@ -107,6 +125,11 @@ dialog .stat-grid,
   font-weight: var(--fw-title-lg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.flashcard-answer-slot {
+  width: 100%;
+  min-width: 0;
 }
 
 .flashcard .answer {
@@ -270,9 +293,9 @@ dialog .stat-grid,
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-standard),
-    background-color var(--dur-1) var(--ease-standard),
-    box-shadow var(--dur-1) var(--ease-standard);
+  transition: border-color var(--motion-dur-state) var(--ease-standard),
+    background-color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard);
 }
 
 .appearance-card:hover {
@@ -405,8 +428,8 @@ dialog .stat-grid,
   color: var(--on-accent);
   opacity: 0;
   transform: scale(.8);
-  transition: opacity var(--dur-1) var(--ease-standard),
-    transform var(--dur-1) var(--ease-standard);
+  transition: opacity var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-state) var(--ease-standard);
 }
 
 .appearance-check .icon svg {
@@ -417,6 +440,18 @@ dialog .stat-grid,
 .appearance-card[aria-pressed="true"] .appearance-check {
   opacity: 1;
   transform: none;
+}
+
+.appearance-motion-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+}
+
+.appearance-motion-control {
+  flex: 0 1 auto;
 }
 
 /* Grouped settings cards & rows */
@@ -531,8 +566,8 @@ dialog .stat-grid,
   letter-spacing: var(--preview-tracking, 0em);
   text-align: var(--preview-align, justify);
   overflow-wrap: anywhere;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard);
 }
 
 .reader-preview-page h3 {
@@ -632,8 +667,8 @@ input[type="range"].setting-slider:focus {
   font: inherit;
   font-size: var(--fs-label-sm);
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-standard),
-    background-color var(--dur-1) var(--ease-standard);
+  transition: border-color var(--motion-dur-state) var(--ease-standard),
+    background-color var(--motion-dur-state) var(--ease-standard);
 }
 
 .theme-swatch-btn:hover {
@@ -740,7 +775,7 @@ input[type="range"].setting-slider:focus {
 .storage-bar-seg {
   min-width: 4px;
   height: 100%;
-  transition: width var(--dur-2) var(--ease-standard);
+  transition: width var(--motion-dur-enter) var(--ease-standard);
 }
 
 .storage-bar-seg.is-sources,
@@ -892,6 +927,10 @@ input[type="range"].setting-slider:focus {
     transform: translateY(-50%);
   }
 
+  .appearance-motion-control {
+    width: 100%;
+  }
+
   /* 统计项在窄屏改为单列，避免“N 个项目 · N 个章节”被拆成竖排短行。 */
   .stat-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -999,6 +1038,13 @@ input[type="range"].setting-slider:focus {
   display: flex;
   width: 100%;
   max-width: 420px;
+}
+
+.project-subview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--page-gap);
+  min-width: 0;
 }
 
 .project-summary-card {
@@ -1159,6 +1205,50 @@ input[type="range"].setting-slider:focus {
 
 .outline-row:hover {
   background: var(--fill-subtle-hover);
+}
+
+.outline-chapter-marker {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.outline-toggle .icon {
+  transition: transform var(--motion-dur-spatial) var(--ease-standard);
+}
+
+.outline-toggle[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
+}
+
+.outline-branch {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-dur-spatial) var(--ease-standard);
+}
+
+.outline-branch[data-collapsed] {
+  grid-template-rows: 0fr;
+}
+
+.outline-branch > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.outline-branch[data-collapsed] > div {
+  visibility: hidden;
+  transition: visibility 0s var(--motion-dur-spatial);
+}
+
+html[data-motion="reduce"] :is(
+  .outline-branch,
+  .outline-branch[data-collapsed] > div,
+  .outline-toggle .icon,
+  [data-progress-key] > span
+) {
+  transition-property: none;
 }
 
 .outline-index {
@@ -1375,14 +1465,24 @@ input[type="range"].setting-slider:focus {
   white-space: pre-wrap;
 }
 
+.quiz-stage {
+  display: grid;
+  gap: var(--page-gap);
+  min-width: 0;
+}
+
 .quiz-question {
   display: grid;
   gap: var(--sp-3);
   padding: var(--card-pad);
+  transition: box-shadow var(--motion-dur-state) var(--ease-standard),
+    border-color var(--motion-dur-state) var(--ease-standard),
+    background-color var(--motion-dur-state) var(--ease-standard);
 }
 
 .quiz-question.is-missing {
-  box-shadow: inset 0 0 0 2px var(--danger-soft);
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger), var(--card-shadow);
 }
 
 .quiz-question-head {
@@ -1429,10 +1529,37 @@ input[type="range"].setting-slider:focus {
   border-radius: var(--radius-inset);
   background: var(--surface);
   cursor: pointer;
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    border-color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-micro) var(--ease-standard);
 }
 
 .quiz-option:hover {
   background: var(--fill-subtle-hover);
+}
+
+html[data-motion="standard"] .quiz-option:not(.is-readonly):active {
+  transform: scale(.99);
+}
+
+.quiz-option.is-selected,
+.quiz-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.quiz-option.is-selected:hover,
+.quiz-option:has(input:checked):hover {
+  background: var(--accent-soft-hover);
+}
+
+.quiz-option.is-selected .quiz-option-label,
+.quiz-option:has(input:checked) .quiz-option-label {
+  color: inherit;
+  font-weight: var(--fw-strong);
 }
 
 .quiz-option input[type="radio"],
@@ -1875,6 +2002,82 @@ input[type="range"].setting-slider:focus {
   border-left: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--shadow-3);
+}
+
+.assistant-panel[hidden] {
+  display: none;
+}
+
+.assistant-panel[data-assistant-state="closing"] {
+  pointer-events: none;
+}
+
+html[data-motion="standard"] .assistant-panel[data-assistant-state="open"]:not([hidden]) {
+  animation: assistant-panel-in var(--motion-dur-spatial) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .assistant-panel[data-assistant-state="closing"]:not([hidden]) {
+  animation: assistant-panel-out var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
+@keyframes assistant-panel-in {
+  from {
+    opacity: .9;
+    transform: translateX(100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assistant-panel-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: .85;
+    transform: translateX(100%);
+  }
+}
+
+html[data-motion="standard"] .assistant-message[data-assistant-enter="true"] {
+  animation: assistant-bubble-in var(--motion-dur-enter) var(--ease-decel) both;
+}
+
+html[data-motion="standard"] .assistant-confirm[data-assistant-enter="true"],
+html[data-motion="standard"] .assistant-operations[data-assistant-replace="true"],
+html[data-motion="standard"] .assistant-undo-note[data-assistant-replace="true"],
+html[data-motion="standard"] .assistant-review[data-assistant-replace="true"],
+html[data-motion="standard"] .assistant-error[data-assistant-replace="true"] {
+  animation: assistant-sub-in var(--motion-dur-enter) var(--ease-decel) both;
+}
+
+@keyframes assistant-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-md));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assistant-sub-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .assistant-head {

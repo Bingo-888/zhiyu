@@ -1,17 +1,20 @@
 import { action, empty, heading, html, icon, modal, notice, options, report } from './ui.js';
 import { endpoint, presets } from './ai.js';
 import {
-  APPEARANCE_MODES, currentAppearanceMode, onAppearanceChange, resolvedAppearance, setAppearanceMode,
+  APPEARANCE_MODES, MOTION_MODES, currentAppearanceMode, currentMotionMode,
+  onAppearanceChange, resolvedAppearance, resolvedMotion, setAppearanceMode, setMotionMode,
 } from './appearance.js';
+import { motionStatusText } from './motion-state.js';
 import { commitChanges, put, readStorageUsage } from './store.js';
 import { loadProjectWorkspace } from './project-store.js';
 import { cleanupChanges, storageSummary } from './storage.js';
 import {
   DEFAULT_PDF_SETTINGS, DEFAULT_READER_PREFERENCES, READER_COLUMN_GAP, READER_FONTS,
   READER_FONT_SIZE, READER_LETTER_SPACING, READER_LAYOUTS, READER_LINE_HEIGHT,
-  READER_MARGIN, READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING, READER_TEXT_ALIGNS,
-  READER_THEMES, READER_THEME_PALETTES, normalizeReaderStore, publishReaderSettings,
-  readerFont, readerThemePalette, withGlobalReaderSettings, withPdfReaderSettings,
+  READER_MARGIN, READER_PAGE_ANIMATIONS, READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING,
+  READER_TEXT_ALIGNS, READER_THEMES, READER_THEME_PALETTES, normalizeReaderStore,
+  publishReaderSettings, readerFont, readerThemePalette, withGlobalReaderSettings,
+  withPdfReaderSettings,
 } from './reader-preferences.js';
 import {
   APP_VERSION, SETTINGS_CATEGORIES, formatStorageBytes, getSettingsCategory,
@@ -68,6 +71,8 @@ function currentSummaries(state) {
   return settingsCategorySummaries({
     appearancePreference: currentAppearanceMode(),
     resolvedMode: resolvedAppearance().mode,
+    motionPreference: currentMotionMode(),
+    resolvedMotion: resolvedMotion().motion,
     reader: state.reader,
     profiles: state.profiles,
     storage: cachedStorage,
@@ -101,6 +106,7 @@ function renderCategoryNav(summaries, activeCategory, className) {
 /* 外观 ------------------------------------------------------------------- */
 
 function appearanceSection() {
+  const activeMotion = currentMotionMode();
   return '<section class="surface padded settings-card">'
     + '<div class="appearance-grid" role="group" aria-label="外观模式">'
     + APPEARANCE_CARDS.map(item => '<button type="button" class="appearance-card" data-appearance="'
@@ -116,12 +122,25 @@ function appearanceSection() {
       + '</button>').join('')
     + '</div>'
     + '<p class="muted smaller settings-hint" data-appearance-hint aria-live="polite"></p>'
+    + '</section>'
+    + '<section class="surface padded settings-card">'
+    + '<div class="appearance-motion-row">'
+    + '<div class="setting-row-main"><strong>界面动效</strong>'
+    + '<small>控制页面转场、弹窗、涟漪与骨架闪光等动态效果</small></div>'
+    + '<div class="segmented appearance-motion-control" role="group" aria-label="界面动效">'
+    + MOTION_MODES.map(([id, label]) => '<button type="button" class="button small" data-motion-mode="'
+      + html(id) + '" aria-pressed="' + String(id === activeMotion) + '">' + html(label) + '</button>').join('')
+    + '</div>'
+    + '</div>'
+    + '<p class="muted smaller settings-hint" data-motion-hint aria-live="polite"></p>'
     + '</section>';
 }
 
 function bindAppearance(root, state, signal) {
   const grid = root.querySelector('.appearance-grid');
   const hint = root.querySelector('[data-appearance-hint]');
+  const motionGroup = root.querySelector('.appearance-motion-control');
+  const motionHint = root.querySelector('[data-motion-hint]');
   if (!grid || !hint) return;
   function syncAppearance() {
     const preference = currentAppearanceMode();
@@ -133,12 +152,25 @@ function bindAppearance(root, state, signal) {
     hint.textContent = preference === 'auto'
       ? '跟随系统，当前为' + current + '。'
       : '始终使用' + current + '。';
+    if (motionGroup && motionHint) {
+      const { preference: motionPref, systemReduced } = resolvedMotion();
+      for (const button of motionGroup.querySelectorAll('[data-motion-mode]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.motionMode === motionPref));
+      }
+      motionHint.textContent = motionStatusText(motionPref, { systemReduced });
+    }
     syncCategorySummaries(root, state);
   }
   grid.addEventListener('click', event => {
     const mode = event.target.closest('[data-appearance]')?.dataset.appearance;
     if (!mode) return;
     Promise.resolve(setAppearanceMode(mode)).catch(report);
+    syncAppearance();
+  }, { signal });
+  motionGroup?.addEventListener('click', event => {
+    const mode = event.target.closest('[data-motion-mode]')?.dataset.motionMode;
+    if (!mode) return;
+    Promise.resolve(setMotionMode(mode)).catch(report);
     syncAppearance();
   }, { signal });
   syncAppearance();
@@ -298,6 +330,17 @@ function readingSection(state) {
       control: segmentedControl('layout', '阅读布局', READER_LAYOUTS, global.layout, 'reading-layout'),
     })
     + settingRow({
+      title: '翻页动画',
+      subtitle: '控制电子书与 PDF 单页翻页过渡；减弱动效时自动关闭',
+      control: segmentedControl(
+        'pageAnimation',
+        '翻页动画',
+        READER_PAGE_ANIMATIONS,
+        global.pageAnimation,
+        'reading-page-animation',
+      ),
+    })
+    + settingRow({
       title: '对齐方式',
       subtitle: '两端对齐适合中文长文阅读',
       control: segmentedControl('textAlign', '对齐方式', READER_TEXT_ALIGNS, global.textAlign, 'reading-align'),
@@ -383,6 +426,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
       pageWidth: numeric('pageWidth', reader.global.pageWidth),
       columnGap: numeric('columnGap', reader.global.columnGap),
       textAlign: values.get('textAlign'),
+      pageAnimation: values.get('pageAnimation'),
     });
     return withPdfReaderSettings(withGlobal, {
       mode: values.get('pdfMode'),
@@ -483,6 +527,7 @@ function bindReadingPreferences(root, state, refresh, signal) {
 
   bindSegmentedGroup('reading-theme', 'theme');
   bindSegmentedGroup('reading-layout', 'layout');
+  bindSegmentedGroup('reading-page-animation', 'pageAnimation');
   bindSegmentedGroup('reading-align', 'textAlign');
   bindSegmentedGroup('pdf-mode', 'pdfMode');
   bindSegmentedGroup('pdf-fit', 'pdfFit');
@@ -907,6 +952,33 @@ export function settingsView(content, state, refresh, signal, rawCategory = '') 
 
   const category = getSettingsCategory(resolved.category);
   const handler = CATEGORY_SECTIONS[category.id] || CATEGORY_SECTIONS.appearance;
+  const existingPage = content.querySelector('.settings-page:not(.settings-subpage)');
+  const existingLayout = existingPage?.querySelector('.settings-layout');
+  const existingDetail = existingLayout?.querySelector('.settings-detail');
+  if (existingLayout && existingDetail) {
+    const head = existingPage.querySelector('.page-heading');
+    if (head) {
+      const existingActions = head.querySelector('.actions');
+      const nextActions = handler.action();
+      if (nextActions) {
+        if (existingActions) existingActions.innerHTML = nextActions;
+        else head.insertAdjacentHTML('beforeend', '<div class="actions">' + nextActions + '</div>');
+      } else {
+        existingActions?.remove();
+      }
+    }
+    for (const item of existingLayout.querySelectorAll('.settings-nav-item')) {
+      if (item.dataset.settingsCategory === category.id) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
+    syncCategorySummaries(content, state);
+    const categoryChanged = existingDetail.dataset.settingsPanel !== category.id;
+    existingDetail.dataset.settingsPanel = category.id;
+    existingDetail.innerHTML = detailHeader(category) + renderCategorySection(category.id, state);
+    bindCategorySection(content, category.id, state, refresh, signal);
+    return { reused: true, categoryChanged, detailElement: existingDetail };
+  }
+
   content.innerHTML = '<div class="page settings-page">'
     + heading('设置', '管理外观、阅读排版、模型接口与本地存储。', handler.action())
     + '<div class="settings-layout">'
@@ -920,4 +992,5 @@ export function settingsView(content, state, refresh, signal, rawCategory = '') 
     + '</div>'
     + '</div>';
   bindCategorySection(content, category.id, state, refresh, signal);
+  return { reused: false, categoryChanged: false, detailElement: content.querySelector('.settings-detail') };
 }

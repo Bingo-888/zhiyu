@@ -8,7 +8,13 @@
 import {
   createAnnotation, findBookmark, normalizeAnnotation, sortAnnotations,
 } from './annotations.js';
-import { DEFAULT_PDF_SETTINGS } from '../reader-preferences.js';
+import {
+  DEFAULT_PDF_SETTINGS, READER_PAGE_ANIMATIONS, normalizeReaderPreferences,
+  readerSettingsFor, resolveReaderPageAnimation, watchReaderSettings,
+} from '../reader-preferences.js';
+import { isReducedMotion } from '../appearance.js';
+import { createMotionScope } from '../motion.js';
+import { computePdfTurnDirection } from '../motion-state.js';
 import { android } from '../platform.js';
 import { icon, notice, report } from '../ui.js';
 
@@ -61,6 +67,7 @@ export async function mountPdfReader(shell, options = {}) {
   const resourceId = typeof resource.id === 'string' ? resource.id : '';
   const title = String(resource.title || '未命名资料');
   const initial = isRecord(settingsApi.pdf) ? settingsApi.pdf : {};
+  let preferences = normalizeReaderPreferences(settingsApi.preferences);
   let mode = initial.mode === 'single' ? 'single' : 'continuous';
   let fit = initial.fit === 'page' ? 'page' : 'width';
   let zoom = 1;
@@ -92,12 +99,21 @@ export async function mountPdfReader(shell, options = {}) {
   let renderGeneration = 0;
   let settingsUI = null;
   let searchTabAdded = false;
+  let turnAnimation = null;
+  let stopReaderSettings = null;
   const renderTasks = new Map();
   const pageNodes = new Map();
   const pageScales = new WeakMap();
   const canvasScales = new WeakMap();
+  const scope = createMotionScope(signal);
 
   const alive = () => !closed && !signal.aborted;
+
+  function clearTurnAnimation() {
+    turnAnimation?.cancel();
+    turnAnimation = null;
+    scroll?.removeAttribute('data-pdf-turning');
+  }
 
   function fail(message, error) {
     if (!alive()) return;
@@ -248,9 +264,37 @@ export async function mountPdfReader(shell, options = {}) {
     });
   }
 
-  function buildPages({ preservePage = true, anchor = null } = {}) {
+  function animateSinglePageTurn(node, direction) {
+    clearTurnAnimation();
+    if (!direction || !node || scope.reduced()) return;
+    const tokens = scope.tokens();
+    if (scroll && scroll.scrollWidth <= scroll.clientWidth) {
+      scroll.dataset.pdfTurning = 'true';
+    }
+    const offset = tokens.offsetLg * direction;
+    const anim = scope.animate(
+      node,
+      [
+        { opacity: 0.2, transform: 'translateX(' + offset + 'px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: tokens.durEnter, easing: tokens.easeDecel },
+      {
+        onFinish: () => {
+          if (turnAnimation === anim) {
+            turnAnimation = null;
+            scroll?.removeAttribute('data-pdf-turning');
+          }
+        },
+      },
+    );
+    turnAnimation = anim;
+  }
+
+  function buildPages({ preservePage = true, anchor = null, turnDirection = 0 } = {}) {
     if (!scroll) return;
     finishWheelZoom();
+    clearTurnAnimation();
     const targetPage = preservePage ? currentPage : 1;
     cancelAllRenders();
     pageNodes.clear();
@@ -261,6 +305,7 @@ export async function mountPdfReader(shell, options = {}) {
       const node = makePageNode(currentPage, true);
       pagesElement.append(node);
       restoreZoomAnchor(anchor);
+      animateSinglePageTurn(node, turnDirection);
       renderPage(currentPage);
       return;
     }
@@ -503,16 +548,22 @@ export async function mountPdfReader(shell, options = {}) {
   async function goToPage(page, { smooth = false } = {}) {
     if (!ready || !numPages) return;
     finishWheelZoom();
+    const previousPage = currentPage;
     const target = clamp(Math.round(page), 1, numPages);
     currentPage = target;
     if (mode === 'single') {
-      buildPages({ preservePage: true });
+      const turnDirection = computePdfTurnDirection(previousPage, target, {
+        mode,
+        pageAnimation: preferences.pageAnimation,
+        reducedMotion: isReducedMotion(),
+      });
+      buildPages({ preservePage: true, turnDirection });
       updateProgress(target);
       return;
     }
     const node = pageNodes.get(target);
     if (node) {
-      node.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+      node.scrollIntoView({ block: 'start', behavior: smooth && !isReducedMotion() ? 'smooth' : 'auto' });
       renderPage(target);
       updateProgress(target);
     }
@@ -523,7 +574,10 @@ export async function mountPdfReader(shell, options = {}) {
     if (mode === 'single') goToPage(currentPage + direction);
     else {
       finishWheelZoom();
-      scroll?.scrollBy({ top: (scroll.clientHeight * 0.85) * direction, behavior: 'smooth' });
+      scroll?.scrollBy({
+        top: (scroll.clientHeight * 0.85) * direction,
+        behavior: isReducedMotion() ? 'auto' : 'smooth',
+      });
     }
   }
 
@@ -738,6 +792,9 @@ export async function mountPdfReader(shell, options = {}) {
       node.setAttribute('aria-pressed', String(fit === id));
       node.disabled = id === 'page' && mode === 'continuous';
     }
+    for (const [id, node] of settingsUI.pageAnimations || []) {
+      node.setAttribute('aria-pressed', String(preferences.pageAnimation === id));
+    }
     settingsUI.zoomOutput.textContent = Math.round(zoom * 100) + '%';
     settingsUI.jump.value = String(currentPage);
     settingsUI.jump.max = String(numPages || 1);
@@ -794,6 +851,28 @@ export async function mountPdfReader(shell, options = {}) {
     fitBlock.append(el('p', 'reader-setting-hint', '连续滚动只能适宽；切换到单页后可使用适页。'));
     root.append(fitBlock);
 
+    const pageAnimationBlock = el('div', 'reader-setting-block');
+    pageAnimationBlock.append(el('span', 'reader-setting-label', '翻页动画'));
+    const pageAnimations = el('div', 'segmented');
+    pageAnimations.setAttribute('role', 'group');
+    pageAnimations.setAttribute('aria-label', '翻页动画');
+    const pageAnimationButtons = new Map();
+    for (const [id, label] of READER_PAGE_ANIMATIONS) {
+      const node = button(label, 'button small');
+      node.dataset.pdfPageAnimation = id;
+      node.setAttribute('aria-pressed', String(preferences.pageAnimation === id));
+      node.addEventListener('click', () => {
+        preferences = normalizeReaderPreferences({ ...preferences, pageAnimation: id });
+        syncSettings();
+        saveGlobalPageAnimation(id);
+      });
+      pageAnimationButtons.set(id, node);
+      pageAnimations.append(node);
+    }
+    pageAnimationBlock.append(pageAnimations);
+    pageAnimationBlock.append(el('p', 'reader-setting-hint', '单页翻页提供轻量过渡；减弱动效时自动关闭。'));
+    root.append(pageAnimationBlock);
+
     const zoomBlock = el('div', 'reader-setting-block');
     zoomBlock.append(el('span', 'reader-setting-label', '缩放'));
     const zoomRow = el('div', 'pdf-zoom-row');
@@ -825,7 +904,7 @@ export async function mountPdfReader(shell, options = {}) {
     jumpBlock.append(jumpRow);
     root.append(jumpBlock);
     return {
-      node: root, modes: modeButtons, fits: fitButtons,
+      node: root, modes: modeButtons, fits: fitButtons, pageAnimations: pageAnimationButtons,
       zoomOutput, jump,
     };
   }
@@ -861,6 +940,21 @@ export async function mountPdfReader(shell, options = {}) {
   function savePdf() {
     if (typeof settingsApi.savePdf !== 'function') return;
     saveQueue = saveQueue.then(() => settingsApi.savePdf({ mode, fit })).catch(report);
+  }
+
+  function saveGlobalPageAnimation(pageAnimation) {
+    const next = normalizeReaderPreferences({ ...preferences, pageAnimation });
+    const persist = typeof settingsApi.saveGlobal === 'function'
+      ? () => settingsApi.saveGlobal({ pageAnimation: next.pageAnimation })
+      : (typeof settingsApi.save === 'function' ? () => settingsApi.save(next) : null);
+    if (!persist) return;
+    saveQueue = saveQueue.then(async () => {
+      const saved = await persist();
+      if (saved && alive()) {
+        preferences = normalizeReaderPreferences(saved);
+        syncSettings();
+      }
+    }).catch(report);
   }
 
   async function pageText(page) {
@@ -928,6 +1022,8 @@ export async function mountPdfReader(shell, options = {}) {
     pageObserver?.disconnect();
     resizeObserver?.disconnect();
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    clearTurnAnimation();
+    try { stopReaderSettings?.(); } catch { /* ignore */ }
     finishWheelZoom({ commit: false });
     clearPinchPreview();
     flushProgress();
@@ -948,7 +1044,7 @@ export async function mountPdfReader(shell, options = {}) {
       await store.removeAnnotation(existing.id);
       annotations = annotations.filter(item => item.id !== existing.id);
       renderNav();
-      shell.setBookmarked(false);
+      shell.setBookmarked(false, { animate: true });
       notice('已移除书签');
       return;
     }
@@ -961,7 +1057,7 @@ export async function mountPdfReader(shell, options = {}) {
     await store.putAnnotation(record);
     annotations = sortAnnotations([...annotations, record]);
     renderNav();
-    shell.setBookmarked(true);
+    shell.setBookmarked(true, { animate: true });
     notice('已添加书签');
   }
 
@@ -1025,6 +1121,11 @@ export async function mountPdfReader(shell, options = {}) {
     buildSearchToolbar();
     renderNav();
     setupSettings();
+    stopReaderSettings = watchReaderSettings(store => {
+      if (!alive()) return;
+      preferences = normalizeReaderPreferences(resourceId ? readerSettingsFor(store, resourceId) : store.global);
+      syncSettings();
+    });
     ready = true;
     shell.setStatus('');
     renderNav();

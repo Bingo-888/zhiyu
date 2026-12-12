@@ -25,7 +25,7 @@ html[data-ui="winui"] .nav-link {
 
 html[data-ui="winui"] .nav-link .icon {
   color: var(--text-2);
-  transition: color var(--dur-1) var(--ease-standard);
+  transition: color var(--motion-dur-state) var(--ease-standard);
 }
 
 html[data-ui="winui"] .nav-link::before {
@@ -40,8 +40,8 @@ html[data-ui="winui"] .nav-link::before {
   background: var(--nav-indicator);
   opacity: 0;
   transform: scaleY(.4);
-  transition: opacity var(--dur-1) var(--ease-standard),
-    transform var(--dur-1) var(--ease-standard);
+  transition: opacity var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-state) var(--ease-standard);
 }
 
 html[data-ui="winui"] .nav-link[aria-current="page"]::before {
@@ -69,6 +69,14 @@ html[data-ui="winui"] .icon-button {
   border-radius: 4px;
 }
 
+html[data-ui="winui"][data-motion="standard"] .button:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(.985);
+}
+
+html[data-ui="winui"][data-motion="standard"] .icon-button:active:not(:disabled) {
+  transform: scale(.95);
+}
+
 html[data-ui="winui"] .segmented {
   border-radius: 4px;
   padding: 2px;
@@ -79,11 +87,20 @@ html[data-ui="winui"] .segmented .button {
 }
 
 html[data-ui="winui"] .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
-  --btn-bg: var(--accent-soft);
   --btn-fg: var(--on-accent-soft);
-  --btn-hover-bg: var(--accent-soft);
   box-shadow: none;
   font-weight: 600;
+}
+
+html[data-ui="winui"] .segmented:not([data-indicator-ready="true"]) .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: var(--accent-soft);
+  --btn-hover-bg: var(--accent-soft);
+}
+
+html[data-ui="winui"] .segmented-indicator {
+  border-radius: 4px;
+  background: var(--accent-soft);
+  box-shadow: none;
 }
 
 html[data-ui="winui"] .surface {
@@ -124,16 +141,25 @@ html[data-ui="winui"] .dialog-head .icon-button {
   margin-top: -2px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html[data-ui="winui"] dialog[open] {
-    animation: winui-dialog-in var(--dur-2) var(--ease-decel);
-  }
+html[data-ui="winui"][data-motion="standard"] dialog[open] {
+  animation: winui-dialog-in var(--motion-dur-enter) var(--ease-decel);
+}
 
-  @keyframes winui-dialog-in {
-    from {
-      opacity: 0;
-      transform: scale(.98);
-    }
+html[data-ui="winui"][data-motion="standard"] dialog[open][data-dialog-state="closing"] {
+  animation: winui-dialog-out var(--motion-dur-exit) var(--ease-accel) forwards;
+}
+
+@keyframes winui-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--motion-scale-enter));
+  }
+}
+
+@keyframes winui-dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(var(--motion-scale-exit));
   }
 }
 
@@ -284,8 +310,8 @@ html[data-ui="winui"] .settings-nav-item::before {
   background: var(--nav-indicator);
   opacity: 0;
   transform: scaleY(.4);
-  transition: opacity var(--dur-1) var(--ease-standard),
-    transform var(--dur-1) var(--ease-standard);
+  transition: opacity var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-state) var(--ease-standard);
 }
 
 html[data-ui="winui"] .settings-nav-item[aria-current="page"]::before {

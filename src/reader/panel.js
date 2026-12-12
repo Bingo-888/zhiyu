@@ -287,6 +287,6 @@ export function createReaderPanel(options = {}) {
     setContext,
     get activeTab() { return activeId; },
     get pinned() { return pinned; },
-    get isOpen() { return !element.hidden; },
+    get isOpen() { return !element.hidden && element.dataset.panelState !== 'closing'; },
   };
 }

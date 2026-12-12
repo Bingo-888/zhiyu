@@ -22,11 +22,9 @@
   --sp-9: 48px;
   --sp-10: 64px;
 
-  --dur-1: 120ms;
-  --dur-2: 200ms;
-  --dur-3: 340ms;
-  --ease-standard: cubic-bezier(.2, 0, 0, 1);
-  --ease-decel: cubic-bezier(.05, .7, .1, 1);
+  --dur-micro: 65ms;
+  --motion-dur-skeleton: 1.4s;
+  --motion-dur-spin: .9s;
 
   --radius-pill: 9999px;
   --focus-width: 2px;
@@ -382,6 +380,28 @@ html[data-ui="winui"] {
   --nav-radius: 4px;
   --progress-h: 2px;
 
+  /* WinUI 3 Fluent 动效令牌：快速减速、低位移、无过冲 */
+  --dur-micro: 65ms;
+  --dur-1: 100ms;
+  --dur-2: 167ms;
+  --dur-3: 240ms;
+  --dur-4: 280ms;
+  --motion-dur-micro: var(--dur-micro);
+  --motion-dur-state: var(--dur-1);
+  --motion-dur-enter: var(--dur-2);
+  --motion-dur-exit: 120ms;
+  --motion-dur-spatial: var(--dur-3);
+  --ease-standard: cubic-bezier(.33, 0, 0, 1);
+  --ease-decel: cubic-bezier(.1, .9, .2, 1);
+  --ease-accel: cubic-bezier(.7, 0, 1, .5);
+  --ease-emphasized: cubic-bezier(.1, .9, .2, 1);
+  --ease-spring: cubic-bezier(.1, .9, .2, 1);
+  --motion-offset-sm: 4px;
+  --motion-offset-md: 8px;
+  --motion-offset-lg: 12px;
+  --motion-scale-enter: .985;
+  --motion-scale-exit: .985;
+
   --bg: var(--win-base);
   --layer: var(--win-base);
   --canvas: var(--win-base);
@@ -572,6 +592,28 @@ html[data-ui="md3"] {
   --focus-width: 3px;
   --progress-h: 4px;
 
+  /* Material 3 动效令牌：Emphasized 曲线与弹性张力 */
+  --dur-micro: 75ms;
+  --dur-1: 120ms;
+  --dur-2: 220ms;
+  --dur-3: 320ms;
+  --dur-4: 400ms;
+  --motion-dur-micro: var(--dur-micro);
+  --motion-dur-state: var(--dur-1);
+  --motion-dur-enter: var(--dur-2);
+  --motion-dur-exit: 180ms;
+  --motion-dur-spatial: var(--dur-3);
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --ease-decel: cubic-bezier(.05, .7, .1, 1);
+  --ease-accel: cubic-bezier(.3, 0, .8, .15);
+  --ease-emphasized: cubic-bezier(.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(.22, 1.15, .36, 1);
+  --motion-offset-sm: 6px;
+  --motion-offset-md: 16px;
+  --motion-offset-lg: 24px;
+  --motion-scale-enter: .95;
+  --motion-scale-exit: .96;
+
   --bg: var(--md-canvas);
   --layer: var(--md-canvas);
   --canvas: var(--md-canvas);
@@ -683,4 +725,27 @@ html[data-ui="md3"][data-mode="dark"] {
 
   --storage-covers: var(--md-tertiary);
   --storage-other: var(--md-outline);
+}
+
+/* --------------------------------------------------------------------------
+   4. Reduced-motion semantic token collapse
+   -------------------------------------------------------------------------- */
+html[data-motion="reduce"] {
+  --dur-micro: 0ms;
+  --dur-1: 0ms;
+  --dur-2: 0ms;
+  --dur-3: 0ms;
+  --dur-4: 0ms;
+  --motion-dur-micro: 0ms;
+  --motion-dur-state: 0ms;
+  --motion-dur-enter: 0ms;
+  --motion-dur-exit: 0ms;
+  --motion-dur-spatial: 0ms;
+  --motion-dur-skeleton: 0ms;
+  --motion-dur-spin: 0ms;
+  --motion-offset-sm: 0px;
+  --motion-offset-md: 0px;
+  --motion-offset-lg: 0px;
+  --motion-scale-enter: 1;
+  --motion-scale-exit: 1;
 }

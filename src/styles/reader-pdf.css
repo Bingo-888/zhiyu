@@ -26,10 +26,12 @@
   touch-action: pan-x pan-y;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .reader-pdf-scroll .pdf-wheel-zoom {
-    transition: transform 65ms ease-out;
-  }
+html[data-motion="standard"] .reader-pdf-scroll .pdf-wheel-zoom {
+  transition: transform var(--motion-dur-micro) var(--ease-decel);
+}
+
+.reader-pdf-scroll[data-pdf-turning="true"] {
+  overflow-x: hidden;
 }
 
 .reader-pdf-scroll .pdf-pages-single {

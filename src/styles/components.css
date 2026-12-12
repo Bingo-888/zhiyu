@@ -93,8 +93,8 @@
   font-size: var(--fs-body);
   line-height: 1.2;
   text-decoration: none;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard);
 }
 
 .nav-link:hover {
@@ -135,6 +135,7 @@
 .workspace {
   min-width: 0;
   background: var(--layer);
+  overflow-x: clip;
 }
 
 main {
@@ -156,17 +157,30 @@ main {
   min-width: 0;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .page {
-    animation: page-in var(--dur-2) var(--ease-decel);
-  }
+html[data-motion="standard"] .page:not([data-route-transition]) {
+  animation: page-in var(--motion-dur-enter) var(--ease-decel);
+}
 
-  @keyframes page-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
   }
+}
+
+.flip-container-veil {
+  position: fixed;
+  z-index: 25;
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--card-shadow);
+  pointer-events: none;
+}
+
+html[data-motion="reduce"] .flip-container-veil {
+  display: none;
 }
 
 /* Page heading ---------------------------------------------------------- */
@@ -287,10 +301,11 @@ main {
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    border-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard),
-    box-shadow var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    border-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-micro) var(--ease-standard);
 }
 
 .button:hover {
@@ -379,8 +394,9 @@ main {
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-standard),
-    color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    color var(--motion-dur-state) var(--ease-standard),
+    transform var(--motion-dur-micro) var(--ease-standard);
 }
 
 .icon-button:hover {
@@ -435,9 +451,9 @@ main {
 
 @media (hover: hover) and (pointer: fine) {
   .surface.interactive {
-    transition: transform var(--dur-2) var(--ease-standard),
-      box-shadow var(--dur-2) var(--ease-standard),
-      background-color var(--dur-2) var(--ease-standard);
+    transition: transform var(--motion-dur-enter) var(--ease-standard),
+      box-shadow var(--motion-dur-enter) var(--ease-standard),
+      background-color var(--motion-dur-enter) var(--ease-standard);
   }
 
   .surface.interactive:hover {
@@ -454,7 +470,7 @@ main {
   min-width: 0;
   min-height: var(--row-h);
   padding: var(--sp-2) var(--sp-4);
-  transition: background-color var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard);
 }
 
 .row:hover {
@@ -547,7 +563,7 @@ main {
   width: 100%;
   height: 100%;
   opacity: 0;
-  transition: opacity var(--dur-2) var(--ease-standard);
+  transition: opacity var(--motion-dur-enter) var(--ease-standard);
 }
 
 .cover-img {
@@ -588,7 +604,7 @@ main {
   background: var(--cover-book-bg);
   color: var(--text-2);
   text-align: center;
-  transition: opacity var(--dur-2) var(--ease-standard);
+  transition: opacity var(--motion-dur-enter) var(--ease-standard);
 }
 
 .cover-frame[data-kind="video"] .cover-fallback {
@@ -723,7 +739,7 @@ main {
   z-index: 1;
   background: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent);
   background-size: 200% 100%;
-  animation: skeleton-sweep 1.4s linear infinite;
+  animation: skeleton-sweep var(--motion-dur-skeleton) linear infinite;
   pointer-events: none;
 }
 
@@ -741,10 +757,9 @@ main {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cover-frame.is-loading::after {
-    display: none;
-  }
+html[data-motion="reduce"] .cover-frame.is-loading::after {
+  display: none;
+  animation: none;
 }
 
 .tile {
@@ -850,7 +865,7 @@ main {
   height: 100%;
   border-radius: inherit;
   background: var(--progress-fill);
-  transition: width var(--dur-2) var(--ease-standard);
+  transition: width var(--motion-dur-enter) var(--ease-standard);
 }
 
 /* Search ---------------------------------------------------------------- */
@@ -893,9 +908,9 @@ textarea {
   color: var(--text);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
-  transition: background-color var(--dur-1) var(--ease-standard),
-    border-color var(--dur-1) var(--ease-standard),
-    box-shadow var(--dur-1) var(--ease-standard);
+  transition: background-color var(--motion-dur-state) var(--ease-standard),
+    border-color var(--motion-dur-state) var(--ease-standard),
+    box-shadow var(--motion-dur-state) var(--ease-standard);
 }
 
 select {
@@ -996,6 +1011,7 @@ details[open] > summary {
 
 /* Segmented control ----------------------------------------------------- */
 .segmented {
+  position: relative;
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
@@ -1007,11 +1023,38 @@ details[open] > summary {
   background: var(--surface-2);
 }
 
+.segmented-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--seg-radius, var(--radius-sm));
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.segmented-indicator[hidden] {
+  display: none;
+}
+
+html[data-motion="standard"] .segmented[data-indicator-animate="true"] .segmented-indicator {
+  transition: transform var(--motion-dur-enter) var(--ease-emphasized),
+    width var(--motion-dur-enter) var(--ease-emphasized);
+}
+
+html[data-motion="reduce"] .segmented-indicator {
+  transition: none;
+}
+
 .segmented .button {
   --btn-radius: var(--seg-radius, var(--radius-sm));
   --btn-border: transparent;
   --btn-bg: transparent;
   --btn-fg: var(--text-2);
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-height: calc(var(--control-h) - 6px);
   border: 0;
@@ -1019,17 +1062,20 @@ details[open] > summary {
 }
 
 .segmented .button:is([aria-pressed="true"], [aria-current="page"]) {
-  --btn-bg: var(--surface);
   --btn-fg: var(--text);
-  --btn-hover-bg: var(--surface);
   font-weight: var(--fw-strong);
+}
+
+.segmented:not([data-indicator-ready="true"]) .button:is([aria-pressed="true"], [aria-current="page"]) {
+  --btn-bg: var(--surface);
+  --btn-hover-bg: var(--surface);
   box-shadow: var(--card-shadow);
 }
 
 .segmented .button:focus-visible {
   outline-offset: -3px;
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 .appearance-modes {
@@ -1063,6 +1109,39 @@ dialog {
 
 dialog::backdrop {
   background: var(--scrim);
+}
+
+dialog[data-dialog-state="closing"] {
+  pointer-events: none;
+}
+
+/* Chrome 107 ::backdrop 不继承根变量时的兜底时长与曲线 */
+html[data-motion="standard"] dialog[open]::backdrop {
+  animation: backdrop-in var(--motion-dur-enter, 180ms) var(--ease-decel, cubic-bezier(.1, .9, .2, 1)) both;
+}
+
+html[data-motion="standard"] dialog[open][data-dialog-state="closing"]::backdrop {
+  animation: backdrop-out var(--motion-dur-exit, 140ms) var(--ease-accel, cubic-bezier(.3, 0, .8, .15)) forwards;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
 }
 
 dialog form.form {
@@ -1140,6 +1219,29 @@ dialog footer .button {
 #toast.error {
   background: var(--danger);
   color: var(--on-danger);
+}
+
+html[data-motion="standard"] #toast[data-toast-state="open"]:not(:empty) {
+  animation: toast-in var(--motion-dur-enter) var(--ease-decel);
+}
+
+html[data-motion="standard"] #toast[data-toast-state="closing"]:not(:empty) {
+  animation: toast-out var(--motion-dur-exit) var(--ease-accel) forwards;
+  pointer-events: none;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-md));
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(var(--motion-offset-sm));
+  }
 }
 
 /* Media / player -------------------------------------------------------- */

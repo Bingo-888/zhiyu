@@ -7,13 +7,16 @@
  * 外壳、面板 tabs、自动隐藏和全屏由 src/reader/shell.js 提供。
  */
 import { listAnnotations, putAnnotation, removeAnnotation } from '../store.js';
-import { onAppearanceChange } from '../appearance.js';
+import { isReducedMotion, onAppearanceChange } from '../appearance.js';
+import { createMotionScope } from '../motion.js';
 import { html, icon, modal, notice, report } from '../ui.js';
 import {
-  DEFAULT_READER_PREFERENCES, normalizeReaderPreferences, readerStyleText, readerThemePalette,
-  READER_COLUMN_GAP, READER_FONTS, READER_FONT_SIZE, READER_LAYOUTS,
-  READER_LETTER_SPACING, READER_LINE_HEIGHT, READER_MARGIN, READER_PAGE_WIDTH,
-  READER_PARAGRAPH_SPACING, READER_TEXT_ALIGNS, READER_THEMES,
+  DEFAULT_READER_PREFERENCES, normalizeReaderPreferences, readerSettingsFor,
+  readerStyleText, readerThemePalette, resolveReaderPageAnimation, watchReaderSettings,
+  hasResourceReaderSettings, READER_COLUMN_GAP, READER_FONTS, READER_FONT_SIZE,
+  READER_LAYOUTS, READER_LETTER_SPACING, READER_LINE_HEIGHT, READER_MARGIN,
+  READER_PAGE_ANIMATIONS, READER_PAGE_WIDTH, READER_PARAGRAPH_SPACING,
+  READER_TEXT_ALIGNS, READER_THEMES,
 } from '../reader-preferences.js';
 import {
   HIGHLIGHT_COLORS, annotationColor, createAnnotation, findBookmark,
@@ -118,6 +121,7 @@ export async function mountBookReader(shell, options = {}) {
   let lastRelocate = null;
   let currentPalette = null;
   let stopAppearance = null;
+  let stopReaderSettings = null;
   let navToolbar = null;
   let searchInput = null;
   let searchNode = null;
@@ -135,6 +139,8 @@ export async function mountBookReader(shell, options = {}) {
   let selectionDoc = null;
   let suppressSelection = false;
   const selectionDocs = new WeakSet();
+  const fadingCfis = new Set();
+  const scope = createMotionScope(signal);
 
   const dark = () => currentPalette?.colorScheme === 'dark';
 
@@ -158,6 +164,16 @@ export async function mountBookReader(shell, options = {}) {
       view.renderer.setStyles(readerStyleText(preferences, currentPalette || readRootPalette()));
     } catch (error) {
       console.warn('应用阅读样式失败', error);
+    }
+  }
+
+  function applyPageAnimation() {
+    if (!view?.renderer || typeof view.renderer.toggleAttribute !== 'function' || fixedLayout) return;
+    const effective = resolveReaderPageAnimation(preferences, { reducedMotion: isReducedMotion() });
+    try {
+      view.renderer.toggleAttribute('animated', effective === 'slide');
+    } catch (error) {
+      console.warn('应用翻页动画设置失败', error);
     }
   }
 
@@ -234,12 +250,17 @@ export async function mountBookReader(shell, options = {}) {
     try { shell.hideSelectionMenu(); } catch { /* ignore */ }
   }
 
+  function refreshReaderView({ relayout = true, preserveLayout = true } = {}) {
+    applyTheme();
+    if (!fixedLayout && relayout) applyLayout({ preserve: preserveLayout });
+    applyPageAnimation();
+    syncSettingsUI();
+  }
+
   function applySettings(patch, { persist = true } = {}) {
     preferences = normalizeReaderPreferences({ ...preferences, ...patch });
     customized = true;
-    applyTheme();
-    if (!fixedLayout) applyLayout({ preserve: true });
-    syncSettingsUI();
+    refreshReaderView({ relayout: true, preserveLayout: true });
     if (persist) scheduleSettingsSave();
   }
 
@@ -253,6 +274,8 @@ export async function mountBookReader(shell, options = {}) {
       if (settingsUI.layout) {
         for (const [id, buttonNode] of settingsUI.layout.buttons)
           buttonNode.setAttribute('aria-pressed', String(preferences.layout === id));
+        for (const [id, buttonNode] of settingsUI.layout.pageAnimation || [])
+          buttonNode.setAttribute('aria-pressed', String(preferences.pageAnimation === id));
         settingsUI.layout.margin.value = preferences.margin;
         settingsUI.layout.width.value = preferences.pageWidth;
         settingsUI.layout.gap.value = preferences.columnGap;
@@ -607,7 +630,9 @@ export async function mountBookReader(shell, options = {}) {
     const root = el('div', 'reader-settings-group');
     const layout = segmented('阅读布局', READER_LAYOUTS, preferences.layout,
       value => applySettings({ layout: value }), 'readerLayout');
-    root.append(layout.root);
+    const pageAnimation = segmented('翻页动画', READER_PAGE_ANIMATIONS, preferences.pageAnimation,
+      value => applySettings({ pageAnimation: value }), 'readerPageAnimation');
+    root.append(layout.root, pageAnimation.root);
     const margin = rangeControl('页边距（px）', READER_MARGIN, preferences.margin,
       value => applySettings({ margin: value }), value => value + ' px');
     const width = rangeControl('版心宽度（px）', READER_PAGE_WIDTH, preferences.pageWidth,
@@ -618,6 +643,7 @@ export async function mountBookReader(shell, options = {}) {
     return {
       node: root,
       buttons: layout.buttons,
+      pageAnimation: pageAnimation.buttons,
       margin: margin.input, marginOutput: margin.output,
       width: width.input, widthOutput: width.output,
       gap: gap.input, gapOutput: gap.output,
@@ -695,9 +721,7 @@ export async function mountBookReader(shell, options = {}) {
           preferences = normalizeReaderPreferences(saved);
           persisted = preferences;
           customized = false;
-          applyTheme();
-          if (!fixedLayout) applyLayout({ preserve: true });
-          syncSettingsUI();
+          refreshReaderView({ relayout: true, preserveLayout: true });
         }
       }).catch(report);
     });
@@ -712,9 +736,7 @@ export async function mountBookReader(shell, options = {}) {
           preferences = normalizeReaderPreferences(saved);
           persisted = preferences;
           customized = false;
-          applyTheme();
-          if (!fixedLayout) applyLayout({ preserve: true });
-          syncSettingsUI();
+          refreshReaderView({ relayout: true, preserveLayout: true });
         }
       }).catch(report);
     });
@@ -763,6 +785,7 @@ export async function mountBookReader(shell, options = {}) {
     // layout fields are used directly by syncSettingsUI
     settingsUI.layout = {
       buttons: layout.buttons,
+      pageAnimation: layout.pageAnimation,
       margin: layout.margin, marginOutput: layout.marginOutput,
       width: layout.width, widthOutput: layout.widthOutput,
       gap: layout.gap, gapOutput: layout.gapOutput,
@@ -887,9 +910,31 @@ export async function mountBookReader(shell, options = {}) {
     const highlight = siblings.find(item => item.type === 'highlight');
     const note = siblings.find(item => item.type === 'note');
     const highlightColor = highlight ? annotationColor(highlight.color, dark()) : '';
+    const shouldFade = fadingCfis.delete(cfi) && !scope.reduced();
+    const drawWithFade = (func, opts) => {
+      let created = null;
+      detail.draw((rects, drawOpts) => {
+        created = func(rects, drawOpts);
+        return created;
+      }, opts);
+      if (shouldFade && created) {
+        const computedOpacity = typeof getComputedStyle === 'function'
+          ? Number.parseFloat(getComputedStyle(created).opacity)
+          : NaN;
+        const targetOpacity = Number.isFinite(computedOpacity) && computedOpacity > 0
+          ? computedOpacity
+          : (highlight && !note ? 0.3 : 1);
+        const tokens = scope.tokens();
+        scope.animate(
+          created,
+          [{ opacity: 0 }, { opacity: targetOpacity }],
+          { duration: tokens.durEnter, easing: tokens.easeDecel },
+        );
+      }
+    };
     try {
       if (highlight && note) {
-        detail.draw((rects, options) => {
+        drawWithFade((rects, options) => {
           const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
           group.append(overlayer.highlight(rects, { ...options, color: highlightColor }));
           group.append(overlayer.underline(rects, { ...options, color: currentPalette?.link || '#005fb8', width: 2 }));
@@ -897,8 +942,8 @@ export async function mountBookReader(shell, options = {}) {
         }, {});
         return;
       }
-      if (highlight) detail.draw(overlayer.highlight, { color: highlightColor });
-      else if (note) detail.draw(overlayer.underline, { color: currentPalette?.link || '#005fb8', width: 2 });
+      if (highlight) drawWithFade(overlayer.highlight, { color: highlightColor });
+      else if (note) drawWithFade(overlayer.underline, { color: currentPalette?.link || '#005fb8', width: 2 });
     } catch (error) { console.warn('绘制标注失败', error); }
   }
 
@@ -936,7 +981,13 @@ export async function mountBookReader(shell, options = {}) {
       createdAt: existing?.createdAt,
     });
     if (!record) return;
-    await addAnnotation(record);
+    fadingCfis.add(record.cfi);
+    try {
+      await addAnnotation(record);
+    } catch (error) {
+      fadingCfis.delete(record.cfi);
+      throw error;
+    }
     notice('已添加高亮');
   }
 
@@ -1024,7 +1075,7 @@ export async function mountBookReader(shell, options = {}) {
       await removeAnnotation(existing.id);
       annotations = annotations.filter(item => item.id !== existing.id);
       refreshAnnotationIndex();
-      shell.setBookmarked(false);
+      shell.setBookmarked(false, { animate: true });
       notice('已移除书签');
       return;
     }
@@ -1036,7 +1087,7 @@ export async function mountBookReader(shell, options = {}) {
     });
     if (!record) return;
     await addAnnotation(record);
-    shell.setBookmarked(true);
+    shell.setBookmarked(true, { animate: true });
     notice('已添加书签');
   }
 
@@ -1188,11 +1239,30 @@ export async function mountBookReader(shell, options = {}) {
   renderNavContent();
   applyTheme();
   applyLayout({ preserve: false });
+  applyPageAnimation();
 
   stopAppearance = onAppearanceChange(() => {
-    if (!closed && !signal.aborted && preferences.theme === 'auto') applyTheme();
+    if (closed || signal.aborted) return;
+    if (preferences.theme === 'auto') applyTheme();
+    applyPageAnimation();
   });
-  signal.addEventListener('abort', () => { try { stopAppearance?.(); } catch { /* ignore */ } }, { once: true });
+  stopReaderSettings = watchReaderSettings(store => {
+    if (closed || signal.aborted) return;
+    const nextPrefs = resourceId ? readerSettingsFor(store, resourceId) : store.global;
+    const nextCustomized = resourceId ? hasResourceReaderSettings(store, resourceId) : false;
+    const layoutChanged = nextPrefs.layout !== preferences.layout
+      || nextPrefs.margin !== preferences.margin
+      || nextPrefs.pageWidth !== preferences.pageWidth
+      || nextPrefs.columnGap !== preferences.columnGap;
+    preferences = normalizeReaderPreferences(nextPrefs);
+    persisted = preferences;
+    customized = nextCustomized;
+    refreshReaderView({ relayout: layoutChanged, preserveLayout: true });
+  });
+  signal.addEventListener('abort', () => {
+    try { stopAppearance?.(); } catch { /* ignore */ }
+    try { stopReaderSettings?.(); } catch { /* ignore */ }
+  }, { once: true });
 
   try {
     await view.init({ lastLocation: initialPosition || null, showTextStart: true });
@@ -1230,6 +1300,7 @@ export async function mountBookReader(shell, options = {}) {
     flushSettingsSave();
     hideSelectionMenu();
     try { stopAppearance?.(); } catch { /* ignore */ }
+    try { stopReaderSettings?.(); } catch { /* ignore */ }
     try {
       shell.setActionHandler(null);
       shell.setShortcutHandler(null);

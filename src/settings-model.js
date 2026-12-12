@@ -12,14 +12,14 @@ import {
   readerFont,
 } from './reader-preferences.js';
 
-export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.1';
+export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.2';
 export const DEFAULT_SETTINGS_CATEGORY = 'appearance';
 
 export const SETTINGS_CATEGORIES = Object.freeze([
   Object.freeze({
     id: 'appearance',
     title: '外观',
-    description: '浅色、深色与跟随系统设置',
+    description: '浅色、深色、跟随系统与界面动效设置',
     glyph: 'palette',
   }),
   Object.freeze({
@@ -95,11 +95,14 @@ export function formatStorageBytes(bytes) {
   return Number(bytes) > 0 ? formatSize(bytes) : '0 B';
 }
 
-function appearanceSummary(preference, resolvedMode) {
+function appearanceSummary(preference, resolvedMode, resolvedMotion = 'standard') {
   const current = resolvedMode === 'dark' ? '深色' : '浅色';
-  if (preference === 'light') return '始终浅色';
-  if (preference === 'dark') return '始终深色';
-  return '跟随系统（当前' + current + '）';
+  const base = preference === 'light'
+    ? '始终浅色'
+    : preference === 'dark'
+      ? '始终深色'
+      : '跟随系统（当前' + current + '）';
+  return resolvedMotion === 'reduce' ? base + ' · 减弱动效' : base;
 }
 
 function readingSummary(reader) {
@@ -125,13 +128,18 @@ function storageEntrySummary(storage) {
 export function settingsCategorySummaries({
   appearancePreference = 'auto',
   resolvedMode = 'light',
+  motionPreference = 'auto',
+  resolvedMotion = 'standard',
   reader = null,
   profiles = [],
   storage = null,
   version = APP_VERSION,
 } = {}) {
+  const effectiveMotion = resolvedMotion === 'reduce' || motionPreference === 'reduce'
+    ? 'reduce'
+    : 'standard';
   return {
-    appearance: appearanceSummary(appearancePreference, resolvedMode),
+    appearance: appearanceSummary(appearancePreference, resolvedMode, effectiveMotion),
     reading: readingSummary(reader),
     models: modelsSummary(profiles),
     storage: storageEntrySummary(storage),

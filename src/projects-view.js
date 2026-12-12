@@ -175,7 +175,7 @@ export function openProjectSettingsModal(project, state, onSaved) {
 function projectCard(project, state) {
   const summary = projectSummary(project, state);
   const progressText = formatTaskProgress(summary);
-  return '<article class="surface interactive project-card">'
+  return '<article class="surface interactive project-card" data-project-id="' + html(project.id) + '">'
     + '<div class="project-card-head">'
     + '<span class="eyebrow">学习项目</span>'
     + '<div class="project-card-actions">'

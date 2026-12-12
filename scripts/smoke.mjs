@@ -9,6 +9,8 @@ import { chromium, _android, _electron } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 
 const pdfText = 'A test for PDF.js';
+const appVersion = JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version;
+const reducedMotionMode = process.argv.includes('--reduced-motion');
 const packageName = process.platform === 'win32' ? '知屿.exe' : 'electron';
 const scratch = await mkdtemp(join(tmpdir(), 'zhiyu-smoke-'));
 console.log('Evidence directory: ' + scratch);
@@ -136,7 +138,7 @@ async function upload(page, destination, trigger, input, files) {
 }
 
 async function browse(page, destination) {
-  console.log('Verifying ' + destination);
+  console.log('Verifying ' + destination + (reducedMotionMode ? ' (reduced-motion)' : ''));
   page.setDefaultTimeout(30_000);
   const errors = [];
   page.on('pageerror', error => {
@@ -402,6 +404,7 @@ async function browse(page, destination) {
   }
   if (destination === 'browser') await page.goto(base);
   await heading('项目').waitFor();
+  const isSystemReduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (destination === 'browser') {
     for (const [width, height] of [[1280, 800], [768, 900], [375, 812]]) {
       await page.setViewportSize({ width, height });
@@ -502,6 +505,87 @@ async function browse(page, destination) {
   await bookRow.waitFor();
   assert.match(await bookRow.textContent(), /阅读「第二章」/, '电子书任务点应显示章节范围');
 
+  const chapterTitle = '第一章 行列式';
+  const toggleChapter = expanded => page.getByRole('button', {
+    name: (expanded ? '折叠' : '展开') + '「' + chapterTitle + '」',
+    expanded,
+    exact: true,
+  });
+  await toggleChapter(true).click({ timeout: 5000 });
+  await toggleChapter(false).waitFor();
+  await bookRow.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '编辑「第一节 定义」', exact: true })
+    .waitFor({ state: 'hidden' });
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  await page.getByRole('link', { name: '目录', exact: true }).click();
+  await toggleChapter(false).waitFor();
+  await toggleChapter(false).click();
+  await bookRow.waitFor();
+
+  const temporaryChapter = '临时排序章节';
+  const temporaryTask = '临时排序任务';
+  await createChapter(temporaryChapter);
+  await page.getByRole('button', { name: '在「第一章 行列式」下新建任务点', exact: true }).click();
+  await taskDialog.getByLabel('任务点名称').fill(temporaryTask);
+  await taskDialog.getByLabel('引用资料').selectOption({ label: '阅读测试（PDF）' });
+  await taskDialog.getByLabel('结束页').fill('2');
+  await taskDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await taskDialog.waitFor({ state: 'hidden' });
+  await page.getByText(temporaryTask, { exact: true }).waitFor();
+
+  async function checkOutlineOrder() {
+    const header = await heading(projectName).elementHandle();
+    const tabs = await page.getByRole('navigation', { name: '项目页签' }).elementHandle();
+    async function move(name, first, second) {
+      const button = page.getByRole('button', { name, exact: true });
+      await button.focus();
+      await button.press('Enter');
+      await page.waitForFunction(([firstLabel, secondLabel]) => {
+        const firstButton = document.querySelector('button[aria-label="' + CSS.escape(firstLabel) + '"]');
+        const secondButton = document.querySelector('button[aria-label="' + CSS.escape(secondLabel) + '"]');
+        return Boolean(firstButton && secondButton
+          && firstButton.compareDocumentPosition(secondButton) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }, [first, second]);
+      assert.equal(await button.evaluate(el => el === document.activeElement), true, '移动后应保留焦点');
+    }
+    await toggleChapter(true).click();
+    await toggleChapter(false).waitFor();
+    await move('上移「' + temporaryChapter + '」', '编辑「' + temporaryChapter + '」', '编辑「' + chapterTitle + '」');
+    await toggleChapter(false).waitFor();
+    await move('下移「' + temporaryChapter + '」', '编辑「' + chapterTitle + '」', '编辑「' + temporaryChapter + '」');
+    await toggleChapter(false).click();
+    const editTemporaryTask = '编辑任务点「' + temporaryTask + '」';
+    const editBookTask = '编辑任务点「阅读电子书第二章」';
+    await move('上移任务点「' + temporaryTask + '」', editTemporaryTask, editBookTask);
+    await move('下移任务点「' + temporaryTask + '」', editBookTask, editTemporaryTask);
+    assert.equal(await header.evaluate(el => el.isConnected), true, '移动时应保留项目页头');
+    assert.equal(await tabs.evaluate(el => el.isConnected), true, '移动时应保留项目页签');
+    await header.dispose();
+    await tabs.dispose();
+  }
+
+  const outlineHash = await page.evaluate(() => location.hash);
+  async function setOutlineMotion(mode) {
+    const systemReduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-motion-mode="' + mode + '"]').click();
+    const expected = mode === 'reduce' || (mode === 'auto' && systemReduced) ? 'reduce' : 'standard';
+    await page.waitForFunction(motion => document.documentElement.dataset.motion === motion, expected);
+    await page.evaluate(hash => { location.hash = hash; }, outlineHash);
+    await toggleChapter(true).waitFor();
+  }
+  await setOutlineMotion('standard');
+  await checkOutlineOrder();
+  await setOutlineMotion('reduce');
+  await checkOutlineOrder();
+  await setOutlineMotion('auto');
+  for (const name of ['删除任务点「' + temporaryTask + '」', '删除「' + temporaryChapter + '」']) {
+    const remove = page.getByRole('button', { name, exact: true });
+    await remove.click();
+    await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
+    await remove.waitFor({ state: 'detached' });
+  }
+
   await page.getByRole('button', { name: '编辑「第一节 定义」', exact: true }).click();
   const chapterDialog = page.getByRole('dialog');
   await chapterDialog.getByLabel('章节名称').fill('第一节 定义（改）');
@@ -527,8 +611,12 @@ async function browse(page, destination) {
       taskPoints: taskPoints.map(item => item.title),
     };
   });
+  await toggleChapter(true).click();
+  await bookRow.waitFor({ state: 'hidden' });
   await page.reload();
   await page.getByRole('link', { name: '目录', exact: true }).click();
+  await toggleChapter(true).waitFor();
+  await bookRow.waitFor();
   await page.locator('.outline-chapter').first().waitFor();
   const outlineTitles = await page.locator('.outline-chapter > .outline-row .outline-title').allTextContents();
   assert.deepEqual(
@@ -620,10 +708,22 @@ async function browse(page, destination) {
   await page.locator('.flashcard').waitFor();
   assert.match(await page.locator('.flashcard .question').textContent(), /什么是行列式？/);
   assert.equal(await page.locator('.flashcard .answer').count(), 0, '答案应在评分前隐藏');
+  await page.evaluate(() => {
+    const card = document.querySelector('.flashcard');
+    const question = card?.querySelector('.question');
+    if (card) card.__zhiyuSmokeCard = true;
+    if (question) question.__zhiyuSmokeQuestion = true;
+  });
   await page.getByRole('button', { name: '显示答案', exact: true }).click();
   assert.match(await page.locator('.flashcard .answer').textContent(), /按一定顺序排列的数表/);
+  assert.deepEqual(await page.evaluate(() => ({
+    sameCard: Boolean(document.querySelector('.flashcard')?.__zhiyuSmokeCard),
+    sameQuestion: Boolean(document.querySelector('.flashcard .question')?.__zhiyuSmokeQuestion),
+  })), { sameCard: true, sameQuestion: true }, '点击显示答案应保留卡片与正面题面稳态，不整页重绘');
   await page.getByRole('button', { name: /^良好/ }).click();
   await page.getByText('本轮复习完成').waitFor();
+  assert.equal(await page.locator('.study-progress .progress').getAttribute('aria-valuenow'), '100',
+    '完成本轮全部卡片后进度条应达到 100%');
   assert.match(await page.locator('#toast').textContent(), /任务点已完成/, '复习完成后应提示牌组任务点完成');
   await page.locator('.page-heading').getByRole('link', { name: '返回卡片', exact: true }).click();
   const reviewedRow = page.locator('.card-row', { hasText: '什么是行列式？' });
@@ -659,7 +759,30 @@ async function browse(page, destination) {
   await autoDialog.getByRole('button', { name: '创建', exact: true }).click();
   await autoDialog.waitFor({ state: 'hidden' });
   await page.locator('.outline-task-point', { hasText: '阅读讲义全部' }).waitFor();
+  async function watchProgressWidth(label) {
+    if (isSystemReduced) {
+      return () => page.getByRole('progressbar', { name: label, exact: true }).waitFor();
+    }
+    await page.evaluate(label => {
+      const onTransition = event => {
+        const bar = event.target.parentElement;
+        if (event.propertyName !== 'width' || bar?.getAttribute('aria-label') !== label) return;
+        bar.dataset.smokeWidthTransition = 'true';
+        document.removeEventListener('transitionrun', onTransition);
+      };
+      document.addEventListener('transitionrun', onTransition);
+    }, label);
+    return () => page.getByRole('progressbar', { name: label, exact: true })
+      .and(page.locator('[data-smoke-width-transition]')).waitFor();
+  }
+  let waitForHomeProgress;
   let readerPage = await openSourceReader(/阅读测试/, 'pdf');
+  if (destination === 'browser' && readerPage !== page) {
+    await page.getByRole('link', { name: '首页', exact: true }).click();
+    const label = projectName + ' 总体进度';
+    await page.getByRole('progressbar', { name: label }).waitFor();
+    waitForHomeProgress = await watchProgressWidth(label);
+  }
   await waitReaderReady(readerPage);
   await readerPage.waitForFunction(() => /第 \d+ \/ 2 页/.test(
     document.querySelector('[data-reader-page]')?.textContent || ''));
@@ -779,6 +902,57 @@ async function browse(page, destination) {
   await closeReaderPanel(readerPage, 'settings');
   await readerPage.locator('.reader-pdf-scroll[data-pdf-mode="single"] .pdf-page canvas').waitFor();
   assert.equal(await readerPage.locator('.pdf-page').count(), 1);
+  // PDF 单页翻页过渡：默认启用平滑滑动，切页后仍保持单页占位且无残留变换。
+  await readerTab(readerPage, 'settings', 'page');
+  assert.equal(
+    await layoutSettings.locator('[data-pdf-page-animation="slide"]').getAttribute('aria-pressed'),
+    'true',
+    'PDF 阅读设置默认应启用翻页平滑滑动',
+  );
+  await layoutSettings.locator('[data-pdf-page-animation="none"]').click();
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction('settings').objectStore('settings').get('reader');
+      req.onsuccess = () => {
+        resolve(req.result?.global?.pageAnimation === 'none' && !req.result?.perResource?.[id]);
+        db.close();
+      };
+      req.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), await readerResourceId(readerPage), '等待 PDF 翻页动画写入全局偏好超时');
+  await layoutSettings.locator('[data-pdf-page-animation="slide"]').click();
+  await waitForIdb(readerPage, () => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction('settings').objectStore('settings').get('reader');
+      req.onsuccess = () => {
+        resolve(req.result?.global?.pageAnimation === 'slide');
+        db.close();
+      };
+      req.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), undefined, '等待 PDF 翻页动画恢复平滑滑动超时');
+  await closeReaderPanel(readerPage, 'settings');
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-bottombar [data-turn="1"]').click();
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'));
+  await readerPage.locator('.pdf-page[data-page="2"] canvas').waitFor();
+  await readerPage.waitForFunction(() => {
+    const scroll = document.querySelector('.reader-pdf-scroll');
+    const pageNode = document.querySelector('.pdf-page[data-page="2"]');
+    return !scroll?.hasAttribute('data-pdf-turning') && !pageNode?.style.transform;
+  });
+  await revealChrome(readerPage);
+  await readerPage.locator('.reader-bottombar [data-turn="-1"]').click();
+  await readerPage.waitForFunction(() =>
+    (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 1 / 2 页'));
+  await readerPage.locator('.pdf-page[data-page="1"] canvas').waitFor();
   await checkPdfZoom();
   await readerTab(readerPage, 'settings', 'page');
   if (destination === 'browser') {
@@ -868,6 +1042,7 @@ async function browse(page, destination) {
     };
     open.onerror = () => resolve(false);
   }), undefined, '等待阅读完成任务点超时');
+  await waitForHomeProgress?.();
   // 全文搜索：结果分页列出，点击第一条跳回第 1 页。
   readerNav = await readerTab(readerPage, 'nav', 'toc');
   await readerNav.getByLabel('搜索 PDF 全文').fill('A test');
@@ -924,8 +1099,11 @@ async function browse(page, destination) {
   const wrongDeckDialog = page.getByRole('dialog');
   await wrongDeckDialog.getByLabel('任务点类型').selectOption({ label: '牌组' });
   await wrongDeckDialog.getByLabel('任务点名称').fill('错题牌组');
+  const waitForChapterProgress = destination === 'browser'
+    ? await watchProgressWidth('第一章 行列式 章节进度') : null;
   await wrongDeckDialog.getByRole('button', { name: '创建', exact: true }).click();
   await wrongDeckDialog.waitFor({ state: 'hidden' });
+  await waitForChapterProgress?.();
   await page.locator('.outline-task-point', { hasText: '错题牌组' }).waitFor();
 
   // 测验任务点：创建时自动生成测验，添加三种题型后作答、提交判分并记录成绩。
@@ -998,14 +1176,22 @@ async function browse(page, destination) {
   await page.getByRole('button', { name: '提交测验', exact: true }).click();
   await page.locator('#toast').filter({ hasText: '未作答' }).waitFor();
   assert.match(await page.locator('#toast').textContent(), /还有 3 道题未作答/);
+  assert.equal(await page.locator('.quiz-question.is-missing').count(), 3, '未作答提交应高亮全部未答题目');
 
   // 第一题故意答错，第二题和第三题答对：得分 2 / 3。
   await quizQuestions.nth(0).getByRole('radio').nth(1).check();
+  assert.equal(await page.locator('.quiz-question.is-missing').count(), 2, '作答后应清除对应题目的缺失高亮');
+  assert.equal(await quizQuestions.nth(0).locator('.quiz-option.is-selected').count(), 1,
+    '勾选选项后应切换选中状态样式');
   await quizQuestions.nth(1).getByRole('checkbox').nth(0).check();
   await quizQuestions.nth(1).getByRole('checkbox').nth(1).check();
   await quizQuestions.nth(2).getByRole('radio').nth(0).check();
   await page.getByRole('button', { name: '提交测验', exact: true }).click();
   await page.locator('.quiz-score').waitFor();
+  assert.equal(await page.locator('.quiz-score-card .progress').getAttribute('aria-valuenow'), '67',
+    '结果页得分进度条应呈现目标百分比');
+  assert.match(await page.locator('.page-heading p').textContent(), /得分 2 \/ 3 分（67%）/,
+    '提交后测验页头副标题应更新为得分摘要');
   assert.match(await page.locator('.quiz-score').textContent(), /2 \/ 3 分/, '提交后应显示总分');
   assert.match(await page.locator('.quiz-score').textContent(), /67%/, '提交后应显示得分百分比');
   assert.equal(await page.locator('.quiz-result-question.is-wrong').count(), 1, '应逐题标记错误');
@@ -1153,15 +1339,57 @@ async function browse(page, destination) {
   readerPage = await openSourceReader(/电子书测试/, 'book');
   await waitReaderReady(readerPage);
   await waitBookText(readerPage, '第一章正文');
+  assert.equal(
+    await readerPage.evaluate(() => Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'))),
+    !isSystemReduced,
+    isSystemReduced
+      ? '系统减弱动效下电子书默认应关闭翻页动画'
+      : '标准动效与默认偏好下电子书应启用内置平滑滑动翻页',
+  );
+  if (readerPage !== page) {
+    // 跨窗口同步：设置页切换「翻页动画」与「界面动效」实时同步到已打开的电子书阅读器。
+    const returnHash = await page.evaluate(() => location.hash);
+    await page.evaluate(() => { location.hash = 'settings/reading'; });
+    await page.locator('.reader-settings-form [data-reading-page-animation="none"]').click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+    await readerPage.waitForFunction(() =>
+      !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+    const expectedAutoAnim = !isSystemReduced;
+    await page.locator('.reader-settings-form [data-reading-page-animation="slide"]').click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+    await readerPage.waitForFunction(expected =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')) === expected,
+    expectedAutoAnim);
+
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-motion-mode="standard"]').click();
+    await readerPage.waitForFunction(() =>
+      document.documentElement.dataset.motion === 'standard'
+      && Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
+    await page.locator('#content [data-motion-mode="reduce"]').click();
+    await readerPage.waitForFunction(() =>
+      document.documentElement.dataset.motion === 'reduce'
+      && !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+    await page.locator('#content [data-motion-mode="auto"]').click();
+    await readerPage.waitForFunction(expected =>
+      document.documentElement.dataset.motion === (expected ? 'standard' : 'reduce')
+      && Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')) === expected,
+    expectedAutoAnim);
+    await page.evaluate(hash => { location.hash = hash; }, returnHash);
+    await page.locator('.source-row', { hasText: '电子书测试' }).waitFor();
+  }
   if (destination === 'android') {
     await readerPage.waitForFunction(() => document.querySelector('.reader-screen')?.dataset.chrome !== 'visible');
     await checkAndroidBookTap(readerPage);
   }
-  // 翻页：底栏下一页进入第二章。
+  // 翻页：底栏下一页进入第二章（等待 Foliate #turnPage 的 100ms 防连击锁释放后再点目录跳转）。
   await revealChrome(readerPage);
   await readerPage.locator('.reader-bottombar [data-turn="1"]').click();
   await waitBookText(readerPage, '第二章正文');
   await waitBookChapter(readerPage, '第二章');
+  await readerPage.waitForTimeout(150);
   // 目录：导航面板 -> 章节目录树，点第二章再回第一章。
   let bookNav = await readerTab(readerPage, 'nav', 'toc');
   const toc = bookNav.locator('[aria-label="章节目录"]');
@@ -1238,6 +1466,15 @@ async function browse(page, destination) {
     .some(({ doc }) => getComputedStyle(doc.documentElement).fontSize === size + 'px'
       && /Kaiti|KaiTi/.test(getComputedStyle(doc.body).fontFamily)), fontSize);
   await readerTab(readerPage, 'settings', 'layout');
+  await bookSettings.locator('[aria-label="翻页动画"]')
+    .getByRole('button', { name: '无动画', exact: true }).click();
+  await readerPage.waitForFunction(() =>
+    !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'));
+  await bookSettings.locator('[aria-label="翻页动画"]')
+    .getByRole('button', { name: '平滑滑动', exact: true }).click();
+  await readerPage.waitForFunction(expected =>
+    Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')) === expected,
+  !isSystemReduced);
   await bookSettings.locator('[aria-label="阅读布局"]')
     .getByRole('button', { name: '滚动', exact: true }).click();
   await readerPage.waitForFunction(() =>
@@ -1261,6 +1498,19 @@ async function browse(page, destination) {
     };
     open.onerror = () => resolve(false);
   }), { id: resourceId, size: fontSize }, '等待单文件阅读设置写入超时');
+  await waitForIdb(readerPage, id => new Promise(resolve => {
+    const open = indexedDB.open('zhiyu');
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction('sources').objectStore('sources').get(id);
+      req.onsuccess = () => {
+        resolve(Boolean(req.result?.position) && req.result?.chapter === '第二章');
+        db.close();
+      };
+      req.onerror = () => { resolve(false); db.close(); };
+    };
+    open.onerror = () => resolve(false);
+  }), resourceId, '等待电子书第二章阅读进度写入超时');
   // 重载后单文件排版、标注与书签都还在（annotations store 持久化）。
   await readerPage.reload();
   await readerPage.locator('.reader-screen').waitFor();
@@ -1301,8 +1551,38 @@ async function browse(page, destination) {
   visiblePane = bookNav.locator('.reader-pane:not([hidden])');
   await visiblePane.locator('.reader-annotation-row').first().waitFor();
   assert.equal(await visiblePane.locator('.reader-annotation-row').count(), 1, '重载后书签应仍然存在');
-  // 更多：设为全局默认。
-  bookSettings = await readerTab(readerPage, 'settings', 'more');
+  // 阅读器抽屉双向滑入滑出与快速打断恢复：退场期间重新打开不丢失状态，关闭后完全隐藏并归还焦点。
+  await closeReaderPanel(readerPage, 'nav');
+  await closeReaderPanel(readerPage, 'settings');
+  await revealChrome(readerPage);
+  await navTrigger(readerPage).click();
+  await readerPage.locator('[data-reader-panel="nav"]').waitFor({ state: 'visible' });
+  const rapidDrawer = await readerPage.evaluate(() => {
+    const panel = document.querySelector('[data-reader-panel="nav"]');
+    const edge = panel?.dataset.drawerEdge || '';
+    panel?.querySelector('.reader-panel-close')?.click();
+    const closingState = panel?.dataset.panelState || '';
+    document.querySelector('.reader-actions [data-reader-action="nav"]')?.click();
+    return {
+      edge,
+      closingState,
+      reopenedState: panel?.dataset.panelState || '',
+      hidden: Boolean(panel?.hidden),
+    };
+  });
+  assert.ok(['left', 'right', 'bottom'].includes(rapidDrawer.edge), '阅读器面板应记录停靠边');
+  if (isSystemReduced) {
+    assert.equal(rapidDrawer.closingState, '', '减弱动效下关闭面板应立即完成而不停留 closing 态');
+  } else {
+    assert.equal(rapidDrawer.closingState, 'closing', '标准动效下关闭面板应先进入 closing 退场态');
+  }
+  assert.equal(rapidDrawer.reopenedState, 'open', '退场中断重新打开后应恢复为 open 状态');
+  assert.equal(rapidDrawer.hidden, false);
+  await readerPage.waitForTimeout(260);
+  assert.equal(await readerPage.locator('[data-reader-panel="nav"]').isVisible(), true,
+    '退场中断后面板应保持打开不被旧定时器关闭');
+  await closeReaderPanel(readerPage, 'nav');
+  await readerTab(readerPage, 'settings', 'more');
   await bookSettings.getByRole('button', { name: '设为全局默认' }).click();
   await readerPage.getByText('本书跟随全局阅读设置。', { exact: true }).waitFor();
   await closeReader(readerPage);
@@ -1320,8 +1600,12 @@ async function browse(page, destination) {
   assert.equal(await page.locator('.reader-settings-form [name=fontFamily]').inputValue(), 'kai');
   assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), String(fontSize));
   assert.equal(await page.locator('.reader-settings-form [name=layout]').inputValue(), 'scroll');
-  // 新控件交互并自动保存：切换对齐方式与拖动字号滑块，等待自动保存完成并验证 IndexedDB 落盘。
+  assert.equal(await page.locator('.reader-settings-form [name=pageAnimation]').inputValue(), 'slide');
+  // 新控件交互并自动保存：切换对齐方式、翻页动画与拖动行高滑块，等待自动保存完成并验证 IndexedDB 落盘。
   await page.locator('.reader-settings-form [data-reading-align="start"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
+  await page.locator('.reader-settings-form [data-reading-page-animation="none"]').click();
   await page.waitForFunction(() =>
     document.querySelector('[data-reader-save-status]')?.textContent?.trim() === '已自动保存');
   await page.locator('.reader-settings-form [name=lineHeight]').evaluate(input => {
@@ -1345,6 +1629,7 @@ async function browse(page, destination) {
     return value;
   });
   assert.equal(savedReader?.global?.textAlign, 'start', '分段控件应立即自动保存对齐方式');
+  assert.equal(savedReader?.global?.pageAnimation, 'none', '分段控件应立即自动保存翻页动画');
   assert.equal(savedReader?.global?.lineHeight, 1.9, '滑块防抖后应自动保存行高');
   if (destination === 'browser') {
     // 跨断点缩放：从宽屏切到窄屏再切回宽屏，保留当前分类且状态不回退。
@@ -1361,6 +1646,7 @@ async function browse(page, destination) {
     assert.equal(await page.locator('.reader-settings-form [name=fontSize]').inputValue(), '18');
     assert.equal(await page.locator('.reader-settings-form [name=lineHeight]').inputValue(), '1.75');
     assert.equal(await page.locator('.reader-settings-form [name=textAlign]').inputValue(), 'justify');
+    assert.equal(await page.locator('.reader-settings-form [name=pageAnimation]').inputValue(), 'slide');
   }
   if (destination === 'browser') {
     await page.setViewportSize({ width: 375, height: 812 });
@@ -1604,6 +1890,9 @@ async function browse(page, destination) {
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   const assistant = page.locator('[data-assistant-panel]');
   await assistant.waitFor({ state: 'visible' });
+  await page.evaluate(() => Promise.all(
+    (document.getElementById('project-assistant')?.getAnimations?.() || [])
+      .map(animation => animation.finished.catch(() => {}))));
   const assistantThread = assistant.getByRole('log', { name: '对话消息' });
   assert.equal(await assistant.getByRole('button', { name: '按资料生成目录' }).count(), 1,
     '空对话只显示一个按资料生成目录入口');
@@ -2005,6 +2294,9 @@ async function browse(page, destination) {
   assert.deepEqual(generatedQuiz.scores, ['3/3'], 'AI 生成的测验提交后应保存成绩');
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   await assistant.waitFor({ state: 'visible' });
+  await page.evaluate(() => Promise.all(
+    (document.getElementById('project-assistant')?.getAnimations?.() || [])
+      .map(animation => animation.finished.catch(() => {}))));
   await assistantThread.getByText('按讲义把目录拆成两章').waitFor();
   await assistantThread.getByText('先把目录拆成两章。').waitFor();
   if (destination === 'browser') {
@@ -2085,8 +2377,14 @@ async function browse(page, destination) {
   await assistant.getByLabel('向 AI 学习助手发送消息').fill('删除第四章');
   await assistant.getByRole('button', { name: '发送', exact: true }).click();
   await assistant.locator('.assistant-confirm').waitFor();
+  await page.evaluate(() => {
+    const msg = document.querySelector('.assistant-confirm')?.closest('.assistant-message');
+    if (msg) msg.__zhiyuPendingMessage = true;
+  });
   await assistant.locator('.assistant-confirm').getByRole('button', { name: '确认执行', exact: true }).click();
   await assistantThread.getByText('第四章已删除。').waitFor();
+  assert.equal(await page.evaluate(() => Boolean(document.querySelector('[data-message]') && [...document.querySelectorAll('.assistant-message')].some(node => node.__zhiyuPendingMessage))), true,
+    '确认危险操作后原消息气泡应原地替换结果而非整块重建');
   assert.equal(await page.locator('.outline-title', { hasText: '第四章 线性变换' }).count(), 0,
     '确认后危险操作才执行');
 
@@ -2140,6 +2438,278 @@ async function browse(page, destination) {
   await heading('项目').waitFor();
   assert.equal(await page.getByRole('link', { name: new RegExp(renamedProjectName) }).count(), 0,
     '刷新后已删除的项目不应回来');
+
+  // 基础交互双向动效：弹窗退场（取消 / 关闭 / Escape）、退场中断恢复、Toast 原地更新与自动退场、减弱动效降级。
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  const cancelCloseState = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close].button')?.click();
+    return { open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+  });
+  if (isSystemReduced) {
+    assert.equal(cancelCloseState.open, false, '系统减弱动效下点击取消应立即关闭弹窗');
+    assert.equal(cancelCloseState.state, '', '系统减弱动效下关闭后不应残留状态');
+  } else {
+    assert.equal(cancelCloseState.open, true, '标准动效下点击取消应先播放退场再关闭原生弹窗');
+    assert.equal(cancelCloseState.state, 'closing', '点击取消后应进入 closing 退场状态');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  }
+
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  if (!isSystemReduced) {
+    // 退场中断：旧弹窗退场期间立即打开重命名弹窗，不应被旧定时器关闭。
+    await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+    await page.getByRole('dialog').waitFor();
+    const interrupted = await page.evaluate(() => {
+      const dialog = document.getElementById('dialog');
+      dialog?.querySelector('[data-close]')?.click();
+      const wasClosing = dialog?.dataset.dialogState === 'closing';
+      document.querySelector('[data-project-action="rename"]')?.click();
+      return { wasClosing, open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+    });
+    assert.equal(interrupted.wasClosing, true, '中断前弹窗应处于退场态');
+    assert.equal(interrupted.open, true, '中断后新弹窗应保持打开');
+    assert.equal(interrupted.state, 'open', '中断后新弹窗应重置为 open 状态');
+    await page.waitForTimeout(260);
+    assert.equal(await page.evaluate(() => Boolean(document.getElementById('dialog')?.open)), true,
+      '旧退场动画结束时不应误关新弹窗');
+  } else {
+    await page.locator('[data-project-action="rename"]').first().click();
+    await page.getByRole('dialog').waitFor();
+  }
+
+  // 提交重命名触发 Toast，再立即改回原名验证原地更新不堆叠并自动退场隐藏。
+  const renameProjectDialog = page.getByRole('dialog');
+  await renameProjectDialog.getByLabel('项目名称', { exact: true }).fill(secondProjectName + '（动效）');
+  await renameProjectDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await renameProjectDialog.waitFor({ state: 'hidden' });
+  await page.locator('#toast').filter({ hasText: '已重命名项目' }).waitFor();
+  await page.locator('[data-project-action="rename"]').first().click();
+  const restoreProjectDialog = page.getByRole('dialog');
+  await restoreProjectDialog.getByLabel('项目名称', { exact: true }).fill(secondProjectName);
+  await restoreProjectDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await restoreProjectDialog.waitFor({ state: 'hidden' });
+  const toastState = await page.evaluate(() => ({
+    count: document.querySelectorAll('#toast').length,
+    state: document.getElementById('toast')?.dataset.toastState || '',
+    text: document.getElementById('toast')?.textContent || '',
+  }));
+  assert.equal(toastState.count, 1, 'Toast 原地更新不应堆叠多个提示条');
+  assert.equal(toastState.state, 'open', 'Toast 更新后应保持 open 状态');
+  assert.match(toastState.text, /已重命名项目/);
+  await page.waitForFunction(() => {
+    const toast = document.getElementById('toast');
+    return Boolean(toast && !toast.textContent && getComputedStyle(toast).display === 'none');
+  }, null, { timeout: 6000 });
+
+  // 减弱动效模式：弹窗、FLIP 降级、AI 助手固定定位与页签即时切换验证，之后恢复跟随系统。
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="reduce"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce');
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
+  await page.getByRole('dialog').waitFor();
+  const syncClose = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    return { open: Boolean(dialog?.open), state: dialog?.dataset.dialogState || '' };
+  });
+  assert.equal(syncClose.open, false, '减弱动效模式下弹窗退场应立即关闭');
+  assert.equal(syncClose.state, '', '减弱动效模式下关闭后不应残留状态属性');
+
+  await page.locator('.project-card-main').first().click();
+  await heading(secondProjectName).waitFor();
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.flip-container-veil').length), 0,
+    '减弱动效模式下进入项目不应生成 FLIP 遮罩');
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible' });
+  const reducedAssistantBounds = await page.evaluate(() => {
+    const r = document.getElementById('project-assistant')?.getBoundingClientRect();
+    return r ? {
+      right: Math.round(r.right), bottom: Math.round(r.bottom),
+      vw: innerWidth, vh: innerHeight,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    } : null;
+  });
+  assert.ok(reducedAssistantBounds
+    && Math.abs(reducedAssistantBounds.right - reducedAssistantBounds.vw) <= 2
+    && Math.abs(reducedAssistantBounds.bottom - reducedAssistantBounds.vh) <= 2
+    && reducedAssistantBounds.overflow <= 1,
+  '减弱动效模式下 AI 助手面板应固定贴合视口且无横向溢出');
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content [data-project-tab="outline"]').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('#content .project-tabs')?.dataset.indicatorAnimate || ''), '',
+    '减弱动效模式下页签胶囊不应启用滑动动画');
+  await page.getByRole('button', { name: '关闭 AI 学习助手', exact: true }).click();
+  const reducedAssistantHidden = await page.evaluate(() => ({
+    hidden: Boolean(document.getElementById('project-assistant')?.hidden),
+    state: document.getElementById('project-assistant')?.dataset.assistantState || '',
+  }));
+  assert.equal(reducedAssistantHidden.hidden, true, '减弱动效模式下关闭 AI 助手应立即隐藏');
+  assert.equal(reducedAssistantHidden.state, '', '减弱动效模式下关闭 AI 助手不应残留状态');
+
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="auto"]').click();
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+    isSystemReduced ? 'reduce' : 'standard');
+
+  // 容器 FLIP 转场、浏览器后退降级、快速打断清理与宽屏设置外壳复用。
+  await page.evaluate(() => {
+    window.__zhiyuFlipVeilCount = 0;
+    window.__zhiyuFlipObserver?.disconnect();
+    window.__zhiyuFlipObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.classList?.contains('flip-container-veil')) {
+            window.__zhiyuFlipVeilCount += 1;
+          }
+        }
+      }
+    });
+    window.__zhiyuFlipObserver.observe(document.body, { childList: true });
+    location.hash = 'projects';
+  });
+  await heading('项目').waitFor();
+  await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+  await page.locator('.project-card-main').first().click();
+  await heading(secondProjectName).waitFor();
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.flip-container-veil').length === 0
+    && !document.querySelector('#content .page')?.style.transform,
+  null, { timeout: 3000 });
+  const enterFlipCount = await page.evaluate(() => window.__zhiyuFlipVeilCount);
+  if (isSystemReduced) {
+    assert.equal(enterFlipCount, 0, '系统减弱动效下进入项目不应触发 FLIP 遮罩');
+  } else {
+    assert.ok(enterFlipCount >= 1, '从项目列表点击卡片进入项目应触发 FLIP 容器过渡');
+  }
+
+  // 确认 FLIP 落定后打开 AI 助手面板仍贴合视口（无残留 transform 影响 fixed 定位）。
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible' });
+  const assistantRect = await page.evaluate(() => {
+    const panel = document.getElementById('project-assistant');
+    const r = panel?.getBoundingClientRect();
+    return r ? { right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) } : null;
+  });
+  assert.ok(assistantRect && assistantRect.width > 0, 'FLIP 后打开 AI 助手面板应正常显示');
+
+  // 项目外壳复用、分段页签滑块与 AI 面板在切换页签时的连续性。
+  const beforeProjectTab = await page.evaluate(() => {
+    const shell = document.querySelector('#content .project-page');
+    const tabs = document.querySelector('#content .project-tabs');
+    const panel = document.getElementById('project-assistant');
+    const indicator = tabs?.querySelector('.segmented-indicator');
+    if (shell) shell.__zhiyuSmokeProjectShell = true;
+    if (tabs) tabs.__zhiyuSmokeProjectTabs = true;
+    if (panel) panel.__zhiyuSmokeAssistant = true;
+    return { transform: indicator?.style.transform || '' };
+  });
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content [data-project-tab="outline"]').waitFor();
+  const afterProjectTab = await page.evaluate(() => {
+    const shell = document.querySelector('#content .project-page');
+    const tabs = document.querySelector('#content .project-tabs');
+    const panel = document.getElementById('project-assistant');
+    const indicator = tabs?.querySelector('.segmented-indicator');
+    return {
+      reusedShell: Boolean(shell?.__zhiyuSmokeProjectShell),
+      reusedTabs: Boolean(tabs?.__zhiyuSmokeProjectTabs),
+      reusedPanel: Boolean(panel?.__zhiyuSmokeAssistant),
+      panelVisible: Boolean(panel && !panel.hidden),
+      transform: indicator?.style.transform || '',
+      animate: tabs?.dataset.indicatorAnimate || '',
+    };
+  });
+  assert.equal(afterProjectTab.reusedShell, true, '项目内切换页签应复用外层项目壳');
+  assert.equal(afterProjectTab.reusedTabs, true, '项目内切换页签应复用分段页签栏');
+  assert.equal(afterProjectTab.reusedPanel, true, '项目内切换页签应保持 AI 助手面板连续展开');
+  assert.equal(afterProjectTab.panelVisible, true, '切换页签后 AI 助手面板应保持可见');
+  assert.ok(afterProjectTab.transform && afterProjectTab.transform !== beforeProjectTab.transform,
+    '切换项目页签后激活胶囊应横向移动');
+  assert.equal(afterProjectTab.animate, isSystemReduced ? '' : 'true',
+    isSystemReduced ? '减弱动效下项目页签胶囊不应启用滑动过渡' : '标准动效下项目页签胶囊应启用滑动过渡');
+
+  await page.getByRole('button', { name: '关闭 AI 学习助手', exact: true }).click();
+  await page.locator('#project-assistant').waitFor({ state: 'hidden' });
+
+  // 点击返回所有项目应触发收起 FLIP 并清理残留样式。
+  await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+  await page.locator('.project-back a[href="#projects"]').click();
+  await heading('项目').waitFor();
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.flip-container-veil').length === 0
+    && !document.querySelector('.project-card')?.style.transform,
+  null, { timeout: 3000 });
+
+  // 浏览器前进/后退应降级为标准转场，不出现 FLIP 飞跃遮罩。
+  await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+  await page.goBack();
+  await heading(secondProjectName).waitFor();
+  await page.waitForTimeout(80);
+  assert.equal(await page.evaluate(() => window.__zhiyuFlipVeilCount), 0,
+    '浏览器后退不应触发 FLIP 容器飞跃');
+
+  // 快速打断：进入项目中途立即跳转设置页，应立即清理 FLIP 遮罩与内联变换。
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await heading('项目').waitFor();
+  await page.locator('.project-card-main').first().click();
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.waitForFunction(() => {
+    const p = document.querySelector('#content .page');
+    return document.querySelectorAll('.flip-container-veil').length === 0
+      && (!p?.dataset.routeTransition || p.dataset.routeTransition === 'settled' || p.dataset.routeTransition === 'none')
+      && !p?.style.transform
+      && !p?.style.willChange;
+  }, null, { timeout: 3000 });
+
+  // 宽屏设置切换分类应复用 .settings-layout 外壳；窄屏下验证 hub <-> subpage 往返。
+  const isWideSettings = await page.evaluate(() => matchMedia('(min-width: 720px)').matches);
+  if (isWideSettings) {
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('[data-settings-panel="appearance"]').waitFor();
+    await page.evaluate(() => {
+      const layout = document.querySelector('.settings-layout');
+      if (layout) layout.__zhiyuReusedLayout = true;
+    });
+    await page.locator('.settings-nav-item[data-settings-category="reading"]').click();
+    await page.locator('[data-settings-panel="reading"]').waitFor();
+    assert.equal(await page.evaluate(() => Boolean(document.querySelector('.settings-layout')?.__zhiyuReusedLayout)), true,
+      '宽屏设置切换分类应复用外层双栏外壳');
+  } else {
+    await page.evaluate(() => { location.hash = 'settings'; });
+    await page.locator('.settings-hub').waitFor();
+    await page.evaluate(() => { window.__zhiyuFlipVeilCount = 0; });
+    await page.locator('.settings-hub-item[data-settings-category="reading"]').click();
+    await page.locator('.settings-subpage[data-settings-panel="reading"]').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0, null, { timeout: 3000 });
+    if (isSystemReduced) {
+      assert.equal(await page.evaluate(() => window.__zhiyuFlipVeilCount), 0, '减弱动效下窄屏设置不应生成 FLIP 遮罩');
+    } else {
+      assert.ok(await page.evaluate(() => window.__zhiyuFlipVeilCount) >= 1, '窄屏设置进入子页应触发容器转场');
+    }
+    await page.locator('.settings-subpage .project-back a[href="#settings"]').click();
+    await page.locator('.settings-hub').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0, null, { timeout: 3000 });
+  }
+  await page.evaluate(() => {
+    window.__zhiyuFlipObserver?.disconnect();
+    delete window.__zhiyuFlipObserver;
+    delete window.__zhiyuFlipVeilCount;
+  });
 
   // 设置页存储用量与删除结果一致，并能清理已删除项目遗留的残留数据。
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
@@ -2219,6 +2789,21 @@ async function browse(page, destination) {
     chapter: true, conversation: true, message: true,
   }, '清理残留应删除记录、文件、标注、章节、对话与消息');
 
+  // 关于与许可：先回到设置分类入口以兼容窄屏分组，再校验版本号展示与许可证弹窗加载。
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
+  await page.locator('[data-settings-category="about"]').click();
+  await page.locator('[data-settings-panel="about"] .about-card').waitFor();
+  assert.match(await page.locator('[data-settings-panel="about"] .about-card').textContent(),
+    new RegExp('v' + appVersion.replace(/\./g, '\\.')),
+    '设置关于页应展示与包配置一致的版本号 v' + appVersion);
+  await page.getByRole('button', { name: '查看许可证', exact: true }).click();
+  const licenseDialog = page.getByRole('dialog');
+  await licenseDialog.locator('.license-viewer').waitFor();
+  assert.match(await licenseDialog.locator('.license-viewer').textContent(), /MIT|知屿/,
+    '开源许可证弹窗应显示许可证正文');
+  await licenseDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
+  await licenseDialog.waitFor({ state: 'hidden' });
+
   assert.deepEqual(errors, []);
   console.log(destination + ': project sources upload/open/refresh/independent copies/removal, '
     + 'manual outline create/reject/rename/delete/refresh, '
@@ -2256,7 +2841,10 @@ try {
     await page.screenshot({ path: join(scratch, 'android.png') });
   } else {
     browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL || 'msedge', headless: true });
-    page = await browser.newPage();
+    const context = await browser.newContext({
+      reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference',
+    });
+    page = await context.newPage();
     await browse(page, 'browser');
   }
   console.log('Evidence directory: ' + scratch);

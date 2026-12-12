@@ -5,8 +5,9 @@ import {
   groupAnnotations, normalizeAnnotation, sortAnnotations,
 } from '../src/reader/annotations.js';
 import {
-  READER_THEME_PALETTES, hasResourceReaderSettings, normalizeReaderPreferences,
-  normalizeReaderStore, readerSettingsFor, readerStyleText, readerThemePalette,
+  READER_PAGE_ANIMATIONS, READER_THEME_PALETTES, hasResourceReaderSettings,
+  normalizeReaderPreferences, normalizeReaderStore, readerSettingsFor,
+  readerStyleText, readerThemePalette, resolveReaderPageAnimation,
   withGlobalReaderSettings, withPdfReaderSettings, withReaderUi,
   withResourceReaderSettings, withoutResourceReaderSettings,
 } from '../src/reader-preferences.js';
@@ -129,11 +130,12 @@ test('阅读偏好默认值稳定，数值字段按范围夹取并步进取整',
   assert.equal(defaults.pageWidth, 720);
   assert.equal(defaults.columnGap, 6);
   assert.equal(defaults.textAlign, 'justify');
+  assert.equal(defaults.pageAnimation, 'slide');
 
   const clamped = normalizeReaderPreferences({
     fontFamily: 'unknown', theme: 'unknown', mode: 'flow',
     fontSize: 99, lineHeight: 9, paragraphSpacing: -1, letterSpacing: 0.2,
-    margin: 3, pageWidth: 2000, columnGap: 99, textAlign: 'center',
+    margin: 3, pageWidth: 2000, columnGap: 99, textAlign: 'center', pageAnimation: 'flip3d',
   });
   assert.equal(clamped.fontFamily, 'serif');
   assert.equal(clamped.theme, 'auto');
@@ -146,6 +148,9 @@ test('阅读偏好默认值稳定，数值字段按范围夹取并步进取整',
   assert.equal(clamped.pageWidth, 1000);
   assert.equal(clamped.columnGap, 12);
   assert.equal(clamped.textAlign, 'justify');
+  assert.equal(clamped.pageAnimation, 'slide');
+  assert.equal(normalizeReaderPreferences({ pageAnimation: 'none' }).pageAnimation, 'none');
+  assert.equal(normalizeReaderPreferences({ pageAnimation: 'invalid' }, { pageAnimation: 'none' }).pageAnimation, 'none');
   assert.equal(normalizeReaderPreferences({ fontSize: 3 }).fontSize, 14);
   assert.equal(normalizeReaderPreferences({ fontSize: 18.6 }).fontSize, 19);
   assert.equal(normalizeReaderPreferences({ lineHeight: 1.73 }).lineHeight, 1.7);
@@ -204,4 +209,33 @@ test('readerStyleText 输出新版排版字段与主题色板', () => {
   assert.match(css, /::selection \{ background: rgba\(138, 90, 43, \.24\) !important; color: #4a3b2a !important; \}/);
   assert.equal(readerThemePalette('auto'), null);
   assert.equal(readerThemePalette('dark'), READER_THEME_PALETTES.dark);
+});
+
+test('翻页动画选项支持全局/单书合并并在减弱动效时降级为无动画', () => {
+  assert.deepEqual(READER_PAGE_ANIMATIONS, [
+    ['slide', '平滑滑动'],
+    ['none', '无动画'],
+  ]);
+
+  let store = normalizeReaderStore({
+    global: { pageAnimation: 'none' },
+    perResource: { bookA: { fontSize: 20 } },
+  });
+  assert.equal(readerSettingsFor(store, 'bookA').pageAnimation, 'none');
+  assert.equal(readerSettingsFor(store, 'bookB').pageAnimation, 'none');
+
+  store = withResourceReaderSettings(store, 'bookA', { pageAnimation: 'slide' });
+  assert.equal(readerSettingsFor(store, 'bookA').pageAnimation, 'slide');
+  assert.equal(readerSettingsFor(store, 'bookB').pageAnimation, 'none');
+
+  store = withGlobalReaderSettings(store, { pageAnimation: 'slide' });
+  store = withResourceReaderSettings(store, 'bookA', { pageAnimation: 'none' });
+  assert.equal(readerSettingsFor(store, 'bookA').pageAnimation, 'none');
+  store = withoutResourceReaderSettings(store, 'bookA');
+  assert.equal(readerSettingsFor(store, 'bookA').pageAnimation, 'slide');
+
+  assert.equal(resolveReaderPageAnimation({ pageAnimation: 'slide' }, { reducedMotion: false }), 'slide');
+  assert.equal(resolveReaderPageAnimation({ pageAnimation: 'slide' }, { reducedMotion: true }), 'none');
+  assert.equal(resolveReaderPageAnimation({ pageAnimation: 'none' }, { reducedMotion: false }), 'none');
+  assert.equal(resolveReaderPageAnimation({ pageAnimation: 'bogus' }, { reducedMotion: false }), 'slide');
 });

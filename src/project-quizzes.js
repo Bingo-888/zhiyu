@@ -1,6 +1,8 @@
 import {
   empty, heading, html, icon, iconButton, link, modal, notice, options, progressBar, report,
 } from './ui.js';
+import { createMotionScope } from './motion.js';
+import { computeScoreFillPlan, computeStaggerDelays } from './motion-state.js';
 import { executeProjectOperation } from './project-store.js';
 import {
   BOOLEAN_OPTIONS,
@@ -312,6 +314,7 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
     return;
   }
 
+  const scope = createMotionScope(signal);
   let result = null;
   let resultSummary = null;
   let currentSubmission = null;
@@ -319,28 +322,55 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
   let submitting = false;
   let addingWrong = false;
 
-  function renderAnswering() {
+  function answeringDetail() {
     const counts = quizQuestionCounts(quiz);
-    const detail = questionTypeSummary(counts)
-      + (counts.multiple ? ' · 多选题全部选对才得分' : '')
-      + ' · 全部作答后提交';
-    content.innerHTML = '<div class="page study-page quiz-page">'
-      + heading(quiz.title || '测验', detail, '', back)
-      + '<div class="quiz-board">'
+    return {
+      counts,
+      text: questionTypeSummary(counts)
+        + (counts.multiple ? ' · 多选题全部选对才得分' : '')
+        + ' · 全部作答后提交',
+    };
+  }
+
+  content.innerHTML = '<div class="page study-page quiz-page">'
+    + heading(quiz.title || '测验', answeringDetail().text, '', back)
+    + '<div class="quiz-stage" data-quiz-stage></div>'
+    + '</div>';
+
+  const headingDetailEl = content.querySelector('.page-heading p');
+  const stageEl = content.querySelector('[data-quiz-stage]');
+
+  function syncQuestionSelection(questionEl) {
+    if (!questionEl) return;
+    for (const optionEl of questionEl.querySelectorAll('.quiz-option')) {
+      const input = optionEl.querySelector('input');
+      optionEl.classList.toggle('is-selected', Boolean(input?.checked));
+    }
+  }
+
+  function renderAnswering() {
+    scope.cancel();
+    const { counts, text } = answeringDetail();
+    if (headingDetailEl) headingDetailEl.textContent = text;
+    stageEl.innerHTML = '<div class="quiz-board">'
       + questions.map((question, index) => answeringQuestionMarkup(question, index)).join('')
       + '</div>'
       + '<div class="quiz-submit"><button type="button" class="button primary has-icon" data-command="submit-quiz">'
       + icon('check') + '<span class="action-label">提交测验</span></button>'
-      + '<span class="muted smaller">共 ' + counts.total + ' 道题，提交后显示分数、正确答案与解析。</span></div>'
-      + '</div>';
-    for (const input of content.querySelectorAll('.quiz-question input')) {
-      input.onchange = () => input.closest('.quiz-question')?.classList.remove('is-missing');
+      + '<span class="muted smaller">共 ' + counts.total + ' 道题，提交后显示分数、正确答案与解析。</span></div>';
+    for (const input of stageEl.querySelectorAll('.quiz-question input')) {
+      input.onchange = () => {
+        const questionEl = input.closest('.quiz-question');
+        questionEl?.classList.remove('is-missing');
+        syncQuestionSelection(questionEl);
+      };
     }
-    const submit = content.querySelector('[data-command="submit-quiz"]');
+    const submit = stageEl.querySelector('[data-command="submit-quiz"]');
     if (submit) submit.onclick = () => submitQuiz();
   }
 
   function renderResult() {
+    scope.cancel();
     const detail = '得分 ' + result.score + ' / ' + result.total + ' 分（' + result.percent + '%）';
     const summary = resultSummary || { count: 1, attemptCount: 1, best: null, latest: null };
     const summaryParts = ['第 ' + summary.attemptCount + ' 次作答'];
@@ -348,9 +378,8 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
       summaryParts.push('最高分 ' + formatQuizScore(summary.best));
       summaryParts.push('最近成绩 ' + formatQuizScore(summary.latest));
     }
-    content.innerHTML = '<div class="page study-page quiz-page">'
-      + heading(quiz.title || '测验', detail, '', back)
-      + '<section class="surface padded quiz-score-card">'
+    if (headingDetailEl) headingDetailEl.textContent = detail;
+    stageEl.innerHTML = '<section class="surface padded quiz-score-card">'
       + '<p class="quiz-score">得分 <strong>' + result.score + ' / ' + result.total + ' 分</strong>'
       + '<span class="quiz-percent">' + result.percent + '%</span></p>'
       + '<p class="quiz-score-meta">' + html(summaryParts.join(' · ')) + '</p>'
@@ -366,31 +395,85 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
       + '</div></section>'
       + '<ol class="quiz-results">'
       + result.results.map((questionResult, index) => resultQuestionMarkup(questionResult, index)).join('')
-      + '</ol></div>';
-    const retake = content.querySelector('[data-command="retake-quiz"]');
+      + '</ol>';
+
+    if (!scope.reduced()) {
+      const tokens = scope.tokens();
+      const scoreCard = stageEl.querySelector('.quiz-score-card');
+      const fillEl = scoreCard?.querySelector('.progress > span');
+      const fillPlan = computeScoreFillPlan(result.percent, { reducedMotion: false });
+      if (scoreCard) {
+        scope.animate(
+          scoreCard,
+          [
+            { opacity: 0, transform: 'translateY(' + tokens.offsetMd + 'px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          { duration: tokens.durSpatial, easing: tokens.easeDecel },
+        );
+      }
+      if (fillPlan.animate && fillEl) {
+        scope.animate(
+          fillEl,
+          [{ width: '0%' }, { width: fillPlan.targetPercent + '%' }],
+          {
+            duration: Math.max(360, Math.round(tokens.durSpatial * 1.35)),
+            delay: 60,
+            easing: tokens.easeDecel,
+            fill: 'backwards',
+          },
+        );
+      }
+      const resultItems = [...stageEl.querySelectorAll('.quiz-result-question')];
+      const delays = computeStaggerDelays(resultItems.length, {
+        stepMs: 36,
+        maxItems: 6,
+        reducedMotion: false,
+      });
+      resultItems.forEach((item, index) => {
+        scope.animate(
+          item,
+          [
+            { opacity: 0, transform: 'translateY(' + tokens.offsetSm + 'px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          {
+            duration: tokens.durEnter,
+            delay: 50 + delays[index],
+            easing: tokens.easeDecel,
+            fill: 'backwards',
+          },
+        );
+      });
+    }
+
+    const retake = stageEl.querySelector('[data-command="retake-quiz"]');
     if (retake) {
       retake.onclick = () => {
         result = null;
         resultSummary = null;
         currentSubmission = null;
         renderAnswering();
-        content.querySelector('.quiz-question')?.scrollIntoView({ block: 'start' });
+        stageEl.querySelector('.quiz-question')?.scrollIntoView({
+          block: 'start',
+          behavior: scope.reduced() ? 'auto' : 'smooth',
+        });
       };
     }
-    const wrongButton = content.querySelector('[data-command="wrong-to-deck"]');
+    const wrongButton = stageEl.querySelector('[data-command="wrong-to-deck"]');
     if (wrongButton) wrongButton.onclick = () => addWrongToDeck();
   }
 
   async function addWrongToDeck() {
     if (addingWrong || !currentSubmission) return;
-    const select = content.querySelector('[data-quiz-deck]');
+    const select = stageEl.querySelector('[data-quiz-deck]');
     const deckId = select?.value;
     if (!deckId) {
       notice('请选择目标牌组');
       return;
     }
     addingWrong = true;
-    const button = content.querySelector('[data-command="wrong-to-deck"]');
+    const button = stageEl.querySelector('[data-command="wrong-to-deck"]');
     if (button) button.disabled = true;
     try {
       const outcome = await executeProjectOperation(state, {
@@ -420,20 +503,43 @@ export function projectQuizView(content, project, state, rawQuizId, signal) {
     const answers = {};
     const missing = [];
     for (const question of questions) {
-      const checked = content.querySelectorAll('input[name="q-' + question.id + '"]:checked');
+      const checked = stageEl.querySelectorAll('input[name="q-' + question.id + '"]:checked');
       answers[question.id] = [...checked].map(input => Number(input.value));
       if (!answers[question.id].length) missing.push(question.id);
     }
     if (missing.length) {
+      scope.cancel();
+      const reduced = scope.reduced();
+      const tokens = !reduced ? scope.tokens() : null;
+      const amp = tokens ? Math.max(4, Math.round(tokens.offsetSm * 1.25)) : 0;
+      const tail = tokens ? Math.max(2, Math.round(amp * 0.5)) : 0;
       for (const questionId of missing) {
-        content.querySelector('.quiz-question[data-question="' + questionId + '"]')?.classList.add('is-missing');
+        const questionEl = stageEl.querySelector('.quiz-question[data-question="' + questionId + '"]');
+        questionEl?.classList.add('is-missing');
+        if (!reduced && questionEl && tokens) {
+          scope.animate(
+            questionEl,
+            [
+              { transform: 'translateX(0)' },
+              { transform: 'translateX(-' + amp + 'px)' },
+              { transform: 'translateX(' + amp + 'px)' },
+              { transform: 'translateX(-' + tail + 'px)' },
+              { transform: 'translateX(' + tail + 'px)' },
+              { transform: 'translateX(0)' },
+            ],
+            { duration: Math.max(280, tokens.durSpatial), easing: tokens.easeStandard },
+          );
+        }
       }
-      content.querySelector('.quiz-question.is-missing')?.scrollIntoView({ block: 'center' });
+      stageEl.querySelector('.quiz-question.is-missing')?.scrollIntoView({
+        block: 'center',
+        behavior: reduced ? 'auto' : 'smooth',
+      });
       notice('还有 ' + missing.length + ' 道题未作答');
       return;
     }
     submitting = true;
-    const submit = content.querySelector('[data-command="submit-quiz"]');
+    const submit = stageEl.querySelector('[data-command="submit-quiz"]');
     if (submit) submit.disabled = true;
     const wasComplete = Boolean(quizTaskPoint(state, quiz)?.completedAt);
     const previousBest = bestBefore;

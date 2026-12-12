@@ -52,6 +52,8 @@
 
 import { icon } from '../ui.js';
 import { android } from '../platform.js';
+import { createExitController, createMotionScope } from '../motion.js';
+import { readerDrawerEdge } from '../motion-state.js';
 import { createReaderFullscreen } from '../reader-fullscreen.js';
 import { createReaderPanel } from './panel.js';
 
@@ -248,6 +250,28 @@ export function createReaderShell(container, options = {}) {
   element.insertBefore(panels.nav.element, scrim);
   element.insertBefore(panels.settings.element, scrim);
 
+  const scope = createMotionScope(signal);
+  const panelControllers = {
+    nav: createExitController(panels.nav.element, {
+      attr: 'data-panel-state',
+      openValue: 'open',
+      closingValue: 'closing',
+      fallbackMs: 260,
+    }),
+    settings: createExitController(panels.settings.element, {
+      attr: 'data-panel-state',
+      openValue: 'open',
+      closingValue: 'closing',
+      fallbackMs: 260,
+    }),
+  };
+  const scrimController = createExitController(scrim, {
+    attr: 'data-scrim-state',
+    openValue: 'open',
+    closingValue: 'closing',
+    fallbackMs: 220,
+  });
+
   /** @type {'nav'|'settings'|null} */
   let openName = null;
   let panelReturnFocus = null;
@@ -259,6 +283,7 @@ export function createReaderShell(container, options = {}) {
   let panelCloseTimer = 0;
   let resizeFrame = 0;
   let destroyed = false;
+  let bookmarkAnimation = null;
   let actionHandler = null;
   let shortcutHandler = null;
   let turnHandler = null;
@@ -341,8 +366,14 @@ export function createReaderShell(container, options = {}) {
 
   function applyPanelMode() {
     const mode = layoutMode();
+    const ui = document.documentElement.dataset.ui === 'winui' ? 'winui' : 'md3';
     element.dataset.panelLayout = mode;
     for (const panel of Object.values(panels)) {
+      panel.element.dataset.drawerEdge = readerDrawerEdge({
+        side: panel.element.dataset.side,
+        layout: mode,
+        ui,
+      });
       if (mode === 'docked') {
         panel.element.removeAttribute('role');
         panel.element.removeAttribute('aria-modal');
@@ -356,7 +387,29 @@ export function createReaderShell(container, options = {}) {
 
   function updateScrim() {
     const modal = Boolean(openName) && layoutMode() !== 'docked';
-    scrim.hidden = !modal;
+    if (modal) {
+      scrim.hidden = false;
+      scrimController.enter();
+    } else if (scrimController.state() !== 'exiting') {
+      scrimController.cancel();
+      scrim.hidden = true;
+    }
+  }
+
+  function hideScrim({ immediate = false } = {}) {
+    if (scrim.hidden) {
+      scrimController.cancel();
+      return;
+    }
+    if (scrimController.state() === 'idle') scrimController.enter();
+    scrimController.exit({
+      immediate,
+      onComplete: () => {
+        if (destroyed || signal.aborted) return;
+        if (openName && layoutMode() !== 'docked') return;
+        scrim.hidden = true;
+      },
+    });
   }
 
   function focusableIn(node) {
@@ -397,15 +450,17 @@ export function createReaderShell(container, options = {}) {
     if (!openName) {
       panelReturnFocus = active && active !== document.body && element.contains(active) ? active : null;
     }
-    if (openName && openName !== name) closePanel(openName, { restoreFocus: false });
+    if (openName && openName !== name) closePanel(openName, { restoreFocus: false, keepScrim: true });
     hideSelectionMenu();
     clearTimeout(hideTimer);
+    clearTimeout(panelCloseTimer);
     clearEdgeTimers();
     const previousTab = panel.activeTab;
     openName = name;
-    panel.open(tab);
     element.dataset.panelOpen = name;
     applyPanelMode();
+    panel.open(tab);
+    panelControllers[name].enter();
     updateScrim();
     showChrome();
     if (!wasOpen) focusPanel(panel);
@@ -414,19 +469,34 @@ export function createReaderShell(container, options = {}) {
     return panel;
   }
 
-  function closePanel(name, { restoreFocus: restore = true } = {}) {
+  function closePanel(name, { restoreFocus: restore = true, keepScrim = false, immediate = false } = {}) {
     const panel = panelByName(name);
-    if (!panel) return;
-    const wasOpen = openName === name;
-    panel.close();
-    if (!wasOpen) return;
+    if (!panel || openName !== name) return;
     openName = null;
+    clearTimeout(panelCloseTimer);
     element.removeAttribute('data-panel-open');
-    updateScrim();
     updateTriggers();
-    if (panelChangeHandler) panelChangeHandler(null);
-    if (restore) restoreFocus(name);
+    if (!keepScrim) hideScrim({ immediate });
     scheduleHide(1200);
+    if (panelControllers[name].state() === 'idle') panelControllers[name].enter();
+    panelControllers[name].exit({
+      immediate,
+      onComplete: () => {
+        if (destroyed || signal.aborted) return;
+        if (openName === name) return;
+        panel.close();
+        if (!openName) {
+          if (restore) {
+            const active = document.activeElement;
+            if (!active || active === document.body || active === document.documentElement
+                || panel.element.contains(active)) {
+              restoreFocus(name);
+            }
+          }
+          if (panelChangeHandler) panelChangeHandler(null);
+        }
+      },
+    });
   }
 
   function closePanels(config = {}) {
@@ -704,7 +774,7 @@ export function createReaderShell(container, options = {}) {
       + (pageNode.textContent ? '，' + pageNode.textContent : '');
   }
 
-  function setBookmarked(bookmarked) {
+  function setBookmarked(bookmarked, { animate = false } = {}) {
     const value = Boolean(bookmarked);
     const label = value ? '移除书签' : '添加书签';
     bookmarkButton.setAttribute('aria-pressed', String(value));
@@ -712,6 +782,38 @@ export function createReaderShell(container, options = {}) {
     bookmarkButton.title = label;
     bookmarkButton.classList.toggle('is-active', value);
     bookmarkButton.innerHTML = icon(value ? 'bookmarkFilled' : 'bookmark');
+    if (animate && !scope.reduced()) {
+      bookmarkAnimation?.cancel();
+      const target = bookmarkButton.querySelector('.icon') || bookmarkButton;
+      const tokens = scope.tokens();
+      const md3 = document.documentElement.dataset.ui !== 'winui';
+      const keyframes = value
+        ? (md3
+          ? [
+            { transform: 'scale(0.76)' },
+            { transform: 'scale(1.16)', offset: 0.55 },
+            { transform: 'scale(1)' },
+          ]
+          : [
+            { transform: 'scale(0.86)' },
+            { transform: 'scale(1.08)', offset: 0.5 },
+            { transform: 'scale(1)' },
+          ])
+        : [
+          { transform: 'scale(1.1)' },
+          { transform: 'scale(0.92)', offset: 0.45 },
+          { transform: 'scale(1)' },
+        ];
+      const anim = scope.animate(target, keyframes, {
+        duration: tokens.durEnter,
+        easing: md3 ? tokens.easeSpring : tokens.easeDecel,
+      }, {
+        onFinish: () => {
+          if (bookmarkAnimation === anim) bookmarkAnimation = null;
+        },
+      });
+      bookmarkAnimation = anim;
+    }
   }
 
   function setStatus(text, { error = false, busy = false } = {}) {
@@ -1115,6 +1217,11 @@ export function createReaderShell(container, options = {}) {
     resizeFrame = 0;
     hideSelectionMenu();
     cleanupDocuments();
+    bookmarkAnimation?.cancel();
+    bookmarkAnimation = null;
+    panelControllers.nav.cancel();
+    panelControllers.settings.cancel();
+    scrimController.cancel();
     if (openName) {
       panels[openName].close();
       openName = null;

@@ -5,7 +5,10 @@ import { chromium } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
 import { createCard } from '../src/cards.js';
 
-const shotsDir = resolve('.slim/deepwork/ui-refresh-0.5.0/shots');
+const reducedMotionMode = process.argv.includes('--reduced-motion');
+const shotsDir = resolve(
+  reducedMotionMode ? '.slim/deepwork/ui-refresh-0.5.0/shots-reduced' : '.slim/deepwork/ui-refresh-0.5.0/shots',
+);
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -420,7 +423,7 @@ async function settle(page) {
   await page.evaluate(() => Promise.all(
     document.getAnimations()
       .filter(animation => animation.effect?.getTiming?.().iterations !== Infinity)
-      .map(animation => animation.finished))).catch(() => {});
+      .map(animation => animation.finished.catch(() => {}))));
   await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
 }
 
@@ -592,6 +595,7 @@ async function assertHierarchy(page, matrix, route) {
     if (!outline.goals.some(text => /共 3 道题/.test(text))) reportFailure(matrix, '测验任务点应显示题目数量');
     const completedTasks = await page.locator('#content .outline-task-point.is-complete').count();
     if (completedTasks !== 1) reportFailure(matrix, '目录页应标记已完成的任务点，实际 ' + completedTasks);
+    await assertOutlineCollapse(page, matrix);
   }
   if (route === 'project/audit-project/quizzes') {
     const quizPage = await page.evaluate(() => ({
@@ -683,10 +687,14 @@ async function assertHierarchy(page, matrix, route) {
     const appearance = await page.evaluate(() => ({
       cards: document.querySelectorAll('#content [data-appearance]').length,
       hint: Boolean(document.querySelector('#content [data-appearance-hint]')?.textContent?.trim()),
+      motionButtons: document.querySelectorAll('#content [data-motion-mode]').length,
+      motionHint: Boolean(document.querySelector('#content [data-motion-hint]')?.textContent?.trim()),
       headerButtons: document.querySelectorAll('#content .page-heading .actions .button').length,
     }));
     if (appearance.cards !== 3) reportFailure(matrix, '外观子页: 应有 3 张预览卡片，实际 ' + appearance.cards);
     if (!appearance.hint) reportFailure(matrix, '外观子页: 缺少当前明暗状态提示');
+    if (appearance.motionButtons !== 3) reportFailure(matrix, '外观子页: 应有 3 个界面动效分段按钮，实际 ' + appearance.motionButtons);
+    if (!appearance.motionHint) reportFailure(matrix, '外观子页: 缺少当前动效状态提示');
     if (appearance.headerButtons !== 0) reportFailure(matrix, '外观子页: 页头不应有操作按钮');
   }
   if (route === 'settings/reading') {
@@ -749,11 +757,15 @@ async function assertHierarchy(page, matrix, route) {
     const about = await page.evaluate(() => ({
       card: Boolean(document.querySelector('#content .about-card')),
       text: document.querySelector('#content .about-card')?.textContent || '',
+      summary: document.querySelector('#content [data-settings-summary="about"]')?.textContent || '',
       viewBtn: Boolean(document.querySelector('#content [data-command="view-licenses"]')),
       downloadLink: Boolean(document.querySelector('#content .license-card a[download]')),
     }));
-    if (!about.card || !/0\.5\.1/.test(about.text)) {
-      reportFailure(matrix, '关于与许可: 未显示 0.5.1 版本信息');
+    if (!about.card || !/0\.5\.2/.test(about.text)) {
+      reportFailure(matrix, '关于与许可: 未显示 0.5.2 版本信息');
+    }
+    if (about.summary && !/0\.5\.2/.test(about.summary)) {
+      reportFailure(matrix, '关于与许可: 分类摘要未显示 0.5.2 版本信息（' + about.summary + '）');
     }
     if (!about.viewBtn || !about.downloadLink) {
       reportFailure(matrix, '关于与许可: 缺少查看或下载许可证入口');
@@ -761,11 +773,74 @@ async function assertHierarchy(page, matrix, route) {
   }
 }
 
+async function assertOutlineCollapse(page, matrix) {
+  const name = '「第一章 行列式」';
+  const collapse = page.getByRole('button', { name: '折叠' + name, expanded: true });
+  const expand = page.getByRole('button', { name: '展开' + name, expanded: false });
+  const chapterProgress = page.getByRole('progressbar', { name: '第一章 行列式 章节进度' });
+  const value = await chapterProgress.getAttribute('aria-valuenow');
+  const button = await collapse.boundingBox();
+  if (!button || Math.min(button.width, button.height) < 32) {
+    reportFailure(matrix, '章节折叠按钮的点击区域不足 32px');
+  }
+  for (const motion of ['standard', 'reduce']) {
+    await page.emulateMedia({ reducedMotion: motion === 'reduce' ? 'reduce' : 'no-preference' });
+    await page.waitForFunction(expected => document.documentElement.dataset.motion === expected, motion);
+    await collapse.click();
+    await settle(page);
+    const branch = await expand.evaluate(el => {
+      const section = document.getElementById(el.getAttribute('aria-controls'));
+      return { height: section.getBoundingClientRect().height, inert: section.inert };
+    });
+    if (!branch.inert || branch.height > 1 || value !== await chapterProgress.getAttribute('aria-valuenow')) {
+      reportFailure(matrix, '目录折叠(' + motion + ') 后子项仍占据空间或章节进度发生变化');
+    }
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) {
+      reportFailure(matrix, '目录折叠(' + motion + ') 后出现横向溢出');
+    }
+    await expand.click();
+    await page.getByRole('button', { name: '编辑「第一节 二阶行列式」', exact: true }).waitFor();
+    await settle(page);
+  }
+  const restoreMotion = reducedMotionMode ? 'reduce' : 'standard';
+  await page.emulateMedia({ reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference' });
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected, restoreMotion);
+}
+
 async function appearanceState(page) {
-  return page.evaluate(() => ({
-    mode: document.documentElement.dataset.mode || '',
-    stored: (() => { try { return localStorage.getItem('zhiyu:appearance-mode'); } catch { return null; } })(),
-  }));
+  return page.evaluate(async () => {
+    const idbMotion = await new Promise(resolve => {
+      try {
+        const req = indexedDB.open('zhiyu', 5);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('settings', 'readonly');
+          const getReq = tx.objectStore('settings').get('motion');
+          getReq.onsuccess = () => resolve(getReq.result?.mode || null);
+          getReq.onerror = () => resolve(null);
+        };
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+    const probe = document.createElement('span');
+    probe.className = 'cover-frame is-loading';
+    probe.style.position = 'fixed';
+    probe.style.visibility = 'hidden';
+    document.body.appendChild(probe);
+    const skeletonDisplay = getComputedStyle(probe, '::after').display;
+    probe.remove();
+    const pageEl = document.querySelector('#content .page');
+    const pageAnim = pageEl ? getComputedStyle(pageEl).animationName : '';
+    return {
+      mode: document.documentElement.dataset.mode || '',
+      stored: (() => { try { return localStorage.getItem('zhiyu:appearance-mode'); } catch { return null; } })(),
+      motion: document.documentElement.dataset.motion || '',
+      motionStored: (() => { try { return localStorage.getItem('zhiyu:motion-mode'); } catch { return null; } })(),
+      idbMotion,
+      skeletonDisplay,
+      pageAnim,
+    };
+  });
 }
 
 async function auditAppearance(page, spec, matrix) {
@@ -842,7 +917,722 @@ async function auditAppearance(page, spec, matrix) {
   await page.locator('[data-appearance="auto"]').click();
   state = await appearanceState(page);
   if (state.stored !== 'auto') reportFailure(matrix, '外观交互: 收尾未恢复 auto，实际 ' + state.stored);
+
+  const checkMotion = async (pref, expectedMotion, phase) => {
+    const button = page.locator('#content [data-motion-mode="' + pref + '"]');
+    if (!(await button.count())) { reportFailure(matrix, '动效交互: 找不到 ' + pref + ' 按钮'); return; }
+    await button.click();
+    await page.waitForFunction(p => document.querySelector('#content [data-motion-mode="' + p + '"]')
+      ?.getAttribute('aria-pressed') === 'true', pref, { timeout: 5000 }).catch(() => {});
+    const pressed = await button.getAttribute('aria-pressed');
+    const hint = (await page.locator('[data-motion-hint]').textContent() || '').trim();
+    const mState = await appearanceState(page);
+    if (mState.motion !== expectedMotion) {
+      reportFailure(matrix, '动效交互(' + phase + '): ' + pref + ' 的 data-motion 应为 '
+        + expectedMotion + '，实际 ' + mState.motion);
+    }
+    if (pressed !== 'true') {
+      reportFailure(matrix, '动效交互(' + phase + '): ' + pref + ' 的 aria-pressed 应为 true，实际 ' + pressed);
+    }
+    if (!hint) reportFailure(matrix, '动效交互(' + phase + '): ' + pref + ' 的提示为空');
+    if (mState.motionStored !== pref) {
+      reportFailure(matrix, '动效交互(' + phase + '): localStorage 应保存 ' + pref + '，实际 ' + mState.motionStored);
+    }
+    if (mState.idbMotion !== pref) {
+      reportFailure(matrix, '动效交互(' + phase + '): IndexedDB 应保存 ' + pref + '，实际 ' + mState.idbMotion);
+    }
+    if (expectedMotion === 'reduce') {
+      if (mState.skeletonDisplay !== 'none') {
+        reportFailure(matrix, '动效交互(' + phase + '): 减弱动效下骨架闪光应隐藏，实际 ' + mState.skeletonDisplay);
+      }
+      if (mState.pageAnim && mState.pageAnim !== 'none') {
+        reportFailure(matrix, '动效交互(' + phase + '): 减弱动效下页面入场动画应关闭，实际 ' + mState.pageAnim);
+      }
+    }
+  };
+
+  await checkMotion('reduce', 'reduce', 'reduce');
+  state = await reloadAndRead();
+  if (state.motionStored !== 'reduce' || state.motion !== 'reduce') {
+    reportFailure(matrix, '动效交互: 刷新后 reduce 未保持（stored=' + state.motionStored + ', motion=' + state.motion + '）');
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await checkMotion('standard', 'standard', 'standard-over-system-reduce');
+  await checkMotion('auto', 'reduce', 'auto-system-reduce');
+  state = await reloadAndRead();
+  if (state.motionStored !== 'auto' || state.motion !== 'reduce') {
+    reportFailure(matrix, '动效交互: 刷新后 auto(reduce) 未保持（stored=' + state.motionStored + ', motion=' + state.motion + '）');
+  }
+
+  const restoreSystemMotion = reducedMotionMode ? 'reduce' : 'no-preference';
+  const expectedRestoredMotion = reducedMotionMode ? 'reduce' : 'standard';
+  await page.emulateMedia({ reducedMotion: restoreSystemMotion });
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+    expectedRestoredMotion, { timeout: 5000 }).catch(() => {});
+  state = await appearanceState(page);
+  if (state.motion !== expectedRestoredMotion) {
+    reportFailure(matrix, '动效交互: auto 跟随系统恢复动效失败，期望 ' + expectedRestoredMotion + '，实际 ' + state.motion);
+  }
   console.log('外观交互通过: ' + combo);
+}
+
+async function auditBasicMotion(page, spec, matrix) {
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 15000 });
+
+  const createBtn = page.locator('#content .page-heading [data-command="create-project"]');
+  await createBtn.waitFor({ timeout: 10000 });
+  await settle(page);
+
+  // 1. 按钮按压交互：MD3 指针点击从点击坐标扩散、键盘激活回退中心；WinUI 3 无波纹。
+  await page.evaluate(() => {
+    window.__zhiyuRippleLog = [];
+    if (window.__zhiyuRippleObserver) window.__zhiyuRippleObserver.disconnect();
+    window.__zhiyuRippleObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element) || !node.classList.contains('md3-ripple')) continue;
+          const parent = node.parentElement;
+          if (!parent) continue;
+          const left = parseFloat(node.style.left) || 0;
+          const top = parseFloat(node.style.top) || 0;
+          const width = parseFloat(node.style.width) || 0;
+          const height = parseFloat(node.style.height) || 0;
+          window.__zhiyuRippleLog.push({
+            source: node.dataset.rippleSource || '',
+            cx: left + width / 2,
+            cy: top + height / 2,
+            parentWidth: parent.getBoundingClientRect().width,
+            parentHeight: parent.getBoundingClientRect().height,
+          });
+        }
+      }
+    });
+    window.__zhiyuRippleObserver.observe(document.body, { childList: true, subtree: true });
+  });
+
+  const btnBox = await createBtn.boundingBox();
+  if (!btnBox) {
+    reportFailure(matrix, '基础动效: 找不到新建项目按钮');
+  } else {
+    const clickX = Math.max(4, Math.min(btnBox.width - 4, 10));
+    const clickY = btnBox.height / 2;
+    await page.mouse.click(btnBox.x + clickX, btnBox.y + clickY);
+    await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+
+    const pointerRipples = await page.evaluate(() => window.__zhiyuRippleLog.splice(0));
+    if (spec.ui === 'md3') {
+      const ripple = pointerRipples.find(item => item.source === 'pointer');
+      if (!ripple) {
+        reportFailure(matrix, '基础动效: MD3 指针点击按钮未触发水波纹');
+      } else if (Math.abs(ripple.cx - clickX) > 4) {
+        reportFailure(matrix, '基础动效: MD3 指针水波纹未从点击坐标扩散（期望 x≈'
+          + clickX.toFixed(1) + '，实际 ' + ripple.cx.toFixed(1) + '）');
+      }
+    } else if (pointerRipples.length > 0) {
+      reportFailure(matrix, '基础动效: WinUI 3 不应生成 MD3 水波纹，实际生成 ' + pointerRipples.length + ' 个');
+    }
+
+    // 2. 对话框退场：点击取消后应先播放平台对应退场动画与遮罩淡出，完成后才关闭原生模态态。
+    const exitInfo = await page.evaluate(() => {
+      const dialog = document.getElementById('dialog');
+      const closeBtn = dialog?.querySelector('[data-close]');
+      closeBtn?.click();
+      const style = dialog ? getComputedStyle(dialog) : null;
+      const backdropStyle = dialog ? getComputedStyle(dialog, '::backdrop') : null;
+      return {
+        openDuringExit: Boolean(dialog?.open),
+        stateDuringExit: dialog?.dataset.dialogState || '',
+        animName: style?.animationName || '',
+        animDuration: style?.animationDuration || '',
+        backdropAnim: backdropStyle?.animationName || '',
+        backdropDuration: backdropStyle?.animationDuration || '',
+      };
+    });
+    if (!exitInfo.openDuringExit || exitInfo.stateDuringExit !== 'closing') {
+      reportFailure(matrix, '基础动效: 对话框退场期间应保持原生 open 并进入 closing 状态（'
+        + JSON.stringify(exitInfo) + '）');
+    }
+    const expectedDialogExit = spec.ui === 'md3'
+      ? (spec.width < 600 ? 'md3-sheet-out' : 'md3-dialog-out')
+      : 'winui-dialog-out';
+    if (!exitInfo.animName.includes(expectedDialogExit)) {
+      reportFailure(matrix, '基础动效: 对话框退场动画应包含 ' + expectedDialogExit
+        + '，实际 ' + exitInfo.animName);
+    }
+    if (!exitInfo.backdropAnim.includes('backdrop-out')) {
+      reportFailure(matrix, '基础动效: 背景遮罩应同步播放 backdrop-out，实际 ' + exitInfo.backdropAnim);
+    }
+    if (exitInfo.backdropDuration !== exitInfo.animDuration) {
+      reportFailure(matrix, '基础动效: 背景遮罩退场时长应与对话框同步（dialog='
+        + exitInfo.animDuration + ', backdrop=' + exitInfo.backdropDuration + '）');
+    }
+    await page.waitForFunction(() => !document.getElementById('dialog')?.open, null, { timeout: 3000 })
+      .catch(() => reportFailure(matrix, '基础动效: 对话框退场后未关闭'));
+
+    // MD3 键盘激活回退中心扩散。
+    if (spec.ui === 'md3') {
+      await createBtn.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+      const keyRipples = await page.evaluate(() => window.__zhiyuRippleLog.splice(0));
+      const keyRipple = keyRipples.find(item => item.source === 'keyboard');
+      if (!keyRipple) {
+        reportFailure(matrix, '基础动效: MD3 键盘激活按钮未触发中心回退水波纹');
+      } else if (Math.abs(keyRipple.cx - keyRipple.parentWidth / 2) > 3
+        || Math.abs(keyRipple.cy - keyRipple.parentHeight / 2) > 3) {
+        reportFailure(matrix, '基础动效: MD3 键盘激活水波纹未从中心扩散（'
+          + JSON.stringify(keyRipple) + '）');
+      }
+      await closeDialog(page, matrix, '新建项目(键盘)');
+    }
+  }
+
+  // 3. 退场中断保护：退场尚未结束时立即打开新对话框，应安全中断旧退场并保留新对话框。
+  await createBtn.click();
+  await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+  const interruptState = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    const wasClosing = Boolean(dialog?.open && dialog?.dataset.dialogState === 'closing');
+    document.querySelector('[data-project-action="rename"]')?.click();
+    return {
+      wasClosing,
+      openNow: Boolean(dialog?.open),
+      stateNow: dialog?.dataset.dialogState || '',
+      titleNow: dialog?.querySelector('h2')?.textContent?.trim() || '',
+    };
+  });
+  await page.waitForTimeout(280);
+  const afterInterrupt = await page.evaluate(() => {
+    const dialog = document.getElementById('dialog');
+    return {
+      open: Boolean(dialog?.open),
+      state: dialog?.dataset.dialogState || '',
+      title: dialog?.querySelector('h2')?.textContent?.trim() || '',
+    };
+  });
+  if (!interruptState.wasClosing || !afterInterrupt.open || afterInterrupt.state !== 'open'
+    || afterInterrupt.title !== '重命名项目') {
+    reportFailure(matrix, '基础动效: 中断对话框退场打开新对话框异常 '
+      + JSON.stringify({ interruptState, afterInterrupt }));
+  }
+  await closeDialog(page, matrix, '重命名项目(中断恢复)');
+
+  // 4. 全局 Toast：标准动效下进场并原地更新文案，不堆叠多个提示条。
+  await page.evaluate(() => { location.hash = 'project/audit-project/outline'; });
+  await page.waitForFunction(() => document.querySelectorAll('.outline-chapter').length > 0,
+    null, { timeout: 15000 });
+  const maxDepthBtn = page.getByRole('button', { name: '在「一、定义」下新建子章节', exact: true });
+  await maxDepthBtn.click();
+  await page.waitForFunction(() => Boolean(document.getElementById('toast')?.textContent?.trim()),
+    null, { timeout: 5000 });
+  const toastFirst = await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    const style = toast ? getComputedStyle(toast) : null;
+    return {
+      count: document.querySelectorAll('#toast').length,
+      state: toast?.dataset.toastState || '',
+      text: toast?.textContent || '',
+      animName: style?.animationName || '',
+    };
+  });
+  await maxDepthBtn.click();
+  const toastSecond = await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    return {
+      count: document.querySelectorAll('#toast').length,
+      state: toast?.dataset.toastState || '',
+      text: toast?.textContent || '',
+    };
+  });
+  if (toastFirst.count !== 1 || toastSecond.count !== 1
+    || toastFirst.state !== 'open' || toastSecond.state !== 'open'
+    || !toastFirst.animName.includes('toast-in')
+    || !toastFirst.text.includes('最多三级')) {
+    reportFailure(matrix, '基础动效: Toast 进场与原地更新异常 '
+      + JSON.stringify({ toastFirst, toastSecond }));
+  }
+  await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    if (toast) toast.textContent = '';
+  });
+
+  // 5. 减弱动效模式：退场与水波纹立即落至终态。
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="reduce"]').waitFor({ timeout: 10000 });
+  await page.locator('#content [data-motion-mode="reduce"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce', null, { timeout: 5000 });
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await createBtn.waitFor({ timeout: 10000 });
+  await page.evaluate(() => { window.__zhiyuRippleLog.splice(0); });
+  await createBtn.click();
+  await page.waitForFunction(() => document.getElementById('dialog')?.open === true, null, { timeout: 5000 });
+  await assertDialogBounds(page, matrix, '减弱动效-新建项目');
+  const reducedDialogOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  if (reducedDialogOverflow > 1) {
+    reportFailure(matrix, '减弱动效: 弹窗打开时横向溢出 ' + reducedDialogOverflow + 'px');
+  }
+  const reducedCheck = await page.evaluate(() => {
+    const ripples = window.__zhiyuRippleLog.splice(0);
+    const dialog = document.getElementById('dialog');
+    dialog?.querySelector('[data-close]')?.click();
+    return {
+      ripples: ripples.length,
+      openAfterSyncClose: Boolean(dialog?.open),
+      stateAfterSyncClose: dialog?.dataset.dialogState || '',
+    };
+  });
+  if (reducedCheck.ripples !== 0) {
+    reportFailure(matrix, '基础动效: 减弱动效下不应播放水波纹，实际 ' + reducedCheck.ripples);
+  }
+  if (reducedCheck.openAfterSyncClose || reducedCheck.stateAfterSyncClose) {
+    reportFailure(matrix, '基础动效: 减弱动效下对话框应立即关闭，实际 ' + JSON.stringify(reducedCheck));
+  }
+
+  await page.evaluate(() => {
+    window.__zhiyuRippleObserver?.disconnect();
+    delete window.__zhiyuRippleObserver;
+    delete window.__zhiyuRippleLog;
+    location.hash = 'settings/appearance';
+  });
+  await page.locator('#content [data-motion-mode="auto"]').waitFor({ timeout: 10000 });
+  await page.locator('#content [data-motion-mode="auto"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'standard', null, { timeout: 5000 });
+
+  // 6. 路由与轻量 FLIP 容器转场：项目卡片往返、浏览器后退降级、设置宽窄屏过渡与打断清理。
+  await page.evaluate(() => {
+    window.__zhiyuFlipLog = [];
+    window.__zhiyuFlipObserver?.disconnect();
+    window.__zhiyuFlipObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.classList?.contains('flip-container-veil')) {
+            window.__zhiyuFlipLog.push(node.style.left + ',' + node.style.top);
+          }
+        }
+      }
+    });
+    window.__zhiyuFlipObserver.observe(document.body, { childList: true });
+    location.hash = 'projects';
+  });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 15000 });
+
+  await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+  await page.locator('.project-card-main').first().click();
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .project-page')),
+    null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+    null, { timeout: 3000 });
+  const flipEnter = await page.evaluate(() => {
+    const p = document.querySelector('#content .page');
+    return {
+      veils: window.__zhiyuFlipLog.length,
+      hasTransform: Boolean(p?.style.transform),
+      hasWillChange: Boolean(p?.style.willChange),
+    };
+  });
+  if (flipEnter.veils < 1 || flipEnter.hasTransform || flipEnter.hasWillChange) {
+    reportFailure(matrix, '路由转场: 项目卡片进入 FLIP 异常 ' + JSON.stringify(flipEnter));
+  }
+
+  // 进入项目后打开 AI 助手面板，确认页面没有残留 transform 影响 fixed 定位。
+  await page.locator('[data-command="toggle-assistant"]').click();
+  await page.locator('#project-assistant').waitFor({ timeout: 5000 });
+  await settle(page);
+  const panelBounds = await page.evaluate(() => {
+    const r = document.getElementById('project-assistant')?.getBoundingClientRect();
+    return r ? { right: Math.round(r.right), bottom: Math.round(r.bottom), vw: innerWidth, vh: innerHeight } : null;
+  });
+  if (!panelBounds || Math.abs(panelBounds.right - panelBounds.vw) > 2 || Math.abs(panelBounds.bottom - panelBounds.vh) > 2) {
+    reportFailure(matrix, '路由转场: FLIP 后 AI 助手 fixed 定位偏移 ' + JSON.stringify(panelBounds));
+  }
+  await page.locator('#project-assistant [data-assistant-close]').click();
+
+  // 点击返回所有项目 -> 触发返回收起并自动清理样式。
+  await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+  await page.locator('.project-back a[href="#projects"]').click();
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+    null, { timeout: 3000 });
+  const flipReturn = await page.evaluate(() => {
+    const card = document.querySelector('.project-card');
+    return {
+      veils: window.__zhiyuFlipLog.length,
+      cardTransform: Boolean(card?.style.transform),
+      cardZIndex: Boolean(card?.style.zIndex),
+    };
+  });
+  if (flipReturn.veils < 1 || flipReturn.cardTransform || flipReturn.cardZIndex) {
+    reportFailure(matrix, '路由转场: 项目返回 FLIP 异常 ' + JSON.stringify(flipReturn));
+  }
+
+  // 浏览器后退不触发 FLIP。
+  await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+  await page.goBack();
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .project-page')),
+    null, { timeout: 10000 });
+  await page.waitForTimeout(80);
+  const backVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
+  if (backVeils !== 0) {
+    reportFailure(matrix, '路由转场: 浏览器后退不应触发 FLIP，实际 ' + backVeils);
+  }
+
+  // 7. 项目外壳复用、分段页签滑块与 AI 助手面板进退场连续性。
+  await page.evaluate(() => { location.hash = 'project/audit-project/home'; });
+  await page.locator('#content .project-summary-card').waitFor({ timeout: 10000 });
+  await settle(page);
+  await page.locator('[data-command="toggle-assistant"]').click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible', timeout: 5000 });
+  await settle(page);
+  const beforeTabSwitch = await page.evaluate(() => {
+    const pageEl = document.querySelector('#content .project-page');
+    const tabsEl = document.querySelector('#content .project-tabs');
+    const panelEl = document.getElementById('project-assistant');
+    const indicator = tabsEl?.querySelector('.segmented-indicator');
+    if (pageEl) pageEl.__zhiyuProjectShell = true;
+    if (tabsEl) tabsEl.__zhiyuProjectTabs = true;
+    if (panelEl) panelEl.__zhiyuAssistantPanel = true;
+    return {
+      indicatorTransform: indicator?.style.transform || '',
+      indicatorAnimate: tabsEl?.dataset.indicatorAnimate || '',
+    };
+  });
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content .outline-board').waitFor({ timeout: 10000 });
+  const afterOutline = await page.evaluate(() => {
+    const pageEl = document.querySelector('#content .project-page');
+    const tabsEl = document.querySelector('#content .project-tabs');
+    const panelEl = document.getElementById('project-assistant');
+    const indicator = tabsEl?.querySelector('.segmented-indicator');
+    return {
+      reusedShell: Boolean(pageEl?.__zhiyuProjectShell),
+      reusedTabs: Boolean(tabsEl?.__zhiyuProjectTabs),
+      reusedPanel: Boolean(panelEl?.__zhiyuAssistantPanel),
+      panelVisible: Boolean(panelEl && !panelEl.hidden),
+      indicatorTransform: indicator?.style.transform || '',
+      indicatorAnimate: tabsEl?.dataset.indicatorAnimate || '',
+    };
+  });
+  if (!afterOutline.reusedShell || !afterOutline.reusedTabs || !afterOutline.reusedPanel || !afterOutline.panelVisible) {
+    reportFailure(matrix, '项目外壳复用: 切换页签时外壳或 AI 面板未保持复用 ' + JSON.stringify(afterOutline));
+  }
+  if (!afterOutline.indicatorTransform || afterOutline.indicatorTransform === beforeTabSwitch.indicatorTransform
+    || afterOutline.indicatorAnimate !== 'true') {
+    reportFailure(matrix, '项目页签滑块: 切换页签后激活胶囊未横向滑动 '
+      + JSON.stringify({ beforeTabSwitch, afterOutline }));
+  }
+  await settle(page);
+  await page.locator('#project-assistant [data-assistant-close]').click();
+  const assistantClosing = await page.evaluate(() =>
+    document.getElementById('project-assistant')?.dataset.assistantState || '');
+  if (assistantClosing !== 'closing') {
+    reportFailure(matrix, 'AI 助手退场: 关闭时应进入 closing 退场状态，实际 ' + assistantClosing);
+  }
+  await page.locator('#project-assistant').waitFor({ state: 'hidden', timeout: 5000 });
+  const assistantClosed = await page.evaluate(() => ({
+    hidden: Boolean(document.getElementById('project-assistant')?.hidden),
+    state: document.getElementById('project-assistant')?.dataset.assistantState || '',
+  }));
+  if (!assistantClosed.hidden || assistantClosed.state) {
+    reportFailure(matrix, 'AI 助手退场: 退场完成后应隐藏并清理状态 ' + JSON.stringify(assistantClosed));
+  }
+
+  // 设置页：窄屏验证 Hub <-> Subpage 容器转场；宽屏验证 Master-Detail 外壳复用。
+  if (spec.width < 720) {
+    await page.evaluate(() => { location.hash = 'settings'; });
+    await page.locator('#content .settings-hub').waitFor({ timeout: 10000 });
+    await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+    await page.locator('#content .settings-hub-item[data-settings-category="reading"]').click();
+    await page.locator('#content .settings-subpage[data-settings-panel="reading"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+      null, { timeout: 3000 });
+    const settingsEnterVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
+    await page.evaluate(() => { window.__zhiyuFlipLog.splice(0); });
+    await page.locator('#content .settings-subpage .project-back a[href="#settings"]').click();
+    await page.locator('#content .settings-hub').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('.flip-container-veil').length === 0,
+      null, { timeout: 3000 });
+    const settingsBackVeils = await page.evaluate(() => window.__zhiyuFlipLog.length);
+    if (settingsEnterVeils < 1 || settingsBackVeils < 1) {
+      reportFailure(matrix, '路由转场: 窄屏设置往返 FLIP 未触发 '
+        + JSON.stringify({ settingsEnterVeils, settingsBackVeils }));
+    }
+  } else {
+    await page.evaluate(() => { location.hash = 'settings/appearance'; });
+    await page.locator('#content [data-settings-panel="appearance"]').waitFor({ timeout: 10000 });
+    await page.evaluate(() => {
+      const layout = document.querySelector('.settings-layout');
+      if (layout) layout.__zhiyuAuditShell = true;
+    });
+    await page.locator('#content .settings-nav-item[data-settings-category="reading"]').click();
+    await page.locator('#content [data-settings-panel="reading"]').waitFor({ timeout: 10000 });
+    const reused = await page.evaluate(() => Boolean(document.querySelector('.settings-layout')?.__zhiyuAuditShell));
+    if (!reused) {
+      reportFailure(matrix, '路由转场: 宽屏设置切换分类应复用双栏外壳');
+    }
+  }
+
+  // 快速打断：卡片点击进入项目中途立刻跳转，旧遮罩应立即清除，新页过渡完成后不残留内联变换。
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  await page.locator('.project-card-main').first().click();
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .settings-page')),
+    null, { timeout: 3000 });
+  const immediateVeils = await page.evaluate(() => document.querySelectorAll('.flip-container-veil').length);
+  await page.waitForFunction(() => {
+    const p = document.querySelector('#content .page');
+    return document.querySelectorAll('.flip-container-veil').length === 0
+      && (!p?.dataset.routeTransition || p.dataset.routeTransition === 'settled' || p.dataset.routeTransition === 'none');
+  }, null, { timeout: 3000 });
+  const interruptCleanup = await page.evaluate(imm => {
+    const p = document.querySelector('#content .page');
+    return {
+      immediateVeils: imm,
+      veils: document.querySelectorAll('.flip-container-veil').length,
+      transform: p?.style.transform || '',
+      willChange: p?.style.willChange || '',
+    };
+  }, immediateVeils);
+  if (interruptCleanup.immediateVeils !== 0 || interruptCleanup.veils !== 0
+    || interruptCleanup.transform || interruptCleanup.willChange) {
+    reportFailure(matrix, '路由转场: 打断过渡后存在样式或遮罩残留 ' + JSON.stringify(interruptCleanup));
+  }
+
+  // 7. 抽认卡复习与测验作答动效闭环：翻面保稳态、切卡与进度条插值、快速离页中止、测验校验轻晃与成绩填充，以及减弱动效瞬时落位。
+  await page.evaluate(() => { location.hash = 'project/audit-project/review'; });
+  await page.locator('#content .flashcard').waitFor({ timeout: 10000 });
+  await settle(page);
+  await page.evaluate(() => {
+    const card = document.querySelector('#content .flashcard');
+    const question = card?.querySelector('.question');
+    const progress = document.querySelector('#content .study-progress');
+    if (card) card.__zhiyuAuditCard = true;
+    if (question) question.__zhiyuAuditQuestion = true;
+    if (progress) progress.__zhiyuAuditProgress = true;
+  });
+  await page.locator('#content [data-command="flip"]').click();
+  await page.locator('#content .flashcard .answer').waitFor({ timeout: 5000 });
+  await settle(page);
+  const reviewFlipState = await page.evaluate(() => {
+    const card = document.querySelector('#content .flashcard');
+    const question = card?.querySelector('.question');
+    const answer = card?.querySelector('.answer');
+    const progress = document.querySelector('#content .study-progress');
+    const buttons = [...document.querySelectorAll('#content .review-actions [data-rating]')];
+    return {
+      sameCard: Boolean(card?.__zhiyuAuditCard),
+      sameQuestion: Boolean(question?.__zhiyuAuditQuestion),
+      sameProgress: Boolean(progress?.__zhiyuAuditProgress),
+      ratings: buttons.length,
+      cardHeight: card?.style.height || '',
+      cardOverflow: card?.style.overflow || '',
+      answerStyle: (answer?.style.opacity || '') + (answer?.style.transform || ''),
+      buttonOpacity: buttons.some(btn => btn.style.opacity || btn.style.transform),
+    };
+  });
+  if (!reviewFlipState.sameCard || !reviewFlipState.sameQuestion || !reviewFlipState.sameProgress
+    || reviewFlipState.ratings !== 4 || reviewFlipState.cardHeight || reviewFlipState.cardOverflow
+    || reviewFlipState.answerStyle || reviewFlipState.buttonOpacity) {
+    reportFailure(matrix, '复习翻面动效异常 ' + JSON.stringify(reviewFlipState));
+  }
+
+  await page.locator('#content .review-actions [data-rating="3"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('#content .study-progress .progress')?.getAttribute('aria-valuenow') === '50',
+  null, { timeout: 5000 });
+  await settle(page);
+  const reviewAdvanceState = await page.evaluate(() => {
+    const card = document.querySelector('#content .flashcard');
+    return {
+      ghosts: document.querySelectorAll('#content .study-card-ghost').length,
+      question: card?.querySelector('.question')?.textContent || '',
+      cardStyle: (card?.style.transform || '') + (card?.style.opacity || ''),
+    };
+  });
+  if (reviewAdvanceState.ghosts !== 0 || !/矩阵可对角化/.test(reviewAdvanceState.question)
+    || reviewAdvanceState.cardStyle) {
+    reportFailure(matrix, '复习切卡动效异常 ' + JSON.stringify(reviewAdvanceState));
+  }
+
+  // 快速翻面并立即跳转离开：不应残留内联样式或幽灵卡片，且保留第 2 张卡供减弱动效校验。
+  await page.locator('#content [data-command="flip"]').click();
+  await page.evaluate(() => { location.hash = 'projects'; });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  const afterAbortGhosts = await page.evaluate(() => document.querySelectorAll('.study-card-ghost').length);
+  if (afterAbortGhosts !== 0) {
+    reportFailure(matrix, '复习离页打断后残留幽灵卡片 ' + afterAbortGhosts);
+  }
+
+  // 测验作答页：未答校验高亮与轻晃、选项过渡、提交后得分条填充与结果揭晓。
+  await page.evaluate(() => { location.hash = 'project/audit-project/quizzes/audit-quiz1'; });
+  await page.locator('#content .quiz-question').first().waitFor({ timeout: 10000 });
+  await settle(page);
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  await settle(page);
+  const quizMissingState = await page.evaluate(() => ({
+    missing: document.querySelectorAll('#content .quiz-question.is-missing').length,
+    transforms: [...document.querySelectorAll('#content .quiz-question')].some(node => node.style.transform),
+  }));
+  if (quizMissingState.missing !== 3 || quizMissingState.transforms) {
+    reportFailure(matrix, '测验漏答校验异常 ' + JSON.stringify(quizMissingState));
+  }
+  await page.locator('#content .quiz-question').nth(0).getByRole('radio').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(1).check();
+  await page.locator('#content .quiz-question').nth(2).getByRole('radio').nth(0).check();
+  const quizSelectedState = await page.evaluate(() => ({
+    missing: document.querySelectorAll('#content .quiz-question.is-missing').length,
+    selected: document.querySelectorAll('#content .quiz-option.is-selected').length,
+  }));
+  if (quizSelectedState.missing !== 0 || quizSelectedState.selected !== 4) {
+    reportFailure(matrix, '测验选项选中态同步异常 ' + JSON.stringify(quizSelectedState));
+  }
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  await page.locator('#content .quiz-score-card').waitFor({ timeout: 5000 });
+  await settle(page);
+  const quizResultState = await page.evaluate(() => {
+    const scoreCard = document.querySelector('#content .quiz-score-card');
+    const bar = scoreCard?.querySelector('.progress');
+    const fill = bar?.querySelector('span');
+    return {
+      valuenow: bar?.getAttribute('aria-valuenow') || '',
+      width: fill?.style.width || '',
+      results: document.querySelectorAll('#content .quiz-result-question').length,
+      residualStyle: Boolean(scoreCard?.style.opacity || scoreCard?.style.transform),
+    };
+  });
+  if (quizResultState.valuenow !== '100' || quizResultState.width !== '100%'
+    || quizResultState.results !== 3 || quizResultState.residualStyle) {
+    reportFailure(matrix, '测验结果揭晓异常 ' + JSON.stringify(quizResultState));
+  }
+
+  const countRunningAnimations = () => page.evaluate(() =>
+    document.getAnimations().filter(a => {
+      const t = a.effect?.getComputedTiming?.();
+      return t && t.iterations !== Infinity && Number(t.duration) > 1;
+    }).length);
+
+  // 减弱动效模式下复习与测验校验/提交结果均瞬时落位（不启动任何 >1ms 的动画）。
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="reduce"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.motion === 'reduce', null, { timeout: 5000 });
+
+  await page.evaluate(() => { location.hash = 'project/audit-project/review'; });
+  await page.locator('#content .flashcard').waitFor({ timeout: 10000 });
+  await page.locator('#content [data-command="flip"]').click();
+  await page.locator('#content .flashcard .answer').waitFor({ timeout: 5000 });
+  const reducedReviewFlip = {
+    ratings: await page.locator('#content .review-actions [data-rating]').count(),
+    running: await countRunningAnimations(),
+  };
+  if (reducedReviewFlip.ratings !== 4 || reducedReviewFlip.running !== 0) {
+    reportFailure(matrix, '减弱动效下复习翻面未瞬时落位 ' + JSON.stringify(reducedReviewFlip));
+  }
+  await page.locator('#content .review-actions [data-rating="3"]').click();
+  await page.getByText('本轮复习完成').waitFor({ timeout: 5000 });
+  const reducedReviewDone = {
+    ghosts: await page.locator('#content .study-card-ghost').count(),
+    progress: await page.locator('#content .study-progress .progress').getAttribute('aria-valuenow') || '',
+    running: await countRunningAnimations(),
+  };
+  if (reducedReviewDone.ghosts !== 0 || reducedReviewDone.progress !== '100' || reducedReviewDone.running !== 0) {
+    reportFailure(matrix, '减弱动效下复习完成未瞬时落位 ' + JSON.stringify(reducedReviewDone));
+  }
+
+  await page.evaluate(() => { location.hash = 'project/audit-project/quizzes/audit-quiz1'; });
+  await page.locator('#content .quiz-question').first().waitFor({ timeout: 10000 });
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  const reducedQuizAnimations = {
+    missing: await page.locator('#content .quiz-question.is-missing').count(),
+    running: await countRunningAnimations(),
+  };
+  if (reducedQuizAnimations.missing !== 3 || reducedQuizAnimations.running !== 0) {
+    reportFailure(matrix, '减弱动效下测验校验未瞬时落位 ' + JSON.stringify(reducedQuizAnimations));
+  }
+  await page.locator('#content .quiz-question').nth(0).getByRole('radio').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(0).check();
+  await page.locator('#content .quiz-question').nth(1).getByRole('checkbox').nth(1).check();
+  await page.locator('#content .quiz-question').nth(2).getByRole('radio').nth(0).check();
+  await page.locator('#content [data-command="submit-quiz"]').click();
+  await page.locator('#content .quiz-score-card').waitFor({ timeout: 5000 });
+  const reducedQuizResult = {
+    valuenow: await page.locator('#content .quiz-score-card .progress').getAttribute('aria-valuenow') || '',
+    heading: (await page.locator('#content .page-heading p').textContent()) || '',
+    running: await countRunningAnimations(),
+  };
+  if (reducedQuizResult.valuenow !== '100' || !/100%/.test(reducedQuizResult.heading) || reducedQuizResult.running !== 0) {
+    reportFailure(matrix, '减弱动效下测验结果未瞬时落位 ' + JSON.stringify(reducedQuizResult));
+  }
+
+  // 减弱动效下验证项目卡片无 FLIP 遮罩、AI 助手固定定位无偏移、页签不滑动且无横向溢出。
+  await page.evaluate(() => {
+    window.__zhiyuFlipLog.splice(0);
+    location.hash = 'projects';
+  });
+  await page.waitForFunction(() => document.querySelector('#content h1')?.textContent?.trim() === '项目',
+    null, { timeout: 10000 });
+  await page.locator('.project-card-main').first().click();
+  await page.waitForFunction(() => Boolean(document.querySelector('#content .project-page')),
+    null, { timeout: 10000 });
+  const reducedProjectCheck = await page.evaluate(() => {
+    const p = document.querySelector('#content .page');
+    return {
+      veils: window.__zhiyuFlipLog.length,
+      transform: p?.style.transform || '',
+      willChange: p?.style.willChange || '',
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  if (reducedProjectCheck.veils !== 0 || reducedProjectCheck.transform || reducedProjectCheck.willChange
+    || reducedProjectCheck.overflow > 1) {
+    reportFailure(matrix, '减弱动效项目进入异常 ' + JSON.stringify(reducedProjectCheck));
+  }
+  await page.locator('[data-command="toggle-assistant"]').click();
+  await page.locator('#project-assistant').waitFor({ state: 'visible', timeout: 5000 });
+  await assertAssistantPanel(page, matrix, spec);
+  await page.evaluate(() => {
+    document.querySelector('#content .project-tabs a[data-tab-key="outline"]')?.click();
+  });
+  await page.locator('#content .outline-board').waitFor({ timeout: 10000 });
+  const reducedTabCheck = await page.evaluate(() => {
+    const tabs = document.querySelector('#content .project-tabs');
+    return {
+      animate: tabs?.dataset.indicatorAnimate || '',
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  if (reducedTabCheck.animate || reducedTabCheck.overflow > 1) {
+    reportFailure(matrix, '减弱动效页签切换异常 ' + JSON.stringify(reducedTabCheck));
+  }
+  await page.locator('#project-assistant [data-assistant-close]').click();
+  const reducedAssistantClosed = await page.evaluate(() => ({
+    hidden: Boolean(document.getElementById('project-assistant')?.hidden),
+    state: document.getElementById('project-assistant')?.dataset.assistantState || '',
+  }));
+  if (!reducedAssistantClosed.hidden || reducedAssistantClosed.state) {
+    reportFailure(matrix, '减弱动效 AI 助手应立即隐藏 ' + JSON.stringify(reducedAssistantClosed));
+  }
+
+  await page.evaluate(() => { location.hash = 'settings/appearance'; });
+  await page.locator('#content [data-motion-mode="auto"]').click();
+  await page.waitForFunction(expected => document.documentElement.dataset.motion === expected,
+    reducedMotionMode ? 'reduce' : 'standard', { timeout: 5000 });
+
+  await page.evaluate(() => {
+    window.__zhiyuFlipObserver?.disconnect();
+    delete window.__zhiyuFlipObserver;
+    delete window.__zhiyuFlipLog;
+  });
 }
 
 async function closeDialog(page, matrix, name) {
@@ -937,7 +1727,10 @@ async function auditMatrix(browser, spec) {
   const matrix = { ...spec, label: label.join('-') };
   console.log('审计矩阵: ' + matrix.label);
   const errors = [];
-  const context = await browser.newContext({ viewport: { width: spec.width, height: spec.height } });
+  const context = await browser.newContext({
+    viewport: { width: spec.width, height: spec.height },
+    reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference',
+  });
   const page = await context.newPage();
   page.on('console', message => {
     if (message.type() === 'error') errors.push('console: ' + message.text());
@@ -1043,6 +1836,9 @@ async function auditMatrix(browser, spec) {
       reportFailure(matrix, '删除项目: 勾选二次确认后提交按钮应可用');
     }
     await closeDialog(page, matrix, '删除项目');
+    if (!reducedMotionMode && spec.mode === 'light' && (spec.width === 412 || spec.width === 1280)) {
+      await auditBasicMotion(page, spec, matrix);
+    }
     await auditAppearance(page, spec, matrix);
   } catch (error) {
     reportFailure(matrix, '执行失败 ' + (error?.message || error));
@@ -1287,6 +2083,8 @@ async function readerPanelState(page, name) {
     return {
       hidden: panel.hidden,
       layout: screen?.dataset.panelLayout || '',
+      drawerEdge: panel.dataset.drawerEdge || '',
+      panelState: panel.dataset.panelState || '',
       role: panel.getAttribute('role') || '',
       modal: panel.getAttribute('aria-modal') || '',
       scrimVisible: Boolean(scrim && !scrim.hidden
@@ -1316,6 +2114,10 @@ function checkReaderPanel(state, matrix, label) {
     return false;
   }
   let ok = true;
+  if (!['left', 'right', 'bottom'].includes(state.drawerEdge)) {
+    reportFailure(matrix, label + ': 缺少有效的停靠边标记（' + state.drawerEdge + '）');
+    ok = false;
+  }
   if (!state.inside) {
     reportFailure(matrix, label + ': 面板超出视口 ' + JSON.stringify(state.rect));
     ok = false;
@@ -1708,6 +2510,27 @@ async function assertPdfSingle(page, matrix, spec) {
       + state.canvas.pageWidth + ' / ' + state.canvas.scrollWidth + '）');
   }
   await readerScreenshot(page, spec, 'pdf-single');
+  const pageTurnCount = await page.locator('.pdf-page').count();
+  if (pageTurnCount === 1) {
+    await page.locator('.reader-bottombar [data-turn="1"]').click().catch(() => {});
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 2 / 2 页'),
+    null, { timeout: 8000 }).catch(() => {});
+    await settle(page);
+    const turnResidual = await page.evaluate(() => ({
+      pages: document.querySelectorAll('.pdf-page').length,
+      turning: Boolean(document.querySelector('.reader-pdf-scroll')?.hasAttribute('data-pdf-turning')),
+      transform: document.querySelector('.pdf-page')?.style.transform || '',
+    }));
+    if (turnResidual.pages !== 1 || turnResidual.turning || turnResidual.transform) {
+      reportFailure(matrix, 'PDF 单页翻页后状态残留: ' + JSON.stringify(turnResidual));
+    }
+    await page.locator('.reader-bottombar [data-turn="-1"]').click().catch(() => {});
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-reader-page]')?.textContent || '').includes('第 1 / 2 页'),
+    null, { timeout: 8000 }).catch(() => {});
+    await settle(page);
+  }
 }
 
 async function assertFullscreen(page, matrix, spec) {
@@ -1868,12 +2691,20 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     await liveReader.waitForFunction(mode => document.documentElement.dataset.mode === mode, beforeMode,
       { timeout: 10000 }).catch(() => {});
     const liveBefore = await liveReader.evaluate(() => document.documentElement.dataset.mode || '');
+    const liveAnimBefore = await liveReader.evaluate(() =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
     const liveBeforeBg = await epubBackground(liveReader);
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
     await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 });
     await page.locator('[data-appearance="' + other + '"]').click();
+    await page.locator('#content [data-motion-mode="reduce"]').click();
     await liveReader.waitForFunction(mode => document.documentElement.dataset.mode === mode, other,
       { timeout: 8000 }).catch(() => {});
+    await liveReader.waitForFunction(() => document.documentElement.dataset.motion === 'reduce',
+      null, { timeout: 8000 }).catch(() => {});
+    await liveReader.waitForFunction(() =>
+      !document.querySelector('foliate-view')?.renderer?.hasAttribute('animated'),
+    null, { timeout: 8000 }).catch(() => {});
     await liveReader.waitForFunction(previous => {
       const view = document.querySelector('foliate-view');
       for (const { doc } of view?.renderer?.getContents?.() ?? []) {
@@ -1883,17 +2714,47 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
       return false;
     }, liveBeforeBg, { timeout: 8000 }).catch(() => {});
     const liveAfter = await liveReader.evaluate(() => document.documentElement.dataset.mode || '');
+    const liveMotionAfter = await liveReader.evaluate(() => document.documentElement.dataset.motion || '');
+    const liveAnimAfter = await liveReader.evaluate(() =>
+      Boolean(document.querySelector('foliate-view')?.renderer?.hasAttribute('animated')));
     const liveAfterBg = await epubBackground(liveReader);
     if (liveBefore !== beforeMode) {
       reportFailure(matrix, '实时主题: 阅读页初始模式异常（' + liveBefore + '）');
     }
+    if (reducedMotionMode) {
+      if (liveAnimBefore) {
+        reportFailure(matrix, '实时动效: 系统减弱动效下阅读页初始不应启用翻页动画');
+      }
+    } else if (!liveAnimBefore) {
+      reportFailure(matrix, '实时动效: 阅读页初始应启用翻页动画');
+    }
     if (liveAfter !== other) {
       reportFailure(matrix, '实时主题: 阅读页 data-mode 未同步（' + liveBefore + ' -> ' + liveAfter + '）');
+    }
+    if (liveMotionAfter !== 'reduce') {
+      reportFailure(matrix, '实时动效: 阅读页 data-motion 未同步（实际 ' + liveMotionAfter + '）');
+    }
+    if (liveAnimAfter) {
+      reportFailure(matrix, '实时动效: 减弱动效模式下电子书翻页动画未关闭');
+    }
+    if (await ensureReaderChrome(liveReader, matrix, '减弱动效阅读面板')) {
+      const reducedReaderPanel = await openReaderPanel(liveReader, 'nav', 'toc');
+      if (!reducedReaderPanel) {
+        reportFailure(matrix, '实时动效: 减弱动效模式下无法打开阅读导航面板');
+      } else {
+        const reducedNavState = await readerPanelState(liveReader, 'nav');
+        checkReaderPanel(reducedNavState, matrix, '减弱动效阅读面板');
+        const reducedReaderOverflow = await liveReader.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        if (reducedReaderOverflow > 1) {
+          reportFailure(matrix, '实时动效: 减弱动效阅读面板打开时横向溢出 ' + reducedReaderOverflow + 'px');
+        }
+        await closeReaderPanel(liveReader, 'nav', matrix, { via: 'button' });
+      }
     }
     if (!liveBeforeBg || !liveAfterBg || liveAfterBg === liveBeforeBg) {
       reportFailure(matrix, '实时主题: EPUB iframe 背景未刷新（' + liveBeforeBg + ' -> ' + liveAfterBg + '）');
     } else {
-      console.log('实时主题同步通过: ' + matrix.label + '（' + beforeMode + ' -> ' + other + '）');
+      console.log('实时主题同步通过: ' + matrix.label + '（' + beforeMode + ' -> ' + other + '，动效已同步）');
     }
   } finally {
     await liveReader.close().catch(() => {});
@@ -1901,6 +2762,7 @@ async function assertLiveThemeSync(page, context, spec, matrix, epubId) {
     await page.evaluate(() => { location.hash = 'settings/appearance'; });
     await page.locator('#content [data-appearance]').first().waitFor({ timeout: 15000 }).catch(() => {});
     await page.locator('[data-appearance="' + spec.mode + '"]').click().catch(() => {});
+    await page.locator('#content [data-motion-mode="auto"]').click().catch(() => {});
   }
 }
 
@@ -1936,7 +2798,10 @@ async function auditReaderMatrix(browser, spec) {
   const matrix = { ...spec, label: [spec.ui, spec.mode, spec.width, 'reader'].join('-') };
   const errors = [];
   let expectingReaderError = false;
-  const context = await browser.newContext({ viewport: { width: spec.width, height: spec.height } });
+  const context = await browser.newContext({
+    viewport: { width: spec.width, height: spec.height },
+    reducedMotion: reducedMotionMode ? 'reduce' : 'no-preference',
+  });
   const page = await context.newPage();
   page.on('console', message => {
     if (message.type() === 'error' && !expectingReaderError) errors.push('console: ' + message.text());
