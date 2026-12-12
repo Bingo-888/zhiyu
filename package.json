@@ -13,9 +13,9 @@
   },
   "scripts": {
     "typecheck": "turbo run typecheck",
-    "build:web": "turbo run build --filter=@zhiyu/web",
-    "build:android": "turbo run build:android --env-mode=loose --filter=@zhiyu/native",
-    "build:windows": "turbo run build:windows --env-mode=loose --filter=@zhiyu/native",
+    "build:web": "pnpm typecheck && turbo run build --filter=@zhiyu/web",
+    "build:android": "pnpm typecheck && turbo run build:android --env-mode=loose --filter=@zhiyu/native",
+    "build:windows": "pnpm typecheck && turbo run build:windows --env-mode=loose --filter=@zhiyu/native",
     "dev:web": "turbo run dev --filter=@zhiyu/web",
     "dev": "vite --host 127.0.0.1",
     "test": "node --test tests/*.test.js",

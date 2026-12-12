@@ -25,7 +25,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build:web
       - run: pnpm exec playwright-core install --with-deps chromium
@@ -54,7 +53,6 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
       - name: 准备 Android SDK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
@@ -83,7 +81,7 @@ jobs:
 
   windows:
     name: Windows · React Native Windows
-    runs-on: windows-2025
+    runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -93,7 +91,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
       - run: pnpm build:windows
       - name: Windows 冒烟
         shell: pwsh

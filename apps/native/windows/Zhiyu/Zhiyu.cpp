@@ -9,24 +9,62 @@
 #include "NativeModules.h"
 #include <string>
 #include <string_view>
+#include <winrt/Windows.Data.Json.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 #pragma comment(lib, "advapi32.lib")
 
 namespace {
 constexpr wchar_t appearanceKey[] = L"Software\\Zhiyu";
 constexpr wchar_t appearanceValue[] = L"Appearance";
+using winrt::Windows::UI::ViewManagement::UIColorType;
+using winrt::Windows::UI::ViewManagement::UISettings;
+
+std::wstring readAppearance() {
+  wchar_t value[512]{};
+  DWORD size = sizeof(value);
+  if (RegGetValueW(HKEY_CURRENT_USER, appearanceKey, appearanceValue, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS) {
+    return {};
+  }
+  return value;
+}
+
+bool usesDarkTheme(UISettings const &settings) {
+  const auto color = settings.GetColorValue(UIColorType::Foreground);
+  return (2 * color.R + 5 * color.G + color.B) > 8 * 128;
+}
+
+winrt::Windows::UI::Color startupBackground() {
+  using namespace winrt::Windows::Data::Json;
+  JsonObject saved{nullptr};
+  const auto value = readAppearance();
+  JsonObject::TryParse(value, saved);
+  const auto readOption = [&](winrt::hstring const &key) -> winrt::hstring {
+    if (!saved || !saved.HasKey(key)) return {};
+    const auto option = saved.GetNamedValue(key);
+    return option.ValueType() == JsonValueType::String ? option.GetString() : winrt::hstring{};
+  };
+  const auto theme = readOption(L"theme");
+  const bool dark = theme == L"dark" || (theme != L"light" && usesDarkTheme(UISettings()));
+  const bool md3 = readOption(L"style") == L"md3";
+  using winrt::Windows::UI::Color;
+  if (md3) return dark ? Color{255, 0x10, 0x15, 0x10} : Color{255, 0xf5, 0xfb, 0xf5};
+  return dark ? Color{255, 0x20, 0x20, 0x20} : Color{255, 0xf3, 0xf3, 0xf3};
+}
 }
 
 REACT_MODULE(ZhiyuAppearance, L"NativeZhiyuAppearance")
 struct ZhiyuAppearance {
+  REACT_INIT(initialize)
+  void initialize(winrt::Microsoft::ReactNative::ReactContext const &context) noexcept {
+    colorChange_ = uiSettings_.ColorValuesChanged(winrt::auto_revoke, [context](auto const &, auto const &) noexcept {
+      context.EmitJSEvent(L"RCTDeviceEventEmitter", L"zhiyuSystemThemeChanged");
+    });
+  }
+
   REACT_SYNC_METHOD(getAppearance)
   std::string getAppearance() noexcept {
-    wchar_t value[512]{};
-    DWORD size = sizeof(value);
-    if (RegGetValueW(HKEY_CURRENT_USER, appearanceKey, appearanceValue, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS) {
-      return {};
-    }
-    return winrt::to_string(std::wstring_view{value});
+    return winrt::to_string(std::wstring_view{readAppearance()});
   }
 
   REACT_SYNC_METHOD(setAppearance)
@@ -35,6 +73,15 @@ struct ZhiyuAppearance {
     const auto size = static_cast<DWORD>((encoded.size() + 1) * sizeof(wchar_t));
     return RegSetKeyValueW(HKEY_CURRENT_USER, appearanceKey, appearanceValue, REG_SZ, encoded.c_str(), size) == ERROR_SUCCESS;
   }
+
+  REACT_SYNC_METHOD(getSystemTheme)
+  std::string getSystemTheme() noexcept {
+    return usesDarkTheme(uiSettings_) ? "dark" : "light";
+  }
+
+ private:
+  UISettings uiSettings_;
+  UISettings::ColorValuesChanged_revoker colorChange_;
 };
 
 // A PackageProvider containing any turbo modules you define within this app project
@@ -104,6 +151,10 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   auto appWindow{reactNativeWin32App.AppWindow()};
   appWindow.Title(L"\u77e5\u5c7f");
   appWindow.Resize({1000, 720});
+  const auto island = reactNativeWin32App.ReactNativeWindow().ReactNativeIsland();
+  if (const auto root = island.RootVisual().try_as<winrt::Microsoft::UI::Composition::SpriteVisual>()) {
+    root.Brush(island.Compositor().CreateColorBrush(startupBackground()));
+  }
 
   // Get the ReactViewOptions so we can set the initial RN component to load
   auto viewOptions{reactNativeWin32App.ReactViewOptions()};

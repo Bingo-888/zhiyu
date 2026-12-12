@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { appearanceKeys, appearanceOptions, appearanceValue, defaultAppearance, readAppearance, type Appearance } from '@zhiyu/appearance';
 import NativeAppearance from '../specs/NativeZhiyuAppearance';
 import { Insets } from './insets';
+import { useSystemTheme } from './system-theme';
 
 const defaults = defaultAppearance(Platform.OS === 'android' ? 'md3' : 'winui');
 const pages = ['项目', '设置'] as const;
@@ -24,10 +25,10 @@ export function App() {
   const [systemReduced, setSystemReduced] = useState(true);
   const [saveError, setSaveError] = useState(false);
   const opacity = useRef(new Animated.Value(1)).current;
-  const systemTheme = useColorScheme();
+  const systemTheme = useSystemTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 600;
-  const theme = appearance.theme === 'system' ? (systemTheme === 'dark' ? 'dark' : 'light') : appearance.theme;
+  const theme = appearance.theme === 'system' ? systemTheme : appearance.theme;
   const colors = palettes[appearance.style][theme];
   const md3 = appearance.style === 'md3';
   const duration = appearance.motion === 'reduced' || systemReduced ? 0 : 140;

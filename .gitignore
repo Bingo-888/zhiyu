@@ -13,5 +13,7 @@ android/.gradle/
 android/local.properties
 apps/native/android/**/build/
 apps/native/android/**/.cxx/
+apps/native/android/.gradle/
+apps/native/android/local.properties
 
 .slim/deepwork/

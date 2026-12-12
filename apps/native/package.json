@@ -3,9 +3,9 @@
   "version": "0.6.0",
   "private": true,
   "scripts": {
-    "start": "react-native start",
-    "android": "react-native run-android",
-    "windows": "react-native run-windows",
+    "start": "pnpm --dir ../.. typecheck && react-native start",
+    "android": "pnpm --dir ../.. typecheck && react-native run-android",
+    "windows": "pnpm --dir ../.. typecheck && react-native run-windows",
     "build:android": "node ../../scripts/build-native-android.mjs",
     "build:windows": "react-native run-windows --release --bundle --no-packager --no-deploy --no-launch --arch x64",
     "typecheck": "tsrs -p tsconfig.json --noEmit"

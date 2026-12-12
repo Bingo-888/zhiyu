@@ -1,6 +1,12 @@
 pluginManagement { includeBuild("../../../node_modules/@react-native/gradle-plugin") }
 plugins { id("com.facebook.react.settings") }
-extensions.configure(com.facebook.react.ReactSettingsExtension){ ex -> ex.autolinkLibrariesFromCommand() }
+extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
+    ex.autolinkLibrariesFromCommand(
+        ["node", file("../../../node_modules/react-native/cli.js").absolutePath, "config"],
+        file(".."),
+        files("../package.json", "../react-native.config.js", "../../../pnpm-lock.yaml")
+    )
+}
 rootProject.name = 'Zhiyu'
 include ':app'
 includeBuild('../../../node_modules/@react-native/gradle-plugin')
