@@ -4,10 +4,12 @@ apply plugin: "com.facebook.react"
 
 react {
     def workspaceModules = rootProject.file("../../../node_modules")
+    def hermesBinary = System.getProperty("os.name").startsWith("Windows") ? "hermesc.exe" : "hermesc"
     reactNativeDir = new File(workspaceModules, "react-native")
     codegenDir = new File(workspaceModules, "@react-native/codegen")
     cliFile = new File(workspaceModules, "react-native/cli.js")
     entryFile = rootProject.file("../index.ts")
+    hermesCommand = new File(workspaceModules, "hermes-compiler/hermesc/%OS-BIN%/${hermesBinary}").absolutePath
     autolinkLibrariesWithApp()
 }
 

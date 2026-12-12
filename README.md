@@ -25,7 +25,9 @@ pnpm dev:web
 | Android | `pnpm build:android` | `apps/native/android/app/build/outputs/apk/release/app-release.apk`，使用调试签名，可直接安装到模拟器 |
 | Windows | `pnpm build:windows` | `apps/native/windows/bin/x64/Release/Zhiyu.exe`，从完整输出目录运行 |
 
-Android 构建需要 JDK 17、SDK Platform 36、Build Tools 36.0.0、NDK 27.1.12297006 和 CMake 3.22.1。Windows 构建需要 Visual Studio 2026 18.6 或更高的 18.x 版本、C++ 桌面开发工具（v145）以及 Windows SDK。三端的构建与启动冒烟由 GitHub Actions 执行。
+Android 构建需要 JDK 17、SDK Platform 36、Build Tools 35.0.0 和 36.0.0、NDK 27.1.12297006 及 CMake 3.22.1。Windows 构建需要 Visual Studio 2026 18.6 或更高的 18.x 版本、C++ 桌面开发工具（v145）以及 Windows SDK。三端的构建与启动冒烟由 GitHub Actions 执行。
+
+在 Windows 上构建 Android 时，请通过仅含 ASCII 字符的路径访问仓库、SDK 和 Gradle 缓存。Android NDK 的 Prefab 会通过批处理调用原生工具。
 
 ## 0.5.2 旧版开发与打包
 

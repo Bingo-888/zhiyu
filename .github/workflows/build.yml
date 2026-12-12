@@ -56,7 +56,7 @@ jobs:
       - name: 准备 Android SDK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+            'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
       - run: pnpm build:android
         env:
           ZHIYU_ANDROID_ARCHITECTURES: arm64-v8a,x86_64
