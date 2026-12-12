@@ -1,5 +1,12 @@
 import { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
-import { deleteOrphanRecords, inspectOrphans, readStorageSummary } from './orphans.js';
+import {
+  deleteOrphanRecords,
+  inspectOrphans,
+  PROJECT_CHILD_TABLE_SPECS,
+  readScopedChildCounts,
+  readStorageSummary,
+  THUMB_PREFIX,
+} from './orphans.js';
 import {
   generateId,
   normalizePermissionMode,
@@ -30,87 +37,6 @@ export interface CreateProjectInput {
   id?: string;
   title: string;
   permissionMode?: PermissionMode;
-}
-
-const PROJECT_CHILD_TABLES = [
-  'annotations',
-  'messages',
-  'conversations',
-  'quiz_submissions',
-  'quiz_questions',
-  'quizzes',
-  'cards',
-  'decks',
-  'task_points',
-  'sources',
-  'chapters',
-] as const;
-
-const THUMB_PREFIX = 'thumb:';
-
-async function countWhere(
-  executor: SqlQueryExecutor,
-  table: string,
-  column: string,
-  value: string,
-): Promise<number> {
-  const row = await executor.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = ?`,
-    [value],
-  );
-  return Number(row?.count) || 0;
-}
-
-async function readProjectChildCounts(
-  executor: SqlQueryExecutor,
-  projectId: string,
-): Promise<ProjectChildCounts> {
-  const [
-    sources,
-    chapters,
-    taskPoints,
-    decks,
-    cards,
-    quizzes,
-    questions,
-    submissionCount,
-    attemptRow,
-    conversations,
-    messages,
-    annotations,
-  ] = await Promise.all([
-    countWhere(executor, 'sources', 'project_id', projectId),
-    countWhere(executor, 'chapters', 'project_id', projectId),
-    countWhere(executor, 'task_points', 'project_id', projectId),
-    countWhere(executor, 'decks', 'project_id', projectId),
-    countWhere(executor, 'cards', 'project_id', projectId),
-    countWhere(executor, 'quizzes', 'project_id', projectId),
-    countWhere(executor, 'quiz_questions', 'project_id', projectId),
-    countWhere(executor, 'quiz_submissions', 'project_id', projectId),
-    executor.get<{ total: number }>(
-      'SELECT COALESCE(SUM(attempt_count), 0) AS total FROM quizzes WHERE project_id = ?',
-      [projectId],
-    ),
-    countWhere(executor, 'conversations', 'project_id', projectId),
-    countWhere(executor, 'messages', 'project_id', projectId),
-    countWhere(executor, 'annotations', 'project_id', projectId),
-  ]);
-
-  const attempts = Math.max(Number(attemptRow?.total) || 0, submissionCount);
-
-  return {
-    sources,
-    chapters,
-    taskPoints,
-    decks,
-    cards,
-    quizzes,
-    questions,
-    attempts,
-    conversations,
-    messages,
-    annotations,
-  };
 }
 
 function sumCounts(counts: ProjectChildCounts): number {
@@ -221,7 +147,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
 
     async getProjectDeletionSummary(rawId: string): Promise<ProjectDeletionSummary> {
       const project = await requireProject(db, rawId);
-      const counts = await readProjectChildCounts(db, project.id);
+      const counts = await readScopedChildCounts(db, project.id);
       return {
         project,
         counts,
@@ -232,7 +158,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
     async deleteProject(rawId: string): Promise<ProjectDeletionSummary> {
       const result = await db.transaction(async (tx) => {
         const project = await requireProject(tx, rawId);
-        const counts = await readProjectChildCounts(tx, project.id);
+        const counts = await readScopedChildCounts(tx, project.id);
         const sourceRows = await tx.all<{ id: string }>(
           'SELECT id FROM sources WHERE project_id = ?',
           [project.id],
@@ -247,7 +173,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
           );
         }
 
-        for (const table of PROJECT_CHILD_TABLES) {
+        for (const { table } of PROJECT_CHILD_TABLE_SPECS) {
           await tx.run(`DELETE FROM ${table} WHERE project_id = ?`, [project.id]);
         }
 

@@ -125,6 +125,7 @@ try:
         find(option, checked=True)
 
     find_with_scroll('本地存储')
+    find_with_scroll('资料与封面：0 份资料 · 0 张封面 · 0 B')
     find_with_scroll('学习记录：1 个项目 · 0 个章节 · 0 个任务点')
     find_with_scroll('没有发现已删除项目遗留的数据。')
 

@@ -1,4 +1,3 @@
-import { NativeModules } from 'react-native';
 import { connect, getDbPath, type BindParams } from '@tursodatabase/sync-react-native';
 import {
   adaptTursoDatabase,
@@ -8,39 +7,28 @@ import {
   type ProjectRepository,
   type TursoLikeDatabase,
 } from '@zhiyu/storage';
+import NativeZhiyuFiles from '../specs/NativeZhiyuFiles';
 
 const DB_FILENAME = 'zhiyu.db';
-
-interface NativeZhiyuFilesModule {
-  getDatabaseSizeBytes(dbFilename: string): Promise<number>;
-  listFiles(): Promise<string>;
-  deleteFiles(keysJson: string): Promise<boolean>;
-}
-
-const nativeFiles = NativeModules.NativeZhiyuFiles as NativeZhiyuFilesModule | undefined;
 
 function createNativeFileStore(): FileStoreAdapter {
   return {
     async listFiles(): Promise<FileEntry[]> {
-      if (!nativeFiles) return [];
-      const raw = await nativeFiles.listFiles();
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter((item): item is { key: string; size: number } =>
-          Boolean(item && typeof (item as { key?: unknown }).key === 'string'),
-        )
+      if (!NativeZhiyuFiles) return [];
+      const entries = await NativeZhiyuFiles.listFiles();
+      return entries
+        .filter((item) => item && typeof item.key === 'string')
         .map((item) => ({ key: item.key, size: Number(item.size) || 0 }));
     },
 
     async deleteFiles(keys: string[]): Promise<void> {
-      if (!nativeFiles || keys.length === 0) return;
-      await nativeFiles.deleteFiles(JSON.stringify(keys));
+      if (!NativeZhiyuFiles || keys.length === 0) return;
+      await NativeZhiyuFiles.deleteFiles(keys);
     },
 
     async databaseSizeBytes(): Promise<number> {
-      if (!nativeFiles) return 0;
-      return Number(await nativeFiles.getDatabaseSizeBytes(DB_FILENAME)) || 0;
+      if (!NativeZhiyuFiles) return 0;
+      return Number(await NativeZhiyuFiles.getDatabaseSizeBytes(DB_FILENAME)) || 0;
     },
   };
 }

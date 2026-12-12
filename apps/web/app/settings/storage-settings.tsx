@@ -1,23 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatStorageBytes, type StorageOrphans, type StorageSummary } from '@zhiyu/storage';
+import {
+  formatStorageBytes,
+  ORPHAN_CATEGORY_LABELS,
+  type StorageSummary,
+} from '@zhiyu/storage';
 import { getWebRepository } from '../lib/storage';
-
-const ORPHAN_LABELS: ReadonlyArray<readonly [keyof StorageOrphans['counts'], string]> = [
-  ['sources', '资料'],
-  ['chapters', '章节'],
-  ['taskPoints', '任务点'],
-  ['decks', '牌组'],
-  ['cards', '卡片'],
-  ['quizzes', '测验'],
-  ['quizQuestions', '题目'],
-  ['quizSubmissions', '作答记录'],
-  ['conversations', '对话'],
-  ['messages', '消息'],
-  ['annotations', '标注'],
-  ['files', '文件'],
-];
 
 export function StorageSettings() {
   const [summary, setSummary] = useState<StorageSummary | null>(null);
@@ -26,19 +15,29 @@ export function StorageSettings() {
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const mountedRef = useRef(true);
 
-  const refreshSummary = useCallback(async () => {
+  const refreshSummary = useCallback(async (isActive: () => boolean = () => mountedRef.current) => {
     try {
       const repo = await getWebRepository();
-      setSummary(await repo.getStorageSummary());
+      const nextSummary = await repo.getStorageSummary();
+      if (!isActive()) return;
+      setSummary(nextSummary);
       setError('');
     } catch (err) {
+      if (!isActive()) return;
       setError(err instanceof Error ? err.message : '无法读取本地存储用量');
     }
   }, []);
 
   useEffect(() => {
-    void refreshSummary();
+    mountedRef.current = true;
+    let active = true;
+    void refreshSummary(() => active);
+    return () => {
+      active = false;
+      mountedRef.current = false;
+    };
   }, [refreshSummary]);
 
   useEffect(() => {
@@ -57,19 +56,22 @@ export function StorageSettings() {
     try {
       const repo = await getWebRepository();
       const result = await repo.cleanupOrphans();
-      setSummary(await repo.getStorageSummary());
+      const nextSummary = await repo.getStorageSummary();
+      if (!mountedRef.current) return;
+      setSummary(nextSummary);
       setConfirmOpen(false);
       setStatusMessage(`已清理 ${result.orphans.total} 项残留数据`);
       setError('');
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : '清理残留数据失败');
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
   const orphanItems = summary
-    ? ORPHAN_LABELS.filter(([key]) => summary.orphans.counts[key] > 0)
+    ? ORPHAN_CATEGORY_LABELS.filter(([key]) => summary.orphans.counts[key] > 0)
     : [];
 
   return (

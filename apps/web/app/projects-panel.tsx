@@ -2,38 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  formatProjectDeletionLines,
   MAX_PROJECT_TITLE_LENGTH,
+  PERMISSION_MODE_LABELS,
   validateProjectTitle,
   type Project,
   type ProjectDeletionSummary,
 } from '@zhiyu/storage';
 import { getWebRepository } from './lib/storage';
 
-const PERMISSION_LABELS: Record<Project['permissionMode'], string> = {
-  confirm: '逐次确认',
-  review: '自动审核',
-  trust: '完全信任',
-};
-
 type DialogState =
   | { kind: 'closed' }
   | { kind: 'create'; title: string; error: string }
   | { kind: 'rename'; project: Project; title: string; error: string }
   | { kind: 'delete'; summary: ProjectDeletionSummary; acknowledged: boolean; error: string };
-
-function formatDeletionLines(summary: ProjectDeletionSummary): string[] {
-  const { counts } = summary;
-  return [
-    counts.sources ? `资料 ${counts.sources} 份（含本地文件与封面）` : '',
-    counts.chapters || counts.taskPoints ? `章节 ${counts.chapters} 个 · 任务点 ${counts.taskPoints} 个` : '',
-    counts.decks || counts.cards ? `牌组 ${counts.decks} 个 · 卡片 ${counts.cards} 张` : '',
-    counts.quizzes || counts.questions || counts.attempts
-      ? `测验 ${counts.quizzes} 个 · 题目 ${counts.questions} 道 · 作答 ${counts.attempts} 次`
-      : '',
-    counts.conversations || counts.messages ? `对话 ${counts.conversations} 条 · 消息 ${counts.messages} 条` : '',
-    counts.annotations ? `标注 ${counts.annotations} 条` : '',
-  ].filter(Boolean);
-}
 
 export function ProjectsPanel() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -43,22 +25,31 @@ export function ProjectsPanel() {
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogState>({ kind: 'closed' });
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const mountedRef = useRef(true);
 
-  const loadProjects = useCallback(async () => {
+  const loadProjects = useCallback(async (isActive: () => boolean = () => mountedRef.current) => {
     try {
       const repo = await getWebRepository();
       const list = await repo.listProjects();
+      if (!isActive()) return;
       setProjects(list);
       setLoadError('');
     } catch (error) {
+      if (!isActive()) return;
       setLoadError(error instanceof Error ? error.message : '无法加载本地项目');
     } finally {
-      setReady(true);
+      if (isActive()) setReady(true);
     }
   }, []);
 
   useEffect(() => {
-    void loadProjects();
+    mountedRef.current = true;
+    let active = true;
+    void loadProjects(() => active);
+    return () => {
+      active = false;
+      mountedRef.current = false;
+    };
   }, [loadProjects]);
 
   useEffect(() => {
@@ -91,8 +82,10 @@ export function ProjectsPanel() {
     try {
       const repo = await getWebRepository();
       const summary = await repo.getProjectDeletionSummary(project.id);
+      if (!mountedRef.current) return;
       setDialog({ kind: 'delete', summary, acknowledged: false, error: '' });
     } catch (error) {
+      if (!mountedRef.current) return;
       setLoadError(error instanceof Error ? error.message : '无法读取项目关联数据');
     }
   }
@@ -113,17 +106,22 @@ export function ProjectsPanel() {
         const repo = await getWebRepository();
         if (dialog.kind === 'create') {
           await repo.createProject({ title: checked.title });
+          if (!mountedRef.current) return;
           setStatusMessage('已创建项目');
         } else {
           await repo.renameProject(dialog.project.id, checked.title);
+          if (!mountedRef.current) return;
           setStatusMessage('已重命名项目');
         }
-        setProjects(await repo.listProjects());
+        const nextProjects = await repo.listProjects();
+        if (!mountedRef.current) return;
+        setProjects(nextProjects);
         setDialog({ kind: 'closed' });
       } catch (error) {
+        if (!mountedRef.current) return;
         setDialog({ ...dialog, error: error instanceof Error ? error.message : '保存项目失败' });
       } finally {
-        setBusy(false);
+        if (mountedRef.current) setBusy(false);
       }
       return;
     }
@@ -137,18 +135,21 @@ export function ProjectsPanel() {
       try {
         const repo = await getWebRepository();
         await repo.deleteProject(dialog.summary.project.id);
-        setProjects(await repo.listProjects());
+        const nextProjects = await repo.listProjects();
+        if (!mountedRef.current) return;
+        setProjects(nextProjects);
         setStatusMessage('已删除项目');
         setDialog({ kind: 'closed' });
       } catch (error) {
+        if (!mountedRef.current) return;
         setDialog({ ...dialog, error: error instanceof Error ? error.message : '删除项目失败' });
       } finally {
-        setBusy(false);
+        if (mountedRef.current) setBusy(false);
       }
     }
   }
 
-  const deletionLines = dialog.kind === 'delete' ? formatDeletionLines(dialog.summary) : [];
+  const deletionLines = dialog.kind === 'delete' ? formatProjectDeletionLines(dialog.summary) : [];
 
   return (
     <>
@@ -188,7 +189,7 @@ export function ProjectsPanel() {
             <article key={project.id} className="surface project-card" role="listitem">
               <div className="project-card-body">
                 <h2>{project.title}</h2>
-                <p className="muted smaller">AI 权限模式：{PERMISSION_LABELS[project.permissionMode]}</p>
+                <p className="muted smaller">AI 权限模式：{PERMISSION_MODE_LABELS[project.permissionMode]}</p>
               </div>
               <div className="card-actions">
                 <button

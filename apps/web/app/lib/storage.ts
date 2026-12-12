@@ -23,8 +23,11 @@ async function getSubdir(
 ): Promise<FileSystemDirectoryHandle | null> {
   try {
     return await parent.getDirectoryHandle(name, { create });
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -33,8 +36,26 @@ async function readOpfsFileSize(dir: FileSystemDirectoryHandle, name: string): P
     const handle = await dir.getFileHandle(name);
     const file = await handle.getFile();
     return file.size;
-  } catch {
-    return 0;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') {
+      return 0;
+    }
+    throw error;
+  }
+}
+
+async function removeEntryIfExists(
+  dir: FileSystemDirectoryHandle | null,
+  name: string,
+): Promise<void> {
+  if (!dir) return;
+  try {
+    await dir.removeEntry(name);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') {
+      return;
+    }
+    throw error;
   }
 }
 
@@ -53,15 +74,15 @@ async function collectDirFiles(
 }
 
 function createOpfsFileStore(): FileStoreAdapter {
-  async function getFilesRoot(create: boolean): Promise<FileSystemDirectoryHandle | null> {
+  async function getFilesRoot(): Promise<FileSystemDirectoryHandle | null> {
     if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return null;
     const opfsRoot = await navigator.storage.getDirectory();
-    return getSubdir(opfsRoot, FILES_DIR, create);
+    return getSubdir(opfsRoot, FILES_DIR, false);
   }
 
   return {
     async listFiles(): Promise<FileEntry[]> {
-      const filesRoot = await getFilesRoot(false);
+      const filesRoot = await getFilesRoot();
       if (!filesRoot) return [];
       const entries: FileEntry[] = [];
       const iterable = filesRoot as unknown as AsyncIterable<[string, FileSystemHandle]>;
@@ -81,22 +102,18 @@ function createOpfsFileStore(): FileStoreAdapter {
     },
 
     async deleteFiles(keys: string[]): Promise<void> {
-      const filesRoot = await getFilesRoot(false);
+      const filesRoot = await getFilesRoot();
       if (!filesRoot) return;
       const sourcesDir = await getSubdir(filesRoot, SOURCES_DIR, false);
       const coversDir = await getSubdir(filesRoot, COVERS_DIR, false);
 
       for (const key of keys) {
-        try {
-          if (key.startsWith(THUMB_PREFIX)) {
-            await coversDir?.removeEntry(key.slice(THUMB_PREFIX.length));
-          } else if (key.startsWith(EXTRA_PREFIX)) {
-            await filesRoot.removeEntry(key.slice(EXTRA_PREFIX.length));
-          } else {
-            await sourcesDir?.removeEntry(key);
-          }
-        } catch {
-          // 忽略已不存在的文件
+        if (key.startsWith(THUMB_PREFIX)) {
+          await removeEntryIfExists(coversDir, key.slice(THUMB_PREFIX.length));
+        } else if (key.startsWith(EXTRA_PREFIX)) {
+          await removeEntryIfExists(filesRoot, key.slice(EXTRA_PREFIX.length));
+        } else {
+          await removeEntryIfExists(sourcesDir, key);
         }
       }
     },

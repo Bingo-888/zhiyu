@@ -1,16 +1,15 @@
 package org.zhiyu.study
 
 import com.facebook.react.BaseReactPackage
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReactContextBaseJavaModule
-import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 private const val FILES_MODULE_NAME = "NativeZhiyuFiles"
 private const val FILES_ROOT = "zhiyu-files"
@@ -20,21 +19,20 @@ private const val THUMB_PREFIX = "thumb:"
 private const val EXTRA_PREFIX = "extra:"
 
 class FilesPackage : BaseReactPackage() {
-  override fun getModule(name: String, context: ReactApplicationContext): NativeModule? =
-    if (name == FILES_MODULE_NAME) FilesModule(context) else null
+  override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
+    if (name == FILES_MODULE_NAME) FilesModule(reactContext) else null
 
   override fun getReactModuleInfoProvider() = ReactModuleInfoProvider {
     mapOf(FILES_MODULE_NAME to ReactModuleInfo(FILES_MODULE_NAME, FilesModule::class.java.name, false, false, false, true))
   }
 }
 
-private class FilesModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSpec(context) {
   override fun getName() = FILES_MODULE_NAME
 
   private fun filesRoot(): File = File(reactApplicationContext.filesDir, FILES_ROOT)
 
-  @ReactMethod
-  fun getDatabaseSizeBytes(dbFilename: String, promise: Promise) {
+  override fun getDatabaseSizeBytes(dbFilename: String, promise: Promise) {
     try {
       val mainDb = reactApplicationContext.getDatabasePath(dbFilename)
       val candidates = listOf(
@@ -49,51 +47,52 @@ private class FilesModule(context: ReactApplicationContext) : ReactContextBaseJa
     }
   }
 
-  @ReactMethod
-  fun listFiles(promise: Promise) {
+  override fun listFiles(promise: Promise) {
     try {
       val root = filesRoot()
-      val array = JSONArray()
+      val result = Arguments.createArray()
+      fun pushEntry(key: String, size: Long) {
+        val map = Arguments.createMap()
+        map.putString("key", key)
+        map.putDouble("size", size.toDouble())
+        result.pushMap(map)
+      }
       if (root.exists() && root.isDirectory) {
         root.listFiles()?.forEach { entry ->
           when {
-            entry.isFile -> {
-              array.put(JSONObject().put("key", "$EXTRA_PREFIX${entry.name}").put("size", entry.length()))
-            }
+            entry.isFile -> pushEntry("$EXTRA_PREFIX${entry.name}", entry.length())
             entry.isDirectory && entry.name == SOURCES_DIR -> {
               entry.listFiles()?.filter { it.isFile }?.forEach { file ->
-                array.put(JSONObject().put("key", file.name).put("size", file.length()))
+                pushEntry(file.name, file.length())
               }
             }
             entry.isDirectory && entry.name == COVERS_DIR -> {
               entry.listFiles()?.filter { it.isFile }?.forEach { file ->
-                array.put(JSONObject().put("key", "$THUMB_PREFIX${file.name}").put("size", file.length()))
+                pushEntry("$THUMB_PREFIX${file.name}", file.length())
               }
             }
           }
         }
       }
-      promise.resolve(array.toString())
+      promise.resolve(result)
     } catch (e: Exception) {
       promise.reject("LIST_FILES_ERROR", e.message, e)
     }
   }
 
-  @ReactMethod
-  fun deleteFiles(keysJson: String, promise: Promise) {
+  override fun deleteFiles(keys: ReadableArray, promise: Promise) {
     try {
       val root = filesRoot()
-      val keys = JSONArray(keysJson)
-      for (i in 0 until keys.length()) {
-        val key = keys.optString(i, "")
+      for (i in 0 until keys.size()) {
+        val key = keys.getString(i) ?: continue
         if (key.isEmpty()) continue
         val target = when {
           key.startsWith(THUMB_PREFIX) -> File(File(root, COVERS_DIR), key.removePrefix(THUMB_PREFIX))
           key.startsWith(EXTRA_PREFIX) -> File(root, key.removePrefix(EXTRA_PREFIX))
           else -> File(File(root, SOURCES_DIR), key)
         }
-        if (target.exists() && target.isFile) {
-          target.delete()
+        if (target.exists() && target.isFile && !target.delete()) {
+          throw IOException("无法删除本地文件：${target.name}")
         }
       }
       promise.resolve(true)

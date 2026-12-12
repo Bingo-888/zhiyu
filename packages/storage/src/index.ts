@@ -1,7 +1,12 @@
 export * from './types.js';
 export { adaptTursoDatabase, type TursoLikeDatabase, type TursoLikeExecutor } from './sql.js';
 export { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
-export { formatStorageBytes } from './format.js';
+export {
+  formatProjectDeletionLines,
+  formatStorageBytes,
+  ORPHAN_CATEGORY_LABELS,
+  PERMISSION_MODE_LABELS,
+} from './format.js';
 export {
   DEFAULT_PERMISSION_MODE,
   MAX_PROJECT_TITLE_LENGTH,
