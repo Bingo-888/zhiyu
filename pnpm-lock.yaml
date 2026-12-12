@@ -67,9 +67,15 @@ importers:
 
   apps/native:
     dependencies:
+      '@tursodatabase/sync-react-native':
+        specifier: 0.8.4
+        version: 0.8.4(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       '@zhiyu/appearance':
         specifier: workspace:*
         version: link:../../packages/appearance
+      '@zhiyu/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       react:
         specifier: 19.2.3
         version: 19.2.3
@@ -110,9 +116,15 @@ importers:
 
   apps/web:
     dependencies:
+      '@tursodatabase/database-wasm':
+        specifier: 0.8.4
+        version: 0.8.4
       '@zhiyu/appearance':
         specifier: workspace:*
         version: link:../../packages/appearance
+      '@zhiyu/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       next:
         specifier: 16.5.1
         version: 16.5.1(@babel/core@7.29.17(supports-color@8.1.1))(@types/node@24.19.5)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -137,6 +149,12 @@ importers:
         version: 5.9.3
 
   packages/appearance: {}
+
+  packages/storage:
+    devDependencies:
+      '@tursodatabase/database':
+        specifier: 0.8.4
+        version: 0.8.4
 
 packages:
 
@@ -583,8 +601,17 @@ packages:
     engines: {node: '>=14.14'}
     hasBin: true
 
+  '@emnapi/core@1.8.1':
+    resolution: {integrity: sha512-AvT9QFpxK0Zd8J0jopedNm+w/2fIzvtPKPjqyw9jwvBaReTTqPBk9Hixaz7KbjimP+QNz605/XnjFcDAL2pqBg==}
+
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
+
+  '@emnapi/runtime@1.8.1':
+    resolution: {integrity: sha512-mehfKSMWjjNol8659Z8KxEMrdSJDDot5SXMq00dM8BN4o+CLNXQ0xH2V7EchNHV4RmbZLmmPdEaXZc5H2FXmDg==}
+
+  '@emnapi/wasi-threads@1.1.0':
+    resolution: {integrity: sha512-WI0DdZ8xFSbgMjR1sFsKABJ/C5OnRrjT06JXbZKexJGrDuPTzZdDYfFlsgcCXCyf+suG5QU2e/y1Wo2V/OapLQ==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1108,6 +1135,9 @@ packages:
   '@napi-rs/canvas@1.2.1':
     resolution: {integrity: sha512-dTFJYKi4eE9Yr9FlLi7hN/Q+15VVmpnA1HrKkTzGQuWiVw5MWBL2reLXAaXUMENmzKxtlqYCtCp1NIeQqx+uEA==}
     engines: {node: '>= 10'}
+
+  '@napi-rs/wasm-runtime@1.0.7':
+    resolution: {integrity: sha512-SeDnOO0Tk7Okiq6DbXmmBODgOAb9dp9gjlphokTUxmt8U3liIP1ZsozBahH69j/RJv+Rfs6IwUKHTgQYJ/HBAw==}
 
   '@nevware21/ts-async@0.5.5':
     resolution: {integrity: sha512-vwqaL05iJPjLeh5igPi8MeeAu10i+Aq7xko1fbo9F5Si6MnVN5505qaV7AhSdk5MCBJVT/UYMk3kgInNjDb4Ig==}
@@ -1725,6 +1755,50 @@ packages:
     resolution: {integrity: sha512-jPN+YTn5XkP7OY8Wh2qhdbF4XuBCFjIJDAwse2Vp3hHVCxGnosnKYr4bf7Mm1qECxWdeipFObb9WMhA3fvhEAA==}
     cpu: [arm64]
     os: [win32]
+
+  '@tursodatabase/database-common@0.8.4':
+    resolution: {integrity: sha512-7GguqHmnZjnEzflnstsyT9boWOEi3huyeFusBS/xHnQ6OV1kYyA6ONamL9Xqsz9qQlNO9WaMmtxMiYvMiLoqeA==}
+
+  '@tursodatabase/database-darwin-arm64@0.8.4':
+    resolution: {integrity: sha512-9gD8DH/pH/ZXcwoDC95K9aPPAWIdGJk+RLTIiXLNLsi8MLJey0xQemqUKqEYuhm8VNy4+g67z9vmVb5YZCHHwA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@tursodatabase/database-linux-arm64-gnu@0.8.4':
+    resolution: {integrity: sha512-iUMQUzwbRDCfG3A9XJWC/MuGOQwhn6bZ+2koQ5LjQJltHqLeXsDn09/3pDaFczDmfSfjQW6Ab2QpQ5q4aG0MCQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tursodatabase/database-linux-x64-gnu@0.8.4':
+    resolution: {integrity: sha512-gGaS21vusrbJ3Aw6ZcgPrmE7LgHPjJibh2n3JHgmLTmNVq0enfbtNqmlm5X20Dw3OvTHR5WPd6blGvk9gpvorw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tursodatabase/database-wasm-common@0.8.4':
+    resolution: {integrity: sha512-NrKq97BzB8oR6/HHGALy4Copspq1fU2LaZEe5upA9V5dhud73A3tV3p4Kv+oIKBeVL22N+DLfmfdFeGvns/WHg==}
+
+  '@tursodatabase/database-wasm@0.8.4':
+    resolution: {integrity: sha512-CEKddmuTWGvmNwNVfzYNzPzIV+dRQsYxGuAp+lnQ5PeVbBSP7SDEphpZrZJIBcrj6j6DSoL4azMB31jzIuXOeA==}
+
+  '@tursodatabase/database-win32-x64-msvc@0.8.4':
+    resolution: {integrity: sha512-85lyfmrtrberCfILhTTIME4VzjCNkLWZFMm9bYZKp1w7S2bwJ/Vl4UwXuhl7+vRVIJix1i7bn4wjBJ8k6sl82A==}
+    cpu: [x64]
+    os: [win32]
+
+  '@tursodatabase/database@0.8.4':
+    resolution: {integrity: sha512-jPkAsBhJg0pT4t/t/GARCQ2J+8/+I0znOpyM3BmwLIBR+u1dPYSBNetJdoQW+6sVULQsuYpEkjEU9SGQBwyz5g==}
+
+  '@tursodatabase/sync-react-native@0.8.4':
+    resolution: {integrity: sha512-zamE6rslVvu4CqsEtyld/slayGc2mh4Fx8yYvw/SGn8X9jE+W0Mijh07c8PaxlPEn/gy3mwIaOGsX7/DR6D6vw==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      react: 19.2.3
+      react-native: '>=0.76.0'
+
+  '@tybys/wasm-util@0.10.5':
+    resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -4981,7 +5055,7 @@ snapshots:
       fs-extra: 10.1.0
       isbinaryfile: 4.0.10
       minimist: 1.2.8
-      plist: 3.1.0
+      plist: 3.1.1
     transitivePeerDependencies:
       - supports-color
 
@@ -5004,7 +5078,7 @@ snapshots:
       dir-compare: 4.2.0
       fs-extra: 11.4.1
       minimatch: 9.0.9
-      plist: 3.1.0
+      plist: 3.1.1
     transitivePeerDependencies:
       - supports-color
 
@@ -5019,10 +5093,22 @@ snapshots:
       - supports-color
     optional: true
 
+  '@emnapi/core@1.8.1':
+    dependencies:
+      '@emnapi/wasi-threads': 1.1.0
+      tslib: 2.9.1
+
   '@emnapi/runtime@1.11.3':
     dependencies:
       tslib: 2.9.1
-    optional: true
+
+  '@emnapi/runtime@1.8.1':
+    dependencies:
+      tslib: 2.9.1
+
+  '@emnapi/wasi-threads@1.1.0':
+    dependencies:
+      tslib: 2.9.1
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -5503,6 +5589,12 @@ snapshots:
       '@napi-rs/canvas-win32-arm64-msvc': 1.2.1
       '@napi-rs/canvas-win32-x64-msvc': 1.2.1
     optional: true
+
+  '@napi-rs/wasm-runtime@1.0.7':
+    dependencies:
+      '@emnapi/core': 1.8.1
+      '@emnapi/runtime': 1.11.3
+      '@tybys/wasm-util': 0.10.5
 
   '@nevware21/ts-async@0.5.5':
     dependencies:
@@ -6268,6 +6360,50 @@ snapshots:
 
   '@turbo/windows-arm64@2.11.14':
     optional: true
+
+  '@tursodatabase/database-common@0.8.4': {}
+
+  '@tursodatabase/database-darwin-arm64@0.8.4':
+    optional: true
+
+  '@tursodatabase/database-linux-arm64-gnu@0.8.4':
+    optional: true
+
+  '@tursodatabase/database-linux-x64-gnu@0.8.4':
+    optional: true
+
+  '@tursodatabase/database-wasm-common@0.8.4':
+    dependencies:
+      '@emnapi/core': 1.8.1
+      '@emnapi/runtime': 1.8.1
+      '@napi-rs/wasm-runtime': 1.0.7
+
+  '@tursodatabase/database-wasm@0.8.4':
+    dependencies:
+      '@tursodatabase/database-common': 0.8.4
+      '@tursodatabase/database-wasm-common': 0.8.4
+
+  '@tursodatabase/database-win32-x64-msvc@0.8.4':
+    optional: true
+
+  '@tursodatabase/database@0.8.4':
+    dependencies:
+      '@tursodatabase/database-common': 0.8.4
+    optionalDependencies:
+      '@tursodatabase/database-darwin-arm64': 0.8.4
+      '@tursodatabase/database-linux-arm64-gnu': 0.8.4
+      '@tursodatabase/database-linux-x64-gnu': 0.8.4
+      '@tursodatabase/database-win32-x64-msvc': 0.8.4
+
+  '@tursodatabase/sync-react-native@0.8.4(react-native@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)':
+    dependencies:
+      '@babel/runtime': 7.29.17
+      react: 19.2.3
+      react-native: 0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(@react-native-community/cli@20.1.0(supports-color@8.1.1)(typescript@5.9.3))(@react-native/jest-preset@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.85.3(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1)
+
+  '@tybys/wasm-util@0.10.5':
+    dependencies:
+      tslib: 2.9.1
 
   '@types/babel__core@7.20.5':
     dependencies:
@@ -7407,7 +7543,7 @@ snapshots:
       es6-error: 4.1.1
       matcher: 3.0.0
       roarr: 2.15.4
-      semver: 7.7.4
+      semver: 7.8.6
       serialize-error: 7.0.1
     optional: true
 
@@ -8172,11 +8308,11 @@ snapshots:
 
   node-abi@4.43.0:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.6
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.6
 
   node-gyp@12.4.0:
     dependencies:
@@ -8185,7 +8321,7 @@ snapshots:
       graceful-fs: 4.2.12
       nopt: 9.0.0
       proc-log: 6.1.0
-      semver: 7.7.4
+      semver: 7.8.6
       tar: 7.5.24
       tinyglobby: 0.2.17
       undici: 6.29.2

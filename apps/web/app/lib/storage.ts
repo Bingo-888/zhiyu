@@ -1,0 +1,158 @@
+'use client';
+
+import {
+  adaptTursoDatabase,
+  createProjectRepository,
+  type FileEntry,
+  type FileStoreAdapter,
+  type ProjectRepository,
+  type SqlDatabase,
+} from '@zhiyu/storage';
+
+const DB_FILENAME = 'zhiyu.db';
+const FILES_DIR = 'zhiyu-files';
+const SOURCES_DIR = 'sources';
+const COVERS_DIR = 'covers';
+const THUMB_PREFIX = 'thumb:';
+const EXTRA_PREFIX = 'extra:';
+
+async function getSubdir(
+  parent: FileSystemDirectoryHandle,
+  name: string,
+  create: boolean,
+): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    return await parent.getDirectoryHandle(name, { create });
+  } catch {
+    return null;
+  }
+}
+
+async function readOpfsFileSize(dir: FileSystemDirectoryHandle, name: string): Promise<number> {
+  try {
+    const handle = await dir.getFileHandle(name);
+    const file = await handle.getFile();
+    return file.size;
+  } catch {
+    return 0;
+  }
+}
+
+async function collectDirFiles(
+  dir: FileSystemDirectoryHandle | null,
+  prefix: string,
+  entries: FileEntry[],
+): Promise<void> {
+  if (!dir) return;
+  const iterable = dir as unknown as AsyncIterable<[string, FileSystemHandle]>;
+  for await (const [name, handle] of iterable) {
+    if (handle.kind !== 'file') continue;
+    const file = await (handle as FileSystemFileHandle).getFile();
+    entries.push({ key: `${prefix}${name}`, size: file.size });
+  }
+}
+
+function createOpfsFileStore(): FileStoreAdapter {
+  async function getFilesRoot(create: boolean): Promise<FileSystemDirectoryHandle | null> {
+    if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return null;
+    const opfsRoot = await navigator.storage.getDirectory();
+    return getSubdir(opfsRoot, FILES_DIR, create);
+  }
+
+  return {
+    async listFiles(): Promise<FileEntry[]> {
+      const filesRoot = await getFilesRoot(false);
+      if (!filesRoot) return [];
+      const entries: FileEntry[] = [];
+      const iterable = filesRoot as unknown as AsyncIterable<[string, FileSystemHandle]>;
+      for await (const [name, handle] of iterable) {
+        if (handle.kind === 'file') {
+          const file = await (handle as FileSystemFileHandle).getFile();
+          entries.push({ key: `${EXTRA_PREFIX}${name}`, size: file.size });
+        } else if (handle.kind === 'directory') {
+          if (name === SOURCES_DIR) {
+            await collectDirFiles(handle as FileSystemDirectoryHandle, '', entries);
+          } else if (name === COVERS_DIR) {
+            await collectDirFiles(handle as FileSystemDirectoryHandle, THUMB_PREFIX, entries);
+          }
+        }
+      }
+      return entries;
+    },
+
+    async deleteFiles(keys: string[]): Promise<void> {
+      const filesRoot = await getFilesRoot(false);
+      if (!filesRoot) return;
+      const sourcesDir = await getSubdir(filesRoot, SOURCES_DIR, false);
+      const coversDir = await getSubdir(filesRoot, COVERS_DIR, false);
+
+      for (const key of keys) {
+        try {
+          if (key.startsWith(THUMB_PREFIX)) {
+            await coversDir?.removeEntry(key.slice(THUMB_PREFIX.length));
+          } else if (key.startsWith(EXTRA_PREFIX)) {
+            await filesRoot.removeEntry(key.slice(EXTRA_PREFIX.length));
+          } else {
+            await sourcesDir?.removeEntry(key);
+          }
+        } catch {
+          // 忽略已不存在的文件
+        }
+      }
+    },
+
+    async estimateStorage() {
+      try {
+        const estimate = await navigator.storage?.estimate?.();
+        if (!estimate) return null;
+        return {
+          usage: Number(estimate.usage) || 0,
+          quota: Number(estimate.quota) || 0,
+        };
+      } catch {
+        return null;
+      }
+    },
+
+    async databaseSizeBytes(): Promise<number> {
+      if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return 0;
+      const opfsRoot = await navigator.storage.getDirectory();
+      const [mainSize, walSize] = await Promise.all([
+        readOpfsFileSize(opfsRoot, DB_FILENAME),
+        readOpfsFileSize(opfsRoot, `${DB_FILENAME}-wal`),
+      ]);
+      return mainSize + walSize;
+    },
+  };
+}
+
+let cachedContext: Promise<{ db: SqlDatabase; repo: ProjectRepository }> | null = null;
+
+export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectRepository }> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('仅可在浏览器环境访问本地数据库'));
+  }
+  if (!cachedContext) {
+    cachedContext = (async () => {
+      if (!globalThis.crossOriginIsolated || !navigator.storage?.getDirectory) {
+        throw new Error('当前浏览器环境未启用 OPFS 或跨源隔离，无法初始化本地存储');
+      }
+      const { connect } = await import('@tursodatabase/database-wasm/turbopack');
+      const rawDb = await connect(DB_FILENAME);
+      const db = adaptTursoDatabase(rawDb);
+      const fileStore = createOpfsFileStore();
+      const repo = createProjectRepository(db, { fileStore });
+      await repo.migrate();
+      return { db, repo };
+    })().catch((error) => {
+      cachedContext = null;
+      throw error;
+    });
+  }
+  return cachedContext;
+}
+
+export async function getWebRepository(): Promise<ProjectRepository> {
+  const { repo } = await getWebStorage();
+  return repo;
+}

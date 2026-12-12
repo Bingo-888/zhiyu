@@ -10,7 +10,9 @@
     "typecheck": "tsrs -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@tursodatabase/database-wasm": "0.8.4",
     "@zhiyu/appearance": "workspace:*",
+    "@zhiyu/storage": "workspace:*",
     "next": "16.5.1",
     "react": "19.2.3",
     "react-dom": "19.2.3"

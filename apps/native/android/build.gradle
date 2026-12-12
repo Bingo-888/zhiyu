@@ -19,3 +19,20 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+subprojects { subproject ->
+    if (subproject.path == ":tursodatabase_sync-react-native") {
+        subproject.afterEvaluate {
+            subproject.android {
+                compileSdk rootProject.ext.compileSdkVersion
+                ndkVersion rootProject.ext.ndkVersion
+            }
+        }
+        subproject.tasks.configureEach { task ->
+            if (task.name == "buildRustLibrary") {
+                // npm 包已附带预编译的 libturso_sync_sdk_kit.so，无需执行缺失的 Makefile。
+                task.enabled = false
+            }
+        }
+    }
+}
