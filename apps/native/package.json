@@ -7,7 +7,7 @@
     "android": "pnpm --dir ../.. typecheck && react-native run-android",
     "windows": "pnpm --dir ../.. typecheck && react-native run-windows",
     "build:android": "node ../../scripts/build-native-android.mjs",
-    "build:windows": "react-native run-windows --release --bundle --no-packager --no-deploy --no-launch --arch x64",
+    "build:windows": "react-native run-windows --release --no-packager --no-deploy --no-launch --arch x64",
     "typecheck": "tsrs -p tsconfig.json --noEmit"
   },
   "dependencies": {

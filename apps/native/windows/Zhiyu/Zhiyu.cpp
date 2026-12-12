@@ -68,7 +68,7 @@ struct ZhiyuAppearance {
   }
 
   REACT_SYNC_METHOD(setAppearance)
-  bool setAppearance(std::string const &value) noexcept {
+  bool setAppearance(std::string value) noexcept {
     const auto encoded = winrt::to_hstring(value);
     const auto size = static_cast<DWORD>((encoded.size() + 1) * sizeof(wchar_t));
     return RegSetKeyValueW(HKEY_CURRENT_USER, appearanceKey, appearanceValue, REG_SZ, encoded.c_str(), size) == ERROR_SUCCESS;
