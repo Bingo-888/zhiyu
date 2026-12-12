@@ -2789,7 +2789,8 @@ async function browse(page, destination) {
     chapter: true, conversation: true, message: true,
   }, '清理残留应删除记录、文件、标注、章节、对话与消息');
 
-  // 关于与许可：校验当前版本号展示与许可证弹窗加载。
+  // 关于与许可：先回到设置分类入口以兼容窄屏分组，再校验版本号展示与许可证弹窗加载。
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
   await page.locator('[data-settings-category="about"]').click();
   await page.locator('[data-settings-panel="about"] .about-card').waitFor();
   assert.match(await page.locator('[data-settings-panel="about"] .about-card').textContent(),
