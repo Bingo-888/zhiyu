@@ -91,6 +91,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: pnpm build:windows
       - name: Windows 冒烟
         shell: pwsh

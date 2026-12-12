@@ -6,6 +6,7 @@
 - ts-fsrs · MIT。复习调度由开源 FSRS 实现提供。
 - PDF.js · Apache-2.0。PDF 渲染与文本提取。
 - sql.js · MIT。Anki SQLite 读写。
+- Turso 0.8.4 · MIT。Windows 本地嵌入式数据库。Rust 桥接层还使用 Tokio（MIT）与 serde_json（MIT 或 Apache-2.0），依赖版本见 [Cargo.lock](apps/native/windows/turso/Cargo.lock)。
 - fflate、fzstd、zip.js · MIT、MIT、BSD-3-Clause。Anki 和电子书压缩数据。
 - Electron · MIT。Windows 应用运行时及附带的 Chromium 等组件保留原始声明。
 - Capacitor · MIT。Android 应用桥接。

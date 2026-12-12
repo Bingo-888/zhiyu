@@ -25,6 +25,11 @@ function Wait-Control($Process, $Name, $ControlType = $null) {
         }
         Start-Sleep -Milliseconds 350
     } while ([DateTime]::UtcNow -lt $deadline)
+    if ($window) {
+        $controls = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        Write-Host ($controls | ForEach-Object { $_.Current.Name } | Join-String -Separator ' / ')
+    }
     throw "找不到控件 $Name"
 }
 
@@ -39,17 +44,43 @@ function Assert-Checked($Control) {
     }
 }
 
-function Open-Settings($Process) {
-    $null = Wait-Control $Process '暂无项目'
+function Open-Settings($Process, $ExpectedProject) {
+    $null = Wait-Control $Process '新建项目' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $Process $ExpectedProject
     Invoke-Control (Wait-Control $Process '设置' ([System.Windows.Automation.ControlType]::TabItem))
     $null = Wait-Control $Process '外观'
+    $null = Wait-Control $Process '本地存储'
 }
 
+function Set-ProjectName($Process, $Title, $Action) {
+    $inputControl = Wait-Control $Process '项目名称' ([System.Windows.Automation.ControlType]::Edit)
+    $inputControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Title)
+    Start-Sleep -Milliseconds 300
+    Invoke-Control (Wait-Control $Process $Action)
+    $null = Wait-Control $Process "重命名 $Title"
+}
+
+$env:ZHIYU_STORAGE_SMOKE = [guid]::NewGuid().ToString("N")
+$root = Join-Path $env:LOCALAPPDATA "Zhiyu\smoke\$env:ZHIYU_STORAGE_SMOKE"
+foreach ($folder in 'sources', 'covers') {
+    $null = New-Item -ItemType Directory -Path (Join-Path $root $folder) -Force
+    Set-Content -LiteralPath (Join-Path $root "$folder\orphan") -Value 'fixture'
+}
 $options = @('MD3', '深色', '减弱动效')
 $radio = [System.Windows.Automation.ControlType]::RadioButton
 $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
 try {
-    Open-Settings $app
+    Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
+    Set-ProjectName $app '代数' '创建'
+    Invoke-Control (Wait-Control $app '重命名 代数')
+    Set-ProjectName $app '线性代数' '保存'
+    Open-Settings $app '线性代数'
+    Invoke-Control (Wait-Control $app '清理残留')
+    Invoke-Control (Wait-Control $app '清理')
+    $null = Wait-Control $app '已清理 2 项残留数据'
+    if ((Test-Path "$root\sources\orphan") -or (Test-Path "$root\covers\orphan")) {
+        throw '资料或封面残留未删除'
+    }
     foreach ($name in $options) {
         Invoke-Control (Wait-Control $app $name $radio)
         Start-Sleep -Milliseconds 300
@@ -59,7 +90,11 @@ try {
     if (-not $app.CloseMainWindow()) { throw '无法关闭知屿' }
     if (-not $app.WaitForExit(10000)) { throw '知屿未关闭' }
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
-    Open-Settings $app
+    Invoke-Control (Wait-Control $app '删除 线性代数')
+    Invoke-Control (Wait-Control $app '我已知晓，删除后无法恢复')
+    Start-Sleep -Milliseconds 300
+    Invoke-Control (Wait-Control $app '确认删除')
+    Open-Settings $app '暂无项目'
     foreach ($name in $options) { Assert-Checked (Wait-Control $app $name $radio) }
 } finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id }

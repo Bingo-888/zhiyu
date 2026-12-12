@@ -89,7 +89,7 @@
       </AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>shell32.lib;user32.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ProjectDir)..\turso\target\release\zhiyu_turso.dll.lib;shell32.lib;user32.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
@@ -135,6 +135,10 @@
   <ImportGroup Label="ReactNativeWindowsTargets">
     <Import Project="$(ReactNativeWindowsDir)\PropertySheets\External\Microsoft.ReactNative.Composition.CppApp.targets" Condition="Exists('$(ReactNativeWindowsDir)\PropertySheets\External\Microsoft.ReactNative.Composition.CppApp.targets')" />
   </ImportGroup>
+  <Target Name="BuildTurso" BeforeTargets="Link">
+    <Exec WorkingDirectory="$(ProjectDir)..\turso" Command="cargo build --release --locked --target-dir target" />
+    <Copy SourceFiles="$(ProjectDir)..\turso\target\release\zhiyu_turso.dll" DestinationFolder="$(TargetDir)" />
+  </Target>
   <Target Name="CopyAppBundle" AfterTargets="Build" Condition="'$(UseBundle)' == 'true'">
     <ItemGroup>
       <AppBundleFile Include="$(BundleContentRoot)\**\*" />

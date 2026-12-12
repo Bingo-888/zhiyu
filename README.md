@@ -27,6 +27,10 @@ pnpm dev:web
 
 Android 构建需要 JDK 17、SDK Platform 36、Build Tools 35.0.0 和 36.0.0、NDK 27.1.12297006 及 CMake 3.22.1。Windows 构建需要 Visual Studio 2026 18.6 或更高的 18.x 版本、C++ 桌面开发工具（v145）以及 Windows SDK 10.0.26100.0。三端的构建与启动冒烟由 GitHub Actions 执行。
 
+Windows x64 还需要 Rust stable（`x86_64-pc-windows-msvc`）和 PATH 中的 Cargo。MSBuild 按 `apps/native/windows/turso/Cargo.lock` 构建本地 Turso 并把 `zhiyu_turso.dll` 放在可执行文件旁。首次构建需要下载依赖，运行时可离线使用。数据库位于 `%LOCALAPPDATA%\Zhiyu\zhiyu.db`，原文件与封面分别保存在同级的 `sources`、`covers` 目录，文件名为资料 ID。
+
+构建后在 PowerShell 7 运行 `./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe`。脚本在独立的 `smoke\<随机 ID>` 目录运行共享仓储契约并检查项目与设置重启后的状态。
+
 在 Windows 上构建 Android 时，请通过仅含 ASCII 字符的路径访问仓库、SDK 和 Gradle 缓存。Android NDK 的 Prefab 会通过批处理调用原生工具。
 
 ## 0.5.2 旧版开发与打包

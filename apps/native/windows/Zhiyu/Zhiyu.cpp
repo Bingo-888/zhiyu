@@ -14,6 +14,25 @@
 
 #pragma comment(lib, "advapi32.lib")
 
+extern "C" char *zhiyu_request(const char *input);
+extern "C" void zhiyu_free(char *response);
+
+REACT_MODULE(ZhiyuStorage, L"NativeZhiyuStorage")
+struct ZhiyuStorage {
+  REACT_METHOD(request)
+  void request(std::string input, winrt::Microsoft::ReactNative::ReactPromise<std::string> result) noexcept {
+    execute(std::move(input), std::move(result));
+  }
+
+ private:
+  static winrt::fire_and_forget execute(
+      std::string input, winrt::Microsoft::ReactNative::ReactPromise<std::string> result) {
+    co_await winrt::resume_background();
+    std::unique_ptr<char, decltype(&zhiyu_free)> response(zhiyu_request(input.c_str()), zhiyu_free);
+    result.Resolve(std::string(response.get()));
+  }
+};
+
 namespace {
 constexpr wchar_t appearanceKey[] = L"Software\\Zhiyu";
 constexpr wchar_t appearanceValue[] = L"Appearance";
