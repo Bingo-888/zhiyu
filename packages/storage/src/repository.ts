@@ -207,6 +207,35 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
     await tx.run('UPDATE projects SET ai_undo_message_id=? WHERE id=?', [messageId, projectId]);
   }
 
+  async function appendMessageIn(tx: SqlQueryExecutor, rawProjectId: string, rawConversationId: string, rawInput: AiMessageInput) {
+    const input = validateMessageInput(rawInput);
+    const project = await requireProject(tx, rawProjectId);
+    const conversation = await requireConversation(tx, project, rawConversationId);
+    const row = await tx.get<{ max_seq: number | null }>(
+      'SELECT MAX(seq) AS max_seq FROM messages WHERE project_id=? AND conversation_id=?', [project.id, conversation.id],
+    );
+    const timestamp = now();
+    const message: AiMessage = {
+      id: generateId(), projectId: project.id, conversationId: conversation.id,
+      seq: Math.max(0, Number(row?.max_seq) || 0) + 1,
+      role: input.role, text: input.text ?? '',
+      status: input.status === 'failed' || input.status === 'pending' ? input.status : 'done',
+      operations: Array.isArray(input.operations) ? input.operations : [],
+      results: Array.isArray(input.results) ? input.results : [],
+      sourceIds: Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [],
+      error: typeof input.error === 'string' ? input.error.trim() || null : null,
+      createdAt: timestamp,
+      ...(input.role === 'assistant' ? { pending: input.pending, review: input.review, undo: input.undo } : {}),
+    };
+    await tx.run('INSERT INTO messages (id,project_id,conversation_id,seq,role,content,meta_json,created_at) VALUES (?,?,?,?,?,?,?,?)',
+      [message.id, project.id, conversation.id, message.seq, message.role, message.text, serializeAiMessageMeta(message), timestamp]);
+    if (message.undo?.length) await setLatestUndo(tx, project.id, message.id);
+    const title = conversation.title === DEFAULT_CONVERSATION_TITLE && message.role === 'user' && message.text.trim()
+      ? conversationTitleFromText(message.text) : conversation.title;
+    await tx.run('UPDATE conversations SET title=?, updated_at=? WHERE id=?', [title, Math.max(timestamp, conversation.updatedAt), conversation.id]);
+    return message;
+  }
+
   return {
     ...learning(db, now, importing, fileStore),
     executeAiChange<T>(change: (tx: SqlQueryExecutor, actions: ReturnType<typeof learning>) => Promise<T>, tx?: SqlQueryExecutor): Promise<T> {
@@ -568,54 +597,17 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
       rawConversationId: string,
       rawInput: AiMessageInput,
     ): Promise<AiMessage> {
-      const input = validateMessageInput(rawInput);
+      return db.transaction((tx) => appendMessageIn(tx, rawProjectId, rawConversationId, rawInput));
+    },
+
+    async recordAiBatch(projectId: string, conversationId: string, mode: PermissionMode,
+      plan: (tx: SqlQueryExecutor) => Promise<AiMessageInput>,
+    ): Promise<AiMessage> {
       return db.transaction(async (tx) => {
-        const project = await requireProject(tx, rawProjectId);
-        const conversation = await requireConversation(tx, project, rawConversationId);
-        const row = await tx.get<{ max_seq: number | null }>(
-          'SELECT MAX(seq) AS max_seq FROM messages WHERE project_id = ? AND conversation_id = ?',
-          [project.id, conversation.id],
-        );
-        const seq = Math.max(0, Number(row?.max_seq) || 0) + 1;
-        const timestamp = now();
-        const message: AiMessage = {
-          id: generateId(),
-          projectId: project.id,
-          conversationId: conversation.id,
-          seq,
-          role: input.role,
-          text: input.text ?? '',
-          status: input.status === 'failed' || input.status === 'pending' ? input.status : 'done',
-          operations: Array.isArray(input.operations) ? input.operations : [],
-          results: Array.isArray(input.results) ? input.results : [],
-          sourceIds: Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [],
-          error: typeof input.error === 'string' && input.error.trim() ? input.error.trim() : null,
-          createdAt: timestamp,
-          ...(input.role === 'assistant' ? { pending: input.pending, review: input.review, undo: input.undo } : {}),
-        };
-        await tx.run(
-          'INSERT INTO messages (id, project_id, conversation_id, seq, role, content, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            message.id,
-            message.projectId,
-            message.conversationId,
-            message.seq,
-            message.role,
-            message.text,
-            serializeAiMessageMeta(message),
-            message.createdAt,
-          ],
-        );
-        if (message.undo?.length) await setLatestUndo(tx, project.id, message.id);
-        const title = conversation.title === DEFAULT_CONVERSATION_TITLE && message.role === 'user' && message.text.trim()
-          ? conversationTitleFromText(message.text)
-          : conversation.title;
-        await tx.run('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?', [
-          title,
-          Math.max(timestamp, conversation.updatedAt),
-          conversation.id,
-        ]);
-        return message;
+        const project = await requireProject(tx, projectId);
+        if (project.permissionMode !== mode) throw new StorageError('PERMISSION_CHANGED', '项目权限模式已变化，未执行这批操作，请重试');
+        await requireConversation(tx, project, conversationId);
+        return appendMessageIn(tx, projectId, conversationId, await plan(tx));
       });
     },
 

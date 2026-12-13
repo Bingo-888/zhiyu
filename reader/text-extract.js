@@ -70,7 +70,7 @@ export function sectionText(doc) {
   const blocks = [...doc.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,dd,dt,figcaption')];
   const text = (blocks.length
     ? blocks.map((node) => node.textContent.trim()).filter(Boolean).join('\n\n')
-    : (doc.body || doc.documentElement)?.textContent || '').trim();
+    : (doc.body || doc.documentElement || doc).textContent || '').trim();
   return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 

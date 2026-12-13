@@ -913,6 +913,7 @@ export interface RunAssistantTurnOptions {
   execute: AssistantExecute;
   read: AssistantRead;
   record: AssistantRecord;
+  recordBatch?: (mode: PermissionMode, plan: (tx: SqlQueryExecutor) => Promise<AiMessageInput>) => Promise<AiMessage>;
   resolvePending?: (id: string, resolve: (message: AiMessage, tx: SqlQueryExecutor) => Promise<Pick<AiMessage,'results'|'undo'>>) => Promise<AiMessage>;
   sourceIds?: readonly string[] | null;
   blockedSourceIds?: readonly string[];
@@ -1215,12 +1216,14 @@ export async function runAssistantTurn(options: RunAssistantTurnOptions): Promis
   let batchRetries = 0;
   let rounds = 0;
 
-  const persist = async (input: AiMessageInput): Promise<AiMessage> => {
-    const message = await record({ ...input, sourceIds: input.sourceIds ?? sourceScope ?? [] });
+  const rememberMessage = (message: AiMessage) => {
     created.push(message);
     thread.push(message);
     return message;
   };
+  const persist = async (input: AiMessageInput) => rememberMessage(
+    await record({ ...input, sourceIds: input.sourceIds ?? sourceScope ?? [] }),
+  );
 
   while (rounds < MAX_ASSISTANT_ROUNDS) {
     if (rounds > 0 && options.getState) {
@@ -1288,30 +1291,22 @@ export async function runAssistantTurn(options: RunAssistantTurnOptions): Promis
       return { status: 'done', messages: created };
     }
     const index = mode === 'confirm' ? confirmationIndex(state, operations) : -1;
-    const { results, undo } = await executeBatch(index < 0 ? operations : operations.slice(0, index), {
-      state,
-      execute,
-      read,
-      readBudget,
-      unreadable,
-      allowDangerous: mode !== 'confirm',
-    });
-    const stopped = results.some((result) => !result.ok && result.type !== 'source.read');
-    const pending = index >= 0 && !stopped ? { index, blockedSourceIds: [...unreadable], readRemaining: readBudget.remaining } : undefined;
-    if (index >= 0 && stopped) results.push(...operations.slice(index).map(
-      (op, i) => notExecuted(op.type, index + i, 'SKIPPED', '未执行：前一个操作失败'),
-    ));
-    await persist({
-      role: 'assistant',
-      text: reply,
-      status: pending ? 'pending' : 'done',
-      operations: toRecordOperations(operations),
-      results,
-      review,
-      pending,
-      ...(undo.length ? { undo } : {}),
-    });
-    if (pending) return { status: 'pending', messages: created };
+    const plan = async (tx?: SqlQueryExecutor): Promise<AiMessageInput> => {
+      const { results, undo } = await executeBatch(index < 0 ? operations : operations.slice(0, index), {
+        state, execute, read, readBudget, unreadable, tx, allowDangerous: mode !== 'confirm',
+      });
+      const stopped = results.some((result) => !result.ok && result.type !== 'source.read');
+      const pending = index >= 0 && !stopped ? { index, blockedSourceIds: [...unreadable], readRemaining: readBudget.remaining } : undefined;
+      if (index >= 0 && stopped) results.push(...operations.slice(index).map(
+        (op, i) => notExecuted(op.type, index + i, 'SKIPPED', '未执行：前一个操作失败'),
+      ));
+      return { role: 'assistant', text: reply, status: pending ? 'pending' : 'done', sourceIds: sourceScope ?? [],
+        operations: toRecordOperations(operations), results, review, pending, ...(undo.length ? { undo } : {}) };
+    };
+    const message = options.recordBatch
+      ? rememberMessage(await options.recordBatch(mode, plan))
+      : await persist(await plan());
+    if (message.status === 'pending') return { status: 'pending', messages: created };
   }
 
   return { status: 'limit', messages: created };

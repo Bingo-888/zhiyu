@@ -158,6 +158,12 @@ function Cover({ id, video }: { id: string; video: boolean }) {
   return url ? <img width={video ? 144 : 72} src={url} alt="" /> : null;
 }
 
+const PERMISSION_MODE_HELP: Record<PermissionMode, string> = {
+  confirm: '删除或跨父章节移动需要确认；其他操作直接执行。',
+  review: '由模型独立审核，未通过时不执行。',
+  trust: '通过校验的操作直接执行，不再确认或审核。',
+};
+
 export function Center({ project, back }: { project: Project; back: () => void }) {
   const [tab, go] = useState('首页');
   const [name, rename] = useState(project.title);
@@ -173,6 +179,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
   const [permissionMode, setPermissionMode] = useState(project.permissionMode);
   const [savingPermission, setSavingPermission] = useState(false);
   const [permissionSaved, setPermissionSaved] = useState(false);
+  const settingsDialog = useRef<HTMLDialogElement>(null);
   const id = project.id;
   async function changePermission(mode: PermissionMode) {
     setSavingPermission(true);
@@ -341,7 +348,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
             >
               AI 助手
             </button>
-            <button onClick={() => go('项目设置')}>项目设置</button>
+            <button onClick={() => { setPermissionSaved(false); settingsDialog.current?.showModal(); }}>项目设置</button>
           </div>
           <nav className="bar">
             {['首页', '目录', '更多'].map((t) => (
@@ -412,8 +419,8 @@ export function Center({ project, back }: { project: Project; back: () => void }
               ))}
             </article>
           )}
-          {tab === '项目设置' && (
-            <article className="surface">
+          <dialog ref={settingsDialog} className="surface project-settings-dialog" aria-labelledby="project-settings-title">
+              <h2 id="project-settings-title">项目设置</h2>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -424,31 +431,26 @@ export function Center({ project, back }: { project: Project; back: () => void }
                 <input aria-label="项目名称" name="name" defaultValue={name} />
                 <button>保存名称</button>
               </form>
-              <div className="bar">
-                <label htmlFor="project-ai-permission">AI 权限模式</label>
-                <select
-                  id="project-ai-permission"
-                  value={permissionMode}
-                  disabled={savingPermission}
-                  onChange={(event) => {
-                    const mode = PERMISSION_MODES.find((item) => item === event.target.value);
-                    if (mode) void changePermission(mode);
-                  }}
-                >
-                  {PERMISSION_MODES.map((mode) => <option key={mode} value={mode}>{PERMISSION_MODE_LABELS[mode]}</option>)}
-                </select>
-              </div>
-              <p className="muted smaller">
-                {permissionMode === 'confirm' && '删除或移动到其他父章节等操作需要确认；其他操作直接执行。'}
-                {permissionMode === 'review' && '执行前由模型独立审核；未通过审核的操作不会执行。'}
-                {permissionMode === 'trust' && '通过校验的项目操作直接执行，不再要求确认或审核。'}
-              </p>
-              {permissionSaved && <p role="status">AI 权限模式已保存</p>}
               <p>
                 {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
               </p>
-            </article>
-          )}
+              <fieldset disabled={savingPermission}>
+                <legend>AI 权限模式</legend>
+                {PERMISSION_MODES.map((mode) => (
+                  <div key={mode}>
+                    <label>
+                      <input type="radio" name="permission-mode" checked={permissionMode === mode}
+                        aria-describedby={`permission-${mode}-help`} onChange={() => void changePermission(mode)} />
+                      {PERMISSION_MODE_LABELS[mode]}
+                    </label>
+                    <p id={`permission-${mode}-help`} className="muted smaller">{PERMISSION_MODE_HELP[mode]}</p>
+                  </div>
+                ))}
+              </fieldset>
+              {permissionSaved && <p role="status">AI 权限模式已保存</p>}
+              {error && <p role="alert" className="danger-text">{error}</p>}
+              <button type="button" disabled={savingPermission} onClick={() => settingsDialog.current?.close()}>完成</button>
+          </dialog>
           {['更多', '资料', '卡片', '测验'].includes(tab) && (
             <div className="bar">
               {['资料', '卡片', '测验'].map((t) => (
@@ -680,7 +682,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
           </div>
           {assistantVisible && (
             <AssistantPanel
-              project={project}
+              project={{ ...project, permissionMode }}
               workspace={data}
               draft={assistantDraft}
               onDraftChange={setAssistantDraft}

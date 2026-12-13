@@ -20,12 +20,13 @@ test('逐次确认只执行安全前缀，重建仓储后可以确认删除并�
   const conversationId = (await repo.createConversation(projectId)).id;
   const target = await repo.chapter(projectId, '待删除');
   const state = () => repo.workspace(projectId).then((view) => buildAiProjectState(project, view));
-  const options = (): Pick<RunAssistantTurnOptions, 'projectId' | 'execute' | 'read' | 'resolvePending' | 'record'> => ({
+  const options = (): Pick<RunAssistantTurnOptions, 'projectId' | 'execute' | 'read' | 'resolvePending' | 'record' | 'recordBatch'> => ({
     projectId,
     execute: createAiOperationExecutor(repo, projectId),
     read: async () => { throw new Error('不应读取'); },
     resolvePending: (id, resolve) => repo.resolvePendingAiMessage(projectId, conversationId, id, resolve),
     record: (input: AiMessageInput) => repo.appendMessage(projectId, conversationId, input),
+    recordBatch: (mode, plan) => repo.recordAiBatch(projectId, conversationId, mode, plan),
   });
   const turn = await runAssistantTurn({
     ...options(), conversationId, state: await state(), history: [],
@@ -68,7 +69,7 @@ test('真实 Turso：取消跨父移动、审核不可读时拒绝、信任直�
     assert.ok(project);
     return buildAiProjectState(project, await repo.workspace(projectId));
   };
-  const batch = async (conversationId: string, operations: Record<string, unknown>[], review?: string) => {
+  const batch = async (conversationId: string, operations: Record<string, unknown>[], review?: string, onReview?: () => Promise<unknown>) => {
     const responses = [JSON.stringify({ reply: '规划', operations }), ...(review === undefined ? [] : [review]), '{"reply":"完成","operations":[]}'];
     let calls = 0;
     const options: RunAssistantTurnOptions = {
@@ -76,8 +77,12 @@ test('真实 Turso：取消跨父移动、审核不可读时拒绝、信任直�
       execute: createAiOperationExecutor(repo, projectId),
       read: async () => { throw new Error('不应读取'); },
       record: (input) => repo.appendMessage(projectId, conversationId, input),
+      recordBatch: (mode, plan) => repo.recordAiBatch(projectId, conversationId, mode, plan),
       resolvePending: (id, resolve) => repo.resolvePendingAiMessage(projectId, conversationId, id, resolve),
-      transport: async () => response(responses[calls++] ?? ''),
+      transport: async () => {
+        if (calls === 1 && review !== undefined) await onReview?.();
+        return response(responses[calls++] ?? '');
+      },
     };
     const result = await runAssistantTurn(options);
     return { message: result.messages[0], calls, options };
@@ -97,6 +102,10 @@ test('真实 Turso：取消跨父移动、审核不可读时拒绝、信任直�
   assert.equal(rejected.message.review?.approved, false);
   assert.equal(rejected.message.results[0].code, 'REVIEW_REJECTED');
   assert.equal((await state()).chapters.find((c) => c.id === target)?.parentId, null);
+  await assert.rejects(batch(first, [move], '{"approved":true,"reason":"与请求一致"}',
+    () => repo.setProjectPermissionMode(projectId, 'confirm')), /项目权限模式已变化/);
+  assert.equal((await state()).chapters.find((c) => c.id === target)?.parentId, null);
+  await repo.setProjectPermissionMode(projectId, 'review');
   const approved = await batch(first, [move], '{"approved":true,"reason":"与请求一致"}');
   assert.equal(approved.calls, 3);
   assert.equal(approved.message.review?.approved, true);

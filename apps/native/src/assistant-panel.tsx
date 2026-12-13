@@ -260,12 +260,13 @@ export function AssistantPanel({
     }
   }, [project.id, repo]);
 
-  async function getState() {
+  async function getState(onSources?: (sources: Source[]) => void) {
     const [currentProject, currentWorkspace] = await Promise.all([
       repo.getProject(project.id),
       repo.workspace(project.id),
     ]);
     if (!currentProject) throw new Error('此项目已不存在');
+    onSources?.(currentWorkspace.sources);
     return buildAiProjectState(currentProject, currentWorkspace);
   }
 
@@ -304,17 +305,20 @@ export function AssistantPanel({
       if (scopeSourceIds === null) updateInput((current) => current === text ? '' : current);
       await refreshMessages(conversation.id);
       const history = await repo.listMessages(project.id, conversation.id);
+      let sources: Source[] = [];
+      const getBatchState = () => getState((current) => { sources = current; });
       const result = await runAssistantTurn({
         provider: activeProvider,
         transport: createDirectTransport(),
-        state: await getState(),
-        getState,
+        state: await getBatchState(),
+        getState: getBatchState,
         projectId: project.id,
         conversationId: conversation.id,
         history,
         execute: createAiOperationExecutor(repo, project.id),
-        read: readSource,
+        read: (operation) => readSource(operation, sources),
         record: (message) => repo.appendMessage(project.id, conversation.id, message),
+        recordBatch: (mode, plan) => repo.recordAiBatch(project.id, conversation.id, mode, plan),
         sourceIds: scopeSourceIds,
       });
       await refreshAfterAction(conversation.id);
@@ -475,7 +479,7 @@ export function AssistantPanel({
               return (
                 <Text
                   key={index}
-                  style={{ color: result && !result.ok ? colors.danger : colors.ink }}
+                  style={{ color: result?.ok ? colors.accent : !result || result.code === 'CANCELLED' || result.code === 'SKIPPED' ? colors.muted : colors.danger }}
                 >
                   {label}{pending && target ? `：${target}` : ''}
                 </Text>
@@ -501,11 +505,9 @@ export function AssistantPanel({
             </View>
           </View>
         )}
-        {message.undoneAt != null ? (
+        {message.undoneAt != null && (
           <Text style={muted}>已撤销 · {new Date(message.undoneAt).toLocaleString()} · 恢复 {message.undoRestored ?? 0} 项变更</Text>
-        ) : message.id === latestUndoId && message.status !== 'pending' ? (
-          btn('一步撤销', () => void runMessageAction(message, 'undo'), '一步撤销最近一批 AI 操作', busy)
-        ) : null}
+        )}
       </View>
     );
   }
@@ -588,13 +590,16 @@ export function AssistantPanel({
     </View>
   ) : null;
 
+  const undoable = !loadingMessages ? messages.find((message) => message.id === latestUndoId && message.status !== 'pending' && message.undoneAt == null) : undefined;
   const body = (
     <View style={[styles.fill, { gap: 10, padding: 12 }]}>
       <View style={[styles.pageHeader, { flexWrap: 'nowrap' }]}>
-        <Text accessibilityRole="header" style={[styles.heading, ink]}>AI 助手</Text>
+        <View>
+          <Text accessibilityRole="header" style={[styles.heading, ink]}>AI 助手</Text>
+          <Text style={muted}>项目权限：{PERMISSION_MODE_LABELS[project.permissionMode]}</Text>
+        </View>
         {btn('关闭', close, '关闭 AI 助手', busy)}
       </View>
-      <Text style={muted}>项目权限：{PERMISSION_MODE_LABELS[project.permissionMode]}</Text>
       <Text style={muted}>
         {provider
           ? `当前模型：${provider.name}（${provider.model}）`
@@ -619,6 +624,7 @@ export function AssistantPanel({
           setError('');
         }, '重命名对话', !conversationId || busy)}
         {btn('删除', () => setManager({ kind: 'delete' }), '删除对话', !conversationId || busy, true)}
+        {undoable && btn('一步撤销', () => void runMessageAction(undoable, 'undo'), '一步撤销最近一批 AI 操作', busy)}
       </View>
 
       {conversations.length > 0 && (

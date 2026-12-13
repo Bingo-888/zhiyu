@@ -320,20 +320,27 @@ async function main() {
     });
 
     // 项目权限的默认值与变更都通过正式项目设置界面读取。
+    const projectSettings = page.getByRole('dialog', { name: '项目设置' });
+    const permission = (name) => projectSettings.getByRole('radio', { name, exact: true });
+    async function setPermission(name) {
+      if (!(await projectSettings.isVisible())) await button('项目设置').click();
+      await permission(name).click();
+      await projectSettings.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+      assert.equal(await permission(name).isChecked(), true);
+      await projectSettings.getByRole('button', { name: '完成' }).click();
+    }
     await button('项目设置').click();
-    const permission = page.getByLabel('AI 权限模式', { exact: true });
-    assert.equal(await permission.inputValue(), 'confirm');
-    await permission.selectOption('trust');
-    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    assert.equal(await permission('逐次确认').isChecked(), true);
+    await setPermission('完全信任');
     await page.reload();
     await button('线性代数').click();
     await button('项目设置').click();
-    assert.equal(await permission.inputValue(), 'trust');
+    assert.equal(await permission('完全信任').isChecked(), true);
 
     // 逐次确认：先执行安全前缀，刷新后确认卡仍在；取消保留此前的安全操作。
-    await permission.selectOption('confirm');
-    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    await setPermission('逐次确认');
     await openAssistant();
+    await page.getByLabel('AI 助手面板').getByText('逐次确认', { exact: true }).waitFor();
     const composer = page.getByLabel('给 AI 助手发消息');
     const chapter = (title) => page.locator('.workspace .bar strong').filter({ hasText: title });
     const pending = page.getByRole('group', { name: '待确认的项目操作' });
@@ -387,9 +394,7 @@ async function main() {
     assert.equal(await chapter('1.1 定义').count(), 0);
 
     // 自动审核：独立审核返回不可读文本时拒绝写入；合法批准后允许执行。
-    await button('项目设置').click();
-    await permission.selectOption('review');
-    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    await setPermission('自动审核');
     const review = (reply) => (request) => {
       assert.match(systemOf(request), /独立审核/);
       return reply;
@@ -411,9 +416,7 @@ async function main() {
     await chapter('审核通过章节').waitFor();
 
     // 完全信任：危险操作无需确认或审核；只能撤销最近一批且状态持久化。
-    await button('项目设置').click();
-    await permission.selectOption('trust');
-    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    await setPermission('完全信任');
     mock.push((request) => JSON.stringify({
       reply: '直接删除审核通过章节',
       operations: [{ type: 'chapter.delete', chapterId: chapterIdFrom(request, '审核通过章节') }],

@@ -318,8 +318,11 @@ export function Center({
                  rename(saved.title);
                  onProjectChanged(saved);
                }))}
-               <Text accessibilityRole="header" style={ink}>AI 权限模式</Text>
-               <View style={row}>
+                <Text style={ink}>
+                  {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
+                </Text>
+                <Text accessibilityRole="header" style={ink}>AI 权限模式</Text>
+                <View style={{ gap: 8 }}>
                  {PERMISSION_MODES.map((mode) => {
                    const checked = project.permissionMode === mode;
                    const chooseMode = () => void setPermission(mode);
@@ -327,22 +330,20 @@ export function Center({
                      <Pressable
                        key={mode}
                        accessibilityRole="radio"
-                       accessibilityLabel={PERMISSION_MODE_LABELS[mode]}
+                        accessibilityLabel={PERMISSION_MODE_LABELS[mode]}
+                        accessibilityHint={permissionHelp[mode]}
                        accessibilityState={{ checked, disabled: savingPermission }}
                        disabled={savingPermission}
                        onPress={chooseMode}
                        onAccessibilityTap={chooseMode}
                        style={[panel, { minHeight: 44, backgroundColor: checked ? colors.selected : colors.surface }]}
                      >
-                       <Text style={{ color: checked ? colors.accent : colors.ink }}>{PERMISSION_MODE_LABELS[mode]}</Text>
+                        <Text style={{ color: checked ? colors.accent : colors.ink }}>{PERMISSION_MODE_LABELS[mode]}</Text>
+                        <Text style={{ color: colors.muted }}>{permissionHelp[mode]}</Text>
                      </Pressable>
                    );
                  })}
                </View>
-               <Text style={{ color: colors.muted }}>{permissionHelp[project.permissionMode]}</Text>
-              <Text style={ink}>
-                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
-              </Text>
             </View>
           )}
           {['更多', '资料', '卡片', '测验'].includes(tab) && (

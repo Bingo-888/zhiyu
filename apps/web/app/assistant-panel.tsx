@@ -8,6 +8,7 @@ import {
   createAiOperationExecutor,
   operationLabel,
   outlineGenerationPrompt,
+  PERMISSION_MODE_LABELS,
   resumeAssistantBatch,
   runAssistantTurn,
   type AiMessage,
@@ -203,6 +204,7 @@ export function AssistantPanel({
         conversationId: target,
         history,
         record: (input) => repository.appendMessage(projectId, target, input),
+        recordBatch: (mode, plan) => repository.recordAiBatch(projectId, target, mode, plan),
         sourceIds,
       });
       if (result.status === 'limit') note = '本轮操作轮次已达上限，可以继续发送消息让 AI 接着处理。';
@@ -321,10 +323,12 @@ export function AssistantPanel({
     });
   }
 
+  const undoable = messagesReady ? messages.find((message) => message.id === latestUndoId && message.status !== 'pending' && !message.undoneAt) : undefined;
   return (
     <aside id="project-assistant" className="assistant-panel overlay" aria-label="AI 助手面板">
       <header>
         <h2>AI 助手</h2>
+        <span className="muted smaller">{PERMISSION_MODE_LABELS[project.permissionMode]}</span>
         <button type="button" aria-label="关闭 AI 助手" onClick={onClose}>关闭</button>
       </header>
       <div className="assistant-conversations">
@@ -342,6 +346,7 @@ export function AssistantPanel({
         <button type="button" onClick={() => void createConversation()} disabled={!repo || sending}>新建对话</button>
         <button type="button" onClick={startRename} disabled={!activeConversation || sending}>重命名对话</button>
         <button type="button" onClick={() => void deleteConversation()} disabled={!activeConversation || sending}>删除对话</button>
+        {undoable && <button type="button" disabled={sending} onClick={() => void changeBatch(undoable, 'undo')}>一步撤销</button>}
       </div>
       {renaming && (
         <form className="assistant-conversations" onSubmit={(event) => void saveTitle(event)}>
@@ -406,7 +411,7 @@ export function AssistantPanel({
             {message.results.length > 0 && (
               <ul className="assistant-op-list" aria-label="执行结果">
                 {message.results.map((result, index) => (
-                  <li key={result.index ?? index}>{result.message}</li>
+                  <li key={result.index ?? index} data-result={result.ok ? 'success' : result.code === 'CANCELLED' || result.code === 'SKIPPED' ? 'skipped' : 'failure'}>{result.message}</li>
                 ))}
               </ul>
             )}
@@ -420,17 +425,15 @@ export function AssistantPanel({
                   ))}
                 </ol>
                 <div className="bar">
-                  <button type="button" disabled={sending} onClick={() => void changeBatch(message, 'confirm')}>确认并继续</button>
+                  <button type="button" className="button danger" disabled={sending} onClick={() => void changeBatch(message, 'confirm')}>确认并继续</button>
                   <button type="button" disabled={sending} onClick={() => void changeBatch(message, 'cancel')}>取消剩余操作</button>
                 </div>
               </section>
             )}
-            {message.undoneAt ? (
+            {message.undoneAt && (
               <p className="muted smaller">
                 已撤销 · 恢复 {message.undoRestored ?? 0} 项 · {new Date(message.undoneAt).toLocaleString()}
               </p>
-            ) : message.id === latestUndoId && message.status !== 'pending' && (
-              <button type="button" disabled={sending} onClick={() => void changeBatch(message, 'undo')}>一步撤销</button>
             )}
           </article>
         ))}
@@ -443,7 +446,7 @@ export function AssistantPanel({
           placeholder="描述你想调整的章节或任务点"
           onChange={(event) => onDraftChange(event.target.value)}
         />
-        <button disabled={sending || !messagesReady || hasPending || !repo || !draft.trim()}>发送</button>
+         <button disabled={sending || !messagesReady || hasPending || !repo || hasProvider === false || !draft.trim()}>发送</button>
       </form>
     </aside>
   );
