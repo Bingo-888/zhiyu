@@ -89,10 +89,6 @@ inline winrt::fire_and_forget perform(
       auto encoded = CryptographicBuffer::EncodeToBase64String(CryptographicBuffer::CreateFromByteArray(bytes));
       result.Resolve((op == "read" ? "" : "data:image/jpeg;base64,") + winrt::to_string(encoded));
       co_return;
-    } else if (op == "path") {
-      if (!std::filesystem::is_regular_file(source)) throw winrt::hresult_invalid_argument();
-      result.Resolve("file:///" + winrt::to_string(source.generic_wstring()));
-      co_return;
     } else {
       auto file = co_await StorageFile::GetFileFromPathAsync(source.wstring());
       InMemoryRandomAccessStream stream;

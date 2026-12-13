@@ -29,6 +29,7 @@ import {
 import {
   activeCueAt,
   cuesToVtt,
+  MAX_SUBTITLE_BYTES,
   parseSubtitles,
   timeLabel,
   VIDEO_PLAYBACK_RATES,
@@ -270,6 +271,8 @@ function mountVideo(root, file, source, opts) {
   );
   const actionsBar = el('div', 'reader-actions');
   let playlistSelect = null;
+  let prevVideoBtn = null;
+  let nextVideoBtn = null;
   if (playlist.length > 1 && onOpenSource) {
     playlistSelect = el('select', 'reader-toc-select');
     playlistSelect.setAttribute('aria-label', '播放列表');
@@ -282,16 +285,13 @@ function mountVideo(root, file, source, opts) {
         onOpenSource(id);
       }
     });
-    actionsBar.append(playlistSelect);
     if (playlistIndex > 0) {
-      const prev = btn('上一视频', '', { 'aria-label': '上一视频' });
-      prev.addEventListener('click', () => { persist(); onOpenSource(playlist[playlistIndex - 1].id); });
-      actionsBar.append(prev);
+      prevVideoBtn = btn('上一视频', '', { 'aria-label': '上一视频' });
+      prevVideoBtn.addEventListener('click', () => { persist(); onOpenSource(playlist[playlistIndex - 1].id); });
     }
     if (playlistIndex >= 0 && playlistIndex < playlist.length - 1) {
-      const next = btn('下一视频', '', { 'aria-label': '下一视频' });
-      next.addEventListener('click', () => { persist(); onOpenSource(playlist[playlistIndex + 1].id); });
-      actionsBar.append(next);
+      nextVideoBtn = btn('下一视频', '', { 'aria-label': '下一视频' });
+      nextVideoBtn.addEventListener('click', () => { persist(); onOpenSource(playlist[playlistIndex + 1].id); });
     }
   }
   topbar.append(exitBtn, heading, actionsBar);
@@ -357,6 +357,9 @@ function mountVideo(root, file, source, opts) {
 
   const status = el('div', 'reader-video-status');
   bar.append(rateLabel, backBtn, fwdBtn, subtitleBtn, subtitleSelect, status);
+  if (prevVideoBtn) bar.append(prevVideoBtn);
+  if (playlistSelect) bar.append(playlistSelect);
+  if (nextVideoBtn) bar.append(nextVideoBtn);
 
   const panel = document.createElement('details');
   panel.className = 'reader-video-panel';
@@ -432,11 +435,12 @@ function mountVideo(root, file, source, opts) {
   subtitleInput.addEventListener('change', async () => {
     try {
       for (const file of [...subtitleInput.files]) {
-        if (file.size > 2 * 1024 * 1024) {
+        if (file.size > MAX_SUBTITLE_BYTES) {
           status.textContent = '字幕文件过大，无法加载';
           continue;
         }
         const cues = parseSubtitles(await file.text());
+        if (signal.aborted) return;
         if (!cues.length) {
           status.textContent = '字幕中没有可识别的 SRT 或 VTT 时间轴';
           continue;
@@ -462,7 +466,7 @@ function mountVideo(root, file, source, opts) {
     } finally {
       subtitleInput.value = '';
     }
-  });
+  }, { signal });
 
   video.addEventListener('loadedmetadata', () => {
     ready = true;

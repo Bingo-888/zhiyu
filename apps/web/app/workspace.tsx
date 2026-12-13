@@ -6,6 +6,7 @@ import {
   type AnnotationInput,
   type Project,
   type ProjectRepository,
+  type VideoPlaylistItem,
   type Workspace,
 } from '@zhiyu/storage';
 import { getWebRepository } from './lib/storage';
@@ -30,7 +31,7 @@ function Reader({
   source: Source;
   project: string;
   close: () => void;
-  playlist?: { id: string; title: string }[];
+  playlist?: VideoPlaylistItem[];
   onOpenSource?: (id: string) => void;
 }) {
   const [error, fail] = useState('');

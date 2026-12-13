@@ -5,6 +5,7 @@ import {
   type ProjectRepository,
   type ReaderPrefPatch,
   type ReaderPreferencesStore,
+  type VideoPlaylistItem,
   type Workspace,
 } from '@zhiyu/storage';
 
@@ -20,7 +21,7 @@ export function buildReaderHashPayload(
   source: Source,
   store: ReaderPreferencesStore,
   appearance: NativeReaderAppearance,
-  playlist?: { id: string; title: string }[],
+  playlist?: VideoPlaylistItem[],
 ) {
   const resume = source.kind === 'book' && source.position
     ? JSON.stringify({ cfi: JSON.parse(source.position).cfi })

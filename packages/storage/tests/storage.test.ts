@@ -26,7 +26,6 @@ import {
   readerThemePalette,
   resolveReaderPageAnimation,
   sortAnnotations,
-  subtitleTranscript,
   timeLabel,
   videoPercent,
   VIDEO_PLAYBACK_RATES,
@@ -462,10 +461,6 @@ test('字幕解析支持 SRT 与 VTT，跳过注释和无效片段并生成标�
   assert.equal(timeLabel(65), '01:05');
   assert.equal(timeLabel(3665), '1:01:05');
   assert.equal(timeLabel(Number.NaN), '00:00');
-  assert.equal(
-    subtitleTranscript(cues),
-    '[00:01] 第一行字幕\n[00:05] 第二行 跨行文本',
-  );
   assert.deepEqual([...VIDEO_PLAYBACK_RATES], [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
   assert.equal(videoPercent(45, 100), 45);
   assert.equal(videoPercent(10, 0), 0);

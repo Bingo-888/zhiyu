@@ -10,7 +10,15 @@ export interface SubtitleCue {
 }
 
 export const VIDEO_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
-export type PlaybackRate = (typeof VIDEO_PLAYBACK_RATES)[number];
+
+/** 外挂字幕文件大小上限（解析为 cue 后挂载，超限拒绝）。 */
+export const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+
+/** 同项目视频播放列表项（播放页只展示标题并按 id 切集）。 */
+export interface VideoPlaylistItem {
+  id: string;
+  title: string;
+}
 
 const TIMING = /^([\d:]+[.,]\d{3})\s+-->\s+([\d:]+[.,]\d{3})(?:\s.*)?$/;
 
@@ -69,8 +77,4 @@ export function timeLabel(seconds: number): string {
   const minutes = Math.floor(value / 60) % 60;
   const pad = (part: number) => String(part).padStart(2, '0');
   return (hours ? hours + ':' : '') + pad(minutes) + ':' + pad(value % 60);
-}
-
-export function subtitleTranscript(cues: readonly SubtitleCue[]): string {
-  return cues.map((cue) => '[' + timeLabel(cue.start) + '] ' + cue.text.replaceAll('\n', ' ')).join('\n');
 }

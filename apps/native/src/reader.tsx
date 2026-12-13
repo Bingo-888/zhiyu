@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DeviceEventEmitter, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { normalizeReaderStore, type ProjectRepository, type ReaderPreferencesStore, type Workspace } from '@zhiyu/storage';
+import { normalizeReaderStore, type ProjectRepository, type ReaderPreferencesStore, type VideoPlaylistItem, type Workspace } from '@zhiyu/storage';
 import NativeZhiyuReader from '../specs/NativeZhiyuReader';
 import { buildReaderHashPayload, createReaderMessageHandler, type NativeReaderAppearance } from './reader-bridge';
 
@@ -26,7 +26,7 @@ export function Reader({
   project: string;
   appearance: NativeReaderAppearance;
   preferencesStore?: ReaderPreferencesStore | null;
-  playlist?: { id: string; title: string }[];
+  playlist?: VideoPlaylistItem[];
   onOpenSource?: (id: string) => void;
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;

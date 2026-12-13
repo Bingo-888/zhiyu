@@ -4,12 +4,14 @@ import { useEvent, useVideoPlayer, VideoView } from 'react-native-video';
 import { toByteArray } from 'base64-js';
 import {
   activeCueAt,
+  MAX_SUBTITLE_BYTES,
   parseSubtitles,
   timeLabel,
   videoPercent,
   VIDEO_PLAYBACK_RATES,
   type ProjectRepository,
   type SubtitleCue,
+  type VideoPlaylistItem,
   type Workspace,
 } from '@zhiyu/storage';
 import { material } from './storage';
@@ -21,7 +23,7 @@ export interface VideoPlayerProps {
   source: Source;
   project: string;
   repo: ProjectRepository;
-  playlist: Source[];
+  playlist: VideoPlaylistItem[];
   colors: ThemeColors;
   onSync?: () => void;
   close: () => void;
@@ -72,11 +74,11 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
   const [rate, setRate] = useState(1);
   const [tracks, setTracks] = useState<LoadedTrack[]>([]);
   const [selected, setSelected] = useState(-1);
-  const [at, setAt] = useState(0);
+  const [position, setPosition] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const rateRef = useRef(1);
-  const atRef = useRef(0);
+  const positionRef = useRef(0);
   const durationRef = useRef(0);
   const resumeSeconds = useRef(Number(source.position) || 0);
   const lastSaved = useRef(-1);
@@ -124,18 +126,18 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
 
   useEvent(player, 'onLoad', (data) => {
     if (Number.isFinite(data.duration) && data.duration > 0) durationRef.current = data.duration;
-    atRef.current = data.currentTime;
-    setAt(data.currentTime);
+    positionRef.current = data.currentTime;
+    setPosition(data.currentTime);
   });
   useEvent(player, 'onProgress', (data) => {
-    atRef.current = data.currentTime;
-    setAt(data.currentTime);
+    positionRef.current = data.currentTime;
+    setPosition(data.currentTime);
     const dur = durationRef.current || player.duration;
     if (Math.abs(data.currentTime - lastSaved.current) >= 4) persist(data.currentTime, dur);
   });
   useEvent(player, 'onSeek', (seekTime) => {
-    atRef.current = seekTime;
-    setAt(seekTime);
+    positionRef.current = seekTime;
+    setPosition(seekTime);
     persist(seekTime, durationRef.current || player.duration);
   });
   useEvent(player, 'onEnd', () => {
@@ -153,20 +155,20 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
 
   useEffect(() => {
     return () => {
-      persist(atRef.current, durationRef.current);
+      persist(positionRef.current, durationRef.current);
     };
     // 仅在卸载时补写最后一次进度
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const exit = () => {
-    persist(atRef.current, durationRef.current || player.duration);
+    persist(positionRef.current, durationRef.current || player.duration);
     void writes.current.then(close);
   };
 
   function seekBy(delta: number) {
     const dur = durationRef.current || player.duration || Number.POSITIVE_INFINITY;
-    const target = Math.min(dur, Math.max(0, (atRef.current || player.currentTime) + delta));
+    const target = Math.min(dur, Math.max(0, (positionRef.current || player.currentTime) + delta));
     player.seekTo(target);
     persist(target, Number.isFinite(dur) ? dur : 0);
   }
@@ -175,11 +177,11 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
     setRate(value);
     rateRef.current = value;
     try { player.rate = value; } catch { /* 播放器尚未就绪时由 setup 补设 */ }
-    persist(atRef.current, durationRef.current || player.duration);
+    persist(positionRef.current, durationRef.current || player.duration);
   }
 
   function chooseTrack(index: number) {
-    resumeSeconds.current = atRef.current || player.currentTime;
+    resumeSeconds.current = positionRef.current || player.currentTime;
     setSelected(index);
   }
 
@@ -193,7 +195,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
       if (!picked) return;
       const meta = JSON.parse(picked) as { filename: string; size: number };
       if (!meta.filename || !Number.isFinite(meta.size) || meta.size <= 0) throw new Error('字幕文件无效');
-      if (meta.size > 2 * 1024 * 1024) {
+      if (meta.size > MAX_SUBTITLE_BYTES) {
         setError('字幕文件过大，无法加载');
         return;
       }
@@ -206,7 +208,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
         setError('字幕中没有可识别的 SRT 或 VTT 时间轴');
         return;
       }
-      resumeSeconds.current = atRef.current || player.currentTime;
+      resumeSeconds.current = positionRef.current || player.currentTime;
       setTracks((previous) => [...previous, {
         key,
         label: meta.filename,
@@ -246,7 +248,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
     );
   }
 
-  const activeCue = selectedTrack ? activeCueAt(selectedTrack.cues, at) : null;
+  const activeCue = selectedTrack ? activeCueAt(selectedTrack.cues, position) : null;
 
   return (
     <Modal visible onRequestClose={exit}>
@@ -289,7 +291,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
                   <View key={item.id}>
                     {button(item.title, () => {
                       if (item.id === source.id) return;
-                      persist(atRef.current, durationRef.current || player.duration);
+                      persist(positionRef.current, durationRef.current || player.duration);
                       void writes.current.then(() => onOpenSource(item.id));
                     }, item.id === source.id, item.title)}
                   </View>

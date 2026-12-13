@@ -69,13 +69,13 @@ export { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 export {
   activeCueAt,
   cuesToVtt,
+  MAX_SUBTITLE_BYTES,
   parseSubtitles,
-  subtitleTranscript,
   timeLabel,
   VIDEO_PLAYBACK_RATES,
   videoPercent,
-  type PlaybackRate,
   type SubtitleCue,
+  type VideoPlaylistItem,
 } from './subtitles.js';
 export {
   formatProjectDeletionLines,

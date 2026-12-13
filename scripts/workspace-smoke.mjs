@@ -431,6 +431,10 @@ try {
   await page.getByRole('button', { name: /第一条字幕/ }).waitFor();
   await page.getByRole('button', { name: /第一条字幕/ }).click();
   await page.waitForFunction(() => Math.abs(document.querySelector('video.reader-video')?.currentTime - 1) < 0.6);
+  await page.waitForFunction(() => {
+    const track = document.querySelector('video.reader-video')?.textTracks?.[0];
+    return track?.mode === 'showing' && track.cues?.length === 2;
+  });
   await page.getByLabel('播放倍速').selectOption('2');
   assert.equal(await page.evaluate(() => document.querySelector('video.reader-video').playbackRate), 2);
   await page.evaluate(() => {
