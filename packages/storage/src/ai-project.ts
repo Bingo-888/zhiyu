@@ -1155,7 +1155,7 @@ function describeOutcome(operation: AiOperation, outcome: AiOperationOutcome): s
     const deck = outcome.result?.deck?.title || '未知牌组';
     const added = outcome.result?.cards?.length ?? 0;
     const skipped = outcome.result?.skipped ?? 0;
-    return `牌组「${deck}」新增 ${added} 张卡片` + (skipped ? `，跳过 ${skipped} 张重复卡片` : '');
+    return `牌组「${deck}」新增 ${added} 张卡片，跳过 ${skipped} 张重复卡片`;
   }
   if (operation.type === 'quiz.createMany') {
     const title = outcome.result?.quiz?.title || '未知测验';

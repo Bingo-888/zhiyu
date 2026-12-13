@@ -486,6 +486,7 @@ async function main() {
           taskPointId: 'tp-ai-quiz',
           questions: [
             { type: 'single', prompt: 'λ 是什么？', options: ['特征值', '行列式'], answer: [0], explanation: 'λ 是特征值。' },
+            { type: 'multiple', prompt: '哪些关于特征值的说法正确？', options: ['互换两行变号', '转置后不变', '同乘零常数不变'], answer: [0, 1], explanation: '前两项正确。' },
             { type: 'boolean', prompt: '特征向量可以为零向量。', answer: false, explanation: '特征向量必须非零。' },
           ],
         },
@@ -496,7 +497,7 @@ async function main() {
     await button('发送').click();
     await page.getByText('牌组与测验已生成', { exact: true }).waitFor();
     await page.getByText(/新增 2 张卡片，跳过 1 张重复卡片/).waitFor();
-    await page.getByText(/新增 2 道题（单选 1 道、判断 1 道）/).waitFor();
+    await page.getByText(/新增 3 道题（单选 1 道、多选 1 道、判断 1 道）/).waitFor();
 
     await button('更多').click();
     await button('卡片').click();
@@ -518,11 +519,20 @@ async function main() {
     await button('测验').click();
     await heading('项目测验').waitFor();
     await page.getByText('AI 特征值测验', { exact: true }).waitFor();
+    // 生成的题目可在界面内编辑：修改题干并保存。
+    await page.getByRole('button', { name: '编辑第 1 题', exact: true }).click();
+    const quizEditor = page.getByRole('dialog', { name: '编辑题目' });
+    await quizEditor.getByLabel('题干').fill('λ 是什么？（已核对）');
+    await quizEditor.getByRole('button', { name: '保存题目', exact: true }).click();
+    await quizEditor.waitFor({ state: 'hidden' });
+    await page.getByText('λ 是什么？（已核对）', { exact: true }).waitFor();
     await button('开始作答').click();
     await page.getByLabel('特征值', { exact: true }).check();
+    await page.getByLabel('互换两行变号', { exact: true }).check();
+    await page.getByLabel('转置后不变', { exact: true }).check();
     await page.getByLabel('错误', { exact: true }).check();
     await button('提交答案').click();
-    await heading('总分：2 / 2').waitFor();
+    await heading('总分：3 / 3').waitFor();
     await button('返回测验').click();
     await heading('项目测验').waitFor();
 

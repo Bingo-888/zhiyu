@@ -1,9 +1,9 @@
 // 项目仓储快照与 AI 操作执行器。
 
 import { materialRange, type AiOperationOutcome, type AiProjectSource, type AiProjectState, type AssistantExecute } from './ai-project.js';
-import { snapshotChapterDeletion, undoRows } from './ai-undo.js';
+import { snapshotChapterDeletion, undoRows, type AiUndoStep } from './ai-undo.js';
 import type { ProjectRepository } from './repository.js';
-import type { Project } from './types.js';
+import type { Project, SqlQueryExecutor } from './types.js';
 import type { Workspace } from './workspace.js';
 
 function parseObject(value: unknown): Record<string, unknown> {
@@ -74,6 +74,35 @@ function resolveId(refs: Map<string, string>, id: string): string {
   return refs.get(id) ?? id;
 }
 
+type UndoTableName = AiUndoStep['table'];
+
+async function createdRowUndo(
+  tx: SqlQueryExecutor,
+  projectId: string,
+  table: UndoTableName,
+  id: string,
+): Promise<AiUndoStep> {
+  const [after] = await undoRows(tx, projectId, table, 'id', id);
+  return { table, id, before: null, after };
+}
+
+// 批量写入的撤销：子行整批新建（before 为 null），父行只还原批量写入带来的变化。
+async function batchCreateUndo(
+  tx: SqlQueryExecutor,
+  projectId: string,
+  parent: { table: UndoTableName; id: string; before: AiUndoStep['before'] },
+  childTable: UndoTableName,
+  childIds: readonly string[],
+): Promise<AiUndoStep[]> {
+  const undo: AiUndoStep[] = [];
+  for (const childId of childIds) undo.push(await createdRowUndo(tx, projectId, childTable, childId));
+  if (parent.before) {
+    const [after] = await undoRows(tx, projectId, parent.table, 'id', parent.id);
+    undo.push({ table: parent.table, id: parent.id, before: parent.before, after });
+  }
+  return undo;
+}
+
 export function createAiOperationExecutor(
   repo: ProjectRepository,
   projectId: string,
@@ -113,8 +142,6 @@ export function createAiOperationExecutor(
           const chapterId = resolveId(refs, operation.chapterId);
           if (operation.taskType === 'deck') {
             const created = await actions.saveDeckTask(projectId, { chapter: chapterId, title: operation.title });
-            const [taskAfter] = await undoRows(tx, projectId, 'task_points', 'id', created.taskPointId);
-            const [deckAfter] = await undoRows(tx, projectId, 'decks', 'id', created.deckId);
             return {
               ok: true,
               result: {
@@ -122,15 +149,13 @@ export function createAiOperationExecutor(
                 deck: { id: created.deckId, title: operation.title },
               },
               undo: [
-                { table: 'task_points', id: created.taskPointId, before: null, after: taskAfter },
-                { table: 'decks', id: created.deckId, before: null, after: deckAfter },
+                await createdRowUndo(tx, projectId, 'task_points', created.taskPointId),
+                await createdRowUndo(tx, projectId, 'decks', created.deckId),
               ],
             };
           }
           if (operation.taskType === 'quiz') {
             const created = await actions.createQuizTask(projectId, chapterId, operation.title);
-            const [taskAfter] = await undoRows(tx, projectId, 'task_points', 'id', created.taskPointId);
-            const [quizAfter] = await undoRows(tx, projectId, 'quizzes', 'id', created.quizId);
             return {
               ok: true,
               result: {
@@ -138,8 +163,8 @@ export function createAiOperationExecutor(
                 quiz: { id: created.quizId, title: operation.title },
               },
               undo: [
-                { table: 'task_points', id: created.taskPointId, before: null, after: taskAfter },
-                { table: 'quizzes', id: created.quizId, before: null, after: quizAfter },
+                await createdRowUndo(tx, projectId, 'task_points', created.taskPointId),
+                await createdRowUndo(tx, projectId, 'quizzes', created.quizId),
               ],
             };
           }
@@ -161,15 +186,11 @@ export function createAiOperationExecutor(
           );
           const [deckBefore] = deckRow ? await undoRows(tx, projectId, 'decks', 'id', deckRow.id) : [];
           const created = await actions.createManyCards(projectId, { taskPointId, cards: operation.cards });
-          const undo = [];
-          for (const card of created.cards) {
-            const [after] = await undoRows(tx, projectId, 'cards', 'id', card.id);
-            undo.push({ table: 'cards' as const, id: card.id, before: null, after });
-          }
-          if (deckBefore) {
-            const [deckAfter] = await undoRows(tx, projectId, 'decks', 'id', created.deck.id);
-            undo.push({ table: 'decks' as const, id: created.deck.id, before: deckBefore, after: deckAfter });
-          }
+          const undo = await batchCreateUndo(
+            tx, projectId,
+            { table: 'decks', id: created.deck.id, before: deckBefore ?? null },
+            'cards', created.cards.map((card) => card.id),
+          );
           return {
             ok: true,
             result: {
@@ -187,15 +208,11 @@ export function createAiOperationExecutor(
           );
           const [quizBefore] = quizRow ? await undoRows(tx, projectId, 'quizzes', 'id', quizRow.id) : [];
           const created = await actions.createManyQuestions(projectId, { taskPointId, questions: operation.questions });
-          const undo = [];
-          for (const question of created.questions) {
-            const [after] = await undoRows(tx, projectId, 'quiz_questions', 'id', question.id);
-            undo.push({ table: 'quiz_questions' as const, id: question.id, before: null, after });
-          }
-          if (quizBefore) {
-            const [quizAfter] = await undoRows(tx, projectId, 'quizzes', 'id', created.quiz.id);
-            undo.push({ table: 'quizzes' as const, id: created.quiz.id, before: quizBefore, after: quizAfter });
-          }
+          const undo = await batchCreateUndo(
+            tx, projectId,
+            { table: 'quizzes', id: created.quiz.id, before: quizBefore ?? null },
+            'quiz_questions', created.questions.map((question) => question.id),
+          );
           return {
             ok: true,
             result: { quiz: created.quiz, questions: created.questions },

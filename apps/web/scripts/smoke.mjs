@@ -126,6 +126,23 @@ try {
   assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
   assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'light');
+
+  // 双主题 × 浅/深 × 宽窄断点视觉审计：风格与色彩方案随选项即时生效且无横向溢出。
+  for (const [styleName, styleValue] of [['MD3', 'md3'], ['WinUI', 'winui']]) {
+    await page.getByRole('radio', { name: styleName, exact: true }).check();
+    for (const [modeName, scheme] of [['浅色', 'light'], ['深色', 'dark']]) {
+      await page.getByRole('radio', { name: modeName, exact: true }).check();
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        const state = await appearance(page);
+        assert.equal(state.style, styleValue, `${styleName}/${modeName}@${viewport.width} 风格`);
+        assert.equal(state.colorScheme, scheme, `${styleName}/${modeName}@${viewport.width} 色彩方案`);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        assert.ok(overflow <= 1, `${styleName}/${modeName}@${viewport.width} 横向溢出 ${overflow}px`);
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('link', { name: '项目', exact: true }).click();
   await page.getByRole('heading', { name: '高等代数', exact: true }).waitFor();
 

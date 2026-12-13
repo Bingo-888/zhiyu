@@ -13,3 +13,4 @@
 - Capacitor · MIT。Android 应用桥接。
 - React Native Android 工程基于 `@react-native-community/template` 0.85.3。MIT，Copyright (c) 2018 react-native-community。
 - React Native Windows 工程基于 `react-native-windows` 0.85.4 的 `cpp-app` 模板。MIT，Copyright (c) Microsoft Corporation and contributors。部分源码源自 React Native，Copyright (c) 2015-present, Facebook, Inc.。两套工程模板均适用 [MIT 许可证全文](LICENSE)。
+- Next.js 16.5.1 与 React 19.2 · MIT。Web 端应用框架与界面库，构建产物随附其许可证声明。
