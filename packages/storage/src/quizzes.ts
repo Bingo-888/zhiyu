@@ -16,6 +16,39 @@ export interface QuizQuestion {
 
 export type QuizQuestionInput = Omit<QuizQuestion, 'id'> & { id?: string };
 
+export function quizQuestionOptions(draft: QuizQuestionInput): readonly string[] {
+  return draft.type === 'boolean' ? QUIZ_BOOLEAN_OPTIONS : draft.options;
+}
+
+export function changeQuizQuestionType(draft: QuizQuestionInput, type: QuizQuestionType): QuizQuestionInput {
+  if (draft.type === type) return draft;
+  return { ...draft, type, answer: draft.type === 'boolean' || type === 'boolean' ? []
+    : type === 'single' ? draft.answer.slice(0, 1) : draft.answer };
+}
+
+export function removeQuizQuestionOption(draft: QuizQuestionInput, index: number): QuizQuestionInput {
+  return {
+    ...draft,
+    options: draft.options.filter((_, i) => i !== index),
+    answer: draft.answer.filter(i => i !== index).map(i => i > index ? i - 1 : i),
+  };
+}
+
+export function selectQuizAnswer(type: QuizQuestionType, current: number[], index: number): number[] {
+  if (type !== 'multiple') return [index];
+  return current.includes(index) ? current.filter(value => value !== index) : [...current, index];
+}
+
+export function createQuizQuestionDraft(question?: QuizQuestion): QuizQuestionInput {
+  if (question && question.type !== 'boolean') return question;
+  return { type: 'single', prompt: '', answer: [], explanation: '', ...question, options: ['', ''] };
+}
+
+export function quizTaskSummary(quiz: Quiz) {
+  const latest = quiz.attempts[0];
+  return `测验 · ${quiz.questions.length} 道题${latest ? ` · 最近成绩：${latest.score} / ${latest.total}` : ''}`;
+}
+
 export interface QuizAttempt {
   id: string;
   number: number;

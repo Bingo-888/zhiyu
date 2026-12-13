@@ -2,8 +2,12 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
   bestQuizAttempt,
+  changeQuizQuestionType,
+  createQuizQuestionDraft,
   MAX_QUIZ_OPTIONS,
-  QUIZ_BOOLEAN_OPTIONS,
+  quizQuestionOptions,
+  removeQuizQuestionOption,
+  selectQuizAnswer,
   sortDecks,
   type ProjectRepository,
   type Quiz,
@@ -109,19 +113,12 @@ function useQuizAction() {
   return { busy, error, perform, clearError: () => setError(''), canClose: () => !pending.current };
 }
 
-function alternateAnswers(type: QuizQuestion['type'], current: number[], index: number) {
-  if (type !== 'multiple') return [index];
-  return current.includes(index) ? current.filter((value) => value !== index) : [...current, index];
-}
-
 function QuizQuestionEditor({ question, quizId, projectId, repo, colors, refresh, onClose }: {
   question?: QuizQuestion;
   quizId: string;
   onClose: () => void;
 } & Omit<QuizContext, 'data'>) {
-  const [draft, setDraft] = useState<QuizQuestionInput>(() => question ?? {
-    type: 'single', prompt: '', options: ['', ''], answer: [], explanation: '',
-  });
+  const [draft, setDraft] = useState<QuizQuestionInput>(() => createQuizQuestionDraft(question));
   const { busy, error, perform, canClose } = useQuizAction();
   const close = () => { if (canClose()) onClose(); };
 
@@ -142,12 +139,7 @@ function QuizQuestionEditor({ question, quizId, projectId, repo, colors, refresh
   }
 
   function changeType(type: QuizQuestion['type']) {
-    setDraft((d) => type === d.type ? d : {
-      ...d,
-      type,
-      options: type === 'boolean' ? [...QUIZ_BOOLEAN_OPTIONS] : d.type === 'boolean' ? ['', ''] : d.options,
-      answer: [],
-    });
+    setDraft((d) => changeQuizQuestionType(d, type));
   }
 
   return (
@@ -163,7 +155,7 @@ function QuizQuestionEditor({ question, quizId, projectId, repo, colors, refresh
         </View>
         <Text style={{ color: colors.muted }}>{scoringRule}</Text>
         {field('题干', draft.prompt, (prompt) => setDraft((d) => ({ ...d, prompt })), true)}
-        {draft.options.map((option, index) => (
+        {quizQuestionOptions(draft).map((option, index) => (
           <View key={index} style={panel(colors)}>
             {draft.type === 'boolean'
               ? <Text style={{ color: colors.ink }}>{option}</Text>
@@ -177,16 +169,12 @@ function QuizQuestionEditor({ question, quizId, projectId, repo, colors, refresh
                 choice={draft.type === 'multiple' ? 'checkbox' : 'radio'}
                 active={draft.answer.includes(index)}
                 label={`设为正确答案：${draft.type === 'boolean' ? option : `选项 ${index + 1}`}`}
-                onPress={() => setDraft((d) => ({ ...d, answer: alternateAnswers(d.type, d.answer, index) }))}
+                onPress={() => setDraft((d) => ({ ...d, answer: selectQuizAnswer(d.type, d.answer, index) }))}
               >
                 {draft.answer.includes(index) ? '✓ 正确答案' : '设为正确答案'}
               </QuizButton>
               {draft.type !== 'boolean' && draft.options.length > 2 && (
-                <QuizButton colors={colors} disabled={busy} label={`移除选项 ${index + 1}`} onPress={() => setDraft((d) => ({
-                  ...d,
-                  options: d.options.filter((_, i) => i !== index),
-                  answer: d.answer.filter((i) => i !== index).map((i) => i > index ? i - 1 : i),
-                }))}>
+                <QuizButton colors={colors} disabled={busy} label={`移除选项 ${index + 1}`} onPress={() => setDraft((d) => removeQuizQuestionOption(d, index))}>
                   移除选项
                 </QuizButton>
               )}
@@ -203,7 +191,7 @@ function QuizQuestionEditor({ question, quizId, projectId, repo, colors, refresh
         {!!error && <Text accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{error}</Text>}
         <View style={row}>
           <QuizButton colors={colors} disabled={busy} onPress={() => void perform(async () => {
-            await repo.saveQuizQuestion(projectId, quizId, draft);
+            await repo.saveQuizQuestion(projectId, quizId, { ...draft, options: [...quizQuestionOptions(draft)] });
             await refresh();
             onClose();
           })}>保存题目</QuizButton>
@@ -425,7 +413,7 @@ export function NativeQuizSession({ quiz, onClose, ...context }: QuizContext & {
                   <QuizButton key={i} colors={colors} disabled={busy} choice={q.type === 'multiple' ? 'checkbox' : 'radio'}
                     label={`第 ${index + 1} 题，${option}`}
                     active={Boolean(answers[q.id]?.includes(i))}
-                    onPress={() => setAnswers((prev) => ({ ...prev, [q.id]: alternateAnswers(q.type, prev[q.id] ?? [], i) }))}
+                    onPress={() => setAnswers((prev) => ({ ...prev, [q.id]: selectQuizAnswer(q.type, prev[q.id] ?? [], i) }))}
                   >
                     {answers[q.id]?.includes(i) ? `✓ ${option}` : option}
                   </QuizButton>

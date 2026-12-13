@@ -4,6 +4,8 @@ import {
   deckCards,
   dueCards,
   goalText,
+  outlineDeletionMessage,
+  quizTaskSummary,
   type ProjectRepository,
   type ReaderPreferencesStore,
   type Workspace,
@@ -144,7 +146,7 @@ export function Center({
         {button('上移', () => run(() => repo.shift(id, key, -1)))}
         {button('下移', () => run(() => repo.shift(id, key, 1)))}
         {button('删除', () =>
-          ask({ message: '删除此项及其全部下级内容？', action: () => repo.removeNode(id, key) }),
+          ask({ message: outlineDeletionMessage(data, key), action: () => repo.removeNode(id, key) }),
         )}
       </View>
     );
@@ -243,7 +245,7 @@ export function Center({
               </Text>
               <Text style={ink}>下一项 · {data.next?.title || '暂无待完成任务'}</Text>
               {next && button(next.kind === 'video' ? '播放' : '阅读', () => setReading(next))}
-              {nextQuiz && quizTaskAction(nextQuiz)}
+              {nextQuiz && <><Text style={ink}>{quizTaskSummary(nextQuiz)}</Text>{quizTaskAction(nextQuiz)}</>}
               {nextDeck &&
                 button(
                   dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '前往复习' : '前往卡片',
@@ -486,7 +488,7 @@ export function Center({
                             {t.task_type === 'deck'
                               ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
                               : t.task_type === 'quiz'
-                                ? `测验 · ${linkedQuiz?.questions.length ?? 0} 道题`
+                                ? linkedQuiz ? quizTaskSummary(linkedQuiz) : '测验'
                                 : `${data.sources.find((s) => s.id === t.source_id)?.title ?? ''} · ${goalText(t)}`}
                             {Number(t.completed) ? ' · 已完成' : ''}
                           </Text>

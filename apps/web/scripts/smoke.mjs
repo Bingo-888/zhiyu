@@ -140,6 +140,10 @@ try {
   await page.getByLabel('任务名称').fill('向量错题');
   await button('添加任务').click();
   await page.getByText('向量错题', { exact: true }).waitFor();
+  await page.getByLabel('任务点类型').selectOption('deck');
+  await page.getByLabel('任务名称').fill('历史错题');
+  await button('添加任务').click();
+  await page.getByText('历史错题', { exact: true }).waitFor();
   await page.getByLabel('任务点类型').selectOption('quiz');
   await page.getByLabel('任务名称').fill('向量测验');
   await button('添加任务').click();
@@ -160,6 +164,9 @@ try {
   await editor.getByLabel('选项 B', { exact: true }).fill('4');
   await editor.getByRole('button', { name: '添加选项', exact: true }).click();
   await editor.getByLabel('选项 C', { exact: true }).fill('5');
+  await editor.getByLabel('题型').selectOption('boolean');
+  await editor.getByLabel('题型').selectOption('multiple');
+  assert.equal(await editor.getByLabel('选项 C', { exact: true }).inputValue(), '5');
   await editor.getByLabel('正确答案 A', { exact: true }).check();
   await editor.getByLabel('正确答案 B', { exact: true }).check();
   await editor.getByLabel('解析').fill('偶数能被 2 整除。');
@@ -191,7 +198,7 @@ try {
   await page.reload();
   await button('高等代数').click();
   await button('目录').click();
-  await page.getByText('测验 · 1 道题 · 已完成', { exact: true }).waitFor();
+  await page.getByText('测验 · 1 道题 · 最近成绩：0 / 1 · 已完成', { exact: true }).waitFor();
   await openQuizzes();
   await page.getByText('最高分：1 / 1 · 最近成绩：0 / 1 · 累计作答 22 次', { exact: true }).waitFor();
   await page.getByText('作答历史', { exact: true }).click();
@@ -199,11 +206,15 @@ try {
   assert.equal(await history.getByRole('listitem').count(), 20);
   await history.getByText('第 1 次 · 1 / 1 分 · 1 道题', { exact: true }).waitFor();
   const olderWrong = history.getByRole('listitem').filter({ hasText: '第 4 次 ·' });
-  await olderWrong.getByLabel('目标牌组').selectOption({ label: '向量错题' });
+  await olderWrong.getByLabel('目标牌组').selectOption({ label: '历史错题' });
+  await olderWrong.getByRole('button', { name: '错题转卡', exact: true }).click();
+  await olderWrong.getByText('已添加 1 张卡片，跳过 0 张重复卡片', { exact: true }).waitFor();
   await olderWrong.getByRole('button', { name: '错题转卡', exact: true }).click();
   await olderWrong.getByText('已添加 0 张卡片，跳过 1 张重复卡片', { exact: true }).waitFor();
   await button('卡片').click();
-  await page.getByText('哪些数是偶数？', { exact: true }).waitFor();
+  const converted = page.getByText('哪些数是偶数？', { exact: true });
+  await converted.nth(1).waitFor();
+  assert.equal(await converted.count(), 2);
 } finally {
   await browser.close();
 }

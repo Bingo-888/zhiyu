@@ -95,6 +95,18 @@ async function read(tx: SqlQueryExecutor, project: string) {
 
 export type Workspace = Awaited<ReturnType<typeof read>>;
 
+export function outlineDeletionMessage(view: Workspace | undefined, id: string) {
+  const base = '删除此项及其全部下级内容？';
+  if (!view) return base;
+  const chapterIds = view.chapters.some(c => c.id === id) ? new Set(branch(view.chapters, id).map(c => c.id)) : new Set<string>();
+  const taskIds = new Set(view.tasks.filter(t => t.id === id || chapterIds.has(t.chapter_id)).map(t => t.id));
+  const quizzes = view.quizzes.filter(q => taskIds.has(q.taskPointId));
+  if (!quizzes.length) return base;
+  const questions = quizzes.reduce((count, q) => count + q.questions.length, 0);
+  const attempts = quizzes.reduce((count, q) => count + q.attempts.length, 0);
+  return `${base}\n同时删除 ${quizzes.length} 个测验、${questions} 道题和 ${attempts} 条作答记录。`;
+}
+
 function branch(rows: Chapter[], id: string) {
   const start = rows.findIndex((c) => c.id === id);
   if (start < 0) throw new Error('章节不存在');

@@ -5,6 +5,8 @@ import {
   deckCards,
   dueCards,
   goalText,
+  outlineDeletionMessage,
+  quizTaskSummary,
   type AnnotationInput,
   type Project,
   type ProjectRepository,
@@ -255,7 +257,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
         <button onClick={() => run((r) => r.shift(id, key, 1))}>下移</button>
         <button
           onClick={() => {
-            if (confirm('删除此项及其全部下级内容？')) void run((r) => r.removeNode(id, key));
+            if (confirm(outlineDeletionMessage(data, key))) void run((r) => r.removeNode(id, key));
           }}
         >
           删除
@@ -318,9 +320,12 @@ export function Center({ project, back }: { project: Project; back: () => void }
                 </button>
               )}
               {nextQuiz && (
-                <button onClick={() => nextQuiz.questions.length ? openQuiz(nextQuiz.id) : go('测验')}>
-                  {nextQuiz.questions.length ? '开始作答' : '前往测验'}
-                </button>
+                <>
+                  <p>{quizTaskSummary(nextQuiz)}</p>
+                  <button onClick={() => nextQuiz.questions.length ? openQuiz(nextQuiz.id) : go('测验')}>
+                    {nextQuiz.questions.length ? '开始作答' : '前往测验'}
+                  </button>
+                </>
               )}
               {dueTotal > 0 && (
                 <p>
@@ -571,7 +576,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                             {t.task_type === 'deck'
                               ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
                               : t.task_type === 'quiz'
-                                ? `测验 · ${linkedQuiz?.questions.length ?? 0} 道题`
+                                ? linkedQuiz ? quizTaskSummary(linkedQuiz) : '测验'
                                 : `${linkedSource?.title ?? ''} · ${goalText(t)}`}
                             {Number(t.completed) ? ' · 已完成' : ''}
                           </small>

@@ -3,8 +3,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   bestQuizAttempt,
+  changeQuizQuestionType,
+  createQuizQuestionDraft,
   MAX_QUIZ_OPTIONS,
-  QUIZ_BOOLEAN_OPTIONS,
+  quizQuestionOptions,
+  removeQuizQuestionOption,
+  selectQuizAnswer,
   sortDecks,
   type ProjectRepository,
   type Quiz,
@@ -30,11 +34,6 @@ function optionLetter(index: number) {
   return String.fromCharCode(65 + index);
 }
 
-function chooseAnswer(type: QuizQuestion['type'], selected: number[], index: number, checked: boolean) {
-  if (type !== 'multiple') return [index];
-  return checked ? [...selected, index] : selected.filter((item) => item !== index);
-}
-
 function ScoreSummary({ quiz }: { quiz: Quiz }) {
   return (
     <p className="muted smaller">
@@ -49,9 +48,7 @@ function QuestionEditor({ projectId, run, quiz, question, onClose }: QuizActions
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [draft, setDraft] = useState<QuizQuestionInput>(() => question ?? {
-    type: 'single', prompt: '', options: ['', ''], answer: [], explanation: '',
-  });
+  const [draft, setDraft] = useState<QuizQuestionInput>(() => createQuizQuestionDraft(question));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const isBoolean = draft.type === 'boolean';
@@ -70,7 +67,7 @@ function QuestionEditor({ projectId, run, quiz, question, onClose }: QuizActions
     try {
       let saved = false;
       await run(async (repo) => {
-        await repo.saveQuizQuestion(projectId, quiz.id, draft);
+        await repo.saveQuizQuestion(projectId, quiz.id, { ...draft, options: [...quizQuestionOptions(draft)] });
         saved = true;
       }, setError);
       if (saved) onClose();
@@ -96,12 +93,7 @@ function QuestionEditor({ projectId, run, quiz, question, onClose }: QuizActions
           <select value={draft.type} disabled={busy} onChange={(event) => {
             const type = event.target.value;
             if (type !== 'single' && type !== 'multiple' && type !== 'boolean') return;
-            setDraft({
-              ...draft,
-              type,
-              options: type === 'boolean' ? [...QUIZ_BOOLEAN_OPTIONS] : isBoolean ? ['', ''] : draft.options,
-              answer: type === 'boolean' || isBoolean ? [] : type === 'single' ? draft.answer.slice(0, 1) : draft.answer,
-            });
+            setDraft(changeQuizQuestionType(draft, type));
           }}>
             <option value="single">单选题</option>
             <option value="multiple">多选题</option>
@@ -117,7 +109,7 @@ function QuestionEditor({ projectId, run, quiz, question, onClose }: QuizActions
           <p className="muted smaller">
             {draft.type === 'multiple' ? `请勾选至少两个正确选项。${gradingRule}` : '请选择一个正确选项。'}
           </p>
-          {draft.options.map((option, index) => {
+          {quizQuestionOptions(draft).map((option, index) => {
             const letter = optionLetter(index);
             return (
               <div className="quiz-option-editor" key={index}>
@@ -127,7 +119,7 @@ function QuestionEditor({ projectId, run, quiz, question, onClose }: QuizActions
                   name="quiz-editor-answer"
                   aria-label={`正确答案 ${letter}`}
                   checked={draft.answer.includes(index)}
-                  onChange={(event) => setDraft({ ...draft, answer: chooseAnswer(draft.type, draft.answer, index, event.target.checked) })}
+                  onChange={() => setDraft({ ...draft, answer: selectQuizAnswer(draft.type, draft.answer, index) })}
                 />
                 {isBoolean ? <span>{letter} · {option}</span> : (
                   <input
@@ -142,11 +134,7 @@ function QuestionEditor({ projectId, run, quiz, question, onClose }: QuizActions
                   />
                 )}
                 {!isBoolean && draft.options.length > 2 && (
-                  <button type="button" className="button" aria-label={`移除选项 ${letter}`} onClick={() => setDraft({
-                    ...draft,
-                    options: draft.options.filter((_, item) => item !== index),
-                    answer: draft.answer.filter((item) => item !== index).map((item) => item > index ? item - 1 : item),
-                  })}>移除</button>
+                  <button type="button" className="button" aria-label={`移除选项 ${letter}`} onClick={() => setDraft(removeQuizQuestionOption(draft, index))}>移除</button>
                 )}
               </div>
             );
@@ -384,10 +372,7 @@ export function QuizSession({ projectId, quiz, decks, run, onBack }: QuizActions
                     type={question.type === 'multiple' ? 'checkbox' : 'radio'}
                     name={`quiz-answer-${question.id}`}
                     checked={Boolean(answers[question.id]?.includes(item))}
-                    onChange={(event) => {
-                      const { checked } = event.target;
-                      setAnswers((current) => ({ ...current, [question.id]: chooseAnswer(question.type, current[question.id] ?? [], item, checked) }));
-                    }}
+                    onChange={() => setAnswers((current) => ({ ...current, [question.id]: selectQuizAnswer(question.type, current[question.id] ?? [], item) }))}
                   />
                   <span>{option}</span>
                 </label>
