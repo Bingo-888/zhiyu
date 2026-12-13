@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string] $Executable)
+param([Parameter(Mandatory)][string] $Executable)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -278,14 +278,21 @@ try {
     Write-Host '[smoke] checking live sync on main window'
     $null = Wait-Control $app '已完成 1 / 1'
 
-    # 关闭独立窗口并返回来源上下文
-    Write-Host '[smoke] closing reader window'
-    $exitReaderBtn = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
+    # 从独立阅读窗口把当前页送入所属项目助手，不配置模型也应显示草稿。
+    Write-Host '[smoke] sending PDF page to project assistant'
+    $studyBtn = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
-        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '退出阅读')
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '用 AI 学习本页')
     )) 15
-    Invoke-Control $exitReaderBtn
+    Invoke-Control $studyBtn
     Wait-WindowGone $app '知屿阅读' 20
+    $composer = Wait-Control $app '给 AI 助手发消息' ([System.Windows.Automation.ControlType]::Edit)
+    $draft = $composer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($draft -notmatch 'smoke-book\.pdf' -or $draft -notmatch '第 2 页' -or $draft -notmatch 'Vector Space Page 2') {
+        throw "AI 草稿没有包含第二页摘录：$draft"
+    }
+    $null = Wait-Control $app '尚未配置模型接口，请到「设置 → AI 模型」添加。'
+    Invoke-Control (Wait-Control $app '关闭 AI 助手' ([System.Windows.Automation.ControlType]::Button))
     $null = Wait-Control $app '已完成 1 / 1'
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
 

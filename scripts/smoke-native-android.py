@@ -1,6 +1,8 @@
 import re
+from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 import xml.etree.ElementTree as ET
 
@@ -17,13 +19,13 @@ def dump_tree():
     return ET.fromstring(adb('exec-out', 'cat', '/sdcard/zhiyu-smoke.xml'))
 
 
-def find(label, checked=False, control=False, timeout=40):
+def find(label, checked=False, control=False, timeout=40, package=APP):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         xml = dump_tree()
         for node in xml.iter('node'):
             attrs = node.attrib
-            if attrs.get('package') != APP or label not in (attrs.get('text'), attrs.get('content-desc')):
+            if (package and attrs.get('package') != package) or label not in (attrs.get('text'), attrs.get('content-desc')):
                 continue
             if (control and attrs.get('clickable') != 'true') or (checked and attrs.get('checked') != 'true'):
                 continue
@@ -39,7 +41,12 @@ def find_with_scroll(label, max_swipes=5):
             attrs = node.attrib
             if attrs.get('package') == APP and label in (attrs.get('text'), attrs.get('content-desc')):
                 return attrs
-        adb('shell', 'input', 'swipe', '160', '460', '160', '160', '250')
+        scrolling = next((n.attrib for n in xml.iter('node') if n.get('package') == APP and n.get('scrollable') == 'true'), None)
+        if not scrolling:
+            break
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', scrolling['bounds']))
+        x = str((x1 + x2) // 2)
+        adb('shell', 'input', 'swipe', x, str(y1 + (y2-y1)*4//5), x, str(y1 + (y2-y1)//5), '350')
         time.sleep(0.4)
     raise AssertionError(f'滚动后仍找不到控件 {label}')
 
@@ -58,10 +65,83 @@ def wait_gone(label, timeout=20):
     raise AssertionError(f'控件仍存在：{label}')
 
 
-def tap(label):
-    bounds = find(label, control=True)['bounds']
+def center(bounds):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', bounds))
-    adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
+    return str((x1 + x2) // 2), str((y1 + y2) // 2)
+
+
+def tap_bounds(bounds):
+    adb('shell', 'input', 'tap', *center(bounds))
+
+
+def tap(label):
+    tap_bounds(find(label, control=True)['bounds'])
+
+
+def write_pdf(path):
+    objects = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] '
+        '/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    stream = 'BT /F1 14 Tf 24 300 Td (Linear Algebra Page 1) Tj ET'
+    objects.append(f'<< /Length {len(stream)} >>\nstream\n{stream}\nendstream')
+    pdf = '%PDF-1.4\n'
+    offsets = []
+    for i, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f'{i} 0 obj\n{body}\nendobj\n'
+    xref = len(pdf)
+    pdf += f'xref\n0 {len(objects) + 1}\n0000000000 65535 f \n'
+    pdf += ''.join(f'{offset:010d} 00000 n \n' for offset in offsets)
+    pdf += f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'
+    path.write_bytes(pdf.encode('ascii'))
+
+
+def check_reader_excerpt():
+    fixture = 'zhiyu-excerpt.pdf'
+    with TemporaryDirectory() as folder:
+        file = Path(folder) / fixture
+        write_pdf(file)
+        adb('push', str(file), f'/sdcard/Download/{fixture}')
+    tap_bounds(find('项目')['bounds'])
+    tap_bounds(find('ProjectA-v2')['bounds'])
+    tap('更多')
+    tap('资料')
+    tap('导入资料')
+    try:
+        picked = find(fixture, timeout=3, package=None)
+    except AssertionError:
+        tap_bounds(find('Show roots', timeout=10, package=None)['bounds'])
+        tap_bounds(find('Downloads', timeout=10, package=None)['bounds'])
+        picked = find(fixture, timeout=15, package=None)
+    tap_bounds(picked['bounds'])
+    find(f'{fixture} 1 页')
+    tap('阅读')
+    page = find('Linear Algebra Page 1')
+    # Let the toolbar hide, reveal it to measure its bounds, then repeat the
+    # reveal and click in one device command before the auto-hide timer expires.
+    time.sleep(2.6)
+    tap_bounds(page['bounds'])
+    study = find('用 AI 学习本页')
+    _, top, _, bottom = map(int, re.findall(r'\d+', study['bounds']))
+    assert top < bottom, '阅读工具栏不可见'
+    time.sleep(2.6)
+    px, py = center(page['bounds'])
+    sx, sy = center(study['bounds'])
+    adb('shell', f'input tap {px} {py}; sleep 0.35; input tap {sx} {sy}')
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        for node in dump_tree().iter('node'):
+            attrs = node.attrib
+            if attrs.get('package') == APP and attrs.get('class') == 'android.widget.EditText':
+                draft = attrs.get('text', '')
+                if all(part in draft for part in (fixture, '第 1 页', 'Linear Algebra Page 1')):
+                    print('[smoke] Android PDF excerpt entered the project assistant')
+                    return
+    raise AssertionError('项目助手输入框未收到第一页摘录')
 
 
 def type_into(label, text, append=False):
@@ -70,6 +150,8 @@ def type_into(label, text, append=False):
     if append:
         adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
     adb('shell', 'input', 'text', text)
+    if re.search(r'mInputShown=true|mIsInputViewShown=true', adb('shell', 'dumpsys', 'input_method')):
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
 
 def start(expected='暂无项目'):
@@ -135,6 +217,8 @@ try:
     find('外观')
     for option in ('WinUI', '深色', '减弱动效'):
         find(option, checked=True)
+    if '--reader-excerpt' in sys.argv[2:]:
+        check_reader_excerpt()
 except Exception:
     print(adb('logcat', '-d', '-t', '250'), file=sys.stderr)
     raise
