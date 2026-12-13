@@ -59,7 +59,8 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
-      - run: pnpm build:android
+      # 构建失败多为插件仓库等瞬时网络问题：重试一次再判定失败。
+      - run: pnpm build:android || pnpm build:android
         env:
           ZHIYU_ANDROID_ARCHITECTURES: arm64-v8a,x86_64
       - name: 启用模拟器硬件加速

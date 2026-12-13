@@ -76,7 +76,8 @@ async function auditReaderVisual(page, label) {
 const browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL || 'msedge' });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(15000);
+  // CI 共享 runner 上 OPFS/Turso 明显慢于本地：放宽默认超时，避免时序误报。
+  page.setDefaultTimeout(30000);
   page.on('pageerror', console.error);
   const click = (name) => page.getByRole('button', { name, exact: true }).click();
   await page.goto(process.env.ZHIYU_URL || 'http://127.0.0.1:3219');
@@ -386,9 +387,13 @@ try {
   await click('目录');
   await page.getByLabel('章节名称').fill('视频章');
   await click('添加章节');
+  await page.locator('.bar strong').filter({ hasText: '视频章' }).waitFor();
   await page.getByLabel('任务名称').fill('视频片段');
   await page.getByLabel('学习范围').fill('0-3');
   await click('添加任务');
+  // 等上一个任务真正落库并渲染后再填下一个表单：慢速环境下连续提交可能被重渲染吞掉输入。
+  await page.getByText('视频片段').scrollIntoViewIfNeeded();
+  await page.getByText('视频片段').waitFor();
   await page.getByLabel('任务名称').fill('看完视频');
   await page.getByLabel('学习范围').fill('');
   await click('添加任务');
