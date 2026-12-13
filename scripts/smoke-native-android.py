@@ -75,7 +75,13 @@ def tap_bounds(bounds):
 
 
 def tap(label):
-    tap_bounds(find(label, control=True)['bounds'])
+    # 有些按钮（如对话框的「创建」「保存」）的文字节点本身 clickable=false，
+    # 可点击的是父节点且无 text/content-desc：先按可点击节点找，找不到就按任意同名节点点其中心。
+    try:
+        bounds = find(label, control=True, timeout=8)['bounds']
+    except AssertionError:
+        bounds = find(label, timeout=15)['bounds']
+    tap_bounds(bounds)
 
 
 def tap_expect(label, expected, attempts=3):
