@@ -29,6 +29,11 @@ type Operations = {
   exec: [[Statement], void];
   run: [[Statement], SqlRunResult];
   all: [[Statement], SqlRow[]];
+  anki_open: [[{ tempId: string }], void];
+  anki_close: [[], void];
+  anki_exec: [[Statement], void];
+  anki_run: [[Statement], SqlRunResult];
+  anki_all: [[Statement], SqlRow[]];
 };
 
 async function request<K extends keyof Operations>(
@@ -38,10 +43,10 @@ async function request<K extends keyof Operations>(
   if (result.error) {
     const message = op === 'delete' ? '无法删除本地资料或封面'
       : op === 'files' || op === 'size' ? '无法读取本地存储用量'
-      : op === 'open' ? '无法打开本地数据库' : '本地数据库操作失败';
+      : op === 'open' || op === 'anki_open' ? '无法打开本地数据库' : '本地数据库操作失败';
     throw new Error(message, { cause: result.error });
   }
-  const rows = op === 'all' ? result.value : op === 'run' ? [result.value] : [];
+  const rows = op === 'all' || op === 'anki_all' ? result.value : op === 'run' || op === 'anki_run' ? [result.value] : [];
   for (const row of rows) {
     for (const key of Object.keys(row)) {
       const value = row[key];
@@ -111,6 +116,19 @@ export async function material(op: string, id: string, argument = '') {
   try {
     return await native.material(op, id, argument);
   } catch (cause) {
-    throw new Error(op === 'pick' ? '无法选择或复制资料' : '无法读取资料或生成封面', { cause });
+    throw new Error(op === 'pick' || op === 'pickAnki' ? '无法选择或复制文件' : op === 'saveAnki' ? '无法导出文件' : '无法读取资料或生成封面', { cause });
   }
+}
+
+export async function openAnkiTempDatabase(tempId: string): Promise<SqlDatabase> {
+  await request('anki_open', { tempId });
+  const query = (sql: string, ...params: unknown[]) =>
+    request('anki_all', { sql, params: (params as SqlValue[]).map(encode) });
+  return adaptTursoDatabase({
+    exec: (sql) => request('anki_exec', { sql, params: [] }),
+    run: (sql, ...params) => request('anki_run', { sql, params: (params as SqlValue[]).map(encode) }),
+    all: query,
+    get: async (sql, ...params) => (await query(sql, ...params))[0],
+    close: () => request('anki_close'),
+  });
 }

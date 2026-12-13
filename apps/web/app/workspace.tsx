@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  deckCards,
+  dueCards,
   goalText,
   type AnnotationInput,
   type Project,
@@ -9,6 +11,8 @@ import {
   type VideoPlaylistItem,
   type Workspace,
 } from '@zhiyu/storage';
+import { CardsSection } from './cards-section';
+import { ReviewSection } from './review-section';
 import { getWebRepository } from './lib/storage';
 import { generate, save, thumbnail, original } from './lib/materials';
 import {
@@ -139,6 +143,8 @@ export function Center({ project, back }: { project: Project; back: () => void }
   const [error, fail] = useState('');
   const [edit, select] = useState('');
   const [source, choose] = useState('');
+  const [taskKind, setTaskKind] = useState<'material' | 'deck'>('material');
+  const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
   const id = project.id;
   async function run(action?: (repo: ProjectRepository) => Promise<unknown>) {
     try {
@@ -172,8 +178,13 @@ export function Center({ project, back }: { project: Project; back: () => void }
   }, [id, back]);
   if (reading) return <Reader source={reading} project={id} close={exit} playlist={playlist} onOpenSource={openSourceById} />;
   const next = data?.sources.find(s => s.id === data.next?.source_id);
+  const nextDeck = data?.next?.task_type === 'deck'
+    ? data.decks.find((d) => d.taskPointId === data.next?.id)
+    : undefined;
+  const dueTotal = data ? dueCards(data.cards).length : 0;
   const chapter = data?.chapters.find((c) => c.id === edit);
   const point = data?.tasks.find((t) => t.id === edit);
+  const activeTaskKind = point ? (point.task_type === 'deck' ? 'deck' : 'material') : (data?.sources.length ? taskKind : 'deck');
   const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
   function submit(event: FormEvent<HTMLFormElement>, task: boolean) {
     event.preventDefault();
@@ -181,15 +192,25 @@ export function Center({ project, back }: { project: Project; back: () => void }
     const fields = new FormData(form);
     const get = (key: string) => String(fields.get(key) || '');
     void run(async (repo) => {
-      if (task)
-        await repo.saveTask(id, {
-          chapter: get('parent'),
-          title: get('title'),
-          source: get('source'),
-          range: get('range'),
-          id: point?.id,
-        });
-      else await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
+      if (task) {
+        if (activeTaskKind === 'deck') {
+          await repo.saveDeckTask(id, {
+            chapter: get('parent'),
+            title: get('title'),
+            id: point?.id,
+          });
+        } else {
+          await repo.saveTask(id, {
+            chapter: get('parent'),
+            title: get('title'),
+            source: get('source'),
+            range: get('range'),
+            id: point?.id,
+          });
+        }
+      } else {
+        await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
+      }
       form.reset();
       select('');
     });
@@ -200,7 +221,11 @@ export function Center({ project, back }: { project: Project; back: () => void }
         <button
           onClick={() => {
             select(key);
-            choose(data?.tasks.find((t) => t.id === key)?.source_id || '');
+            const targetPoint = data?.tasks.find((t) => t.id === key);
+            choose(targetPoint?.source_id || '');
+            if (targetPoint) {
+              setTaskKind(targetPoint.task_type === 'deck' ? 'deck' : 'material');
+            }
           }}
         >
           编辑
@@ -252,6 +277,34 @@ export function Center({ project, back }: { project: Project; back: () => void }
               <progress value={data.done} max={data.tasks.length || 1} />
               <p>下一项 · {data.next?.title || '暂无待完成任务'}</p>
               {next && <button onClick={() => open(next)}>{next.kind === 'video' ? '播放' : '阅读'}</button>}
+              {nextDeck && (
+                <button
+                  onClick={() => {
+                    const deckDue = dueCards(deckCards(data.cards, nextDeck.id)).length;
+                    if (deckDue > 0) {
+                      setReviewDeckId(nextDeck.id);
+                      go('复习');
+                    } else {
+                      go('卡片');
+                    }
+                  }}
+                >
+                  {dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '去复习' : '查看牌组'}
+                </button>
+              )}
+              {dueTotal > 0 && (
+                <p>
+                  待复习抽认卡：{dueTotal} 张{' '}
+                  <button
+                    onClick={() => {
+                      setReviewDeckId(undefined);
+                      go('复习');
+                    }}
+                  >
+                    复习到期卡片
+                  </button>
+                </p>
+              )}
               <h3>最近活动</h3>
               {data.recent.map((row) => (
                 <p key={row.id}>
@@ -273,7 +326,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                 <button>保存名称</button>
               </form>
               <p>
-                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点
+                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
               </p>
             </article>
           )}
@@ -286,7 +339,28 @@ export function Center({ project, back }: { project: Project; back: () => void }
               ))}
             </div>
           )}
-          {['卡片', '测验'].includes(tab) && <p>暂无{tab}</p>}
+          {tab === '卡片' && (
+            <CardsSection
+              project={project}
+              data={data}
+              run={run}
+              onGoOutline={() => go('目录')}
+              onStartReview={(deckId) => {
+                setReviewDeckId(deckId);
+                go('复习');
+              }}
+            />
+          )}
+          {tab === '复习' && (
+            <ReviewSection
+              project={project}
+              data={data}
+              deckId={reviewDeckId}
+              run={run}
+              onBackToCards={() => go('卡片')}
+            />
+          )}
+          {tab === '测验' && <p>暂无测验</p>}
           {tab === '资料' && (
             <>
               <label>
@@ -360,46 +434,62 @@ export function Center({ project, back }: { project: Project; back: () => void }
                   </select>
                   <button>{chapter ? '保存章节' : '添加章节'}</button>
                 </form>
-                {material && data.chapters.length ? (
+                {data.chapters.length ? (
                   <form onSubmit={(e) => submit(e, true)}>
+                    {!point && (
+                      <select
+                        aria-label="任务类型"
+                        value={activeTaskKind}
+                        onChange={(e) => setTaskKind(e.target.value as 'material' | 'deck')}
+                      >
+                        <option value="material" disabled={!material}>
+                          资料任务
+                        </option>
+                        <option value="deck">牌组任务</option>
+                      </select>
+                    )}
                     <input
                       name="title"
                       aria-label="任务名称"
-                      placeholder="任务名称"
+                      placeholder={activeTaskKind === 'deck' ? '牌组名称' : '任务名称'}
                       defaultValue={point?.title}
                       required
                     />
                     <select name="parent" aria-label="所属章节" defaultValue={point?.chapter_id}>
                       {options}
                     </select>
-                    <select
-                      name="source"
-                      aria-label="引用资料"
-                      value={material.id}
-                      onChange={(e) => choose(e.target.value)}
-                    >
-                      {data.sources.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.title}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      name="range"
-                      aria-label="学习范围"
-                      defaultValue={point ? goalText(point) : ''}
-                      placeholder={
-                        material.kind === 'video'
-                          ? '秒数 0-60 或 90%'
-                          : material.kind === 'book'
-                            ? '章节序号，例如 2'
-                            : '页码，例如 1-5'
-                      }
-                    />
+                    {activeTaskKind === 'material' && material && (
+                      <>
+                        <select
+                          name="source"
+                          aria-label="引用资料"
+                          value={material.id}
+                          onChange={(e) => choose(e.target.value)}
+                        >
+                          {data.sources.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          name="range"
+                          aria-label="学习范围"
+                          defaultValue={point ? goalText(point) : ''}
+                          placeholder={
+                            material.kind === 'video'
+                              ? '秒数 0-60 或 90%'
+                              : material.kind === 'book'
+                                ? '章节序号，例如 2'
+                                : '页码，例如 1-5'
+                          }
+                        />
+                      </>
+                    )}
                     <button>{point ? '保存任务' : '添加任务'}</button>
                   </form>
                 ) : (
-                  <p>添加章节并导入资料后即可创建任务点。</p>
+                  <p>请先添加章节，再创建资料或牌组任务点。</p>
                 )}
                 {edit && <button onClick={() => select('')}>取消编辑</button>}
               </article>
@@ -411,15 +501,24 @@ export function Center({ project, back }: { project: Project; back: () => void }
                   </div>
                   {data.tasks
                     .filter((t) => t.chapter_id === c.id)
-                    .map((t) => (
-                      <div className="bar" key={t.id}>
-                        <span>{t.title}</span>
-                        <small>
-                          {data.sources.find((s) => s.id === t.source_id)?.title} · {goalText(t)}
-                        </small>
-                        {actions(t.id)}
-                      </div>
-                    ))}
+                    .map((t) => {
+                      const linkedDeck =
+                        t.task_type === 'deck' ? data.decks.find((d) => d.taskPointId === t.id) : undefined;
+                      const linkedSource =
+                        t.task_type === 'material' ? data.sources.find((s) => s.id === t.source_id) : undefined;
+                      return (
+                        <div className="bar" key={t.id}>
+                          <span>{t.title}</span>
+                          <small>
+                            {t.task_type === 'deck'
+                              ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
+                              : `${linkedSource?.title ?? ''} · ${goalText(t)}`}
+                            {Number(t.completed) ? ' · 已完成' : ''}
+                          </small>
+                          {actions(t.id)}
+                        </div>
+                      );
+                    })}
                 </article>
               ))}
             </>

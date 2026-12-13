@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
+  deckCards,
+  dueCards,
   goalText,
   type ProjectRepository,
   type ReaderPreferencesStore,
   type Workspace,
   type Project,
 } from '@zhiyu/storage';
+import { NativeCardsSection } from './cards-section';
+import { NativeReviewSection } from './review-section';
 import { material } from './storage';
 import { Reader } from './reader';
 import { VideoPlayer } from './video';
@@ -51,11 +55,12 @@ export function Center({
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
   const [confirm, ask] = useState<{ message: string; action: () => Promise<unknown> }>();
-  const [editor, edit] = useState<{ task: boolean; key?: string }>();
+  const [editor, edit] = useState<{ task: boolean; taskType?: 'material' | 'deck'; key?: string }>();
   const [title, label] = useState('');
   const [parent, move] = useState('');
   const [source, choose] = useState('');
   const [range, change] = useState('');
+  const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
   const id = project.id;
   const ink = { color: colors.ink };
   const panel = {
@@ -121,7 +126,10 @@ export function Center({
     const c = data?.chapters.find((x) => x.id === key);
     const t = data?.tasks.find((x) => x.id === key);
     const s = data?.sources.find((x) => x.id === t?.source_id) ?? data?.sources[0];
-    edit({ task, key });
+    const resolvedTaskType = t
+      ? (t.task_type === 'deck' ? 'deck' : 'material')
+      : (data?.sources.length ? 'material' : 'deck');
+    edit({ task, taskType: resolvedTaskType, key });
     label(c?.title || t?.title || '');
     move(c?.parent_id || t?.chapter_id || (task ? data?.chapters[0]?.id : '') || '');
     choose(s?.id || '');
@@ -140,6 +148,10 @@ export function Center({
     );
   }
   const next = data?.sources.find(s => s.id === data.next?.source_id);
+  const nextDeck = data?.next?.task_type === 'deck'
+    ? data.decks.find((d) => d.taskPointId === data.next?.id)
+    : undefined;
+  const dueTotal = data ? dueCards(data.cards).length : 0;
   const syncWorkspace = useCallback(() => { void run(); }, [run]);
   function setReading(source: Workspace['sources'][number]) {
     const videos = data?.sources.filter((s) => s.kind === 'video') ?? [];
@@ -215,6 +227,23 @@ export function Center({
               </Text>
               <Text style={ink}>下一项 · {data.next?.title || '暂无待完成任务'}</Text>
               {next && button(next.kind === 'video' ? '播放' : '阅读', () => setReading(next))}
+              {nextDeck &&
+                button(
+                  dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '去复习' : '查看牌组',
+                  () => {
+                    if (dueCards(deckCards(data.cards, nextDeck.id)).length > 0) {
+                      setReviewDeckId(nextDeck.id);
+                      go('复习');
+                    } else {
+                      go('卡片');
+                    }
+                  },
+                )}
+              {dueTotal > 0 &&
+                button(`复习到期卡片（${dueTotal}）`, () => {
+                  setReviewDeckId(undefined);
+                  go('复习');
+                })}
               <Text style={ink}>最近活动</Text>
               {data.recent.map((x) => (
                 <Text key={x.id} style={ink}>
@@ -228,7 +257,7 @@ export function Center({
               {field('项目名称', draft, setDraft)}
               {button('保存名称', () => run(async () => rename((await repo.renameProject(id, draft)).title)))}
               <Text style={ink}>
-                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点
+                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
               </Text>
             </View>
           )}
@@ -239,7 +268,32 @@ export function Center({
               ))}
             </View>
           )}
-          {['卡片', '测验'].includes(tab) && <Text style={ink}>暂无{tab}</Text>}
+          {tab === '卡片' && (
+            <NativeCardsSection
+              project={project}
+              data={data}
+              colors={colors}
+              repo={repo}
+              run={run}
+              onGoOutline={() => go('目录')}
+              onStartReview={(deckId) => {
+                setReviewDeckId(deckId);
+                go('复习');
+              }}
+            />
+          )}
+          {tab === '复习' && (
+            <NativeReviewSection
+              project={project}
+              data={data}
+              deckId={reviewDeckId}
+              colors={colors}
+              repo={repo}
+              run={run}
+              onBackToCards={() => go('卡片')}
+            />
+          )}
+          {tab === '测验' && <Text style={ink}>暂无测验</Text>}
           {tab === '资料' && (
             <>
               {button('导入资料', () =>
@@ -297,7 +351,22 @@ export function Center({
               </View>
               {editor && (
                 <View style={panel}>
-                  {field(editor.task ? '任务名称' : '章节名称', title, label)}
+                  {editor.task && !editor.key && (
+                    <View style={row}>
+                      {data.sources.length > 0 &&
+                        button(
+                          '资料任务',
+                          () => edit({ ...editor, taskType: 'material' }),
+                          editor.taskType !== 'deck',
+                        )}
+                      {button(
+                        '牌组任务',
+                        () => edit({ ...editor, taskType: 'deck' }),
+                        editor.taskType === 'deck',
+                      )}
+                    </View>
+                  )}
+                  {field(editor.task ? (editor.taskType === 'deck' ? '牌组名称' : '任务名称') : '章节名称', title, label)}
                   <Text style={ink}>所属章节</Text>
                   <View style={row}>
                     {!editor.task && button('顶级章节', () => move(''), !parent)}
@@ -307,7 +376,7 @@ export function Center({
                       </View>
                     ))}
                   </View>
-                  {editor.task && (
+                  {editor.task && editor.taskType !== 'deck' && (
                     <>
                       <Text style={ink}>引用资料</Text>
                       {data.sources.map((s) => (
@@ -326,9 +395,15 @@ export function Center({
                   )}
                   {button('保存', () =>
                     run(async () => {
-                      if (editor.task)
-                        await repo.saveTask(id, { chapter: parent, title, source, range, id: editor.key });
-                      else await repo.chapter(id, title, parent || null, editor.key);
+                      if (editor.task) {
+                        if (editor.taskType === 'deck') {
+                          await repo.saveDeckTask(id, { chapter: parent, title, id: editor.key });
+                        } else {
+                          await repo.saveTask(id, { chapter: parent, title, source, range, id: editor.key });
+                        }
+                      } else {
+                        await repo.chapter(id, title, parent || null, editor.key);
+                      }
                       edit(undefined);
                     }),
                   )}
@@ -341,14 +416,22 @@ export function Center({
                   {actions(c.id, false)}
                   {data.tasks
                     .filter((t) => t.chapter_id === c.id)
-                    .map((t) => (
-                      <View key={t.id}>
-                        <Text style={ink}>
-                          {t.title} · {data.sources.find((s) => s.id === t.source_id)?.title} · {goalText(t)}
-                        </Text>
-                        {actions(t.id, true)}
-                      </View>
-                    ))}
+                    .map((t) => {
+                      const linkedDeck =
+                        t.task_type === 'deck' ? data.decks.find((d) => d.taskPointId === t.id) : undefined;
+                      return (
+                        <View key={t.id}>
+                          <Text style={ink}>
+                            {t.title} ·{' '}
+                            {t.task_type === 'deck'
+                              ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
+                              : `${data.sources.find((s) => s.id === t.source_id)?.title ?? ''} · ${goalText(t)}`}
+                            {Number(t.completed) ? ' · 已完成' : ''}
+                          </Text>
+                          {actions(t.id, true)}
+                        </View>
+                      );
+                    })}
                 </View>
               ))}
             </>

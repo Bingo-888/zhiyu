@@ -11,6 +11,7 @@ use turso::{Builder, Connection, Value};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
+static ANKI_CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
 
 fn bind(v: &Json) -> Result<Value> {
     Ok(match v {
@@ -69,6 +70,44 @@ fn files(root: &Path, delete: Option<&[Json]>) -> Result<Json> {
     Ok(json!(entries))
 }
 
+async fn run_sql(db: &Connection, kind: &str, req: &Json) -> Result<Json> {
+    let sql = req["sql"].as_str().ok_or("missing SQL")?;
+    let params = req["params"]
+        .as_array()
+        .ok_or("missing parameters")?
+        .iter()
+        .map(bind)
+        .collect::<Result<Vec<_>>>()?;
+    match kind {
+        "exec" => {
+            db.execute_batch(sql).await?;
+            Ok(Json::Null)
+        }
+        "run" => {
+            let changes = db.execute(sql, params).await?;
+            Ok(json!({"changes":changes,"lastInsertRowid":encode(Value::Integer(db.last_insert_rowid()))}))
+        }
+        "all" => {
+            let mut rows = db.query(sql, params).await?;
+            let names = rows.column_names();
+            let mut result = vec![];
+            while let Some(row) = rows.next().await? {
+                let mut obj = json!({});
+                for (i, name) in names.iter().enumerate() {
+                    obj[name] = encode(row.get_value(i)?);
+                }
+                result.push(obj);
+            }
+            Ok(Json::Array(result))
+        }
+        _ => Err("invalid operation".into()),
+    }
+}
+
+fn valid_temp_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 async fn dispatch(req: Json) -> Result<Json> {
     let mut root = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?).join("Zhiyu");
     let smoke = env::var("ZHIYU_STORAGE_SMOKE")
@@ -79,6 +118,33 @@ async fn dispatch(req: Json) -> Result<Json> {
     }
     ensure_directory(&root)?;
     let op = req["op"].as_str().ok_or("missing operation")?;
+    if let Some(anki_op) = op.strip_prefix("anki_") {
+        let mut slot = ANKI_CONNECTION.lock().map_err(|_| "anki connection failed")?;
+        return match anki_op {
+            "open" => {
+                let temp_id = req["tempId"].as_str().ok_or("missing tempId")?;
+                if !valid_temp_id(temp_id) {
+                    return Err("invalid tempId".into());
+                }
+                let temp_dir = root.join("temp");
+                ensure_directory(&temp_dir)?;
+                *slot = None;
+                let db = Builder::new_local(temp_dir.join(temp_id).to_str().ok_or("invalid path")?)
+                    .build()
+                    .await?;
+                *slot = Some(db.connect()?);
+                Ok(Json::Null)
+            }
+            "close" => {
+                *slot = None;
+                Ok(Json::Null)
+            }
+            _ => {
+                let db = slot.as_ref().ok_or("anki database closed")?;
+                run_sql(db, anki_op, &req).await
+            }
+        };
+    }
     let mut slot = CONNECTION.lock().map_err(|_| "connection failed")?;
     match op {
         "smoke" => return Ok(json!(smoke.is_some())),
@@ -113,39 +179,7 @@ async fn dispatch(req: Json) -> Result<Json> {
         _ => {}
     }
     let db = slot.as_ref().ok_or("database closed")?;
-    let sql = req["sql"].as_str().ok_or("missing SQL")?;
-    let params = req["params"]
-        .as_array()
-        .ok_or("missing parameters")?
-        .iter()
-        .map(bind)
-        .collect::<Result<Vec<_>>>()?;
-    match op {
-        "exec" => {
-            db.execute_batch(sql).await?;
-            Ok(Json::Null)
-        }
-        "run" => {
-            let changes = db.execute(sql, params).await?;
-            Ok(
-                json!({"changes":changes,"lastInsertRowid":encode(Value::Integer(db.last_insert_rowid()))}),
-            )
-        }
-        "all" => {
-            let mut rows = db.query(sql, params).await?;
-            let names = rows.column_names();
-            let mut result = vec![];
-            while let Some(row) = rows.next().await? {
-                let mut obj = json!({});
-                for (i, name) in names.iter().enumerate() {
-                    obj[name] = encode(row.get_value(i)?);
-                }
-                result.push(obj);
-            }
-            Ok(Json::Array(result))
-        }
-        _ => Err("invalid operation".into()),
-    }
+    run_sql(db, op, &req).await
 }
 
 fn request(input: &CStr) -> Result<Json> {

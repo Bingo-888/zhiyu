@@ -160,6 +160,14 @@ export const DEFAULT_MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 2,
+    name: 'add_card_anki_fields',
+    statements: [
+      'ALTER TABLE cards ADD COLUMN anki_key TEXT',
+      'ALTER TABLE cards ADD COLUMN tags_json TEXT',
+    ],
+  },
 ];
 
 /**

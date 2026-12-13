@@ -24,8 +24,9 @@ export function storageContract(
   test('版本化 SQL 迁移在真实 Turso 实例上完成建表、幂等重跑、升级与失败回滚', async () => {
     const { db, reopen, cleanup } = await openTempDb();
     try {
+      const expectedVersions = DEFAULT_MIGRATIONS.map((migration) => migration.version);
       const applied1 = await runMigrations(db, DEFAULT_MIGRATIONS, () => 1000);
-      assert.deepEqual(applied1, [1]);
+      assert.deepEqual(applied1, expectedVersions);
 
       // 幂等重跑不应重复执行已应用的迁移
       const applied2 = await runMigrations(db, DEFAULT_MIGRATIONS, () => 2000);
@@ -54,16 +55,18 @@ export function storageContract(
         assert.ok(tableNames.includes(expected), `缺少表 ${expected}`);
       }
 
-      // 模拟版本升级到 v2，以及失败的 v3 事务回滚
+      // 模拟版本升级到下一版本，以及失败的再下一版本事务回滚
+      const nextVersion = Math.max(0, ...expectedVersions) + 1;
+      const brokenVersion = nextVersion + 1;
       const upgradeAndBroken: Migration[] = [
         ...DEFAULT_MIGRATIONS,
         {
-          version: 2,
+          version: nextVersion,
           name: 'add_test_flag',
           statements: ['ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0'],
         },
         {
-          version: 3,
+          version: brokenVersion,
           name: 'broken_migration',
           statements: [
             'CREATE TABLE should_rollback (id TEXT PRIMARY KEY)',
@@ -74,11 +77,11 @@ export function storageContract(
 
       await assert.rejects(() => runMigrations(db, upgradeAndBroken, () => 3000));
 
-      // v2 应成功保留，失败的 v3 应完整回滚（既无表也无迁移记录）
+      // 合法升级应成功保留，失败迁移应完整回滚（既无表也无迁移记录）
       const versions = await db.all<{ version: number; name: string }>(
         'SELECT version, name FROM schema_migrations ORDER BY version',
       );
-      assert.deepEqual(versions.map((v) => v.version), [1, 2]);
+      assert.deepEqual(versions.map((v) => v.version), [...expectedVersions, nextVersion]);
 
       const afterRollbackTables = await db.all<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'should_rollback'",
@@ -93,7 +96,7 @@ export function storageContract(
       const reopenedVersions = await reopened.all<{ version: number }>(
         'SELECT version FROM schema_migrations ORDER BY version',
       );
-      assert.deepEqual(reopenedVersions.map((v) => v.version), [1, 2]);
+      assert.deepEqual(reopenedVersions.map((v) => v.version), [...expectedVersions, nextVersion]);
       await reopened.close?.();
     } finally {
       await cleanup();

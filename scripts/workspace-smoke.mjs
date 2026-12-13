@@ -482,7 +482,130 @@ try {
   await page.getByText('暂无资料').waitFor();
   assert.deepEqual(await counts(), [0, 0]);
 
-  console.log('项目资料、目录、标注、全文搜索、偏好设置与视觉审计冒烟全部通过');
+  // 5. 牌组任务点、抽认卡 CRUD、FSRS 四档评分复习与 Anki (.apkg/.tsv) 双向交换
+  await click('目录');
+  await page.getByLabel('任务类型').selectOption('deck');
+  await page.getByLabel('任务名称').fill('核心词汇');
+  await click('添加任务');
+  await page.getByText('牌组 · 0 张卡片').waitFor();
+
+  await click('更多');
+  await click('卡片');
+  await page.getByRole('heading', { name: '核心词汇', exact: true }).waitFor();
+
+  await click('新增卡片');
+  await page.getByLabel('正面').fill('特征值');
+  await page.getByLabel('背面').fill('满足 Ax = λx 的标量 λ');
+  await click('新增');
+  await page.getByText('特征值', { exact: true }).waitFor();
+  await page.getByText('新卡片', { exact: true }).waitFor();
+
+  await page.getByRole('button', { name: '在「核心词汇」中新增卡片', exact: true }).click();
+  await page.getByLabel('正面').fill('正交矩阵');
+  await page.getByLabel('背面').fill('Q^T Q = I');
+  await click('新增');
+  await page.getByText('正交矩阵', { exact: true }).waitFor();
+
+  await page.getByRole('button', { name: '编辑卡片「特征值」', exact: true }).click();
+  await page.getByLabel('正面').fill('特征值（修订）');
+  await click('保存');
+  await page.getByText('特征值（修订）', { exact: true }).waitFor();
+
+  await page.getByRole('button', { name: '暂停卡片「正交矩阵」', exact: true }).click();
+  await page.getByText('已暂停', { exact: true }).waitFor();
+
+  // 导出 .apkg 与 .tsv
+  await click('导出');
+  await page.getByLabel('文件格式').selectOption('apkg');
+  const [apkgDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    click('确认导出'),
+  ]);
+  const apkgPath = await apkgDownload.path();
+  const apkgName = apkgDownload.suggestedFilename();
+  assert.ok(apkgPath && apkgName.endsWith('.apkg'));
+  const apkgBuffer = readFileSync(apkgPath);
+
+  await click('导出');
+  await page.getByLabel('文件格式').selectOption('tsv');
+  const [tsvDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    click('确认导出'),
+  ]);
+  const tsvPath = await tsvDownload.path();
+  const tsvName = tsvDownload.suggestedFilename();
+  assert.ok(tsvPath && tsvName.endsWith('.tsv'));
+  const tsvBuffer = readFileSync(tsvPath);
+
+  // 恢复暂停卡片并完成一轮 FSRS 四档复习
+  await page.getByRole('button', { name: '恢复卡片「正交矩阵」', exact: true }).click();
+  await page.getByText('已恢复卡片', { exact: true }).waitFor();
+  await click('复习 2 张');
+  await click('显示答案');
+  await page.getByRole('button', { name: /^良好/ }).click();
+  await click('显示答案');
+  await page.getByRole('button', { name: /^简单/ }).click();
+  await page.getByText('本轮复习完成', { exact: true }).waitFor();
+  await page.getByText('「核心词汇」牌组任务点已完成', { exact: true }).waitFor();
+  await click('返回卡片');
+  await page.getByText(/已复习 2 张/).waitFor();
+
+  await click('首页');
+  await page.getByText('已完成 1 / 1').waitFor();
+  await page.reload();
+  await click('代数');
+  await page.getByText('已完成 1 / 1').waitFor();
+
+  // 导入 .apkg 到新牌组：保留暂停状态与复习历史，不自动完成任务点
+  await click('更多');
+  await click('卡片');
+  await click('导入 Anki');
+  await page.getByLabel('Anki 文件').setInputFiles({
+    name: apkgName,
+    mimeType: 'application/zip',
+    buffer: apkgBuffer,
+  });
+  await page.getByLabel('导入到').selectOption('new');
+  await page.getByLabel('牌组名称').fill('导入词汇');
+  await click('导入');
+  await page.getByText('已导入 2 张卡片', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: '导入词汇', exact: true }).waitFor();
+  await page.getByText('已暂停', { exact: true }).waitFor();
+
+  await click('首页');
+  await page.getByText('已完成 1 / 2').waitFor();
+
+  // 再次导入 .tsv 到已有牌组验证去重
+  await click('更多');
+  await click('卡片');
+  await click('导入 Anki');
+  await page.getByLabel('Anki 文件').setInputFiles({
+    name: tsvName,
+    mimeType: 'text/tab-separated-values',
+    buffer: tsvBuffer,
+  });
+  const importSelect = page.getByLabel('导入到');
+  const importDeckVal = await importSelect.locator('option', { hasText: '导入词汇' }).getAttribute('value');
+  await importSelect.selectOption(importDeckVal);
+  await click('导入');
+  await page.getByText('没有新的卡片可导入，已跳过 2 张重复卡片', { exact: true }).waitFor();
+
+  // 重命名牌组同步任务点，并级联删除牌组
+  await page.getByRole('button', { name: '重命名牌组「导入词汇」', exact: true }).click();
+  await page.getByLabel('牌组名称').fill('精简词汇');
+  await click('保存');
+  await page.getByRole('heading', { name: '精简词汇', exact: true }).waitFor();
+  await click('目录');
+  await page.getByText('精简词汇', { exact: true }).waitFor();
+  await click('更多');
+  await click('卡片');
+  await page.getByRole('button', { name: '删除牌组「精简词汇」', exact: true }).click();
+  await click('确认删除');
+  await page.getByRole('heading', { name: '精简词汇', exact: true }).waitFor({ state: 'detached' });
+  await click('首页');
+  await page.getByText('已完成 1 / 1').waitFor();
+
+  console.log('项目资料、目录、标注、全文搜索、偏好设置、牌组复习、Anki 交换与视觉审计冒烟全部通过');
 } finally {
   await browser.close();
 }

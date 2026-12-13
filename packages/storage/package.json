@@ -12,7 +12,13 @@
     "typecheck": "tsrs -p tsconfig.json --noEmit",
     "test": "tsrs -p tsconfig.json && node --test tests/*.test.ts"
   },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "fzstd": "^0.1.1",
+    "ts-fsrs": "^5.2.3"
+  },
   "devDependencies": {
-    "@tursodatabase/database": "0.8.4"
+    "@tursodatabase/database": "0.8.4",
+    "sql.js": "^1.13.0"
   }
 }

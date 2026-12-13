@@ -34,16 +34,20 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
   override fun getName() = FILES_MODULE_NAME
 
   private fun filesRoot(): File = File(reactApplicationContext.filesDir, FILES_ROOT)
+  private fun ankiTempDir(): File = File(reactApplicationContext.cacheDir, "anki-temp").apply { mkdirs() }
 
   private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
-  private var selection: Pair<File, Promise>? = null
+  private var selection: Triple<Int, File, Promise>? = null
 
   init {
     context.addActivityEventListener(object : com.facebook.react.bridge.BaseActivityEventListener() {
       override fun onActivityResult(activity: android.app.Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        if (requestCode != 4501) return
-        val (file, promise) = selection ?: return
+        if (requestCode !in 4501..4503) return
+        val pending = selection ?: return
+        if (pending.first != requestCode) return
         selection = null
+        val file = pending.second
+        val promise = pending.third
         val uri = data?.data
         if (uri == null || resultCode != android.app.Activity.RESULT_OK) {
           promise.resolve("")
@@ -52,16 +56,24 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
         worker.execute {
           try {
             val resolver = context.contentResolver
+            if (requestCode == 4503) {
+              requireNotNull(resolver.openOutputStream(uri)).use { output ->
+                file.inputStream().use { input -> input.copyTo(output) }
+              }
+              file.delete()
+              promise.resolve("saved")
+              return@execute
+            }
             val column = android.provider.OpenableColumns.DISPLAY_NAME
             val name = resolver.query(uri, arrayOf(column), null, null, null)?.use {
               if (it.moveToFirst()) it.getString(0) else null
-            } ?: throw IOException("文件名不可用")
+            } ?: uri.lastPathSegment ?: "anki-import"
             requireNotNull(resolver.openInputStream(uri)).use { input ->
               file.outputStream().use { output -> input.copyTo(output) }
             }
             promise.resolve(JSONObject().put("filename", name).put("size", file.length()).toString())
           } catch (e: Exception) {
-            promise.reject("IMPORT", "无法复制资料", e)
+            promise.reject("IMPORT", "无法读写文件", e)
           }
         }
       }
@@ -75,17 +87,32 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
     }
     val source = File(File(filesRoot(), SOURCES_DIR).apply { mkdirs() }, id)
     val cover = File(File(filesRoot(), COVERS_DIR).apply { mkdirs() }, id)
-    if (op == "pick") {
+    val temp = File(ankiTempDir(), id)
+    if (op == "pick" || op == "pickAnki" || op == "saveAnki") {
       reactApplicationContext.runOnUiQueueThread {
         if (selection != null) {
-          promise.reject("BUSY", "正在选择资料")
+          promise.reject("BUSY", "正在处理文件选择")
           return@runOnUiQueueThread
         }
         try {
-          selection = Pair(source, promise)
-          val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
-          requireNotNull(reactApplicationContext.currentActivity).startActivityForResult(intent, 4501)
+          val reqCode = when (op) {
+            "pickAnki" -> 4502
+            "saveAnki" -> 4503
+            else -> 4501
+          }
+          selection = Triple(reqCode, if (op == "pick") source else temp, promise)
+          val intent = if (op == "saveAnki") {
+            val isApkg = argument.endsWith(".apkg", ignoreCase = true)
+            android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+              .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+              .setType(if (isApkg) "application/zip" else "text/tab-separated-values")
+              .putExtra(android.content.Intent.EXTRA_TITLE, argument.ifEmpty { "zhiyu-export.apkg" })
+          } else {
+            android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+              .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+              .setType("*/*")
+          }
+          requireNotNull(reactApplicationContext.currentActivity).startActivityForResult(intent, reqCode)
         } catch (e: Exception) {
           selection = null
           promise.reject("PICK", "无法选择文件", e)
@@ -96,17 +123,33 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
     worker.execute {
       try {
         when (op) {
-          "read" -> {
+          "read", "readTemp" -> {
+            val target = if (op == "readTemp") temp else source
             val fields = argument.split(",")
             val length = fields[1].toInt()
             require(length in 1..8388608)
             val bytes = ByteArray(length)
-            java.io.RandomAccessFile(source, "r").use {
+            java.io.RandomAccessFile(target, "r").use {
               it.seek(fields[0].toLong())
               it.readFully(bytes)
             }
             promise.resolve(Base64.encodeToString(bytes, Base64.NO_WRAP))
           }
+          "writeTemp" -> {
+            val append = argument.startsWith("append:")
+            val payload = if (append) argument.removePrefix("append:") else argument
+            val bytes = if (payload.isEmpty()) ByteArray(0) else Base64.decode(payload, Base64.DEFAULT)
+            java.io.FileOutputStream(temp, append).use { it.write(bytes) }
+            promise.resolve("ok")
+          }
+          "tempSize" -> promise.resolve(if (temp.isFile) temp.length().toString() else "0")
+          "deleteTemp" -> {
+            for (suffix in listOf("", "-wal", "-shm")) {
+              File(ankiTempDir(), "$id$suffix").delete()
+            }
+            promise.resolve("ok")
+          }
+          "tempDbPath" -> promise.resolve(temp.absolutePath)
           "thumbnail" -> promise.resolve("data:image/jpeg;base64," + Base64.encodeToString(cover.readBytes(), Base64.NO_WRAP))
           "path" -> {
             require(source.isFile) { "资料文件不存在" }
@@ -115,7 +158,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
           else -> promise.resolve(render(source, cover, op, argument))
         }
       } catch (e: Exception) {
-        promise.reject("COVER", "无法读取资料封面", e)
+        promise.reject("COVER", "无法读取资料或临时文件", e)
       }
     }
   }

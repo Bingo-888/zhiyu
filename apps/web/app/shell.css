@@ -190,7 +190,8 @@ legend { padding: 0; margin-bottom: 8px; color: var(--muted); }
 .modal-form { display: grid; gap: 16px; }
 .field { display: grid; gap: 8px; font-size: 14px; }
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
@@ -242,3 +243,45 @@ legend { padding: 0; margin-bottom: 8px; color: var(--muted); }
 .workspace button { cursor:pointer; }
 .workspace button:hover, .workspace [aria-pressed=true] { background:var(--selected); color:var(--accent); }
 .workspace progress { width:100%; accent-color:var(--accent); }
+
+.cards-section, .review-stage { display: grid; gap: 16px; }
+.deck-group h3 { margin: 0; font-size: 18px; }
+.card-list { display: grid; gap: 8px; }
+.card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--nav-radius);
+  background: var(--canvas);
+}
+.card-pair { display: grid; gap: 4px; min-width: 0; }
+.card-pair strong { min-width: 0; }
+.card-basis { color: var(--accent); font-size: 12px; }
+.card-state {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.card-state[data-due='due'] { background: var(--selected); color: var(--accent); border-color: var(--accent); }
+.card-state[data-due='suspended'] { color: var(--muted); }
+.flashcard { gap: 16px; padding: 24px; }
+.flashcard-question { font-size: 20px; font-weight: 600; white-space: pre-wrap; }
+.flashcard-answer {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+.review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.review-actions button { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; min-width: 84px; }
+.review-actions button small { font-size: 12px; font-weight: 400; opacity: 0.85; }
+@media (max-width: 640px) {
+  .card-row { grid-template-columns: 1fr; }
+}

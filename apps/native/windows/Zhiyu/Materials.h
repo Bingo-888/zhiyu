@@ -52,15 +52,18 @@ inline winrt::fire_and_forget perform(
     const auto root = storageRoot();
     const auto source = root / L"sources" / id;
     const auto cover = root / L"covers" / id;
+    const auto temp = root / L"temp" / id;
     std::filesystem::create_directories(root);
-    for (const auto &folder : {root, source.parent_path(), cover.parent_path()}) {
+    for (const auto &folder : {root, source.parent_path(), cover.parent_path(), temp.parent_path()}) {
       std::filesystem::create_directory(folder);
       if (GetFileAttributesW(folder.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) throw winrt::hresult_access_denied();
     }
     winrt::Windows::Data::Json::JsonObject meta;
-    if (op == "pick") {
+    if (op == "pick" || op == "pickAnki") {
       auto dialog = winrt::create_instance<IFileOpenDialog>(CLSID_FileOpenDialog);
-      COMDLG_FILTERSPEC filter{L"PDF / EPUB / MOBI / AZW3 / Video", L"*.pdf;*.epub;*.mobi;*.azw3;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v"};
+      COMDLG_FILTERSPEC filter = op == "pickAnki"
+          ? COMDLG_FILTERSPEC{L"Anki (*.apkg;*.tsv;*.txt;*.csv)", L"*.apkg;*.tsv;*.txt;*.csv"}
+          : COMDLG_FILTERSPEC{L"PDF / EPUB / MOBI / AZW3 / Video", L"*.pdf;*.epub;*.mobi;*.azw3;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v"};
       winrt::check_hresult(dialog->SetFileTypes(1, &filter));
       const auto status = dialog->Show(owner);
       if (status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
@@ -74,13 +77,67 @@ inline winrt::fire_and_forget perform(
       winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
       std::filesystem::path original(path);
       CoTaskMemFree(path);
-      std::filesystem::copy_file(original, source);
+      const auto &target = op == "pickAnki" ? temp : source;
+      std::filesystem::copy_file(original, target, std::filesystem::copy_options::overwrite_existing);
       meta.Insert(L"filename", JsonValue::CreateStringValue(original.filename().wstring()));
-      meta.Insert(L"size", JsonValue::CreateNumberValue(static_cast<double>(std::filesystem::file_size(source))));
-    } else if (op == "read" || op == "thumbnail") {
-      const auto &path = op == "read" ? source : cover;
-      auto offset = op == "read" ? std::stoull(argument) : 0;
-      auto count = op == "read" ? std::stoull(argument.substr(argument.find(',') + 1)) : std::filesystem::file_size(path);
+      meta.Insert(L"size", JsonValue::CreateNumberValue(static_cast<double>(std::filesystem::file_size(target))));
+    } else if (op == "saveAnki") {
+      auto dialog = winrt::create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);
+      const auto suggested = winrt::to_hstring(argument.empty() ? "zhiyu-export.apkg" : argument);
+      const bool isApkg = argument.size() >= 5 && argument.compare(argument.size() - 5, 5, ".apkg") == 0;
+      COMDLG_FILTERSPEC filter = isApkg
+          ? COMDLG_FILTERSPEC{L"Anki 牌组包 (*.apkg)", L"*.apkg"}
+          : COMDLG_FILTERSPEC{L"Anki 制表符文本 (*.tsv)", L"*.tsv"};
+      winrt::check_hresult(dialog->SetFileTypes(1, &filter));
+      winrt::check_hresult(dialog->SetDefaultExtension(isApkg ? L"apkg" : L"tsv"));
+      winrt::check_hresult(dialog->SetFileName(suggested.c_str()));
+      const auto status = dialog->Show(owner);
+      if (status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        result.Resolve(std::string{});
+        co_return;
+      }
+      winrt::check_hresult(status);
+      winrt::com_ptr<IShellItem> item;
+      winrt::check_hresult(dialog->GetResult(item.put()));
+      PWSTR path{};
+      winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
+      std::filesystem::path destination(path);
+      CoTaskMemFree(path);
+      std::filesystem::copy_file(temp, destination, std::filesystem::copy_options::overwrite_existing);
+      std::error_code ec;
+      std::filesystem::remove(temp, ec);
+      result.Resolve(std::string{"saved"});
+      co_return;
+    } else if (op == "writeTemp") {
+      const bool append = argument.rfind("append:", 0) == 0;
+      const auto payload = append ? argument.substr(7) : argument;
+      std::vector<uint8_t> bytes;
+      if (!payload.empty()) {
+        auto buffer = CryptographicBuffer::DecodeFromBase64String(winrt::to_hstring(payload));
+        bytes.resize(buffer.Length());
+        DataReader::FromBuffer(buffer).ReadBytes(bytes);
+      }
+      std::ofstream output(temp, std::ios::binary | (append ? std::ios::app : std::ios::trunc));
+      if (!bytes.empty()) {
+        output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+      }
+      if (!output) throw winrt::hresult_error(E_FAIL);
+      result.Resolve(std::string{"ok"});
+      co_return;
+    } else if (op == "tempSize") {
+      result.Resolve(std::filesystem::exists(temp) ? std::to_string(std::filesystem::file_size(temp)) : "0");
+      co_return;
+    } else if (op == "deleteTemp") {
+      std::error_code ec;
+      for (const auto &suffix : {L"", L"-wal", L"-shm"}) {
+        std::filesystem::remove(std::filesystem::path(temp.wstring() + suffix), ec);
+      }
+      result.Resolve(std::string{"ok"});
+      co_return;
+    } else if (op == "read" || op == "readTemp" || op == "thumbnail") {
+      const auto &path = op == "read" ? source : op == "readTemp" ? temp : cover;
+      auto offset = (op == "read" || op == "readTemp") ? std::stoull(argument) : 0;
+      auto count = (op == "read" || op == "readTemp") ? std::stoull(argument.substr(argument.find(',') + 1)) : std::filesystem::file_size(path);
       if (!count || count > 8388608) throw winrt::hresult_invalid_argument();
       std::ifstream input(path, std::ios::binary);
       std::vector<uint8_t> bytes(static_cast<size_t>(count));
