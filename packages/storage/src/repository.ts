@@ -9,7 +9,7 @@ import {
 } from './annotations.js';
 import {
   normalizeReaderStore,
-  withoutResourceReaderSettings,
+  pruneSourcePreferences,
   type ReaderPreferencesStore,
 } from './reader-preferences.js';
 import {
@@ -216,20 +216,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
             `DELETE FROM annotations WHERE source_id IN (${placeholders})`,
             sourceIds,
           );
-          let prefs = await readPreferencesFrom(tx);
-          let changed = false;
-          for (const sourceId of sourceIds) {
-            if (Object.hasOwn(prefs.perResource, sourceId)) {
-              prefs = withoutResourceReaderSettings(prefs, sourceId);
-              changed = true;
-            }
-          }
-          if (changed) {
-            await tx.run(
-              'INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at',
-              [READER_PREFERENCES_KEY, JSON.stringify(prefs), now()],
-            );
-          }
+          await pruneSourcePreferences(tx, sourceIds, now());
         }
 
         for (const { table } of PROJECT_CHILD_TABLE_SPECS) {
@@ -272,63 +259,65 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
     },
 
     async saveAnnotation(rawProjectId: string, input: AnnotationInput): Promise<Annotation> {
-      const project = await requireProject(db, rawProjectId);
-      const sourceId = typeof input?.sourceId === 'string' ? input.sourceId.trim() : '';
-      if (!sourceId) {
-        throw new StorageError('INVALID_SOURCE_ID', '缺少资料标识');
-      }
-      const sourceRow = await db.get<{ id: string }>(
-        'SELECT id FROM sources WHERE id = ? AND project_id = ?',
-        [sourceId, project.id],
-      );
-      if (!sourceRow) {
-        throw new StorageError('SOURCE_NOT_FOUND', '找不到项目内的指定资料');
-      }
+      return db.transaction(async (tx) => {
+        const project = await requireProject(tx, rawProjectId);
+        const sourceId = typeof input?.sourceId === 'string' ? input.sourceId.trim() : '';
+        if (!sourceId) {
+          throw new StorageError('INVALID_SOURCE_ID', '缺少资料标识');
+        }
+        const sourceRow = await tx.get<{ id: string }>(
+          'SELECT id FROM sources WHERE id = ? AND project_id = ?',
+          [sourceId, project.id],
+        );
+        if (!sourceRow) {
+          throw new StorageError('SOURCE_NOT_FOUND', '找不到项目内的指定资料');
+        }
 
-      const id = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : generateId();
-      const existingRow = await db.get(
-        'SELECT id, project_id, source_id, kind, locator, quote, note, color, created_at, updated_at FROM annotations WHERE id = ? AND project_id = ?',
-        [id, project.id],
-      );
-      const existing = existingRow ? rowToAnnotation(existingRow) : null;
-      const timestamp = now();
-      const normalized = normalizeAnnotation({
-        ...(existing ?? {}),
-        ...input,
-        id,
-        projectId: project.id,
-        sourceId,
-        createdAt: existing?.createdAt ?? input.createdAt ?? timestamp,
-        updatedAt: timestamp,
+        const id = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : generateId();
+        const existingRow = await tx.get(
+          'SELECT id, project_id, source_id, kind, locator, quote, note, color, created_at, updated_at FROM annotations WHERE id = ? AND project_id = ?',
+          [id, project.id],
+        );
+        const existing = existingRow ? rowToAnnotation(existingRow) : null;
+        const timestamp = now();
+        const normalized = normalizeAnnotation({
+          ...(existing ?? {}),
+          ...input,
+          id,
+          projectId: project.id,
+          sourceId,
+          createdAt: existing?.createdAt ?? input.createdAt ?? timestamp,
+          updatedAt: timestamp,
+        });
+        if (!normalized) {
+          throw new StorageError('INVALID_ANNOTATION', '标注内容或定位无效');
+        }
+        const locator = serializeAnnotationLocator(normalized);
+        await tx.run(
+          `INSERT INTO annotations (id, project_id, source_id, kind, locator, quote, note, color, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             kind = excluded.kind,
+             locator = excluded.locator,
+             quote = excluded.quote,
+             note = excluded.note,
+             color = excluded.color,
+             updated_at = excluded.updated_at`,
+          [
+            normalized.id,
+            normalized.projectId,
+            normalized.sourceId,
+            normalized.kind,
+            locator,
+            normalized.quote || null,
+            normalized.note || null,
+            normalized.color || null,
+            normalized.createdAt,
+            normalized.updatedAt,
+          ],
+        );
+        return normalized;
       });
-      if (!normalized) {
-        throw new StorageError('INVALID_ANNOTATION', '标注内容或定位无效');
-      }
-      const locator = serializeAnnotationLocator(normalized);
-      await db.run(
-        `INSERT INTO annotations (id, project_id, source_id, kind, locator, quote, note, color, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           kind = excluded.kind,
-           locator = excluded.locator,
-           quote = excluded.quote,
-           note = excluded.note,
-           color = excluded.color,
-           updated_at = excluded.updated_at`,
-        [
-          normalized.id,
-          normalized.projectId,
-          normalized.sourceId,
-          normalized.kind,
-          locator,
-          normalized.quote || null,
-          normalized.note || null,
-          normalized.color || null,
-          normalized.createdAt,
-          normalized.updatedAt,
-        ],
-      );
-      return normalized;
     },
 
     async deleteAnnotation(rawProjectId: string, rawId: string): Promise<void> {

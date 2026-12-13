@@ -92,6 +92,7 @@ export interface ReaderPreferencesStore {
   global: ReaderPreferences;
   perResource: Record<string, ReaderPreferences>;
   pdf: PdfReaderSettings;
+  perResourcePdf: Record<string, PdfReaderSettings>;
   ui: ReaderUiState;
 }
 
@@ -290,16 +291,24 @@ function normalizeReaderUi(input: unknown): ReaderUiState {
 export function normalizeReaderStore(input: unknown): ReaderPreferencesStore {
   const value = isRecord(input) ? input : {};
   const global = normalizeReaderPreferences(value.global);
+  const pdf = normalizePdfSettings(value.pdf);
   const perResource: Record<string, ReaderPreferences> = {};
   if (isRecord(value.perResource)) {
     for (const [id, prefs] of Object.entries(value.perResource)) {
       if (id && isRecord(prefs)) perResource[id] = normalizeReaderPreferences(prefs, global);
     }
   }
+  const perResourcePdf: Record<string, PdfReaderSettings> = {};
+  if (isRecord(value.perResourcePdf)) {
+    for (const [id, settings] of Object.entries(value.perResourcePdf)) {
+      if (id && isRecord(settings)) perResourcePdf[id] = normalizePdfSettings({ ...pdf, ...settings });
+    }
+  }
   return {
     global,
     perResource,
-    pdf: normalizePdfSettings(value.pdf),
+    pdf,
+    perResourcePdf,
     ui: normalizeReaderUi(value.ui),
   };
 }
@@ -309,9 +318,14 @@ export function readerSettingsFor(store: unknown, resourceId: string): ReaderPre
   return normalized.perResource[resourceId] ?? normalized.global;
 }
 
+export function pdfSettingsFor(store: unknown, resourceId: string): PdfReaderSettings {
+  const normalized = normalizeReaderStore(store);
+  return normalized.perResourcePdf[resourceId] ?? normalized.pdf;
+}
+
 export function hasResourceReaderSettings(store: unknown, resourceId: string): boolean {
   const normalized = normalizeReaderStore(store);
-  return Boolean(normalized.perResource[resourceId]);
+  return Boolean(normalized.perResource[resourceId] || normalized.perResourcePdf[resourceId]);
 }
 
 export function withGlobalReaderSettings(
@@ -344,8 +358,26 @@ export function withResourceReaderSettings(
 export function withoutResourceReaderSettings(store: unknown, resourceId: string): ReaderPreferencesStore {
   const normalized = normalizeReaderStore(store);
   const perResource = { ...normalized.perResource };
+  const perResourcePdf = { ...normalized.perResourcePdf };
   delete perResource[resourceId];
-  return { ...normalized, perResource };
+  delete perResourcePdf[resourceId];
+  return { ...normalized, perResource, perResourcePdf };
+}
+
+export function withResourcePdfSettings(
+  store: unknown,
+  resourceId: string,
+  settings: Partial<PdfReaderSettings>,
+): ReaderPreferencesStore {
+  const normalized = normalizeReaderStore(store);
+  const current = normalized.perResourcePdf[resourceId] ?? normalized.pdf;
+  return {
+    ...normalized,
+    perResourcePdf: {
+      ...normalized.perResourcePdf,
+      [resourceId]: normalizePdfSettings({ ...current, ...(isRecord(settings) ? settings : {}) }),
+    },
+  };
 }
 
 export function withPdfReaderSettings(
@@ -426,9 +458,10 @@ export function readerStyleText(
 
 export type ReaderPrefPatch =
   | { scope: 'resource'; sourceId: string; preferences: Partial<ReaderPreferences> }
+  | { scope: 'resourcePdf'; sourceId: string; pdfSettings: Partial<PdfReaderSettings> }
   | { scope: 'global'; preferences: Partial<ReaderPreferences> }
   | { scope: 'resetResource'; sourceId: string }
-  | { scope: 'makeGlobal'; sourceId: string; preferences: Partial<ReaderPreferences> }
+  | { scope: 'makeGlobal'; sourceId: string; preferences?: Partial<ReaderPreferences>; pdfSettings?: Partial<PdfReaderSettings> }
   | { scope: 'pdf'; pdfSettings: Partial<PdfReaderSettings> }
   | { scope: 'ui'; ui: Partial<ReaderUiState> }
   | { scope: 'resetGlobalDefaults' };
@@ -445,12 +478,19 @@ export async function applyReaderPrefPatch(
   let store = await repo.getReaderPreferences();
   if (patch.scope === 'resource') {
     store = withResourceReaderSettings(store, patch.sourceId, patch.preferences);
+  } else if (patch.scope === 'resourcePdf') {
+    store = withResourcePdfSettings(store, patch.sourceId, patch.pdfSettings);
   } else if (patch.scope === 'global') {
     store = withGlobalReaderSettings(store, patch.preferences);
   } else if (patch.scope === 'resetResource') {
     store = withoutResourceReaderSettings(store, patch.sourceId);
   } else if (patch.scope === 'makeGlobal') {
-    store = withGlobalReaderSettings(withoutResourceReaderSettings(store, patch.sourceId), patch.preferences);
+    const nextPrefs = patch.preferences ?? readerSettingsFor(store, patch.sourceId);
+    const nextPdf = patch.pdfSettings ?? pdfSettingsFor(store, patch.sourceId);
+    store = withPdfReaderSettings(
+      withGlobalReaderSettings(withoutResourceReaderSettings(store, patch.sourceId), nextPrefs),
+      nextPdf,
+    );
   } else if (patch.scope === 'pdf') {
     store = withPdfReaderSettings(store, patch.pdfSettings);
   } else if (patch.scope === 'ui') {
@@ -468,8 +508,49 @@ export function resolveReaderStateForSource(store: ReaderPreferencesStore, sourc
   return {
     preferences: readerSettingsFor(store, sourceId),
     customized: hasResourceReaderSettings(store, sourceId),
-    pdfSettings: store.pdf,
+    pdfSettings: pdfSettingsFor(store, sourceId),
     ui: store.ui,
   };
+}
+
+export async function pruneSourcePreferences(
+  executor: {
+    get<T extends Record<string, unknown>>(
+      sql: string,
+      params?: readonly (string | number | bigint | Uint8Array | ArrayBuffer | null)[],
+    ): Promise<T | undefined>;
+    run(
+      sql: string,
+      params?: readonly (string | number | bigint | Uint8Array | ArrayBuffer | null)[],
+    ): Promise<unknown>;
+  },
+  sourceIds: readonly string[],
+  timestamp: number,
+): Promise<void> {
+  if (!sourceIds.length) return;
+  const row = await executor.get<{ value_json: string }>(
+    'SELECT value_json FROM settings WHERE key = ?',
+    ['reader-preferences'],
+  );
+  if (!row?.value_json) return;
+  let store: ReaderPreferencesStore;
+  try {
+    store = normalizeReaderStore(JSON.parse(row.value_json));
+  } catch {
+    return;
+  }
+  let changed = false;
+  for (const id of sourceIds) {
+    if (Object.hasOwn(store.perResource, id) || Object.hasOwn(store.perResourcePdf, id)) {
+      store = withoutResourceReaderSettings(store, id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    await executor.run(
+      'INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at',
+      ['reader-preferences', JSON.stringify(store), timestamp],
+    );
+  }
 }
 

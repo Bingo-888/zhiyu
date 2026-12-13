@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import {
   appearanceKeys,
@@ -8,11 +9,19 @@ import {
   formatStorageBytes,
   normalizeReaderStore,
   ORPHAN_CATEGORY_LABELS,
+  READER_COLUMN_GAP,
   READER_FONTS,
   READER_FONT_SIZE,
   READER_LAYOUTS,
+  READER_LETTER_SPACING,
+  READER_LINE_HEIGHT,
+  READER_MARGIN,
   READER_PAGE_ANIMATIONS,
+  READER_PAGE_WIDTH,
+  READER_PARAGRAPH_SPACING,
+  READER_TEXT_ALIGNS,
   READER_THEMES,
+  readerThemePalette,
   resolveReaderPageAnimation,
   type ProjectRepository,
   type ReaderPrefPatch,
@@ -74,13 +83,57 @@ export function SettingsSection({
 }: SettingsSectionProps) {
   const ink = { color: colors.ink };
   const muted = { color: colors.muted };
+  const [confirmReset, setConfirmReset] = useState(false);
   const store = readerPreferences ?? normalizeReaderStore(null);
   const prefs = store.global;
   const pdf = store.pdf;
   const effectiveAnim = resolveReaderPageAnimation(prefs, { reducedMotion });
+  const previewPalette = readerThemePalette(prefs.theme) ?? {
+    paper: colors.surface,
+    ink: colors.ink,
+  };
   const orphanItems = storageSummary
     ? ORPHAN_CATEGORY_LABELS.filter(([key]) => storageSummary.orphans.counts[key] > 0)
     : [];
+
+  function stepperRow(
+    label: string,
+    display: string,
+    decLabel: string,
+    incLabel: string,
+    canDec: boolean,
+    canInc: boolean,
+    onDec: () => void,
+    onInc: () => void,
+  ) {
+    return (
+      <View style={styles.field}>
+        <Text style={muted}>{label}：{display}</Text>
+        <View style={styles.choices}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={decLabel}
+            disabled={!canDec}
+            onPress={onDec}
+            onAccessibilityTap={onDec}
+            style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+          >
+            <Text style={[styles.controlText, ink]}>−</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={incLabel}
+            disabled={!canInc}
+            onPress={onInc}
+            onAccessibilityTap={onInc}
+            style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+          >
+            <Text style={[styles.controlText, ink]}>＋</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.list}>
@@ -125,12 +178,65 @@ export function SettingsSection({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="恢复默认偏好"
-              onPress={() => onUpdateReaderPreferences({ scope: 'resetGlobalDefaults' })}
-              onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'resetGlobalDefaults' })}
+              onPress={() => setConfirmReset(true)}
+              onAccessibilityTap={() => setConfirmReset(true)}
               style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
             >
               <Text style={[styles.controlText, ink]}>恢复默认偏好</Text>
             </Pressable>
+          </View>
+
+          {confirmReset && (
+            <View style={[styles.residueBox, controlRadius, { borderColor: colors.line, backgroundColor: colors.surface }]}>
+              <Text style={ink}>确定恢复全局与 PDF 默认阅读偏好吗？单文件独立设置不受影响。</Text>
+              <View style={styles.choices}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="取消恢复偏好"
+                  onPress={() => setConfirmReset(false)}
+                  onAccessibilityTap={() => setConfirmReset(false)}
+                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                >
+                  <Text style={[styles.controlText, ink]}>取消</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="确认恢复偏好"
+                  onPress={() => {
+                    onUpdateReaderPreferences({ scope: 'resetGlobalDefaults' });
+                    setConfirmReset(false);
+                  }}
+                  onAccessibilityTap={() => {
+                    onUpdateReaderPreferences({ scope: 'resetGlobalDefaults' });
+                    setConfirmReset(false);
+                  }}
+                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.accent, backgroundColor: colors.selected }]}
+                >
+                  <Text style={[styles.controlText, { color: colors.accent, fontWeight: '600' }]}>确认恢复</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+
+          <View
+            accessibilityLabel="阅读排版预览"
+            style={[
+              styles.surface,
+              controlRadius,
+              { backgroundColor: previewPalette.paper, borderColor: colors.line, padding: 14 },
+            ]}
+          >
+            <Text
+              style={{
+                color: previewPalette.ink,
+                fontSize: prefs.fontSize,
+                lineHeight: Math.round(prefs.fontSize * prefs.lineHeight),
+                letterSpacing: prefs.fontSize * prefs.letterSpacing,
+                textAlign: prefs.textAlign === 'justify' ? 'justify' : 'left',
+              }}
+            >
+              知屿本地学习：在离线环境下按项目组织资料、目录、抽认卡与测验。
+            </Text>
           </View>
 
           <View style={styles.field}>
@@ -184,6 +290,95 @@ export function SettingsSection({
               >
                 <Text style={[styles.controlText, ink]}>A＋</Text>
               </Pressable>
+            </View>
+          </View>
+
+          {stepperRow(
+            '默认行高',
+            String(prefs.lineHeight),
+            '减小默认行高',
+            '增大默认行高',
+            prefs.lineHeight > READER_LINE_HEIGHT.min,
+            prefs.lineHeight < READER_LINE_HEIGHT.max,
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { lineHeight: Number((prefs.lineHeight - READER_LINE_HEIGHT.step).toFixed(1)) } }),
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { lineHeight: Number((prefs.lineHeight + READER_LINE_HEIGHT.step).toFixed(1)) } }),
+          )}
+          {stepperRow(
+            '默认段间距',
+            `${prefs.paragraphSpacing} em`,
+            '减小默认段间距',
+            '增大默认段间距',
+            prefs.paragraphSpacing > READER_PARAGRAPH_SPACING.min,
+            prefs.paragraphSpacing < READER_PARAGRAPH_SPACING.max,
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { paragraphSpacing: Number((prefs.paragraphSpacing - READER_PARAGRAPH_SPACING.step).toFixed(1)) } }),
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { paragraphSpacing: Number((prefs.paragraphSpacing + READER_PARAGRAPH_SPACING.step).toFixed(1)) } }),
+          )}
+          {stepperRow(
+            '默认字间距',
+            `${prefs.letterSpacing} em`,
+            '减小默认字间距',
+            '增大默认字间距',
+            prefs.letterSpacing > READER_LETTER_SPACING.min,
+            prefs.letterSpacing < READER_LETTER_SPACING.max,
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { letterSpacing: Number((prefs.letterSpacing - READER_LETTER_SPACING.step).toFixed(3)) } }),
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { letterSpacing: Number((prefs.letterSpacing + READER_LETTER_SPACING.step).toFixed(3)) } }),
+          )}
+          {stepperRow(
+            '默认页边距',
+            `${prefs.margin} px`,
+            '减小默认页边距',
+            '增大默认页边距',
+            prefs.margin > READER_MARGIN.min,
+            prefs.margin < READER_MARGIN.max,
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { margin: prefs.margin - READER_MARGIN.step } }),
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { margin: prefs.margin + READER_MARGIN.step } }),
+          )}
+          {stepperRow(
+            '默认版心宽度',
+            `${prefs.pageWidth} px`,
+            '减小默认版心宽度',
+            '增大默认版心宽度',
+            prefs.pageWidth > READER_PAGE_WIDTH.min,
+            prefs.pageWidth < READER_PAGE_WIDTH.max,
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { pageWidth: prefs.pageWidth - READER_PAGE_WIDTH.step } }),
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { pageWidth: prefs.pageWidth + READER_PAGE_WIDTH.step } }),
+          )}
+          {stepperRow(
+            '默认栏间距',
+            `${prefs.columnGap}%`,
+            '减小默认栏间距',
+            '增大默认栏间距',
+            prefs.columnGap > READER_COLUMN_GAP.min,
+            prefs.columnGap < READER_COLUMN_GAP.max,
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { columnGap: prefs.columnGap - READER_COLUMN_GAP.step } }),
+            () => onUpdateReaderPreferences({ scope: 'global', preferences: { columnGap: prefs.columnGap + READER_COLUMN_GAP.step } }),
+          )}
+
+          <View style={styles.field}>
+            <Text style={muted}>默认对齐方式</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="默认对齐方式" style={styles.choices}>
+              {READER_TEXT_ALIGNS.map(([value, label]) => {
+                const checked = prefs.textAlign === value;
+                return (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { textAlign: value } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { textAlign: value } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
 

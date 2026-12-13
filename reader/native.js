@@ -108,5 +108,6 @@ window.__zhiyuReceive = handleHostMessage;
 window.chrome?.webview?.addEventListener('message', (event) => handleHostMessage(event.data));
 window.addEventListener('message', (event) => handleHostMessage(event.data));
 document.addEventListener('message', (event) => handleHostMessage(event.data));
+window.addEventListener('hashchange', () => location.reload());
 
 send({ type: 'ready' });

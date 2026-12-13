@@ -31,6 +31,7 @@ export function Center({
   colors,
   appearance,
   readerPreferences,
+  onPreferencesSynced,
   back,
   showReader,
 }: {
@@ -39,6 +40,7 @@ export function Center({
   colors: ThemeColors;
   appearance: NativeReaderAppearance;
   readerPreferences: ReaderPreferencesStore | null;
+  onPreferencesSynced: (store: ReaderPreferencesStore) => void;
   back: () => void;
   showReader: (reader?: React.ReactElement) => void;
 }) {
@@ -143,6 +145,7 @@ export function Center({
       appearance={appearance}
       preferencesStore={readerPreferences}
       onSync={syncWorkspace}
+      onPreferencesSynced={onPreferencesSynced}
       close={() => {
         showReader();
         void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());

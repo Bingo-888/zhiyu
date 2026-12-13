@@ -219,11 +219,7 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
 }
 
 // The web host passes an OPFS File. Native supplies the same slice API over HTTP ranges.
-export function mount(root, file, source, optionsOrReport, maybeExit) {
-  const opts = typeof optionsOrReport === 'function'
-    ? { onProgress: optionsOrReport, onExit: maybeExit }
-    : (optionsOrReport ?? {});
-
+export function mount(root, file, source, opts = {}) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onSaveAnnotation = typeof opts.onSaveAnnotation === 'function' ? opts.onSaveAnnotation : null;
@@ -533,9 +529,10 @@ export function mount(root, file, source, optionsOrReport, maybeExit) {
 
   function savePdfSettings(patch) {
     pdfSettings = { ...pdfSettings, ...patch };
+    customized = true;
     engine.refreshPdfLayout();
     syncSettingsControls();
-    persistPrefs({ scope: 'pdf', pdfSettings });
+    persistPrefs({ scope: 'resourcePdf', sourceId: source.id, pdfSettings });
   }
 
   function openNoteDialog({ quote = '', existing = null, onSubmit }) {
@@ -984,9 +981,13 @@ export function mount(root, file, source, optionsOrReport, maybeExit) {
     const followBtn = btn('跟随全局偏好', '', { 'aria-label': '跟随全局偏好' });
     followBtn.addEventListener('click', () => persistPrefs({ scope: 'resetResource', sourceId: source.id }));
     const makeGlobalBtn = btn('设为全局默认', '', { 'aria-label': '设为全局默认' });
-    makeGlobalBtn.addEventListener('click', () => persistPrefs({ scope: 'makeGlobal', sourceId: source.id, preferences }));
+    makeGlobalBtn.addEventListener('click', () =>
+      persistPrefs({ scope: 'makeGlobal', sourceId: source.id, preferences, pdfSettings }));
     const resetBookBtn = btn('重置本书设置', '', { 'aria-label': '重置本书设置' });
-    resetBookBtn.addEventListener('click', () => applyPrefPatch(DEFAULT_READER_PREFERENCES));
+    resetBookBtn.addEventListener('click', () => {
+      applyPrefPatch(DEFAULT_READER_PREFERENCES);
+      if (kind === 'pdf') savePdfSettings(DEFAULT_PDF_SETTINGS);
+    });
     moreGroup.append(scopeNode, followBtn, makeGlobalBtn, resetBookBtn);
 
     if (kind === 'pdf') {
@@ -1568,13 +1569,18 @@ export function mount(root, file, source, optionsOrReport, maybeExit) {
         for (const p of pageNodes.keys()) drawPageAnnotations(p);
         updateStatus(false);
       },
-      refreshPreferences: () => {},
+      refreshPreferences: () => {
+        const effectiveTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
+        scroll.dataset.pdfTheme = effectiveTheme;
+      },
       refreshPdfZoom: async () => {
-        buildPages();
+        scroll.dataset.pdfTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
+    buildPages();
         updateStatus(false);
       },
       refreshPdfLayout: async () => {
-        buildPages();
+        scroll.dataset.pdfTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
+    buildPages();
         updateStatus(false);
       },
       runSearch: async (query, token, onUpdate) => {
@@ -1636,6 +1642,7 @@ export function mount(root, file, source, optionsOrReport, maybeExit) {
       getCurrentChapter: () => chapterForPage(page),
     };
 
+    scroll.dataset.pdfTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
     buildPages();
     if (typeof ResizeObserver === 'function') {
       let lastWidth = scroll.clientWidth;
@@ -1643,7 +1650,8 @@ export function mount(root, file, source, optionsOrReport, maybeExit) {
         if (signal.aborted || !scroll.isConnected) return;
         if (Math.abs(scroll.clientWidth - lastWidth) < 2) return;
         lastWidth = scroll.clientWidth;
-        buildPages();
+        scroll.dataset.pdfTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
+    buildPages();
         updateStatus(false);
       });
       resizeObserver.observe(scroll);

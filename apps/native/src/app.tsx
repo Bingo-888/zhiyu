@@ -125,7 +125,12 @@ export function App() {
     setPage(next);
     if (next === '设置' && repo) {
       setStorageMessage('');
-      void repo.getStorageSummary().then(setStorageSummary).catch(() => {});
+      void Promise.all([repo.getStorageSummary(), repo.getReaderPreferences()])
+        .then(([summary, prefs]) => {
+          setStorageSummary(summary);
+          setReaderPreferences(prefs);
+        })
+        .catch(() => {});
     }
     if (duration) {
       opacity.setValue(0.65);
@@ -314,6 +319,7 @@ export function App() {
                       reducedMotion: appearance.motion === 'reduced' || systemReduced,
                     }}
                     readerPreferences={readerPreferences}
+                    onPreferencesSynced={setReaderPreferences}
                     showReader={showReader}
                     back={() => { open(undefined); void refreshData(repo); }}
                   />

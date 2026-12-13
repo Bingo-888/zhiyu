@@ -133,7 +133,28 @@ export const READER_CSS = `
   height: 100%;
   overflow: auto;
   padding: 64px 12px 76px;
-  background: var(--r-paper-bg);
+  background: var(--reader-paper, var(--r-paper-bg));
+}
+.reading .reader-pdf-scroll[data-pdf-theme="light"] {
+  background: #eef0f4;
+}
+.reading .reader-pdf-scroll[data-pdf-theme="sepia"] {
+  background: #ede3cc;
+}
+.reading .reader-pdf-scroll[data-pdf-theme="sepia"] .pdf-page canvas {
+  filter: sepia(0.28) brightness(0.97);
+}
+.reading .reader-pdf-scroll[data-pdf-theme="green"] {
+  background: #dce8d6;
+}
+.reading .reader-pdf-scroll[data-pdf-theme="green"] .pdf-page canvas {
+  filter: sepia(0.14) hue-rotate(48deg) brightness(0.95);
+}
+.reading .reader-pdf-scroll[data-pdf-theme="dark"] {
+  background: #141418;
+}
+.reading .reader-pdf-scroll[data-pdf-theme="dark"] .pdf-page canvas {
+  filter: invert(0.88) hue-rotate(180deg);
 }
 .reading .reader-pdf-pages {
   display: flex;

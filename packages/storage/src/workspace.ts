@@ -1,5 +1,5 @@
 import { generateId } from './project.js';
-import { normalizeReaderStore, withoutResourceReaderSettings } from './reader-preferences.js';
+import { pruneSourcePreferences } from './reader-preferences.js';
 import type { FileStoreAdapter, SqlDatabase, SqlQueryExecutor } from './types.js';
 
 export type BookLocation = { cfi: string; starts: number[]; titles?: string[] };
@@ -181,21 +181,7 @@ export function learning(
         await tx.run('DELETE FROM annotations WHERE source_id=?', [id]);
         await tx.run('DELETE FROM task_points WHERE project_id=? AND source_id=?', [project, id]);
         await tx.run('DELETE FROM sources WHERE id=? AND project_id=?', [id, project]);
-        const row = await tx.get<{ value_json: string }>(
-          'SELECT value_json FROM settings WHERE key=?',
-          ['reader-preferences'],
-        );
-        if (row?.value_json) {
-          let next = normalizeReaderStore(JSON.parse(row.value_json));
-          if (Object.hasOwn(next.perResource, id)) {
-            next = withoutResourceReaderSettings(next, id);
-            await tx.run('UPDATE settings SET value_json=?, updated_at=? WHERE key=?', [
-              JSON.stringify(next),
-              now(),
-              'reader-preferences',
-            ]);
-          }
-        }
+        await pruneSourcePreferences(tx, [id], now());
       });
     },
     saveTask(

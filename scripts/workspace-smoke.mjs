@@ -91,6 +91,9 @@ try {
   await page.locator('select[aria-label="默认字体"]:not([disabled])').waitFor();
   assert.equal(await page.getByLabel('默认字体').inputValue(), 'sans');
   await page.getByRole('radio', { name: '标准动效', exact: true }).check();
+  page.once('dialog', async (d) => {
+    await d.accept();
+  });
   await page.getByRole('button', { name: '恢复默认偏好', exact: true }).click();
   await page.getByText('已恢复默认阅读偏好', { exact: true }).waitFor();
   await page.getByRole('link', { name: '项目', exact: true }).click();
@@ -232,6 +235,7 @@ try {
 
   await page.getByRole('button', { name: '阅读设置', exact: true }).click();
   await page.getByRole('button', { name: '主题 深色', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.reader-pdf-scroll')?.getAttribute('data-pdf-theme') === 'dark');
   await page.evaluate(() => {
     document.documentElement.dataset.theme = 'dark';
   });

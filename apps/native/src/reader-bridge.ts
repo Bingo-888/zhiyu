@@ -47,10 +47,11 @@ export function createReaderMessageHandler(options: {
   appearance: NativeReaderAppearance;
   sendToReader: (payload: Record<string, unknown>) => void;
   onSync?: () => void;
+  onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
   onExit: () => void;
   onError: (message: string) => void;
 }) {
-  const { source, project, repo, appearance, sendToReader, onSync, onExit, onError } = options;
+  const { source, project, repo, appearance, sendToReader, onSync, onPreferencesSynced, onExit, onError } = options;
   let writes = Promise.resolve();
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -134,6 +135,7 @@ export function createReaderMessageHandler(options: {
       const patch = message.patch as ReaderPrefPatch;
       void enqueue(async () => {
         const saved = await applyReaderPrefPatch(repo, patch);
+        onPreferencesSynced?.(saved);
         onSync?.();
         return resolveReaderStateForSource(saved, source.id);
       })

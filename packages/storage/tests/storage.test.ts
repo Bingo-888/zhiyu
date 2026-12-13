@@ -17,6 +17,7 @@ import {
   normalizeAnnotation,
   normalizeReaderPreferences,
   normalizeReaderStore,
+  pdfSettingsFor,
   readerSettingsFor,
   readerStyleText,
   readerThemePalette,
@@ -26,6 +27,7 @@ import {
   withoutResourceReaderSettings,
   withPdfReaderSettings,
   withReaderUi,
+  withResourcePdfSettings,
   withResourceReaderSettings,
 } from '../dist/index.js';
 import { storageContract } from './contract.ts';
@@ -319,19 +321,26 @@ test('阅读偏好支持全局默认、单文件独立设置、样式文本生�
   assert.deepEqual(store.pdf, DEFAULT_PDF_SETTINGS);
   store = withGlobalReaderSettings(store, { fontSize: 20, theme: 'sepia' });
   store = withResourceReaderSettings(store, 'src-1', { layout: 'double', pageAnimation: 'slide' });
-  store = withPdfReaderSettings(store, { mode: 'single', fit: 'page' });
+  store = withPdfReaderSettings(store, { mode: 'continuous', fit: 'width' });
+  store = withResourcePdfSettings(store, 'pdf-1', { mode: 'single', fit: 'page' });
   store = withReaderUi(store, { navPinned: true, navTab: 'highlights' });
 
   assert.equal(hasResourceReaderSettings(store, 'src-1'), true);
+  assert.equal(hasResourceReaderSettings(store, 'pdf-1'), true);
   assert.equal(hasResourceReaderSettings(store, 'src-2'), false);
   assert.equal(readerSettingsFor(store, 'src-1').layout, 'double');
   assert.equal(readerSettingsFor(store, 'src-1').fontSize, 20);
   assert.equal(readerSettingsFor(store, 'src-2').theme, 'sepia');
-  assert.equal(store.pdf.fit, 'page');
+  assert.equal(pdfSettingsFor(store, 'pdf-1').mode, 'single');
+  assert.equal(pdfSettingsFor(store, 'pdf-1').fit, 'page');
+  assert.equal(pdfSettingsFor(store, 'pdf-2').mode, 'continuous');
+  assert.equal(pdfSettingsFor(store, 'pdf-2').fit, 'width');
   assert.equal(store.ui.navPinned, true);
 
   store = withoutResourceReaderSettings(store, 'src-1');
+  store = withoutResourceReaderSettings(store, 'pdf-1');
   assert.equal(hasResourceReaderSettings(store, 'src-1'), false);
+  assert.equal(hasResourceReaderSettings(store, 'pdf-1'), false);
 
   const palette = readerThemePalette('sepia');
   assert.ok(palette);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PDF_SETTINGS,
   DEFAULT_READER_PREFERENCES,
@@ -17,8 +17,12 @@ import {
   READER_TEXT_ALIGNS,
   READER_THEMES,
   normalizeReaderStore,
+  readerFont,
+  readerThemePalette,
   resolveReaderPageAnimation,
+  withGlobalReaderSettings,
   type PdfReaderSettings,
+  type ReaderPrefPatch,
   type ReaderPreferences,
   type ReaderPreferencesStore,
 } from '@zhiyu/storage';
@@ -40,13 +44,22 @@ export function ReaderSettings() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [hostTheme, setHostTheme] = useState<'light' | 'dark'>('light');
+  const sliderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let active = true;
-    const syncMotion = () => setReducedMotion(resolveWebAppearance().reducedMotion);
-    syncMotion();
-    const observer = new MutationObserver(syncMotion);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
+    const syncAppearance = () => {
+      const next = resolveWebAppearance();
+      setReducedMotion(next.reducedMotion);
+      setHostTheme(next.theme);
+    };
+    syncAppearance();
+    const observer = new MutationObserver(syncAppearance);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-motion', 'data-theme'],
+    });
 
     getWebRepository()
       .then((repo) => repo.getReaderPreferences())
@@ -64,63 +77,91 @@ export function ReaderSettings() {
     return () => {
       active = false;
       observer.disconnect();
+      if (sliderTimerRef.current) clearTimeout(sliderTimerRef.current);
     };
   }, []);
 
-  async function saveGlobal(patch: Partial<ReaderPreferences>) {
+  async function commitPatch(patch: ReaderPrefPatch, message: string, fallbackError: string) {
     setError('');
     setStatus('');
     try {
       const repo = await getWebRepository();
-      const saved = await applyReaderPrefPatch(repo, { scope: 'global', preferences: patch });
+      const saved = await applyReaderPrefPatch(repo, patch);
       setStore(saved);
-      setStatus('已保存全局阅读偏好');
+      setStatus(message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存阅读偏好失败');
+      setError(err instanceof Error ? err.message : fallbackError);
     }
   }
 
-  async function savePdf(patch: Partial<PdfReaderSettings>) {
-    setError('');
-    setStatus('');
-    try {
-      const repo = await getWebRepository();
-      const saved = await applyReaderPrefPatch(repo, { scope: 'pdf', pdfSettings: patch });
-      setStore(saved);
-      setStatus('已保存 PDF 默认设置');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存 PDF 设置失败');
-    }
+  function saveGlobal(patch: Partial<ReaderPreferences>) {
+    void commitPatch({ scope: 'global', preferences: patch }, '已保存全局阅读偏好', '保存阅读偏好失败');
   }
 
-  async function resetDefaults() {
-    setError('');
-    setStatus('');
-    try {
-      const repo = await getWebRepository();
-      const saved = await applyReaderPrefPatch(repo, { scope: 'resetGlobalDefaults' });
-      setStore(saved);
-      setStatus('已恢复默认阅读偏好');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '恢复默认偏好失败');
+  function scheduleGlobalRange(patch: Partial<ReaderPreferences>) {
+    setStore((prev) => withGlobalReaderSettings(prev, patch));
+    if (sliderTimerRef.current) clearTimeout(sliderTimerRef.current);
+    sliderTimerRef.current = setTimeout(() => {
+      sliderTimerRef.current = null;
+      saveGlobal(patch);
+    }, 200);
+  }
+
+  function savePdf(patch: Partial<PdfReaderSettings>) {
+    void commitPatch({ scope: 'pdf', pdfSettings: patch }, '已保存 PDF 默认设置', '保存 PDF 设置失败');
+  }
+
+  function resetDefaults() {
+    if (typeof window !== 'undefined' && !window.confirm('确定恢复全局与 PDF 默认阅读偏好吗？单文件独立设置不受影响。')) {
+      return;
     }
+    if (sliderTimerRef.current) {
+      clearTimeout(sliderTimerRef.current);
+      sliderTimerRef.current = null;
+    }
+    void commitPatch({ scope: 'resetGlobalDefaults' }, '已恢复默认阅读偏好', '恢复默认偏好失败');
   }
 
   const prefs = store.global;
   const pdf = store.pdf;
   const effectiveAnimation = resolveReaderPageAnimation(prefs, { reducedMotion });
+  const previewPalette = readerThemePalette(prefs.theme) ?? readerThemePalette(hostTheme)!;
+  const previewFont = readerFont(prefs).family;
 
   return (
     <div className="reader-global-settings">
       <div className="page-head">
         <p className="muted smaller">用于所有未单独覆盖设置的电子书与 PDF；单文件可在阅读器内独立调整。</p>
-        <button type="button" className="button" disabled={!ready} onClick={() => void resetDefaults()}>
+        <button type="button" className="button" disabled={!ready} onClick={resetDefaults}>
           恢复默认偏好
         </button>
       </div>
 
       {status && <p role="status" className="status-banner">{status}</p>}
       {error && <p role="alert" className="danger-text">{error}</p>}
+
+      <article
+        aria-label="阅读排版预览"
+        style={{
+          background: previewPalette.paper,
+          color: previewPalette.ink,
+          fontFamily: previewFont,
+          fontSize: `${prefs.fontSize}px`,
+          lineHeight: prefs.lineHeight,
+          letterSpacing: `${prefs.letterSpacing}em`,
+          textAlign: prefs.textAlign,
+          padding: '16px 20px',
+          borderRadius: '10px',
+          border: '1px solid var(--line)',
+        }}
+      >
+        <p style={{ marginBlockStart: 0, marginBlockEnd: `${prefs.paragraphSpacing}em` }}>
+          知屿本地学习：在离线环境下按项目组织资料、目录、抽认卡与测验。
+        </p>
+        <p style={{ margin: 0 }}>
+          间隔重复与主动回忆能够帮助长期巩固知识要点，随时从上次阅读位置继续。
+        </p>
+      </article>
 
       <div className="stat-grid">
         <label className="field">
@@ -129,7 +170,7 @@ export function ReaderSettings() {
             aria-label="默认字体"
             disabled={!ready}
             value={prefs.fontFamily}
-            onChange={(e) => void saveGlobal({ fontFamily: e.target.value as ReaderPreferences['fontFamily'] })}
+            onChange={(e) => saveGlobal({ fontFamily: e.target.value as ReaderPreferences['fontFamily'] })}
           >
             {READER_FONTS.map((f) => (
               <option key={f.id} value={f.id}>{f.label}</option>
@@ -147,7 +188,7 @@ export function ReaderSettings() {
             max={READER_FONT_SIZE.max}
             step={READER_FONT_SIZE.step}
             value={prefs.fontSize}
-            onChange={(e) => void saveGlobal({ fontSize: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ fontSize: Number(e.target.value) })}
           />
         </label>
 
@@ -161,7 +202,7 @@ export function ReaderSettings() {
             max={READER_LINE_HEIGHT.max}
             step={READER_LINE_HEIGHT.step}
             value={prefs.lineHeight}
-            onChange={(e) => void saveGlobal({ lineHeight: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ lineHeight: Number(e.target.value) })}
           />
         </label>
 
@@ -175,7 +216,7 @@ export function ReaderSettings() {
             max={READER_PARAGRAPH_SPACING.max}
             step={READER_PARAGRAPH_SPACING.step}
             value={prefs.paragraphSpacing}
-            onChange={(e) => void saveGlobal({ paragraphSpacing: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ paragraphSpacing: Number(e.target.value) })}
           />
         </label>
 
@@ -189,7 +230,7 @@ export function ReaderSettings() {
             max={READER_LETTER_SPACING.max}
             step={READER_LETTER_SPACING.step}
             value={prefs.letterSpacing}
-            onChange={(e) => void saveGlobal({ letterSpacing: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ letterSpacing: Number(e.target.value) })}
           />
         </label>
 
@@ -203,7 +244,7 @@ export function ReaderSettings() {
             max={READER_MARGIN.max}
             step={READER_MARGIN.step}
             value={prefs.margin}
-            onChange={(e) => void saveGlobal({ margin: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ margin: Number(e.target.value) })}
           />
         </label>
 
@@ -217,7 +258,7 @@ export function ReaderSettings() {
             max={READER_PAGE_WIDTH.max}
             step={READER_PAGE_WIDTH.step}
             value={prefs.pageWidth}
-            onChange={(e) => void saveGlobal({ pageWidth: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ pageWidth: Number(e.target.value) })}
           />
         </label>
 
@@ -231,7 +272,7 @@ export function ReaderSettings() {
             max={READER_COLUMN_GAP.max}
             step={READER_COLUMN_GAP.step}
             value={prefs.columnGap}
-            onChange={(e) => void saveGlobal({ columnGap: Number(e.target.value) })}
+            onChange={(e) => scheduleGlobalRange({ columnGap: Number(e.target.value) })}
           />
         </label>
       </div>
@@ -248,7 +289,7 @@ export function ReaderSettings() {
                   name="readerTheme"
                   value={value}
                   checked={prefs.theme === value}
-                  onChange={() => void saveGlobal({ theme: value })}
+                  onChange={() => saveGlobal({ theme: value })}
                 />
                 <span>{label}</span>
               </label>
@@ -267,7 +308,7 @@ export function ReaderSettings() {
                 name="readerLayout"
                 value={value}
                 checked={prefs.layout === value}
-                onChange={() => void saveGlobal({ layout: value })}
+                onChange={() => saveGlobal({ layout: value })}
               />
               <span>{label}</span>
             </label>
@@ -285,7 +326,7 @@ export function ReaderSettings() {
                 name="readerTextAlign"
                 value={value}
                 checked={prefs.textAlign === value}
-                onChange={() => void saveGlobal({ textAlign: value })}
+                onChange={() => saveGlobal({ textAlign: value })}
               />
               <span>{label}</span>
             </label>
@@ -303,7 +344,7 @@ export function ReaderSettings() {
                 name="readerPageAnimation"
                 value={value}
                 checked={prefs.pageAnimation === value}
-                onChange={() => void saveGlobal({ pageAnimation: value })}
+                onChange={() => saveGlobal({ pageAnimation: value })}
               />
               <span>{label}</span>
             </label>
@@ -326,7 +367,7 @@ export function ReaderSettings() {
                 name="pdfMode"
                 value={value}
                 checked={pdf.mode === value}
-                onChange={() => void savePdf({ mode: value })}
+                onChange={() => savePdf({ mode: value })}
               />
               <span>{label}</span>
             </label>
@@ -338,7 +379,7 @@ export function ReaderSettings() {
                 name="pdfFit"
                 value={value}
                 checked={pdf.fit === value}
-                onChange={() => void savePdf({ fit: value })}
+                onChange={() => savePdf({ fit: value })}
               />
               <span>{label}</span>
             </label>

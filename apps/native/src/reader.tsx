@@ -7,6 +7,8 @@ import { buildReaderHashPayload, createReaderMessageHandler, type NativeReaderAp
 
 type Source = Workspace['sources'][number];
 
+let openSequence = 0;
+
 export function Reader({
   source,
   repo,
@@ -14,6 +16,7 @@ export function Reader({
   appearance,
   preferencesStore,
   onSync,
+  onPreferencesSynced,
   close,
 }: {
   source: Source;
@@ -22,6 +25,7 @@ export function Reader({
   appearance: NativeReaderAppearance;
   preferencesStore?: ReaderPreferencesStore | null;
   onSync?: () => void;
+  onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
   close: () => void;
 }) {
   const webRef = useRef<{ injectJavaScript?: (script: string) => void } | null>(null);
@@ -48,7 +52,7 @@ export function Reader({
   useEffect(() => {
     if (!resolvedStore || initialUri) return;
     setInitialUri(
-      'https://reader.invalid/index.html#'
+      `https://reader.invalid/index.html?open=${++openSequence}#`
       + encodeURIComponent(buildReaderHashPayload(source, resolvedStore, appearanceRef.current)),
     );
   }, [resolvedStore, initialUri, source]);
@@ -66,6 +70,7 @@ export function Reader({
         if (active) NativeZhiyuReader?.postMessage(JSON.stringify(payload));
       },
       onSync,
+      onPreferencesSynced,
       onExit: () => {
         NativeZhiyuReader?.closeWindow();
       },
@@ -96,14 +101,12 @@ export function Reader({
       msgSub.remove();
       closeSub.remove();
     };
-  }, [initialUri, source, project, repo, onSync, close]);
+  }, [initialUri, source, project, repo, onSync, onPreferencesSynced, close]);
 
-  // Live appearance sync into open reader
+  // Live appearance sync into open Android WebView (Windows receives updates from App)
   useEffect(() => {
-    if (!initialUri) return;
-    if (Platform.OS === 'windows' && NativeZhiyuReader) {
-      NativeZhiyuReader.postMessage(JSON.stringify({ type: 'appearance', appearance }));
-    } else if (webRef.current) {
+    if (!initialUri || Platform.OS === 'windows') return;
+    if (webRef.current) {
       const serialized = JSON.stringify({ type: 'appearance', appearance });
       webRef.current.injectJavaScript?.(
         `window.__zhiyuReceive&&window.__zhiyuReceive(${JSON.stringify(serialized)});true;`,
@@ -144,6 +147,7 @@ export function Reader({
       appearance: appearanceRef.current,
       sendToReader: sendToWebView,
       onSync,
+      onPreferencesSynced,
       onExit: close,
       onError: fail,
     });
