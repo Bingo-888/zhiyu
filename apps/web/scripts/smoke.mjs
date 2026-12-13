@@ -128,6 +128,82 @@ try {
   assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'light');
   await page.getByRole('link', { name: '项目', exact: true }).click();
   await page.getByRole('heading', { name: '高等代数', exact: true }).waitFor();
+
+  // 6. 测验：从目录新建任务点，作答、验证历史窗口并把错题加入牌组。
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const heading = (name) => page.getByRole('heading', { name, exact: true });
+  await button('高等代数').click();
+  await button('目录').click();
+  await page.getByLabel('章节名称').fill('向量');
+  await button('添加章节').click();
+  await page.getByLabel('任务点类型').selectOption('deck');
+  await page.getByLabel('任务名称').fill('向量错题');
+  await button('添加任务').click();
+  await page.getByText('向量错题', { exact: true }).waitFor();
+  await page.getByLabel('任务点类型').selectOption('quiz');
+  await page.getByLabel('任务名称').fill('向量测验');
+  await button('添加任务').click();
+  await page.getByText('向量测验', { exact: true }).waitFor();
+
+  async function openQuizzes() {
+    await button('更多').click();
+    await button('测验').click();
+    await heading('项目测验').waitFor();
+  }
+  await openQuizzes();
+  assert.equal(await button('开始作答').isDisabled(), true);
+  await button('新增题目').click();
+  const editor = page.getByRole('dialog', { name: '新增题目' });
+  await editor.getByLabel('题型').selectOption('multiple');
+  await editor.getByLabel('题干').fill('哪些数是偶数？');
+  await editor.getByLabel('选项 A', { exact: true }).fill('2');
+  await editor.getByLabel('选项 B', { exact: true }).fill('4');
+  await editor.getByRole('button', { name: '添加选项', exact: true }).click();
+  await editor.getByLabel('选项 C', { exact: true }).fill('5');
+  await editor.getByLabel('正确答案 A', { exact: true }).check();
+  await editor.getByLabel('正确答案 B', { exact: true }).check();
+  await editor.getByLabel('解析').fill('偶数能被 2 整除。');
+  await editor.getByRole('button', { name: '保存题目', exact: true }).click();
+  await editor.waitFor({ state: 'hidden' });
+
+  await button('开始作答').click();
+  assert.equal(await button('提交答案').isDisabled(), true);
+  assert.equal(await page.getByText('偶数能被 2 整除。', { exact: false }).count(), 0);
+  assert.equal(await page.getByText('正确答案：', { exact: false }).count(), 0);
+  async function submitQuiz(allCorrect) {
+    await page.getByLabel('2', { exact: true }).check();
+    if (allCorrect) await page.getByLabel('4', { exact: true }).check();
+    await button('提交答案').click();
+    await heading(`总分：${allCorrect ? 1 : 0} / 1`).waitFor();
+  }
+  await submitQuiz(true);
+  for (let i = 0; i < 21; i++) {
+    await button('重新作答').click();
+    await submitQuiz(false);
+  }
+  await page.getByText('答错', { exact: true }).waitFor();
+  await page.getByText('正确答案：2、4', { exact: true }).waitFor();
+  await page.getByText('解析：偶数能被 2 整除。', { exact: true }).waitFor();
+  await page.getByLabel('目标牌组').selectOption({ label: '向量错题' });
+  await button('错题转卡').click();
+  await page.getByText('已添加 1 张卡片，跳过 0 张重复卡片', { exact: true }).waitFor();
+
+  await page.reload();
+  await button('高等代数').click();
+  await button('目录').click();
+  await page.getByText('测验 · 1 道题 · 已完成', { exact: true }).waitFor();
+  await openQuizzes();
+  await page.getByText('最高分：1 / 1 · 最近成绩：0 / 1 · 累计作答 22 次', { exact: true }).waitFor();
+  await page.getByText('作答历史', { exact: true }).click();
+  const history = page.getByRole('list').filter({ hasText: '第 22 次' });
+  assert.equal(await history.getByRole('listitem').count(), 20);
+  await history.getByText('第 1 次 · 1 / 1 分 · 1 道题', { exact: true }).waitFor();
+  const olderWrong = history.getByRole('listitem').filter({ hasText: '第 4 次 ·' });
+  await olderWrong.getByLabel('目标牌组').selectOption({ label: '向量错题' });
+  await olderWrong.getByRole('button', { name: '错题转卡', exact: true }).click();
+  await olderWrong.getByText('已添加 0 张卡片，跳过 1 张重复卡片', { exact: true }).waitFor();
+  await button('卡片').click();
+  await page.getByText('哪些数是偶数？', { exact: true }).waitFor();
 } finally {
   await browser.close();
 }

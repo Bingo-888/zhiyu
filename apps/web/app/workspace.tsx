@@ -12,6 +12,7 @@ import {
   type Workspace,
 } from '@zhiyu/storage';
 import { CardsSection } from './cards-section';
+import { QuizSession, QuizzesSection } from './quizzes-section';
 import { ReviewSection } from './review-section';
 import { getWebRepository } from './lib/storage';
 import { generate, save, thumbnail, original } from './lib/materials';
@@ -24,6 +25,7 @@ import {
 } from './lib/reader-preferences';
 
 type Source = Workspace['sources'][number];
+type TaskKind = 'material' | 'deck' | 'quiz';
 
 function Reader({
   source,
@@ -143,10 +145,11 @@ export function Center({ project, back }: { project: Project; back: () => void }
   const [error, fail] = useState('');
   const [edit, select] = useState('');
   const [source, choose] = useState('');
-  const [taskKind, setTaskKind] = useState<'material' | 'deck'>('material');
+  const [taskKind, setTaskKind] = useState<TaskKind>('material');
   const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
+  const [quizId, setQuizId] = useState('');
   const id = project.id;
-  async function run(action?: (repo: ProjectRepository) => Promise<unknown>) {
+  async function run(action?: (repo: ProjectRepository) => Promise<unknown>, onError: (message: string) => void = fail) {
     try {
       fail('');
       const repo = await getWebRepository();
@@ -158,7 +161,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
         fail: (e) => fail(e.message),
       });
     } catch (e) {
-      fail(e instanceof Error ? e.message : '操作失败');
+      onError(e instanceof Error ? e.message : '操作失败');
     }
   }
   useEffect(() => {
@@ -181,11 +184,21 @@ export function Center({ project, back }: { project: Project; back: () => void }
   const nextDeck = data?.next?.task_type === 'deck'
     ? data.decks.find((d) => d.taskPointId === data.next?.id)
     : undefined;
+  const nextQuiz = data?.next?.task_type === 'quiz'
+    ? data.quizzes.find((q) => q.taskPointId === data.next?.id)
+    : undefined;
+  const currentQuiz = data?.quizzes.find((q) => q.id === quizId);
   const dueTotal = data ? dueCards(data.cards).length : 0;
   const chapter = data?.chapters.find((c) => c.id === edit);
   const point = data?.tasks.find((t) => t.id === edit);
-  const activeTaskKind = point ? (point.task_type === 'deck' ? 'deck' : 'material') : (data?.sources.length ? taskKind : 'deck');
+  const activeTaskKind = point?.task_type === 'deck' || point?.task_type === 'quiz'
+    ? point.task_type
+    : point ? 'material' : taskKind === 'material' && !data?.sources.length ? 'deck' : taskKind;
   const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
+  function openQuiz(id: string) {
+    setQuizId(id);
+    go('作答');
+  }
   function submit(event: FormEvent<HTMLFormElement>, task: boolean) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -193,7 +206,15 @@ export function Center({ project, back }: { project: Project; back: () => void }
     const get = (key: string) => String(fields.get(key) || '');
     void run(async (repo) => {
       if (task) {
-        if (activeTaskKind === 'deck') {
+        if (activeTaskKind === 'quiz') {
+          if (point) {
+            const quiz = data?.quizzes.find((q) => q.taskPointId === point.id);
+            if (!quiz) throw new Error('找不到测验');
+            await repo.updateQuizTask(id, quiz.id, get('title'), get('parent'));
+          } else {
+            await repo.createQuizTask(id, get('parent'), get('title'));
+          }
+        } else if (activeTaskKind === 'deck') {
           await repo.saveDeckTask(id, {
             chapter: get('parent'),
             title: get('title'),
@@ -224,7 +245,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
             const targetPoint = data?.tasks.find((t) => t.id === key);
             choose(targetPoint?.source_id || '');
             if (targetPoint) {
-              setTaskKind(targetPoint.task_type === 'deck' ? 'deck' : 'material');
+              setTaskKind(targetPoint.task_type === 'deck' || targetPoint.task_type === 'quiz' ? targetPoint.task_type : 'material');
             }
           }}
         >
@@ -250,7 +271,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
   ));
   return (
     <section className="workspace">
-      {tab !== '复习' && (
+      {tab !== '复习' && tab !== '作答' && (
         <>
           <div className="bar">
             <button onClick={back}>返回项目</button>
@@ -294,6 +315,11 @@ export function Center({ project, back }: { project: Project; back: () => void }
                   }}
                 >
                   {dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '前往复习' : '前往卡片'}
+                </button>
+              )}
+              {nextQuiz && (
+                <button onClick={() => nextQuiz.questions.length ? openQuiz(nextQuiz.id) : go('测验')}>
+                  {nextQuiz.questions.length ? '开始作答' : '前往测验'}
                 </button>
               )}
               {dueTotal > 0 && (
@@ -364,7 +390,29 @@ export function Center({ project, back }: { project: Project; back: () => void }
               onBackToCards={() => go('卡片')}
             />
           )}
-          {tab === '测验' && <p>暂无测验</p>}
+          {tab === '测验' && (
+            <QuizzesSection
+              projectId={id}
+              data={data}
+              run={run}
+              onStart={openQuiz}
+              onGoOutline={() => {
+                select('');
+                setTaskKind('quiz');
+                go('目录');
+              }}
+            />
+          )}
+          {tab === '作答' && (
+            <QuizSession
+              key={quizId}
+              projectId={id}
+              quiz={currentQuiz}
+              decks={data.decks}
+              run={run}
+              onBack={() => go('测验')}
+            />
+          )}
           {tab === '资料' && (
             <>
               <label>
@@ -444,18 +492,22 @@ export function Center({ project, back }: { project: Project; back: () => void }
                       <select
                         aria-label="任务点类型"
                         value={activeTaskKind}
-                        onChange={(e) => setTaskKind(e.target.value as 'material' | 'deck')}
+                        onChange={(e) => {
+                          const kind = e.target.value;
+                          if (kind === 'material' || kind === 'deck' || kind === 'quiz') setTaskKind(kind);
+                        }}
                       >
                         <option value="material" disabled={!material}>
                           资料任务点
                         </option>
                         <option value="deck">牌组任务点</option>
+                        <option value="quiz">测验任务点</option>
                       </select>
                     )}
                     <input
                       name="title"
                       aria-label="任务名称"
-                      placeholder={activeTaskKind === 'deck' ? '牌组名称' : '任务名称'}
+                      placeholder={activeTaskKind === 'deck' ? '牌组名称' : activeTaskKind === 'quiz' ? '测验名称' : '任务名称'}
                       defaultValue={point?.title}
                       required
                     />
@@ -493,7 +545,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                     <button>{point ? '保存任务' : '添加任务'}</button>
                   </form>
                 ) : (
-                  <p>请先添加章节，再创建资料或牌组任务点。</p>
+                  <p>请先添加章节，再创建任务点。</p>
                 )}
                 {edit && <button onClick={() => select('')}>取消编辑</button>}
               </article>
@@ -510,15 +562,24 @@ export function Center({ project, back }: { project: Project; back: () => void }
                         t.task_type === 'deck' ? data.decks.find((d) => d.taskPointId === t.id) : undefined;
                       const linkedSource =
                         t.task_type === 'material' ? data.sources.find((s) => s.id === t.source_id) : undefined;
+                      const linkedQuiz =
+                        t.task_type === 'quiz' ? data.quizzes.find((q) => q.taskPointId === t.id) : undefined;
                       return (
                         <div className="bar" key={t.id}>
                           <span>{t.title}</span>
                           <small>
                             {t.task_type === 'deck'
                               ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
-                              : `${linkedSource?.title ?? ''} · ${goalText(t)}`}
+                              : t.task_type === 'quiz'
+                                ? `测验 · ${linkedQuiz?.questions.length ?? 0} 道题`
+                                : `${linkedSource?.title ?? ''} · ${goalText(t)}`}
                             {Number(t.completed) ? ' · 已完成' : ''}
                           </small>
+                          {linkedQuiz && (
+                            <button onClick={() => linkedQuiz.questions.length ? openQuiz(linkedQuiz.id) : go('测验')}>
+                              {linkedQuiz.questions.length ? '开始作答' : '前往测验'}
+                            </button>
+                          )}
                           {actions(t.id)}
                         </div>
                       );

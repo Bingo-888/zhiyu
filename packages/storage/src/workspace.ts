@@ -1,6 +1,7 @@
 import { rowToCard, rowToDeck } from './decks.js';
 import { deckOperations } from './decks-repo.js';
 import { generateId } from './project.js';
+import { deleteQuizzesForTasks, quizOperations, readQuizzes } from './quizzes-repo.js';
 import { pruneSourcePreferences } from './reader-preferences.js';
 import type { FileStoreAdapter, SqlDatabase, SqlQueryExecutor } from './types.js';
 
@@ -85,6 +86,7 @@ async function read(tx: SqlQueryExecutor, project: string) {
     sources,
     decks,
     cards,
+    quizzes: await readQuizzes(tx, project),
     recent,
     done: tasks.filter((t) => Number(t.completed)).length,
     next: tasks.find((t) => !Number(t.completed)),
@@ -331,7 +333,7 @@ export function learning(
     },
     removeNode(project: string, id: string) {
       return db.transaction(async (tx) => {
-        const { chapters, tasks, decks } = await read(tx, project);
+        const { chapters, tasks, decks, quizzes } = await read(tx, project);
         const deleteTaskDecks = async (taskIds: readonly string[]) => {
           if (!taskIds.length) return;
           const taskIdSet = new Set(taskIds);
@@ -343,18 +345,21 @@ export function learning(
         };
         if (tasks.some((t) => t.id === id)) {
           await deleteTaskDecks([id]);
+          await deleteQuizzesForTasks(tx, project, quizzes, [id]);
           await tx.run('DELETE FROM task_points WHERE project_id=? AND id=?', [project, id]);
           return;
         }
         for (const row of branch(chapters, id).reverse()) {
           const chapterTaskIds = tasks.filter((t) => t.chapter_id === row.id).map((t) => t.id);
           await deleteTaskDecks(chapterTaskIds);
+          await deleteQuizzesForTasks(tx, project, quizzes, chapterTaskIds);
           await tx.run('DELETE FROM task_points WHERE project_id=? AND chapter_id=?', [project, row.id]);
           await tx.run('DELETE FROM chapters WHERE project_id=? AND id=?', [project, row.id]);
         }
       });
     },
     ...deckOperations(db, now, read),
+    ...quizOperations(db, now),
   };
 }
 

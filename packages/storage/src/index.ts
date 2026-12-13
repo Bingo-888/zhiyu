@@ -99,6 +99,7 @@ export {
   type RepositoryOptions,
 } from './repository.js';
 export { goalText, type Workspace, type Metadata } from './workspace.js';
+export { bestQuizAttempt, MAX_QUIZ_OPTIONS, QUIZ_BOOLEAN_OPTIONS, type Quiz, type QuizAttempt, type QuizQuestion, type QuizQuestionInput, type QuizQuestionType } from './quizzes.js';
 export {
   applyFsrsReview,
   createGenericCard,

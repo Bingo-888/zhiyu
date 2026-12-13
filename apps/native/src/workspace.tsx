@@ -10,6 +10,7 @@ import {
   type Project,
 } from '@zhiyu/storage';
 import { NativeCardsSection } from './cards-section';
+import { NativeQuizSession, NativeQuizzesSection } from './quizzes-section';
 import { NativeReviewSection } from './review-section';
 import { material } from './storage';
 import { Reader } from './reader';
@@ -55,12 +56,13 @@ export function Center({
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
   const [confirm, ask] = useState<{ message: string; action: () => Promise<unknown> }>();
-  const [editor, edit] = useState<{ task: boolean; taskType?: 'material' | 'deck'; key?: string }>();
+  const [editor, edit] = useState<{ task: boolean; taskType?: 'material' | 'deck' | 'quiz'; key?: string }>();
   const [title, label] = useState('');
   const [parent, move] = useState('');
   const [source, choose] = useState('');
   const [range, change] = useState('');
   const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
+  const [quizId, setQuizId] = useState<string>();
   const id = project.id;
   const ink = { color: colors.ink };
   const panel = {
@@ -122,18 +124,18 @@ export function Center({
   useEffect(() => {
     void run();
   }, [run]);
-  function open(task: boolean, key?: string) {
+  function open(task: boolean, key?: string, preferredType?: 'quiz') {
     const c = data?.chapters.find((x) => x.id === key);
     const t = data?.tasks.find((x) => x.id === key);
     const s = data?.sources.find((x) => x.id === t?.source_id) ?? data?.sources[0];
-    const resolvedTaskType = t
-      ? (t.task_type === 'deck' ? 'deck' : 'material')
-      : (data?.sources.length ? 'material' : 'deck');
+    const resolvedTaskType = preferredType ?? (t?.task_type === 'quiz' ? 'quiz'
+      : t?.task_type === 'deck' ? 'deck'
+      : t || data?.sources.length ? 'material' : 'deck');
     edit({ task, taskType: resolvedTaskType, key });
     label(c?.title || t?.title || '');
     move(c?.parent_id || t?.chapter_id || (task ? data?.chapters[0]?.id : '') || '');
     choose(s?.id || '');
-    change(t ? goalText(t) : '');
+    change(t?.task_type === 'material' ? goalText(t) : '');
   }
   function actions(key: string, task: boolean) {
     return (
@@ -151,6 +153,16 @@ export function Center({
   const nextDeck = data?.next?.task_type === 'deck'
     ? data.decks.find((d) => d.taskPointId === data.next?.id)
     : undefined;
+  const nextQuiz = data?.next?.task_type === 'quiz'
+    ? data.quizzes.find((q) => q.taskPointId === data.next?.id)
+    : undefined;
+  const activeQuiz = data?.quizzes.find((quiz) => quiz.id === quizId);
+  function quizTaskAction(quiz: Workspace['quizzes'][number]) {
+    return button(quiz.questions.length ? '开始作答' : '前往测验', () => {
+      if (quiz.questions.length) setQuizId(quiz.id);
+      else go('测验');
+    });
+  }
   const dueTotal = data ? dueCards(data.cards).length : 0;
   const syncWorkspace = useCallback(() => { void run(); }, [run]);
   function setReading(source: Workspace['sources'][number]) {
@@ -231,6 +243,7 @@ export function Center({
               </Text>
               <Text style={ink}>下一项 · {data.next?.title || '暂无待完成任务'}</Text>
               {next && button(next.kind === 'video' ? '播放' : '阅读', () => setReading(next))}
+              {nextQuiz && quizTaskAction(nextQuiz)}
               {nextDeck &&
                 button(
                   dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '前往复习' : '前往卡片',
@@ -297,7 +310,33 @@ export function Center({
               onBackToCards={() => go('卡片')}
             />
           )}
-          {tab === '测验' && <Text style={ink}>暂无测验</Text>}
+          {tab === '测验' && (
+            <NativeQuizzesSection
+              projectId={id}
+              data={data}
+              colors={colors}
+              repo={repo}
+              refresh={run}
+              onGoOutline={() => {
+                go('目录');
+                if (data.chapters.length > 0) open(true, undefined, 'quiz');
+                else open(false);
+              }}
+              onStart={setQuizId}
+            />
+          )}
+          {activeQuiz && (
+            <NativeQuizSession
+              key={activeQuiz.id}
+              quiz={activeQuiz}
+              projectId={id}
+              data={data}
+              colors={colors}
+              repo={repo}
+              refresh={run}
+              onClose={() => setQuizId(undefined)}
+            />
+          )}
           {tab === '资料' && (
             <>
               {button('导入资料', () =>
@@ -361,16 +400,23 @@ export function Center({
                         button(
                           '资料任务点',
                           () => edit({ ...editor, taskType: 'material' }),
-                          editor.taskType !== 'deck',
+                          editor.taskType === 'material',
                         )}
                       {button(
                         '牌组任务点',
                         () => edit({ ...editor, taskType: 'deck' }),
                         editor.taskType === 'deck',
                       )}
+                      {button(
+                        '测验任务点',
+                        () => edit({ ...editor, taskType: 'quiz' }),
+                        editor.taskType === 'quiz',
+                      )}
                     </View>
                   )}
-                  {field(editor.task ? (editor.taskType === 'deck' ? '牌组名称' : '任务名称') : '章节名称', title, label)}
+                  {field(!editor.task ? '章节名称'
+                    : editor.taskType === 'quiz' ? '测验名称'
+                    : editor.taskType === 'deck' ? '牌组名称' : '任务名称', title, label)}
                   <Text style={ink}>所属章节</Text>
                   <View style={row}>
                     {!editor.task && button('顶级章节', () => move(''), !parent)}
@@ -380,7 +426,7 @@ export function Center({
                       </View>
                     ))}
                   </View>
-                  {editor.task && editor.taskType !== 'deck' && (
+                  {editor.task && editor.taskType === 'material' && (
                     <>
                       <Text style={ink}>引用资料</Text>
                       {data.sources.map((s) => (
@@ -400,9 +446,17 @@ export function Center({
                   {button('保存', () =>
                     run(async () => {
                       if (editor.task) {
-                        if (editor.taskType === 'deck') {
-                          await repo.saveDeckTask(id, { chapter: parent, title, id: editor.key });
-                        } else {
+                         if (editor.taskType === 'deck') {
+                           await repo.saveDeckTask(id, { chapter: parent, title, id: editor.key });
+                         } else if (editor.taskType === 'quiz') {
+                           if (editor.key) {
+                             const quiz = data.quizzes.find((q) => q.taskPointId === editor.key);
+                             if (!quiz) throw new Error('找不到此任务点关联的测验');
+                             await repo.updateQuizTask(id, quiz.id, title, parent);
+                           } else {
+                             await repo.createQuizTask(id, parent, title);
+                           }
+                         } else {
                           await repo.saveTask(id, { chapter: parent, title, source, range, id: editor.key });
                         }
                       } else {
@@ -423,15 +477,20 @@ export function Center({
                     .map((t) => {
                       const linkedDeck =
                         t.task_type === 'deck' ? data.decks.find((d) => d.taskPointId === t.id) : undefined;
+                      const linkedQuiz =
+                        t.task_type === 'quiz' ? data.quizzes.find((q) => q.taskPointId === t.id) : undefined;
                       return (
                         <View key={t.id}>
                           <Text style={ink}>
                             {t.title} ·{' '}
                             {t.task_type === 'deck'
                               ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
-                              : `${data.sources.find((s) => s.id === t.source_id)?.title ?? ''} · ${goalText(t)}`}
+                              : t.task_type === 'quiz'
+                                ? `测验 · ${linkedQuiz?.questions.length ?? 0} 道题`
+                                : `${data.sources.find((s) => s.id === t.source_id)?.title ?? ''} · ${goalText(t)}`}
                             {Number(t.completed) ? ' · 已完成' : ''}
                           </Text>
+                          {linkedQuiz && quizTaskAction(linkedQuiz)}
                           {actions(t.id, true)}
                         </View>
                       );
