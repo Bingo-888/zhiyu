@@ -1,4 +1,5 @@
 import { learning } from './workspace.js';
+import { applyAiUndo } from './ai-undo.js';
 import { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 import {
   AI_SETTINGS_KEY,
@@ -14,6 +15,7 @@ import {
   messagesOf,
   rowToAiMessage,
   rowToConversation,
+  serializeAiMessageMeta,
   validateConversationTitle,
   type AiMessage,
   type AiMessageInput,
@@ -46,6 +48,7 @@ import {
   rowToProject,
   StorageError,
   validateProjectTitle,
+  PERMISSION_MODES,
 } from './project.js';
 import type {
   CleanupResult,
@@ -189,8 +192,30 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
     return conversation;
   }
 
+  async function requireMessage(tx: SqlQueryExecutor, projectId: string, conversationId: string, messageId: string) {
+    const row = await tx.get('SELECT * FROM messages WHERE id=? AND project_id=? AND conversation_id=?', [messageId, projectId, conversationId]);
+    const message = row && rowToAiMessage(row, now());
+    if (!message || message.role !== 'assistant') throw new StorageError('MESSAGE_NOT_FOUND', '找不到指定的 AI 消息');
+    return message;
+  }
+
+  async function updateMessage(tx: SqlQueryExecutor, message: AiMessage) {
+    await tx.run('UPDATE messages SET meta_json=? WHERE id=? AND project_id=?', [serializeAiMessageMeta(message), message.id, message.projectId]);
+  }
+
+  async function setLatestUndo(tx: SqlQueryExecutor, projectId: string, messageId: string | null) {
+    await tx.run('UPDATE projects SET ai_undo_message_id=? WHERE id=?', [messageId, projectId]);
+  }
+
   return {
     ...learning(db, now, importing, fileStore),
+    executeAiChange<T>(change: (tx: SqlQueryExecutor, actions: ReturnType<typeof learning>) => Promise<T>, tx?: SqlQueryExecutor): Promise<T> {
+      const run = (executor: SqlQueryExecutor) => change(executor, learning({
+        ...executor,
+        transaction: (fn) => fn(executor),
+      }, now, importing));
+      return tx ? run(tx) : db.transaction(run);
+    },
     migrate(): Promise<number[]> {
       return runMigrations(db, migrations, now);
     },
@@ -258,6 +283,16 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
         title: checked.title,
         updatedAt,
       };
+    },
+
+    async setProjectPermissionMode(rawId: string, permissionMode: PermissionMode): Promise<Project> {
+      if (!PERMISSION_MODES.includes(permissionMode)) throw new StorageError('INVALID_PERMISSION_MODE', '无效的权限模式');
+      return db.transaction(async (tx) => {
+        const project = await requireProject(tx, rawId);
+        const updatedAt = Math.max(now(), project.updatedAt + 1);
+        await tx.run('UPDATE projects SET permission_mode=?, updated_at=? WHERE id=?', [permissionMode, updatedAt, project.id]);
+        return { ...project, permissionMode, updatedAt };
+      });
     },
 
     async getProjectDeletionSummary(rawId: string): Promise<ProjectDeletionSummary> {
@@ -499,6 +534,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
           project.id,
           conversation.id,
         ]);
+        await tx.run('UPDATE projects SET ai_undo_message_id=NULL WHERE id=? AND ai_undo_message_id NOT IN (SELECT id FROM messages WHERE project_id=?)', [project.id, project.id]);
         await tx.run('DELETE FROM conversations WHERE id = ? AND project_id = ?', [
           conversation.id,
           project.id,
@@ -549,12 +585,13 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
           seq,
           role: input.role,
           text: input.text ?? '',
-          status: input.status === 'failed' ? 'failed' : 'done',
+          status: input.status === 'failed' || input.status === 'pending' ? input.status : 'done',
           operations: Array.isArray(input.operations) ? input.operations : [],
           results: Array.isArray(input.results) ? input.results : [],
           sourceIds: Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [],
           error: typeof input.error === 'string' && input.error.trim() ? input.error.trim() : null,
           createdAt: timestamp,
+          ...(input.role === 'assistant' ? { pending: input.pending, review: input.review, undo: input.undo } : {}),
         };
         await tx.run(
           'INSERT INTO messages (id, project_id, conversation_id, seq, role, content, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -565,16 +602,11 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
             message.seq,
             message.role,
             message.text,
-            JSON.stringify({
-              status: message.status,
-              operations: message.operations,
-              results: message.results,
-              sourceIds: message.sourceIds,
-              error: message.error,
-            }),
+            serializeAiMessageMeta(message),
             message.createdAt,
           ],
         );
+        if (message.undo?.length) await setLatestUndo(tx, project.id, message.id);
         const title = conversation.title === DEFAULT_CONVERSATION_TITLE && message.role === 'user' && message.text.trim()
           ? conversationTitleFromText(message.text)
           : conversation.title;
@@ -584,6 +616,42 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
           conversation.id,
         ]);
         return message;
+      });
+    },
+
+    async resolvePendingAiMessage(projectId: string, conversationId: string, messageId: string,
+      resolve: (message: AiMessage, tx: SqlQueryExecutor) => Promise<Pick<AiMessage, 'results' | 'undo'>>,
+    ): Promise<AiMessage> {
+      return db.transaction(async (tx) => {
+        const message = await requireMessage(tx, projectId, conversationId, messageId);
+        if (message.status !== 'pending' || !message.pending) throw new StorageError('NOT_PENDING', '这批操作已经处理');
+        const outcome = await resolve(message, tx);
+        const updated: AiMessage = { ...message, ...outcome, status: 'done', pending: undefined };
+        await updateMessage(tx, updated);
+        if ((updated.undo?.length ?? 0) > (message.undo?.length ?? 0)) await setLatestUndo(tx, projectId, messageId);
+        return updated;
+      });
+    },
+
+    async latestAiUndoMessageId(projectId: string): Promise<string | null> {
+      const row = await db.get<{ ai_undo_message_id: string | null }>(
+        'SELECT ai_undo_message_id FROM projects WHERE id=?', [projectId],
+      );
+      return row?.ai_undo_message_id ?? null;
+    },
+
+    async undoAiMessage(projectId: string, conversationId: string, messageId: string): Promise<AiMessage> {
+      return db.transaction(async (tx) => {
+        const message = await requireMessage(tx, projectId, conversationId, messageId);
+        const project = await tx.get('SELECT ai_undo_message_id FROM projects WHERE id=?', [projectId]);
+        if (project?.ai_undo_message_id !== messageId || message.status === 'pending' || message.undoneAt || !message.undo?.length) {
+          throw new StorageError('NOT_LATEST_UNDO', '只能撤销最近一批已执行且不再等待确认的 AI 操作');
+        }
+        const undoRestored = await applyAiUndo(tx, projectId, message.undo);
+        const updated: AiMessage = { ...message, undoneAt: now(), undoRestored };
+        await updateMessage(tx, updated);
+        await setLatestUndo(tx, projectId, null);
+        return updated;
       });
     },
 

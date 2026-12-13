@@ -1,6 +1,7 @@
 // 项目仓储快照与 AI 操作执行器。
 
-import { materialRange, type AiOperation, type AiOperationOutcome, type AiProjectSource, type AiProjectState } from './ai-project.js';
+import { materialRange, type AiOperationOutcome, type AiProjectSource, type AiProjectState, type AssistantExecute } from './ai-project.js';
+import { snapshotChapterDeletion, undoRows } from './ai-undo.js';
 import type { ProjectRepository } from './repository.js';
 import type { Project } from './types.js';
 import type { Workspace } from './workspace.js';
@@ -49,7 +50,7 @@ function sourceFromRow(row: Workspace['sources'][number]): AiProjectSource | nul
 
 export function buildAiProjectState(project: Project, workspace: Workspace): AiProjectState {
   return {
-    project: { id: project.id, title: project.title },
+    project: { id: project.id, title: project.title, permissionMode: project.permissionMode },
     chapters: workspace.chapters.map((chapter) => ({
       id: chapter.id,
       title: chapter.title,
@@ -76,43 +77,58 @@ function resolveId(refs: Map<string, string>, id: string): string {
 export function createAiOperationExecutor(
   repo: ProjectRepository,
   projectId: string,
-): (operation: AiOperation, refs: Map<string, string>) => Promise<AiOperationOutcome> {
+): AssistantExecute {
   // refs：同批临时 id → 真实 id。
-  return async (operation, refs) => {
+  return async (operation, refs, transaction, allowDangerous = true) => {
     try {
-      if (operation.type === 'chapter.create') {
-        const parentId = operation.parentId ? resolveId(refs, operation.parentId) : null;
-        const id = await repo.chapter(projectId, operation.title, parentId);
-        if (operation.id) refs.set(operation.id, id);
-        return { ok: true, result: { chapter: { id, title: operation.title } } };
+      if (operation.projectId !== projectId) throw new Error('不能操作其他项目');
+      const outcome = await repo.executeAiChange<AiOperationOutcome>(async (tx, actions) => {
+        if (operation.type === 'chapter.create') {
+          const parentId = operation.parentId ? resolveId(refs, operation.parentId) : null;
+          const id = await actions.chapter(projectId, operation.title, parentId);
+          const [after] = await undoRows(tx, projectId, 'chapters', 'id', id);
+          return { ok: true, result: { chapter: { id, title: operation.title } }, undo: [{ table: 'chapters', id, before: null, after }] };
+        }
+        if (operation.type === 'chapter.update') {
+          const id = operation.chapterId;
+          const [before] = await undoRows(tx, projectId, 'chapters', 'id', id);
+          if (!before) return { ok: false, code: 'CHAPTER_NOT_FOUND', error: '章节不存在' };
+          const title = operation.title ?? String(before.title);
+          const oldParent = before.parent_id === null ? null : String(before.parent_id);
+          const parentId = 'parentId' in operation
+            ? operation.parentId ? resolveId(refs, operation.parentId) : null
+            : oldParent;
+          if (!allowDangerous && parentId !== oldParent) throw new Error('跨父章节移动需要确认');
+          await actions.chapter(projectId, title, parentId, id);
+          const [after] = await undoRows(tx, projectId, 'chapters', 'id', id);
+          return { ok: true, result: { chapter: { id, title } }, undo: [{ table: 'chapters', id, before, after }] };
+        }
+        if (operation.type === 'chapter.delete') {
+          if (!allowDangerous) throw new Error('删除章节需要确认');
+          const undo = await snapshotChapterDeletion(tx, projectId, operation.chapterId);
+          await actions.removeNode(projectId, operation.chapterId);
+          return { ok: true, result: { chapter: { id: operation.chapterId, title: String(undo[0].before?.title) } }, undo };
+        }
+        if (operation.type === 'taskPoint.create') {
+          const id = await actions.saveTask(projectId, {
+            chapter: resolveId(refs, operation.chapterId),
+            title: operation.title,
+            source: operation.material.sourceId,
+            range: materialRange(operation.material),
+          });
+          const [after] = await undoRows(tx, projectId, 'task_points', 'id', id);
+          return { ok: true, result: { taskPoint: { id, title: operation.title } }, undo: [{ table: 'task_points', id, before: null, after }] };
+        }
+        return { ok: false, code: 'UNSUPPORTED_OPERATION', error: '当前环境不支持这个项目操作' };
+      }, transaction);
+      if (outcome.ok && (operation.type === 'chapter.create' || operation.type === 'taskPoint.create') && operation.id) {
+        const id = outcome.result?.chapter?.id ?? outcome.result?.taskPoint?.id;
+        if (id) refs.set(operation.id, id);
       }
-      if (operation.type === 'chapter.update') {
-        const workspace = await repo.workspace(projectId);
-        const chapter = workspace.chapters.find((item) => item.id === operation.chapterId);
-        if (!chapter) return { ok: false, code: 'CHAPTER_NOT_FOUND', error: '章节不存在' };
-        const title = operation.title ?? chapter.title;
-        const parentId = 'parentId' in operation
-          ? operation.parentId
-            ? resolveId(refs, operation.parentId)
-            : null
-          : chapter.parent_id;
-        await repo.chapter(projectId, title, parentId, chapter.id);
-        return { ok: true, result: { chapter: { id: chapter.id, title } } };
-      }
-      if (operation.type === 'taskPoint.create') {
-        const chapterId = resolveId(refs, operation.chapterId);
-        const range = materialRange(operation.material);
-        const id = await repo.saveTask(projectId, {
-          chapter: chapterId,
-          title: operation.title,
-          source: operation.material.sourceId,
-          range,
-        });
-        if (operation.id) refs.set(operation.id, id);
-        return { ok: true, result: { taskPoint: { id, title: operation.title } } };
-      }
-      return { ok: false, code: 'UNSUPPORTED_OPERATION', error: '当前环境不支持这个项目操作' };
+      return outcome;
     } catch (error) {
+      // 续行与消息更新处于同一事务，异常必须交给外层回滚。
+      if (transaction) throw error;
       return {
         ok: false,
         code: 'EXECUTION_FAILED',

@@ -369,6 +369,15 @@ legend { padding: 0; margin-bottom: 8px; color: var(--muted); }
 .assistant-message[data-role='user'] { background: var(--selected); border-color: transparent; }
 .assistant-message small { color: var(--muted); }
 .assistant-op-list { margin: 0; padding-inline-start: 18px; color: var(--muted); font-size: 13px; }
+.assistant-pending {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--nav-radius);
+  background: var(--surface);
+}
+.assistant-pending h3 { margin: 0; font-size: 15px; }
 .assistant-composer { display: grid; gap: 8px; }
 .assistant-composer textarea {
   width: 100%;

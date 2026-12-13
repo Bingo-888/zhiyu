@@ -74,6 +74,46 @@ export function sectionText(doc) {
   return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+export async function chapterExcerpt(sections, { start, startAnchor, stop, stopAnchor, limit, signal }) {
+  if (!Number.isInteger(start) || start < 0) return '';
+  let text = '';
+  const hasEndAnchor = typeof stopAnchor === 'function';
+  for (let i = start; i < sections.length && (i < stop || (i === stop && hasEndAnchor)); i++) {
+    signal?.throwIfAborted();
+    const doc = await sections[i]?.createDocument?.();
+    signal?.throwIfAborted();
+    const body = doc?.body || doc?.documentElement;
+    if (!body) continue;
+
+    const range = doc.createRange();
+    range.selectNodeContents(body);
+    const setBoundary = (anchor, end) => {
+      if (typeof anchor !== 'function') return;
+      const node = anchor(doc);
+      if (node?.startContainer && body.contains(node.startContainer)) {
+        if (end) range.setEnd(node.startContainer, node.startOffset);
+        else range.setStart(node.startContainer, node.startOffset);
+      } else if (node !== body && node?.nodeType && body.contains(node)) {
+        if (end) range.setEndBefore(node);
+        else range.setStartBefore(node);
+      } else if (end) {
+        // Foliate's no-fragment anchor returns 0 (the start of the section).
+        range.setEnd(body, 0);
+      }
+    };
+    if (i === start) setBoundary(startAnchor, false);
+    if (i === stop) setBoundary(stopAnchor, true);
+
+    const fragment = range.cloneContents();
+    const block = doc.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+    block.append(fragment);
+    const excerpt = sectionText(block);
+    if (excerpt) text += (text ? '\n\n' : '') + excerpt;
+    if (text.length >= limit) break;
+  }
+  return text.slice(0, limit);
+}
+
 export async function bookSectionRows(book, locator) {
   const sections = Array.isArray(book.sections) ? book.sections : [];
   if (!sections.length) return [];

@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
   deckCards,
   dueCards,
   goalText,
   outlineDeletionMessage,
+  PERMISSION_MODE_LABELS,
+  PERMISSION_MODES,
   quizTaskSummary,
+  type PermissionMode,
   type ProjectRepository,
   type ReaderPreferencesStore,
   type Workspace,
@@ -20,6 +23,12 @@ import { VideoPlayer } from './video';
 import type { NativeReaderAppearance } from './reader-bridge';
 import { generate } from './materials';
 import type { ThemeColors } from './theme';
+
+const permissionHelp = {
+  confirm: '先执行安全操作，删除或跨父移动等危险操作须由你确认。',
+  review: '每批操作先由一次独立的模型调用审核，无法获得有效审核时不执行。',
+  trust: '无需确认或审核，AI 可直接执行项目操作。',
+} satisfies Record<PermissionMode, string>;
 
 function Thumbnail({ id, video }: { id: string; video: boolean }) {
   const [uri, set] = useState('');
@@ -44,6 +53,8 @@ export function Center({
   showReader,
   assistantOpen,
   onToggleAssistant,
+  onAssistantExcerpt,
+  onProjectChanged,
   refreshToken,
 }: {
   repo: ProjectRepository;
@@ -56,6 +67,8 @@ export function Center({
   showReader: (reader?: React.ReactElement) => void;
   assistantOpen: boolean;
   onToggleAssistant: () => void;
+  onAssistantExcerpt: (projectId: string, draft: string) => void;
+  onProjectChanged: (project: Project) => void;
   refreshToken: number;
 }) {
   const [tab, go] = useState('首页');
@@ -71,6 +84,9 @@ export function Center({
   const [range, change] = useState('');
   const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
   const [quizId, setQuizId] = useState<string>();
+  const [savingPermission, setSavingPermission] = useState(false);
+  const permissionWrite = useRef(false);
+  const readerOpen = useRef(0);
   const id = project.id;
   const ink = { color: colors.ink };
   const panel = {
@@ -174,6 +190,7 @@ export function Center({
   const dueTotal = data ? dueCards(data.cards).length : 0;
   const syncWorkspace = useCallback(() => { void run(); }, [run]);
   function setReading(source: Workspace['sources'][number]) {
+    const readerKey = `${source.id}:${++readerOpen.current}`;
     const videos = data?.sources.filter((s) => s.kind === 'video') ?? [];
     const playlist = videos.map((s) => ({ id: s.id, title: s.title }));
     const openById = (targetId: string) => {
@@ -185,7 +202,7 @@ export function Center({
       void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
     };
     if (source.kind === 'video' && Platform.OS === 'android') {
-      showReader(<VideoPlayer key={source.id} source={source} project={id} repo={repo}
+      showReader(<VideoPlayer key={readerKey} source={source} project={id} repo={repo}
         playlist={videos}
         colors={colors}
         onSync={syncWorkspace}
@@ -193,16 +210,31 @@ export function Center({
         close={close} />);
       return;
     }
-    showReader(<Reader key={source.id} source={source} project={id} repo={repo}
+    showReader(<Reader key={readerKey} source={source} project={id} repo={repo}
       appearance={appearance}
       preferencesStore={readerPreferences}
       playlist={playlist}
       onOpenSource={openById}
       onSync={syncWorkspace}
       onPreferencesSynced={onPreferencesSynced}
+      onAssistantExcerpt={(draft) => onAssistantExcerpt(id, draft)}
       close={close} />);
   }
   const kind = data?.sources.find((x) => x.id === source)?.kind;
+  async function setPermission(mode: PermissionMode) {
+    if (permissionWrite.current || mode === project.permissionMode) return;
+    permissionWrite.current = true;
+    setSavingPermission(true);
+    fail('');
+    try {
+      onProjectChanged(await repo.setProjectPermissionMode(id, mode));
+    } catch (error) {
+      fail(error instanceof Error ? error.message : '保存 AI 权限失败');
+    } finally {
+      permissionWrite.current = false;
+      setSavingPermission(false);
+    }
+  }
   return (
     <View style={{ gap: 12 }}>
       {tab !== '复习' && (
@@ -280,8 +312,34 @@ export function Center({
           )}
           {tab === '项目设置' && (
             <View style={panel}>
-              {field('项目名称', draft, setDraft)}
-              {button('保存名称', () => run(async () => rename((await repo.renameProject(id, draft)).title)))}
+               {field('项目名称', draft, setDraft)}
+               {button('保存名称', () => run(async () => {
+                 const saved = await repo.renameProject(id, draft);
+                 rename(saved.title);
+                 onProjectChanged(saved);
+               }))}
+               <Text accessibilityRole="header" style={ink}>AI 权限模式</Text>
+               <View style={row}>
+                 {PERMISSION_MODES.map((mode) => {
+                   const checked = project.permissionMode === mode;
+                   const chooseMode = () => void setPermission(mode);
+                   return (
+                     <Pressable
+                       key={mode}
+                       accessibilityRole="radio"
+                       accessibilityLabel={PERMISSION_MODE_LABELS[mode]}
+                       accessibilityState={{ checked, disabled: savingPermission }}
+                       disabled={savingPermission}
+                       onPress={chooseMode}
+                       onAccessibilityTap={chooseMode}
+                       style={[panel, { minHeight: 44, backgroundColor: checked ? colors.selected : colors.surface }]}
+                     >
+                       <Text style={{ color: checked ? colors.accent : colors.ink }}>{PERMISSION_MODE_LABELS[mode]}</Text>
+                     </Pressable>
+                   );
+                 })}
+               </View>
+               <Text style={{ color: colors.muted }}>{permissionHelp[project.permissionMode]}</Text>
               <Text style={ink}>
                 {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
               </Text>

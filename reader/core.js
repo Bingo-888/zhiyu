@@ -36,9 +36,11 @@ import {
   videoPercent,
 } from '../packages/storage/dist/subtitles.js';
 import { READER_CSS } from './styles.js';
+import { chapterExcerpt, textFromPdfItems } from './text-extract.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const clean = (v, max = 500) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const EXCERPT_LIMIT = 6000;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -543,6 +545,7 @@ export function mount(root, file, source, opts = {}) {
   if (source.kind === 'video') return mountVideo(root, file, source, opts);
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
+  const onAssistantExcerpt = typeof opts.onAssistantExcerpt === 'function' ? opts.onAssistantExcerpt : null;
   const onSaveAnnotation = typeof opts.onSaveAnnotation === 'function' ? opts.onSaveAnnotation : null;
   const onDeleteAnnotation = typeof opts.onDeleteAnnotation === 'function' ? opts.onDeleteAnnotation : null;
   const onSavePreferences = typeof opts.onSavePreferences === 'function' ? opts.onSavePreferences : null;
@@ -593,6 +596,9 @@ export function mount(root, file, source, opts = {}) {
   const titleNode = el('span', 'reader-title', sourceTitle);
   const subtitleNode = el('span', 'reader-subtitle', kind === 'pdf' ? 'PDF 文档' : '电子书');
   heading.append(titleNode, subtitleNode);
+  const learnLabel = kind === 'pdf' ? '用 AI 学习本页' : '用 AI 学习本章';
+  const learnBtn = btn(learnLabel);
+  learnBtn.disabled = true;
 
   const actionsBar = el('div', 'reader-actions');
   const tocSelect = el('select', 'reader-toc-select');
@@ -617,7 +623,9 @@ export function mount(root, file, source, opts = {}) {
     'aria-expanded': 'false',
   });
   actionsBar.append(tocSelect, navBtn, searchBtn, bookmarkBtn, minusBtn, plusBtn, settingsBtn);
-  topbar.append(exitBtn, heading, actionsBar);
+  topbar.append(exitBtn, heading);
+  if (onAssistantExcerpt) topbar.append(learnBtn);
+  topbar.append(actionsBar);
 
   const body = el('div', 'reader-body');
   const stage = el('main', 'reader-stage');
@@ -698,6 +706,7 @@ export function mount(root, file, source, opts = {}) {
   let searchQuery = '';
   let searchToken = 0;
   let searchActive = false;
+  let excerptLoading = false;
 
   // Inner reader hooks populated by pdf() or book()
   let engine = {
@@ -717,6 +726,31 @@ export function mount(root, file, source, opts = {}) {
     jumpTocIndex: async () => {},
     getCurrentChapter: () => '',
   };
+
+  async function deliverExcerpt(text, locator) {
+    if (signal.aborted) return;
+    const trimmed = text?.trim();
+    if (!trimmed) {
+      showToast(kind === 'pdf' ? '本页没有可读文字' : '本章没有可读文字', true);
+      return;
+    }
+    await onAssistantExcerpt({ text: trimmed.slice(0, EXCERPT_LIMIT), locator });
+  }
+
+  learnBtn.addEventListener('click', async () => {
+    if (excerptLoading) return;
+    excerptLoading = true;
+    learnBtn.disabled = true;
+    try {
+      const excerpt = await engine.readExcerpt();
+      await deliverExcerpt(excerpt.text, excerpt.locator);
+    } catch (error) {
+      if (!signal.aborted) showToast(error?.message || '无法读取摘录', true);
+    } finally {
+      excerptLoading = false;
+      if (!signal.aborted) learnBtn.disabled = false;
+    }
+  }, { signal });
 
   function showToast(message, isError = false) {
     clearTimeout(toastTimer);
@@ -941,7 +975,19 @@ export function mount(root, file, source, opts = {}) {
     engine.refreshAnnotations();
   }
 
+  function watchSelectionChanges(doc, checkSelection) {
+    let timer;
+    doc.addEventListener('selectionchange', () => {
+      clearTimeout(timer);
+      timer = setTimeout(checkSelection, 80);
+    }, { signal });
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  }
+
   function showSelectionToolbar(snapshot) {
+    if (selectionSnapshot?.text === snapshot.text
+      && selectionSnapshot.page === snapshot.page && selectionSnapshot.cfi === snapshot.cfi
+      && selectionSnapshot.rect.left === snapshot.rect.left && selectionSnapshot.rect.top === snapshot.rect.top) return;
     selectionSnapshot = snapshot;
     selectionMenu.replaceChildren();
     for (const color of HIGHLIGHT_COLORS) {
@@ -1015,6 +1061,21 @@ export function mount(root, file, source, opts = {}) {
       void triggerSearch(text);
     });
 
+    if (onAssistantExcerpt) {
+      const aiBtn = btn('AI 学习');
+      aiBtn.addEventListener('pointerdown', (event) => event.preventDefault());
+      aiBtn.addEventListener('click', async () => {
+        const snap = selectionSnapshot;
+        hideSelectionMenu();
+        if (!snap) return;
+        try {
+          await deliverExcerpt(snap.text, snap.page ? `第 ${snap.page} 页` : snap.chapter || '当前章节');
+        } catch (error) {
+          if (!signal.aborted) showToast(error?.message || '无法发送摘录', true);
+        }
+      });
+      selectionMenu.append(aiBtn);
+    }
     selectionMenu.append(noteBtn, copyBtn, findBtn);
     selectionMenu.hidden = false;
     const rect = snapshot.rect;
@@ -1865,6 +1926,7 @@ export function mount(root, file, source, opts = {}) {
 
     pagesWrap.addEventListener('mouseup', () => setTimeout(checkPdfSelection, 30), { signal });
     pagesWrap.addEventListener('touchend', () => setTimeout(checkPdfSelection, 60), { signal });
+    if (onAssistantExcerpt) watchSelectionChanges(document, checkPdfSelection);
     stage.addEventListener('click', (e) => {
       if (e.target.closest?.('.reader-selection-menu')) return;
       handleStageTap(document);
@@ -1961,6 +2023,11 @@ export function mount(root, file, source, opts = {}) {
         if (item?.page) await goToPage(item.page);
       },
       getCurrentChapter: () => chapterForPage(page),
+      readExcerpt: async () => {
+        const currentPage = page;
+        const content = await (await doc.getPage(currentPage)).getTextContent();
+        return { text: textFromPdfItems(content.items), locator: `第 ${currentPage} 页` };
+      },
     };
 
     scroll.dataset.pdfTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
@@ -1980,6 +2047,7 @@ export function mount(root, file, source, opts = {}) {
     renderTocTab();
     renderAnnotationTabs();
     updateStatus(true);
+    learnBtn.disabled = false;
     scheduleChromeHide(2500);
   }
 
@@ -2010,11 +2078,13 @@ export function mount(root, file, source, opts = {}) {
     walkToc(view.book.toc, 0);
 
     const indices = [];
+    const anchors = [];
     for (const target of tocList) {
       signal.throwIfAborted();
       const resolved = await view.resolveNavigation(target.href);
       const index = resolved?.index ?? resolved;
       indices.push(Number.isInteger(index) && index >= 0 ? index : (indices.at(-1) ?? 0));
+      anchors.push(resolved?.anchor);
     }
     const starts = tocList.length ? indices.map((i) => fractions[i]) : fractions.slice(0, -1);
     const titles = tocList.map((item) => item.label);
@@ -2027,6 +2097,8 @@ export function mount(root, file, source, opts = {}) {
     let lastPercent = 0;
     let lastCfi = '';
     let lastRange = null;
+    let lastSection = -1;
+    let lastTocIndex = -1;
     let previousKey = '';
     let bySection = new Map();
 
@@ -2147,7 +2219,7 @@ export function mount(root, file, source, opts = {}) {
         showSelectionToolbar({
           text,
           cfi,
-          chapter: lastChapter,
+          chapter: view.getProgressOf(content.index, range).tocItem?.label || lastChapter,
           percent: lastPercent,
           rect: {
             left: r.left + (frame?.left || 0),
@@ -2159,6 +2231,7 @@ export function mount(root, file, source, opts = {}) {
       };
       doc.addEventListener('mouseup', () => setTimeout(onSel, 30), { signal });
       doc.addEventListener('touchend', () => setTimeout(onSel, 60), { signal });
+      if (onAssistantExcerpt) watchSelectionChanges(doc, onSel);
     }, { signal });
 
     view.addEventListener('relocate', ({ detail: { section, fraction, cfi, tocItem, range } }) => {
@@ -2174,7 +2247,10 @@ export function mount(root, file, source, opts = {}) {
       lastPercent = Number.isFinite(percent) ? percent : 0;
       lastCfi = cfi;
       lastRange = range || null;
+      lastSection = section.current;
+      lastTocIndex = tocList.length ? chapter - 1 : -1;
       lastChapter = titles[chapter - 1] || tocItem?.label || (chapter ? `第 ${chapter} 章` : '前言');
+      if (!excerptLoading) learnBtn.disabled = false;
       const key = [chapter, percent, cfi].join('|');
       if (key === previousKey || !Number.isFinite(percent)) return;
       previousKey = key;
@@ -2267,6 +2343,16 @@ export function mount(root, file, source, opts = {}) {
         if (item) await view.goTo(item.href || item.index || index);
       },
       getCurrentChapter: () => lastChapter,
+      readExcerpt: async () => {
+        const locator = lastChapter || '当前章节';
+        const start = lastTocIndex >= 0 ? indices[lastTocIndex] : lastSection;
+        const startAnchor = anchors[lastTocIndex];
+        const next = tocList.findIndex((item, i) => i > lastTocIndex && indices[i] >= start
+          && (lastTocIndex < 0 || item.depth <= tocList[lastTocIndex].depth));
+        const stop = next >= 0 ? indices[next] : lastTocIndex < 0 ? start + 1 : view.book.sections.length;
+        const text = await chapterExcerpt(view.book.sections, { start, startAnchor, stop, stopAnchor: anchors[next], limit: EXCERPT_LIMIT, signal });
+        return { text, locator };
+      },
     };
 
     rebuildSectionMap();

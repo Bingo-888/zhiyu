@@ -6,8 +6,11 @@ import {
   dueCards,
   goalText,
   outlineDeletionMessage,
+  PERMISSION_MODE_LABELS,
+  PERMISSION_MODES,
   quizTaskSummary,
   type AnnotationInput,
+  type PermissionMode,
   type Project,
   type ProjectRepository,
   type SubtitleCue,
@@ -30,6 +33,7 @@ import {
 
 type Source = Workspace['sources'][number];
 type TaskKind = 'material' | 'deck' | 'quiz';
+type ReaderExcerpt = { text: string; locator: string };
 
 function Reader({
   source,
@@ -37,12 +41,14 @@ function Reader({
   close,
   playlist,
   onOpenSource,
+  onAssistantExcerpt,
 }: {
   source: Source;
   project: string;
   close: () => void;
   playlist?: VideoPlaylistItem[];
   onOpenSource?: (id: string) => void;
+  onAssistantExcerpt: (source: Source, excerpt: ReaderExcerpt) => void;
 }) {
   const [error, fail] = useState('');
   useEffect(() => {
@@ -85,6 +91,11 @@ function Reader({
           appearance: resolveWebAppearance(),
           playlist,
           onOpenSource,
+          onAssistantExcerpt: (excerpt: ReaderExcerpt) => {
+            void writes.then(() => {
+              if (active) onAssistantExcerpt(source, excerpt);
+            });
+          },
           onProgress: (page: number, percent: number, location?: { cfi: string; starts: number[]; titles?: string[] }) => {
             writes = writes.then(() => repo.progress(project, source.id, page, percent, location))
               .catch(() => { root.close(); fail('阅读进度保存失败'); });
@@ -124,7 +135,7 @@ function Reader({
       controller?.();
       root.remove();
     };
-  }, [source, project, close]);
+  }, [source, project, close, onAssistantExcerpt]);
   return error ? <button onClick={close}>{error}，返回项目</button> : null;
 }
 
@@ -158,7 +169,26 @@ export function Center({ project, back }: { project: Project; back: () => void }
   const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
   const [quizId, setQuizId] = useState('');
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState('');
+  const [permissionMode, setPermissionMode] = useState(project.permissionMode);
+  const [savingPermission, setSavingPermission] = useState(false);
+  const [permissionSaved, setPermissionSaved] = useState(false);
   const id = project.id;
+  async function changePermission(mode: PermissionMode) {
+    setSavingPermission(true);
+    setPermissionSaved(false);
+    fail('');
+    try {
+      const repo = await getWebRepository();
+      const saved = await repo.setProjectPermissionMode(id, mode);
+      setPermissionMode(saved.permissionMode);
+      setPermissionSaved(true);
+    } catch (cause) {
+      fail(cause instanceof Error ? cause.message : '无法保存 AI 权限模式');
+    } finally {
+      setSavingPermission(false);
+    }
+  }
   async function run(action?: (repo: ProjectRepository) => Promise<unknown>, onError: (message: string) => void = fail) {
     try {
       fail('');
@@ -189,7 +219,23 @@ export function Center({ project, back }: { project: Project; back: () => void }
     open(undefined);
     void getWebRepository().then(repo => repo.getProject(id)).then(p => p ? run() : back()).catch(() => void run());
   }, [id, back]);
-  if (reading) return <Reader source={reading} project={id} close={exit} playlist={playlist} onOpenSource={openSourceById} />;
+  const useExcerpt = useCallback((source: Source, { text, locator }: ReaderExcerpt) => {
+    if (!text.trim()) return;
+    setAssistantDraft(`请帮我学习下面的摘录。\n\n资料：「${source.title}」${locator ? ` · ${locator}` : ''}\n\n${text}`);
+    setAssistantOpen(true);
+    if (tab === '复习' || tab === '作答') go('首页');
+    exit();
+  }, [exit, tab]);
+  if (reading) return (
+    <Reader
+      source={reading}
+      project={id}
+      close={exit}
+      playlist={playlist}
+      onOpenSource={openSourceById}
+      onAssistantExcerpt={useExcerpt}
+    />
+  );
   const next = data?.sources.find(s => s.id === data.next?.source_id);
   const nextDeck = data?.next?.task_type === 'deck'
     ? data.decks.find((d) => d.taskPointId === data.next?.id)
@@ -378,6 +424,26 @@ export function Center({ project, back }: { project: Project; back: () => void }
                 <input aria-label="项目名称" name="name" defaultValue={name} />
                 <button>保存名称</button>
               </form>
+              <div className="bar">
+                <label htmlFor="project-ai-permission">AI 权限模式</label>
+                <select
+                  id="project-ai-permission"
+                  value={permissionMode}
+                  disabled={savingPermission}
+                  onChange={(event) => {
+                    const mode = PERMISSION_MODES.find((item) => item === event.target.value);
+                    if (mode) void changePermission(mode);
+                  }}
+                >
+                  {PERMISSION_MODES.map((mode) => <option key={mode} value={mode}>{PERMISSION_MODE_LABELS[mode]}</option>)}
+                </select>
+              </div>
+              <p className="muted smaller">
+                {permissionMode === 'confirm' && '删除或移动到其他父章节等操作需要确认；其他操作直接执行。'}
+                {permissionMode === 'review' && '执行前由模型独立审核；未通过审核的操作不会执行。'}
+                {permissionMode === 'trust' && '通过校验的项目操作直接执行，不再要求确认或审核。'}
+              </p>
+              {permissionSaved && <p role="status">AI 权限模式已保存</p>}
               <p>
                 {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
               </p>
@@ -616,6 +682,8 @@ export function Center({ project, back }: { project: Project; back: () => void }
             <AssistantPanel
               project={project}
               workspace={data}
+              draft={assistantDraft}
+              onDraftChange={setAssistantDraft}
               onClose={() => setAssistantOpen(false)}
               onChanged={() => void run()}
             />

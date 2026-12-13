@@ -119,6 +119,13 @@ function sourceIdFrom(request, title) {
   return match[1];
 }
 
+function chapterIdFrom(request, title) {
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`${escaped}［章节 id: ([A-Za-z0-9-]+)］`).exec(systemOf(request));
+  assert.ok(match, `系统提示里没有章节「${title}」`);
+  return match[1];
+}
+
 async function main() {
   const mock = createMockAi();
   const mockUrl = await mock.start();
@@ -312,7 +319,186 @@ async function main() {
       return !options.some((option) => option.textContent === '讲义目录');
     });
 
-    console.log('AI 设置、受控代理、对话持久化、资料分块读取、非法 JSON 修复与按资料生成目录冒烟全部通过');
+    // 项目权限的默认值与变更都通过正式项目设置界面读取。
+    await button('项目设置').click();
+    const permission = page.getByLabel('AI 权限模式', { exact: true });
+    assert.equal(await permission.inputValue(), 'confirm');
+    await permission.selectOption('trust');
+    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    await page.reload();
+    await button('线性代数').click();
+    await button('项目设置').click();
+    assert.equal(await permission.inputValue(), 'trust');
+
+    // 逐次确认：先执行安全前缀，刷新后确认卡仍在；取消保留此前的安全操作。
+    await permission.selectOption('confirm');
+    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    await openAssistant();
+    const composer = page.getByLabel('给 AI 助手发消息');
+    const chapter = (title) => page.locator('.workspace .bar strong').filter({ hasText: title });
+    const pending = page.getByRole('group', { name: '待确认的项目操作' });
+    mock.push((request) => JSON.stringify({
+      reply: '提议删除定义章节',
+      operations: [
+        { type: 'chapter.create', title: '安全前缀章节' },
+        { type: 'chapter.delete', chapterId: chapterIdFrom(request, '1.1 定义') },
+        { type: 'chapter.create', title: '待确认后缀章节' },
+      ],
+    }));
+    await composer.fill('提议调整目录，稍后取消');
+    await button('发送').click();
+    await pending.waitFor();
+    await pending.getByText(/删除章节.*1\.1 定义/).waitFor();
+    await button('目录').click();
+    await chapter('安全前缀章节').waitFor();
+    await chapter('1.1 定义').waitFor();
+    assert.equal(await chapter('待确认后缀章节').count(), 0);
+    await page.reload();
+    await button('线性代数').click();
+    await openAssistant();
+    await pending.getByRole('button', { name: '取消剩余操作' }).click();
+    await pending.waitFor({ state: 'hidden' });
+    await button('目录').click();
+    await chapter('安全前缀章节').waitFor();
+    await chapter('1.1 定义').waitFor();
+    assert.equal(await chapter('待确认后缀章节').count(), 0);
+
+    mock.push((request) => JSON.stringify({
+      reply: '提议移动定义章节',
+      operations: [
+        {
+          type: 'chapter.update',
+          chapterId: chapterIdFrom(request, '1.1 定义'),
+          parentId: chapterIdFrom(request, '安全前缀章节'),
+          title: '定义章节已移动',
+        },
+        { type: 'chapter.create', title: '确认后追加章节' },
+      ],
+    }));
+    await composer.fill('提议移到其他父章节');
+    await button('发送').click();
+    await pending.waitFor();
+    await chapter('1.1 定义').waitFor();
+    assert.equal(await chapter('确认后追加章节').count(), 0);
+    await pending.getByRole('button', { name: '确认并继续' }).click();
+    await pending.waitFor({ state: 'hidden' });
+    await chapter('定义章节已移动').waitFor();
+    await chapter('确认后追加章节').waitFor();
+    assert.equal(await chapter('1.1 定义').count(), 0);
+
+    // 自动审核：独立审核返回不可读文本时拒绝写入；合法批准后允许执行。
+    await button('项目设置').click();
+    await permission.selectOption('review');
+    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    const review = (reply) => (request) => {
+      assert.match(systemOf(request), /独立审核/);
+      return reply;
+    };
+    mock.push(JSON.stringify({ reply: '提议新建被拒章节', operations: [{ type: 'chapter.create', title: '被拒章节' }] }));
+    mock.push(review('无法解析的审核结果'));
+    await composer.fill('请求审核无效的修改');
+    await button('发送').click();
+    await page.getByText(/自动审核拒绝/).first().waitFor();
+    await button('目录').click();
+    assert.equal(await chapter('被拒章节').count(), 0);
+
+    mock.push(JSON.stringify({ reply: '提议新建审核通过章节', operations: [{ type: 'chapter.create', title: '审核通过章节' }] }));
+    mock.push(review(JSON.stringify({ approved: true, reason: '新增章节不涉及删除' })));
+    mock.push(JSON.stringify({ reply: '审核通过章节已创建', operations: [] }));
+    await composer.fill('请求审核合法修改');
+    await button('发送').click();
+    await page.getByText('自动审核通过：新增章节不涉及删除', { exact: true }).waitFor();
+    await chapter('审核通过章节').waitFor();
+
+    // 完全信任：危险操作无需确认或审核；只能撤销最近一批且状态持久化。
+    await button('项目设置').click();
+    await permission.selectOption('trust');
+    await page.getByText('AI 权限模式已保存', { exact: true }).waitFor();
+    mock.push((request) => JSON.stringify({
+      reply: '直接删除审核通过章节',
+      operations: [{ type: 'chapter.delete', chapterId: chapterIdFrom(request, '审核通过章节') }],
+    }));
+    mock.push((request) => {
+      assert.doesNotMatch(systemOf(request), /独立审核/);
+      return JSON.stringify({ reply: '已直接删除章节', operations: [] });
+    });
+    await composer.fill('无需确认，删除刚才的章节');
+    await button('发送').click();
+    await page.getByText('已直接删除章节', { exact: true }).waitFor();
+    assert.equal(await pending.count(), 0);
+    await button('目录').click();
+    await chapter('审核通过章节').waitFor({ state: 'hidden' });
+    const undo = button('一步撤销');
+    assert.equal(await undo.count(), 1);
+    await undo.click();
+    await page.getByText(/已撤销 · 恢复 1 项/).waitFor();
+    await chapter('审核通过章节').waitFor();
+    assert.equal(await undo.count(), 0);
+    await page.reload();
+    await button('线性代数').click();
+    await openAssistant();
+    await page.getByText(/已撤销 · 恢复 1 项/).waitFor();
+    assert.equal(await undo.count(), 0);
+
+    // 撤销不能移除其后已经手动增添子章节/任务点的父章节。
+    mock.push(JSON.stringify({ reply: '生成父章节', operations: [{ type: 'chapter.create', title: '撤销保护父章节' }] }));
+    mock.push(JSON.stringify({ reply: '父章节已添加', operations: [] }));
+    await composer.fill('新建用于撤销测试的父章节');
+    await button('发送').click();
+    await page.getByText('父章节已添加', { exact: true }).waitFor();
+    await button('目录').click();
+    await chapter('撤销保护父章节').waitFor();
+    await page.getByLabel('章节名称').fill('手动子章节');
+    await page.getByLabel('父章节').selectOption({ label: '撤销保护父章节' });
+    await button('添加章节').click();
+    await chapter('手动子章节').waitFor();
+    await undo.click();
+    await page.getByRole('alert').filter({ hasText: /孤儿/ }).waitFor();
+    await chapter('撤销保护父章节').waitFor();
+    await chapter('手动子章节').waitFor();
+
+    // 阅读器将原文置入所属项目的草稿，用户发送之前不发起模型请求。
+    await button('关闭 AI 助手').click();
+    await button('更多').click();
+    await button('资料').click();
+    const material = (name) => page.getByText(name, { exact: true }).locator('..');
+    const beforeExcerpt = mock.requests.length;
+    await material('讲义.pdf').getByRole('button', { name: '阅读' }).click();
+    const pdfText = page.getByText('Eigenvalue Linear Algebra', { exact: true });
+    await pdfText.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.getByRole('toolbar', { name: '选中文字操作' }).getByRole('button', { name: 'AI 学习', exact: true }).click();
+    await heading('线性代数').waitFor();
+    await heading('AI 助手').waitFor();
+    assert.match(await composer.inputValue(), /讲义\.pdf[\s\S]*第 1 页[\s\S]*Eigenvalue Linear Algebra/);
+    assert.equal(mock.requests.length, beforeExcerpt);
+
+    await material('讲义.pdf').getByRole('button', { name: '阅读' }).click();
+    await pdfText.waitFor();
+    await button('用 AI 学习本页').click();
+    await heading('AI 助手').waitFor();
+    assert.match(await composer.inputValue(), /讲义\.pdf[\s\S]*第 1 页[\s\S]*Eigenvalue Linear Algebra/);
+
+    await material('读本.epub').getByRole('button', { name: '阅读' }).click();
+    await button('用 AI 学习本章').click();
+    await heading('AI 助手').waitFor();
+    assert.match(await composer.inputValue(), /读本\.epub[\s\S]*第一章正文[\s\S]*间隔复习可以帮助记忆/);
+
+    assert.equal(mock.requests.length, beforeExcerpt);
+    await button('返回项目').click();
+    await button('新建项目').click();
+    await page.getByRole('textbox', { name: '项目名称' }).fill('摘录对照项目');
+    await button('创建').click();
+    await button('摘录对照项目').click();
+    await openAssistant();
+    assert.equal(await composer.inputValue(), '', '其他项目不应收到此摘录');
+
+    console.log('AI 设置、受控代理、对话、资料读取、三档权限、一步撤销、孤儿保护与阅读器摘录冒烟全部通过');
   } catch (error) {
     console.error('mock requests:', mock.requests.length);
     for (const request of mock.requests.slice(-3)) console.error(JSON.stringify(request).slice(0, 3000));

@@ -62,6 +62,7 @@ export function App() {
   const [dialog, setDialog] = useState<ProjectDialogState>({ kind: 'closed' });
   const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDrafts, setAssistantDrafts] = useState<Record<string, string>>({});
   const [refreshToken, setRefreshToken] = useState(0);
 
   const opacity = useRef(new Animated.Value(1)).current;
@@ -127,6 +128,31 @@ export function App() {
       active = false;
     };
   }, [refreshData]);
+
+  async function openAssistantExcerpt(projectId: string, draft: string) {
+    showReader(undefined);
+    if (!repo) return;
+    try {
+      const owner = await repo.getProject(projectId);
+      if (!owner) throw new Error('这份资料所属的项目已不存在');
+      setAssistantDrafts((current) => ({
+        ...current,
+        [projectId]: current[projectId]?.trim() ? `${current[projectId]}\n\n${draft}` : draft,
+      }));
+      setStorageError('');
+      open(owner);
+      setPage('项目');
+      setAssistantOpen(true);
+      setRefreshToken((current) => current + 1);
+    } catch (error) {
+      setPage('项目');
+      setStorageError(error instanceof Error ? error.message : '无法打开资料所属的项目');
+    }
+  }
+
+  function changeAssistantInput(projectId: string, update: (current: string) => string) {
+    setAssistantDrafts((current) => ({ ...current, [projectId]: update(current[projectId] ?? '') }));
+  }
 
   function navigate(next: typeof page) {
     if (next === page) return;
@@ -324,7 +350,8 @@ export function App() {
                 active && repo ? (
                   <View style={assistantOpen && assistantSidebar ? styles.assistantLayout : undefined}>
                     <View style={styles.assistantMain}>
-                      <Center
+                       <Center
+                         key={active.id}
                         project={active}
                         repo={repo}
                         colors={colors}
@@ -338,16 +365,24 @@ export function App() {
                         showReader={showReader}
                         back={() => { setAssistantOpen(false); open(undefined); void refreshData(repo); }}
                         assistantOpen={assistantOpen}
-                        onToggleAssistant={() => setAssistantOpen((current) => !current)}
+                         onToggleAssistant={() => setAssistantOpen((current) => !current)}
+                         onAssistantExcerpt={(projectId, draft) => void openAssistantExcerpt(projectId, draft)}
+                         onProjectChanged={(saved) => {
+                           open((current) => current?.id === saved.id ? saved : current);
+                           setProjects((current) => current.map((project) => project.id === saved.id ? saved : project));
+                         }}
                         refreshToken={refreshToken}
                       />
                     </View>
                     {assistantOpen && assistantSidebar && (
-                      <AssistantPanel
+                       <AssistantPanel
+                         key={active.id}
                         project={active}
                         repo={repo}
                         colors={colors}
-                        variant="sidebar"
+                         variant="sidebar"
+                         input={assistantDrafts[active.id] ?? ''}
+                         updateInput={(update) => changeAssistantInput(active.id, update)}
                         close={() => setAssistantOpen(false)}
                         onChanged={() => setRefreshToken((current) => current + 1)}
                       />
@@ -404,11 +439,14 @@ export function App() {
       </Insets>
       {reader}
       {page === '项目' && active && repo && assistantOpen && !assistantSidebar && (
-        <AssistantPanel
+         <AssistantPanel
+           key={active.id}
           project={active}
           repo={repo}
           colors={colors}
-          variant="modal"
+           variant="modal"
+           input={assistantDrafts[active.id] ?? ''}
+           updateInput={(update) => changeAssistantInput(active.id, update)}
           close={() => setAssistantOpen(false)}
           onChanged={() => setRefreshToken((current) => current + 1)}
         />

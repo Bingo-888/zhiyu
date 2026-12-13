@@ -3,7 +3,6 @@
 import {
   normalizeReadRequest,
   readSourceText,
-  type ProjectRepository,
   type ReadLocator,
   type ReadRequest,
   type ReadResult,
@@ -159,23 +158,16 @@ async function loadSourceContent(row: SourceRow, kind: ReadableKind, request: Re
 }
 
 export async function readProjectSource(
-  repo: ProjectRepository,
-  projectId: string,
   source: SourceRow | null | undefined,
   request: SourceReadRequest,
 ): Promise<ReadResult> {
   if (!source) return { ok: false, code: 'SOURCE_NOT_FOUND', error: '找不到要读取的资料' };
-  // 重新读取资料行，拿到刚保存的字幕或解析结果。
-  const fresh = await repo.workspace(projectId)
-    .then((view) => view.sources.find((item) => item.id === source.id) ?? null)
-    .catch(() => null);
-  const row = fresh ?? source;
-  const readable = readableSourceOf(row);
+  const readable = readableSourceOf(source);
   if (!readable) return { ok: false, code: 'UNSUPPORTED_SOURCE_KIND', error: '不支持的资料类型' };
   const normalized = normalizeReadRequest(readable, { locator: request.locator, offset: request.offset });
   if (!normalized.ok) return normalized;
   try {
-    const content = await loadSourceContent(row, readable.kind, normalized.request);
+    const content = await loadSourceContent(source, readable.kind, normalized.request);
     return readSourceText(readable, content, normalized.request);
   } catch (error) {
     return {

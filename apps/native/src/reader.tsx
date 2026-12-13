@@ -19,6 +19,7 @@ export function Reader({
   onOpenSource,
   onSync,
   onPreferencesSynced,
+  onAssistantExcerpt,
   close,
 }: {
   source: Source;
@@ -30,6 +31,7 @@ export function Reader({
   onOpenSource?: (id: string) => void;
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
+  onAssistantExcerpt: (draft: string) => void;
   close: () => void;
 }) {
   const webRef = useRef<{ injectJavaScript?: (script: string) => void } | null>(null);
@@ -38,6 +40,7 @@ export function Reader({
 
   const [error, fail] = useState('');
   const [resolvedStore, setResolvedStore] = useState<ReaderPreferencesStore | null>(preferencesStore ?? null);
+  const [session] = useState(() => String(++openSequence));
   const [initialUri, setInitialUri] = useState('');
   const handlerRef = useRef<ReturnType<typeof createReaderMessageHandler> | null>(null);
 
@@ -56,15 +59,16 @@ export function Reader({
   useEffect(() => {
     if (!resolvedStore || initialUri) return;
     setInitialUri(
-      `https://reader.invalid/index.html?open=${++openSequence}#`
+      `https://reader.invalid/index.html?open=${session}#`
       + encodeURIComponent(buildReaderHashPayload(source, resolvedStore, appearanceRef.current, playlist)),
     );
-  }, [resolvedStore, initialUri, source, playlist]);
+  }, [resolvedStore, initialUri, source, playlist, session]);
 
   // Windows independent native reader window path
   useEffect(() => {
     if (Platform.OS !== 'windows' || !initialUri || !NativeZhiyuReader) return;
     let active = true;
+    let excerptDraft: string | undefined;
     const handler = createReaderMessageHandler({
       source,
       project,
@@ -76,6 +80,12 @@ export function Reader({
       onSync,
       onPreferencesSynced,
       onOpenSource,
+      excerptSession: session,
+      onAssistantExcerpt: (draft) => {
+        if (!active) return;
+        excerptDraft = draft;
+        NativeZhiyuReader?.closeWindow();
+      },
       onExit: () => {
         NativeZhiyuReader?.closeWindow();
       },
@@ -91,7 +101,9 @@ export function Reader({
     const closeSub = DeviceEventEmitter.addListener('zhiyuReaderClosed', () => {
       if (!active) return;
       void handler.flush().then(() => {
-        if (active) close();
+        if (!active) return;
+        if (excerptDraft) onAssistantExcerpt(excerptDraft);
+        else close();
       });
     });
 
@@ -106,7 +118,7 @@ export function Reader({
       msgSub.remove();
       closeSub.remove();
     };
-  }, [initialUri, source, project, repo, onSync, onPreferencesSynced, onOpenSource, close]);
+  }, [initialUri, source, project, repo, onSync, onPreferencesSynced, onOpenSource, onAssistantExcerpt, session, close]);
 
   // Live appearance sync into open Android WebView (Windows receives updates from App)
   useEffect(() => {
@@ -154,6 +166,10 @@ export function Reader({
       onSync,
       onPreferencesSynced,
       onOpenSource,
+      excerptSession: session,
+      onAssistantExcerpt: (draft) => {
+        void handlerRef.current?.flush().then(() => onAssistantExcerpt(draft));
+      },
       onExit: close,
       onError: fail,
     });

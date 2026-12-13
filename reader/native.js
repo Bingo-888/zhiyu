@@ -2,6 +2,7 @@ import { mount } from './core.js';
 import { createRangeFile } from './range-file.js';
 
 const source = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+const session = new URLSearchParams(location.search).get('open');
 const bridge = window.ReactNativeWebView ?? window.chrome.webview;
 const send = (data) => bridge.postMessage(JSON.stringify(data));
 const file = createRangeFile(source);
@@ -28,6 +29,7 @@ const controller = mount(document.querySelector('#reader'), file, source, {
   onOpenSource: (id) => send({ type: 'openSource', id }),
   onProgress: (page, percent, location) => send({ type: 'progress', page, percent, location }),
   onExit: () => send({ type: 'exit', exit: true }),
+  onAssistantExcerpt: ({ text, locator }) => send({ type: 'assistantExcerpt', session, text, locator }),
   onSaveAnnotation: (input) => invokeHost('saveAnnotation', { input }),
   onDeleteAnnotation: (id) => invokeHost('deleteAnnotation', { id }),
   onSavePreferences: (patch) => invokeHost('savePreferences', { patch }),

@@ -4,10 +4,12 @@ import {
   activeAiProvider,
   buildAiProjectState,
   createAiOperationExecutor,
+  operationLabel,
   outlineGenerationPrompt,
+  PERMISSION_MODE_LABELS,
   readSourceText,
+  resumeAssistantBatch,
   runAssistantTurn,
-  SAFE_ASSISTANT_OPERATION_TYPES,
   validateConversationTitle,
   type AiMessage,
   type AiSettings,
@@ -56,6 +58,8 @@ export function AssistantPanel({
   repo,
   colors,
   variant,
+  input,
+  updateInput,
   close,
   onChanged,
 }: {
@@ -63,15 +67,18 @@ export function AssistantPanel({
   repo: ProjectRepository;
   colors: ThemeColors;
   variant: 'sidebar' | 'modal';
+  input: string;
+  updateInput: (update: (current: string) => string) => void;
   close: () => void;
   onChanged: () => void;
 }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationId, setConversationId] = useState('');
   const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [loadedConversation, setLoadedConversation] = useState('');
+  const [latestUndoId, setLatestUndoId] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [settings, setSettings] = useState<AiSettings | null>(null);
-  const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -102,7 +109,7 @@ export function AssistantPanel({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
-        onAccessibilityTap={onPress}
+        onAccessibilityTap={disabled ? undefined : onPress}
         disabled={disabled}
         onPress={onPress}
         style={[styles.control, styles.option, { borderRadius: 10, borderColor: danger ? colors.danger : colors.line, opacity: disabled ? 0.5 : 1 }]}
@@ -115,6 +122,9 @@ export function AssistantPanel({
   const activeSettings = settings;
   const provider = activeSettings ? activeAiProvider(activeSettings) : null;
   const sources = workspace?.sources ?? [];
+  const loadingMessages = loadedConversation !== conversationId;
+  const hasPending = !loadingMessages && messages.some((message) => message.status === 'pending');
+  const canSend = Boolean(workspace && !busy && !hasPending && !loadingMessages);
 
   async function refreshConversations(): Promise<Conversation[]> {
     const list = await repo.listConversations(project.id);
@@ -134,8 +144,15 @@ export function AssistantPanel({
 
   async function refreshMessages(conversation: string) {
     try {
-      const list = await repo.listMessages(project.id, conversation);
-      if (alive.current) setMessages(list);
+      const [list, undoId] = await Promise.all([
+        repo.listMessages(project.id, conversation),
+        repo.latestAiUndoMessageId(project.id),
+      ]);
+      if (alive.current) {
+        setMessages(list);
+        setLoadedConversation(conversation);
+        setLatestUndoId(undoId);
+      }
     } catch (err) {
       if (alive.current) setError(err instanceof Error ? err.message : '读取对话消息失败');
     }
@@ -172,12 +189,18 @@ export function AssistantPanel({
   useEffect(() => {
     if (!conversationId) {
       setMessages([]);
+      setLoadedConversation('');
+      setLatestUndoId(null);
       return;
     }
     let active = true;
-    repo.listMessages(project.id, conversationId)
-      .then((list) => {
-        if (active) setMessages(list);
+    Promise.all([repo.listMessages(project.id, conversationId), repo.latestAiUndoMessageId(project.id)])
+      .then(([list, undoId]) => {
+        if (active) {
+          setMessages(list);
+          setLoadedConversation(conversationId);
+          setLatestUndoId(undoId);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : '读取对话消息失败');
@@ -195,11 +218,11 @@ export function AssistantPanel({
     pending?.settle(result);
   }, []);
 
-  const readSource = useCallback(async (operation: SourceReadOperation): Promise<ReadResult> => {
+  const readSource = useCallback(async (operation: SourceReadOperation, snapshot?: readonly Source[]): Promise<ReadResult> => {
     if (!alive.current) return { ok: false, code: 'READ_FAILED', error: '读取已取消' };
     try {
-      const current = await repo.workspace(project.id);
-      const source = current.sources.find((item) => item.id === operation.sourceId);
+      const available = snapshot ?? (await repo.workspace(project.id)).sources;
+      const source = available.find((item) => item.id === operation.sourceId);
       if (!source) return { ok: false, code: 'SOURCE_NOT_FOUND', error: '找不到要读取的资料' };
       const kind: ReadableKind | null = source.kind === 'pdf' || source.kind === 'book' || source.kind === 'video'
         ? (source.kind as ReadableKind)
@@ -237,9 +260,25 @@ export function AssistantPanel({
     }
   }, [project.id, repo]);
 
+  async function getState() {
+    const [currentProject, currentWorkspace] = await Promise.all([
+      repo.getProject(project.id),
+      repo.workspace(project.id),
+    ]);
+    if (!currentProject) throw new Error('此项目已不存在');
+    return buildAiProjectState(currentProject, currentWorkspace);
+  }
+
+  async function refreshAfterAction(conversation: string) {
+    await refreshMessages(conversation);
+    await refreshConversations();
+    await refreshWorkspace();
+    onChanged();
+  }
+
   async function sendText(text: string, scopeSourceIds: string[] | null = null) {
     const trimmed = text.trim();
-    if (!trimmed || busy || sendingRef.current) return;
+    if (!trimmed || !canSend || sendingRef.current) return;
     sendingRef.current = true;
     let currentId = conversationId;
     setBusy(true);
@@ -262,18 +301,14 @@ export function AssistantPanel({
       }
       const conversation = target;
       await repo.appendMessage(project.id, conversation.id, { role: 'user', text: trimmed });
-      setInput('');
+      if (scopeSourceIds === null) updateInput((current) => current === text ? '' : current);
       await refreshMessages(conversation.id);
       const history = await repo.listMessages(project.id, conversation.id);
-      const current = await repo.workspace(project.id);
       const result = await runAssistantTurn({
         provider: activeProvider,
         transport: createDirectTransport(),
-        state: buildAiProjectState(project, current),
-        getState: async () => buildAiProjectState(
-          (await repo.getProject(project.id)) ?? project,
-          await repo.workspace(project.id),
-        ),
+        state: await getState(),
+        getState,
         projectId: project.id,
         conversationId: conversation.id,
         history,
@@ -281,13 +316,9 @@ export function AssistantPanel({
         read: readSource,
         record: (message) => repo.appendMessage(project.id, conversation.id, message),
         sourceIds: scopeSourceIds,
-        allowedOperations: SAFE_ASSISTANT_OPERATION_TYPES,
       });
-      await refreshMessages(conversation.id);
-      await refreshConversations();
-      await refreshWorkspace();
+      await refreshAfterAction(conversation.id);
       setSettings(await repo.getAiSettings());
-      onChanged();
       if (result.status === 'failed') setError(result.error || 'AI 回复无法执行');
       if (result.status === 'limit') setNotice('本轮操作轮次已达上限，可以继续发送消息让 AI 接着处理');
     } catch (err) {
@@ -301,6 +332,43 @@ export function AssistantPanel({
 
   async function submit() {
     await sendText(input);
+  }
+
+  async function runMessageAction(message: AiMessage, action: 'confirm' | 'cancel' | 'undo') {
+    if (!conversationId || loadingMessages || sendingRef.current) return;
+    if (action === 'undo' ? message.id !== latestUndoId : message.status !== 'pending') return;
+    sendingRef.current = true;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      if (action === 'undo') {
+        const updated = await repo.undoAiMessage(project.id, conversationId, message.id);
+        setNotice(`已撤销 AI 操作，恢复 ${updated.undoRestored ?? 0} 项变更`);
+      } else {
+        // Confirmation runs inside a DB transaction. Source reads must not queue
+        // another repository read behind that transaction (Windows uses one connection).
+        const currentSources = action === 'confirm' ? (await repo.workspace(project.id)).sources : [];
+        const updated = await resumeAssistantBatch({
+          state: await getState(),
+          getState,
+          projectId: project.id,
+          execute: createAiOperationExecutor(repo, project.id),
+          read: (operation) => readSource(operation, currentSources),
+          resolvePending: (id, resolve) => repo.resolvePendingAiMessage(project.id, conversationId, id, resolve),
+        }, message.id, action === 'confirm');
+        if (action === 'cancel') setNotice('已取消剩余操作，之前执行的安全操作不会自动撤销');
+        else if (updated.error) setError(updated.error);
+        else setNotice('已处理待确认的操作');
+      }
+      await refreshAfterAction(conversationId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法处理 AI 项目操作');
+      await refreshMessages(conversationId);
+    } finally {
+      sendingRef.current = false;
+      if (alive.current) setBusy(false);
+    }
   }
 
   async function newConversation() {
@@ -376,7 +444,7 @@ export function AssistantPanel({
 
   function messageView(message: AiMessage) {
     const outline = message.role === 'user' && message.text.startsWith(OUTLINE_PROMPT_PREFIX);
-    const results = message.operations.map((_, index) => message.results[index]);
+    const results = new Map(message.results.map((result) => [result.index, result]));
     return (
       <View
         key={message.id}
@@ -396,15 +464,20 @@ export function AssistantPanel({
           <View style={{ gap: 4 }}>
             <Text style={muted}>项目操作</Text>
             {message.operations.map((operation, index) => {
-              const result = results[index];
+              const result = results.get(index);
+              const pending = message.status === 'pending' && message.pending && index >= message.pending.index;
+              const name = typeof operation.type === 'string' ? operationLabel(operation.type) : '项目操作';
               const label = result?.message
-                || `${typeof operation.type === 'string' ? operation.type : '项目操作'}（未执行）`;
+                || `${name}（${pending ? '待确认' : '未执行'}）`;
+              const target = [operation.title, operation.chapterId, operation.parentId]
+                .filter((value): value is string => typeof value === 'string' && Boolean(value))
+                .join(' · ');
               return (
                 <Text
                   key={index}
                   style={{ color: result && !result.ok ? colors.danger : colors.ink }}
                 >
-                  {label}
+                  {label}{pending && target ? `：${target}` : ''}
                 </Text>
               );
             })}
@@ -413,6 +486,26 @@ export function AssistantPanel({
         {message.status === 'failed' && Boolean(message.error) && (
           <Text style={{ color: colors.danger }}>{message.error}</Text>
         )}
+        {message.review && (
+          <Text style={{ color: message.review.approved ? colors.accent : colors.danger }}>
+            自动审核：{message.review.approved ? '通过' : '拒绝'}{message.review.reason ? ` · ${message.review.reason}` : ''}
+          </Text>
+        )}
+        {message.status === 'pending' && (
+          <View style={{ gap: 6 }}>
+            <Text style={[ink, { fontWeight: '600' }]}>危险操作待确认</Text>
+            <Text style={muted}>已执行前置安全操作（如有）。确认后继续，取消则跳过剩余操作。</Text>
+            <View style={rowStyle}>
+              {btn('确认执行', () => void runMessageAction(message, 'confirm'), '确认执行剩余 AI 操作', busy, true)}
+              {btn('取消剩余操作', () => void runMessageAction(message, 'cancel'), '取消剩余 AI 操作', busy)}
+            </View>
+          </View>
+        )}
+        {message.undoneAt != null ? (
+          <Text style={muted}>已撤销 · {new Date(message.undoneAt).toLocaleString()} · 恢复 {message.undoRestored ?? 0} 项变更</Text>
+        ) : message.id === latestUndoId && message.status !== 'pending' ? (
+          btn('一步撤销', () => void runMessageAction(message, 'undo'), '一步撤销最近一批 AI 操作', busy)
+        ) : null}
       </View>
     );
   }
@@ -499,8 +592,9 @@ export function AssistantPanel({
     <View style={[styles.fill, { gap: 10, padding: 12 }]}>
       <View style={[styles.pageHeader, { flexWrap: 'nowrap' }]}>
         <Text accessibilityRole="header" style={[styles.heading, ink]}>AI 助手</Text>
-        {btn('关闭', close, '关闭 AI 助手')}
+        {btn('关闭', close, '关闭 AI 助手', busy)}
       </View>
+      <Text style={muted}>项目权限：{PERMISSION_MODE_LABELS[project.permissionMode]}</Text>
       <Text style={muted}>
         {provider
           ? `当前模型：${provider.name}（${provider.model}）`
@@ -532,15 +626,17 @@ export function AssistantPanel({
           {conversations.map((item) => (
             <Pressable
               key={item.id}
-              accessibilityRole="radio"
-              accessibilityLabel={conversationLabel(item)}
-              accessibilityState={{ checked: item.id === conversationId }}
+               accessibilityRole="radio"
+               accessibilityLabel={conversationLabel(item)}
+               accessibilityState={{ checked: item.id === conversationId, disabled: busy }}
+               disabled={busy}
               onPress={() => {
                 setConversationId(item.id);
                 setManager({ kind: 'none' });
                 setError('');
               }}
-              onAccessibilityTap={() => {
+               onAccessibilityTap={() => {
+                 if (busy) return;
                 setConversationId(item.id);
                 setManager({ kind: 'none' });
                 setError('');
@@ -562,7 +658,7 @@ export function AssistantPanel({
       {managerView}
 
       <ScrollView style={styles.fill} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
-        {messages.length === 0 ? (
+        {loadingMessages ? <Text style={muted}>正在读取对话消息…</Text> : messages.length === 0 ? (
           <View style={panelStyle}>
             <Text style={[ink, { fontWeight: '600' }]}>
               {workspace ? '对话还没有消息' : '正在加载项目…'}
@@ -576,19 +672,20 @@ export function AssistantPanel({
         ) : messages.map(messageView)}
       </ScrollView>
 
-      {btn('按资料生成目录', () => void openOutline(), '按资料生成目录', busy)}
+      {btn('按资料生成目录', () => void openOutline(), '按资料生成目录', !canSend)}
+      {hasPending && <Text style={muted}>请先确认或取消待执行的操作，再发送新消息。</Text>}
 
       <TextInput
         accessibilityLabel="给 AI 助手发消息"
         placeholder="给 AI 助手发消息"
         placeholderTextColor={colors.muted}
         value={input}
-        onChangeText={setInput}
+        onChangeText={(value) => updateInput(() => value)}
         multiline
         style={[styles.input, { minHeight: 60, textAlignVertical: 'top', borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }, ink]}
       />
       <View style={rowStyle}>
-        {btn(busy ? '正在处理…' : '发送', () => void submit(), '发送', busy || !input.trim())}
+        {btn(busy ? '正在处理…' : '发送', () => void submit(), '发送', !canSend || !input.trim())}
         <Text style={[muted, { alignSelf: 'center' }]}>{busy ? 'AI 正在处理，请稍候' : ''}</Text>
       </View>
 
@@ -605,7 +702,7 @@ export function AssistantPanel({
 
   if (variant === 'modal') {
     return (
-      <Modal visible animationType="slide" onRequestClose={close}>
+      <Modal visible animationType="slide" onRequestClose={() => { if (!busy) close(); }}>
         <View accessibilityLabel="AI 助手面板" style={[styles.fill, { backgroundColor: colors.canvas }]}>{body}</View>
       </Modal>
     );

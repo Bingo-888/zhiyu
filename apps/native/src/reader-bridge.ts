@@ -52,11 +52,14 @@ export function createReaderMessageHandler(options: {
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
   onOpenSource?: (id: string) => void;
+  onAssistantExcerpt?: (draft: string) => void;
+  excerptSession?: string;
   onExit: () => void;
   onError: (message: string) => void;
 }) {
-  const { source, project, repo, appearance, sendToReader, onSync, onPreferencesSynced, onOpenSource, onExit, onError } = options;
+  const { source, project, repo, appearance, sendToReader, onSync, onPreferencesSynced, onOpenSource, onAssistantExcerpt, excerptSession, onExit, onError } = options;
   let writes = Promise.resolve();
+  let excerptAccepted = false;
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const task = writes.then(work);
@@ -73,7 +76,19 @@ export function createReaderMessageHandler(options: {
       return;
     }
 
+    if (!message || typeof message !== 'object') return;
+
     const type = message.type;
+    if (type === 'assistantExcerpt') {
+      if (!onAssistantExcerpt || excerptAccepted || message.session !== excerptSession || typeof message.text !== 'string') return;
+      const text = message.text.trim();
+      if (!text) return;
+      const locator = typeof message.locator === 'string' ? message.locator.trim().slice(0, 160) : '';
+      const origin = `${source.title || source.filename}${locator ? ` · ${locator}` : ''}`;
+      excerptAccepted = true;
+      onAssistantExcerpt(`请根据以下摘录帮我学习。\n\n资料：${origin}\n\n${text.slice(0, 6000)}`);
+      return;
+    }
     if (type === 'exit' || message.exit) {
       await writes;
       onExit();

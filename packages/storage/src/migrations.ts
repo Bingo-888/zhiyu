@@ -173,6 +173,11 @@ export const DEFAULT_MIGRATIONS: readonly Migration[] = [
     name: 'add_source_subtitles',
     statements: ['ALTER TABLE sources ADD COLUMN subtitles_json TEXT'],
   },
+  {
+    version: 4,
+    name: 'add_latest_ai_undo_message',
+    statements: ['ALTER TABLE projects ADD COLUMN ai_undo_message_id TEXT'],
+  },
 ];
 
 /**

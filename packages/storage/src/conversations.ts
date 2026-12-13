@@ -1,11 +1,13 @@
 // 对话与消息的记录形状、排序与标题规则。
 
+import type { AiUndoStep } from './ai-undo.js';
+
 export const DEFAULT_CONVERSATION_TITLE = '新对话';
 export const MAX_CONVERSATION_TITLE_LENGTH = 60;
 export const MAX_AUTO_TITLE_LENGTH = 18;
 export const MESSAGE_ROLES = ['user', 'assistant'] as const;
 export type MessageRole = (typeof MESSAGE_ROLES)[number];
-export const MESSAGE_STATUSES = ['done', 'failed'] as const;
+export const MESSAGE_STATUSES = ['done', 'failed', 'pending'] as const;
 export type AiMessageStatus = (typeof MESSAGE_STATUSES)[number];
 
 export interface Conversation {
@@ -27,7 +29,15 @@ export interface AiOperationResult {
   text?: string;
 }
 
-export interface AiMessage {
+export interface AiBatchMetadata {
+  pending?: { index: number; blockedSourceIds?: string[]; readRemaining?: number };
+  review?: { approved: boolean; reason: string };
+  undo?: AiUndoStep[];
+  undoneAt?: number;
+  undoRestored?: number;
+}
+
+export interface AiMessage extends AiBatchMetadata {
   id: string;
   projectId: string;
   conversationId: string;
@@ -42,7 +52,7 @@ export interface AiMessage {
   createdAt: number;
 }
 
-export interface AiMessageInput {
+export interface AiMessageInput extends AiBatchMetadata {
   role: MessageRole;
   text?: string;
   status?: AiMessageStatus;
@@ -120,6 +130,8 @@ export function normalizeAiMessage(raw: unknown, now = Date.now()): AiMessage | 
     recordId: text(item.recordId) || null,
     text: text(item.text) || undefined,
   }));
+  const pending = row.pending as AiBatchMetadata['pending'];
+  const review = row.review as AiBatchMetadata['review'];
   return {
     id,
     projectId: text(row.projectId).trim(),
@@ -133,6 +145,11 @@ export function normalizeAiMessage(raw: unknown, now = Date.now()): AiMessage | 
     sourceIds: sourceIdList(row.sourceIds),
     error: text(row.error).trim() || null,
     createdAt: timestamp(row.createdAt, now),
+    ...(pending && Number.isInteger(pending.index) && pending.index >= 0 ? { pending } : {}),
+    ...(review && typeof review.approved === 'boolean' && typeof review.reason === 'string' ? { review } : {}),
+    ...(Array.isArray(row.undo) && row.undo.length ? { undo: row.undo as AiUndoStep[] } : {}),
+    ...(typeof row.undoneAt === 'number' ? { undoneAt: row.undoneAt } : {}),
+    ...(typeof row.undoRestored === 'number' ? { undoRestored: row.undoRestored } : {}),
   };
 }
 
@@ -190,12 +207,12 @@ export function rowToConversation(row: Record<string, unknown>, now = Date.now()
 }
 
 export function rowToAiMessage(row: Record<string, unknown>, now = Date.now()): AiMessage | null {
-  let meta: Partial<Pick<AiMessage, 'status' | 'operations' | 'results' | 'sourceIds' | 'error'>> = {};
+  let meta: Record<string, unknown> = {};
   if (typeof row.meta_json === 'string' && row.meta_json) {
     try {
       const parsed = JSON.parse(row.meta_json);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        meta = parsed as Partial<Pick<AiMessage, 'status' | 'operations' | 'results' | 'sourceIds' | 'error'>>;
+        meta = parsed;
       }
     } catch {
       meta = {};
@@ -203,19 +220,20 @@ export function rowToAiMessage(row: Record<string, unknown>, now = Date.now()): 
   }
   return normalizeAiMessage(
     {
+      ...meta,
       id: row.id,
       projectId: row.project_id,
       conversationId: row.conversation_id,
       seq: row.seq,
       role: row.role,
       text: row.content,
-      status: meta.status,
-      operations: meta.operations,
-      results: meta.results,
-      sourceIds: meta.sourceIds,
-      error: meta.error,
       createdAt: row.created_at,
     },
     now,
   );
+}
+
+export function serializeAiMessageMeta(message: AiMessage): string {
+  const { status, operations, results, sourceIds, error, pending, review, undo, undoneAt, undoRestored } = message;
+  return JSON.stringify({ status, operations, results, sourceIds, error, pending, review, undo, undoneAt, undoRestored });
 }
