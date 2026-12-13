@@ -20,6 +20,7 @@ export function buildReaderHashPayload(
   source: Source,
   store: ReaderPreferencesStore,
   appearance: NativeReaderAppearance,
+  playlist?: { id: string; title: string }[],
 ) {
   const resume = source.kind === 'book' && source.position
     ? JSON.stringify({ cfi: JSON.parse(source.position).cfi })
@@ -37,6 +38,7 @@ export function buildReaderHashPayload(
     pdfSettings: resolved.pdfSettings,
     ui: resolved.ui,
     appearance,
+    playlist: playlist ?? [],
   });
 }
 
@@ -48,10 +50,11 @@ export function createReaderMessageHandler(options: {
   sendToReader: (payload: Record<string, unknown>) => void;
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
+  onOpenSource?: (id: string) => void;
   onExit: () => void;
   onError: (message: string) => void;
 }) {
-  const { source, project, repo, appearance, sendToReader, onSync, onPreferencesSynced, onExit, onError } = options;
+  const { source, project, repo, appearance, sendToReader, onSync, onPreferencesSynced, onOpenSource, onExit, onError } = options;
   let writes = Promise.resolve();
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -99,6 +102,12 @@ export function createReaderMessageHandler(options: {
         await repo.progress(project, source.id, page, percent, location);
         onSync?.();
       }).catch(() => onError('阅读进度保存失败'));
+      return;
+    }
+
+    if (type === 'openSource') {
+      const id = String(message.id || '');
+      if (id && id !== source.id) onOpenSource?.(id);
       return;
     }
 

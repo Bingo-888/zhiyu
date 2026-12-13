@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   goalText,
   type AnnotationInput,
@@ -20,7 +20,19 @@ import {
 
 type Source = Workspace['sources'][number];
 
-function Reader({ source, project, close }: { source: Source; project: string; close: () => void }) {
+function Reader({
+  source,
+  project,
+  close,
+  playlist,
+  onOpenSource,
+}: {
+  source: Source;
+  project: string;
+  close: () => void;
+  playlist?: { id: string; title: string }[];
+  onOpenSource?: (id: string) => void;
+}) {
   const [error, fail] = useState('');
   useEffect(() => {
     const root = document.createElement('dialog');
@@ -60,6 +72,8 @@ function Reader({ source, project, close }: { source: Source; project: string; c
           pdfSettings: resolved.pdfSettings,
           ui: resolved.ui,
           appearance: resolveWebAppearance(),
+          playlist,
+          onOpenSource,
           onProgress: (page: number, percent: number, location?: { cfi: string; starts: number[]; titles?: string[] }) => {
             writes = writes.then(() => repo.progress(project, source.id, page, percent, location))
               .catch(() => { root.close(); fail('阅读进度保存失败'); });
@@ -144,11 +158,18 @@ export function Center({ project, back }: { project: Project; back: () => void }
     void run();
   }, [id]);
   const [reading, open] = useState<Source>();
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const openSourceById = useCallback((id: string) => {
+    const target = dataRef.current?.sources.find((s) => s.id === id);
+    if (target) open(target);
+  }, []);
+  const playlist = data?.sources.filter((s) => s.kind === 'video').map((s) => ({ id: s.id, title: s.title }));
   const exit = useCallback(() => {
     open(undefined);
     void getWebRepository().then(repo => repo.getProject(id)).then(p => p ? run() : back()).catch(() => void run());
   }, [id, back]);
-  if (reading) return <Reader source={reading} project={id} close={exit} />;
+  if (reading) return <Reader source={reading} project={id} close={exit} playlist={playlist} onOpenSource={openSourceById} />;
   const next = data?.sources.find(s => s.id === data.next?.source_id);
   const chapter = data?.chapters.find((c) => c.id === edit);
   const point = data?.tasks.find((t) => t.id === edit);
@@ -229,7 +250,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
               </h2>
               <progress value={data.done} max={data.tasks.length || 1} />
               <p>下一项 · {data.next?.title || '暂无待完成任务'}</p>
-              {next && next.kind !== 'video' && <button onClick={() => open(next)}>阅读</button>}
+              {next && <button onClick={() => open(next)}>{next.kind === 'video' ? '播放' : '阅读'}</button>}
               <h3>最近活动</h3>
               {data.recent.map((row) => (
                 <p key={row.id}>
@@ -289,7 +310,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                     {s.thumb_state === 'deleting' && <span>请重试移除</span>}
                     {s.thumb_state === 'ready' && <Cover id={s.id} video={s.kind === 'video'} />}
                     <strong>{s.title}</strong>
-                    {s.kind !== 'video' && <button onClick={() => open(s)}>阅读</button>}
+                    <button onClick={() => open(s)}>{s.kind === 'video' ? '播放' : '阅读'}</button>
                     <span>
                       {meta.pages
                         ? meta.pages + ' 页'

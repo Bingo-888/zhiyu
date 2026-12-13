@@ -1,4 +1,5 @@
 import { chromium } from 'playwright-core';
+import { readFileSync } from 'node:fs';
 import { epubFixture } from './epub-fixture.mjs';
 import assert from 'node:assert/strict';
 
@@ -369,6 +370,114 @@ try {
   await page.getByText('暂无资料').waitFor();
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await page.getByText(/0 条标注/).waitFor();
+
+  // 4. 视频闭环：播放与倍速、播放列表切换、SRT 字幕挂载、断点续播与任务完成判定
+  const videoBytes = readFileSync(new URL('./fixtures/video-smoke.webm', import.meta.url));
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await click('代数');
+  await click('更多');
+  await click('资料');
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: '课程视频.webm', mimeType: 'video/webm', buffer: videoBytes });
+  await page.getByText('6 秒', { exact: true }).waitFor();
+  assert.deepEqual(await counts(), [1, 1]);
+
+  await click('目录');
+  await page.getByLabel('章节名称').fill('视频章');
+  await click('添加章节');
+  await page.getByLabel('任务名称').fill('视频片段');
+  await page.getByLabel('学习范围').fill('0-3');
+  await click('添加任务');
+  await page.getByLabel('任务名称').fill('看完视频');
+  await page.getByLabel('学习范围').fill('');
+  await click('添加任务');
+  await page.getByText('看完视频').waitFor();
+
+  await click('更多');
+  await click('资料');
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: '第二课.webm', mimeType: 'video/webm', buffer: videoBytes });
+  await page.getByText('6 秒', { exact: true }).nth(1).waitFor();
+  assert.deepEqual(await counts(), [2, 2]);
+
+  const videoReady = () =>
+    page.waitForFunction(() => {
+      const v = document.querySelector('video.reader-video');
+      return v && v.readyState >= 1 && v.duration > 5.9;
+    });
+  await page
+    .locator('article')
+    .filter({ hasText: '课程视频.webm' })
+    .getByRole('button', { name: '播放', exact: true })
+    .click();
+  await page.locator('video.reader-video').waitFor();
+  await videoReady();
+
+  // 播放列表切换到第二课再切回第一课
+  await page.getByLabel('播放列表').selectOption({ label: '第二课.webm' });
+  await page.waitForFunction(() => document.querySelector('.reader-title')?.textContent === '第二课.webm');
+  await videoReady();
+  await page.getByLabel('播放列表').selectOption({ label: '课程视频.webm' });
+  await page.waitForFunction(() => document.querySelector('.reader-title')?.textContent === '课程视频.webm');
+  await videoReady();
+
+  // SRT 字幕挂载后逐字稿可跳转；倍速与实际播放推进
+  const srt = '1\n00:00:01,000 --> 00:00:04,000\n第一条字幕\n\n2\n00:00:04,500 --> 00:00:06,000\n第二条字幕\n';
+  await page
+    .locator('.reading input[type=file]')
+    .setInputFiles({ name: '课程字幕.srt', mimeType: 'application/x-subrip', buffer: Buffer.from(srt, 'utf8') });
+  await page.getByRole('button', { name: /第一条字幕/ }).waitFor();
+  await page.getByRole('button', { name: /第一条字幕/ }).click();
+  await page.waitForFunction(() => Math.abs(document.querySelector('video.reader-video')?.currentTime - 1) < 0.6);
+  await page.getByLabel('播放倍速').selectOption('2');
+  assert.equal(await page.evaluate(() => document.querySelector('video.reader-video').playbackRate), 2);
+  await page.evaluate(() => {
+    const v = document.querySelector('video.reader-video');
+    v.muted = true;
+    v.play().catch(() => {});
+  });
+  await page.waitForFunction(() => document.querySelector('video.reader-video')?.currentTime > 1.2);
+  await page.evaluate(() => document.querySelector('video.reader-video').pause());
+
+  // 跳到 3.2 秒只完成 0-3 时间范围任务；默认 90% 任务在续播后达到 5.9 秒才完成
+  await page.evaluate(() => {
+    document.querySelector('video.reader-video').currentTime = 3.2;
+  });
+  await page.waitForFunction(() => Math.abs(document.querySelector('video.reader-video')?.currentTime - 3.2) < 0.3);
+  await click('退出阅读');
+  await click('首页');
+  await page.getByText('已完成 1 / 2').waitFor();
+
+  await click('播放');
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video.reader-video');
+    return v && v.readyState >= 1 && Math.abs(v.currentTime - 3.2) < 0.6;
+  });
+  await page.evaluate(() => {
+    document.querySelector('video.reader-video').currentTime = 5.9;
+  });
+  await click('退出阅读');
+  await click('首页');
+  await page.getByText('已完成 2 / 2').waitFor();
+
+  await click('更多');
+  await click('资料');
+  for (const name of ['课程视频.webm', '第二课.webm']) {
+    page.once('dialog', async (d) => {
+      await d.accept();
+    });
+    await page
+      .locator('article')
+      .filter({ hasText: name })
+      .getByRole('button', { name: '移除', exact: true })
+      .click();
+    await page.locator('article').filter({ hasText: name }).waitFor({ state: 'detached' });
+  }
+  await page.getByText('暂无资料').waitFor();
+  assert.deepEqual(await counts(), [0, 0]);
+
   console.log('项目资料、目录、标注、全文搜索、偏好设置与视觉审计冒烟全部通过');
 } finally {
   await browser.close();

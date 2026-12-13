@@ -7,9 +7,11 @@ import { connect } from '@tursodatabase/database';
 import {
   adaptTursoDatabase,
   annotationColor,
+  activeCueAt,
   createProjectRepository,
   DEFAULT_PDF_SETTINGS,
   DEFAULT_READER_PREFERENCES,
+  cuesToVtt,
   findBookmark,
   groupAnnotations,
   hasResourceReaderSettings,
@@ -17,12 +19,17 @@ import {
   normalizeAnnotation,
   normalizeReaderPreferences,
   normalizeReaderStore,
+  parseSubtitles,
   pdfSettingsFor,
   readerSettingsFor,
   readerStyleText,
   readerThemePalette,
   resolveReaderPageAnimation,
   sortAnnotations,
+  subtitleTranscript,
+  timeLabel,
+  videoPercent,
+  VIDEO_PLAYBACK_RATES,
   withGlobalReaderSettings,
   withoutResourceReaderSettings,
   withPdfReaderSettings,
@@ -347,4 +354,121 @@ test('阅读偏好支持全局默认、单文件独立设置、样式文本生�
   const css = readerStyleText({ fontFamily: 'sans', fontSize: 22 }, palette);
   assert.ok(css.includes('22px'));
   assert.ok(css.includes(palette.paper));
+});
+
+test('视频任务点按各自百分比与时间范围独立完成，断点在重开后保留', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zhiyu-video-'));
+  const path = join(dir, 'study.db');
+  let db = adaptTursoDatabase(await connect(path));
+  try {
+    const repo = createProjectRepository(db);
+    await repo.migrate();
+    const { id } = await repo.createProject({ title: '视频课' });
+    const chapter = await repo.chapter(id, '视频章');
+    const video = await repo.importSource(id, async () => ({ filename: '课程.mp4', size: 123 }));
+    await repo.cover(id, video, { duration: 100 }, 4);
+    await repo.saveTask(id, { chapter, title: '整段进度', source: video, range: '' });
+    await repo.saveTask(id, { chapter, title: '时间片段', source: video, range: '10-20' });
+    await repo.saveTask(id, { chapter, title: '过半进度', source: video, range: '50%' });
+    await assert.rejects(repo.progress(id, video, Number.NaN, 50), /进度/);
+
+    const completedTitles = (view: Awaited<ReturnType<typeof repo.workspace>>) =>
+      view.tasks.filter((t) => Number(t.completed)).map((t) => t.title);
+
+    // 位置到达 20 秒只触发时间范围任务；默认 90% 与 50% 均未达到
+    await repo.progress(id, video, 20, 20);
+    let view = await repo.workspace(id);
+    assert.deepEqual(completedTitles(view), ['时间片段']);
+    assert.equal(view.next?.title, '整段进度');
+
+    // 百分比到达 50 只触发百分比任务，默认 90% 仍未完成
+    await repo.progress(id, video, 20, 50);
+    view = await repo.workspace(id);
+    assert.deepEqual(completedTitles(view).sort(), ['时间片段', '过半进度']);
+
+    // 89% 与 89.5 秒不足以触发默认 90%，断点位置与比例被持久化
+    await repo.progress(id, video, 89.5, 89);
+    await db.close?.();
+    db = adaptTursoDatabase(await connect(path));
+    const reopened = createProjectRepository(db);
+    const home = await reopened.workspace(id);
+    const saved = home.sources.find((s) => s.id === video);
+    assert.equal(saved?.position, '89.5');
+    assert.equal(Number(saved?.percent), 89);
+    assert.equal(home.done, 2);
+    assert.equal(home.next?.title, '整段进度');
+
+    // 达到 90% 后最后一个任务点完成
+    await reopened.progress(id, video, 90, 90);
+    assert.equal((await reopened.workspace(id)).done, 3);
+  } finally {
+    await db.close?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('字幕解析支持 SRT 与 VTT，跳过注释和无效片段并生成标准 VTT', () => {
+  const srt = [
+    '1',
+    '00:00:01,000 --> 00:00:04,000',
+    '第一行字幕',
+    '',
+    '2',
+    '00:00:05,500 --> 00:00:07,250',
+    '第二行',
+    '跨行文本',
+    '',
+    '3',
+    '00:00:08,000 --> 00:00:08,000',
+    '无效片段',
+    '',
+  ].join('\n');
+  const cues = parseSubtitles('\uFEFF' + srt.replaceAll('\n', '\r\n'));
+  assert.deepEqual(cues, [
+    { start: 1, end: 4, text: '第一行字幕' },
+    { start: 5.5, end: 7.25, text: '第二行\n跨行文本' },
+  ]);
+
+  const vtt = [
+    'WEBVTT',
+    '',
+    'NOTE 注释不应出现',
+    '00:00:09.000 --> 00:00:10.000',
+    '不应出现',
+    '',
+    'cue-1',
+    '00:00:02.000 --> 00:00:03.500 position:50%',
+    '<b>粗体</b>文本',
+    '',
+  ].join('\n');
+  assert.deepEqual(parseSubtitles(vtt), [{ start: 2, end: 3.5, text: '粗体文本' }]);
+  assert.deepEqual(parseSubtitles('没有任何时间轴的文本'), []);
+
+  assert.equal(
+    cuesToVtt(cues),
+    'WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n第一行字幕\n\n00:00:05.500 --> 00:00:07.250\n第二行\n跨行文本\n',
+  );
+  assert.equal(
+    cuesToVtt([{ start: 3661.5, end: 3662, text: '一小时后' }]),
+    'WEBVTT\n\n01:01:01.500 --> 01:01:02.000\n一小时后\n',
+  );
+
+  assert.equal(activeCueAt(cues, 2)?.text, '第一行字幕');
+  assert.equal(activeCueAt(cues, 4), null);
+  assert.equal(activeCueAt(cues, 5.5)?.text, '第二行\n跨行文本');
+  assert.equal(activeCueAt(cues, 0), null);
+
+  assert.equal(timeLabel(0), '00:00');
+  assert.equal(timeLabel(65), '01:05');
+  assert.equal(timeLabel(3665), '1:01:05');
+  assert.equal(timeLabel(Number.NaN), '00:00');
+  assert.equal(
+    subtitleTranscript(cues),
+    '[00:01] 第一行字幕\n[00:05] 第二行 跨行文本',
+  );
+  assert.deepEqual([...VIDEO_PLAYBACK_RATES], [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+  assert.equal(videoPercent(45, 100), 45);
+  assert.equal(videoPercent(10, 0), 0);
+  assert.equal(videoPercent(150, 100), 100);
+  assert.equal(videoPercent(Number.NaN, 100), 0);
 });

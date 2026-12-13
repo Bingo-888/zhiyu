@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Image, Pressable, Text, TextInput, View } from 'react-native';
+import { Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
   goalText,
   type ProjectRepository,
@@ -9,6 +9,7 @@ import {
 } from '@zhiyu/storage';
 import { material } from './storage';
 import { Reader } from './reader';
+import { VideoPlayer } from './video';
 import type { NativeReaderAppearance } from './reader-bridge';
 import { generate } from './materials';
 import type { ThemeColors } from './theme';
@@ -141,15 +142,33 @@ export function Center({
   const next = data?.sources.find(s => s.id === data.next?.source_id);
   const syncWorkspace = useCallback(() => { void run(); }, [run]);
   function setReading(source: Workspace['sources'][number]) {
-    showReader(<Reader source={source} project={id} repo={repo}
+    const videos = data?.sources.filter((s) => s.kind === 'video') ?? [];
+    const playlist = videos.map((s) => ({ id: s.id, title: s.title }));
+    const openById = (targetId: string) => {
+      const target = data?.sources.find((s) => s.id === targetId);
+      if (target) setReading(target);
+    };
+    const close = () => {
+      showReader();
+      void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
+    };
+    if (source.kind === 'video' && Platform.OS === 'android') {
+      showReader(<VideoPlayer key={source.id} source={source} project={id} repo={repo}
+        playlist={videos}
+        colors={colors}
+        onSync={syncWorkspace}
+        onOpenSource={openById}
+        close={close} />);
+      return;
+    }
+    showReader(<Reader key={source.id} source={source} project={id} repo={repo}
       appearance={appearance}
       preferencesStore={readerPreferences}
+      playlist={playlist}
+      onOpenSource={openById}
       onSync={syncWorkspace}
       onPreferencesSynced={onPreferencesSynced}
-      close={() => {
-        showReader();
-        void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
-      }} />);
+      close={close} />);
   }
   const kind = data?.sources.find((x) => x.id === source)?.kind;
   return (
@@ -195,7 +214,7 @@ export function Center({
                 已完成 {data.done} / {data.tasks.length}
               </Text>
               <Text style={ink}>下一项 · {data.next?.title || '暂无待完成任务'}</Text>
-              {next && next.kind !== 'video' && button('阅读', () => setReading(next))}
+              {next && button(next.kind === 'video' ? '播放' : '阅读', () => setReading(next))}
               <Text style={ink}>最近活动</Text>
               {data.recent.map((x) => (
                 <Text key={x.id} style={ink}>
@@ -254,7 +273,7 @@ export function Center({
                     {s.thumb_state === 'pending' && <Text style={ink}>正在生成封面…</Text>}
                     {s.thumb_state === 'failed' &&
                       button('重试生成封面', () => run(() => generate(repo, id, s)))}
-                    {s.kind !== 'video' && button('阅读', () => setReading(s))}
+                    {button(s.kind === 'video' ? '播放' : '阅读', () => setReading(s))}
                     {button('移除', () =>
                       ask({
                         message:

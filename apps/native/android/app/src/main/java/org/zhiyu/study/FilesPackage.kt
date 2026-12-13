@@ -108,6 +108,10 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
             promise.resolve(Base64.encodeToString(bytes, Base64.NO_WRAP))
           }
           "thumbnail" -> promise.resolve("data:image/jpeg;base64," + Base64.encodeToString(cover.readBytes(), Base64.NO_WRAP))
+          "path" -> {
+            require(source.isFile) { "资料文件不存在" }
+            promise.resolve("file://" + source.absolutePath)
+          }
           else -> promise.resolve(render(source, cover, op, argument))
         }
       } catch (e: Exception) {

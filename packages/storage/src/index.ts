@@ -67,6 +67,17 @@ export {
 export { adaptTursoDatabase, type TursoLikeDatabase, type TursoLikeExecutor } from './sql.js';
 export { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 export {
+  activeCueAt,
+  cuesToVtt,
+  parseSubtitles,
+  subtitleTranscript,
+  timeLabel,
+  VIDEO_PLAYBACK_RATES,
+  videoPercent,
+  type PlaybackRate,
+  type SubtitleCue,
+} from './subtitles.js';
+export {
   formatProjectDeletionLines,
   formatStorageBytes,
   ORPHAN_CATEGORY_LABELS,

@@ -32,17 +32,35 @@ inline winrt::fire_and_forget readSourceRange(
     std::wsmatch match, bytes;
     if (request.Method() != L"GET" ||
         !std::regex_match(uri, match, std::wregex(L"https://sources[.]invalid/sources/([a-zA-Z0-9_-]+)")) ||
-        !std::regex_match(range, bytes, std::wregex(L"bytes=([0-9]+)-([0-9]+)"))) {
+        !std::regex_match(range, bytes, std::wregex(L"bytes=([0-9]*)-([0-9]*)"))) {
       throw winrt::hresult_invalid_argument();
     }
-    auto start = std::stoll(bytes[1].str());
-    auto end = std::stoll(bytes[2].str());
     co_await winrt::resume_background();
     auto path = materials::storageRoot() / L"sources" / match[1].str();
     auto size = std::filesystem::file_size(path);
-    if (end < start || end - start >= 524288 || static_cast<uint64_t>(end) >= size) {
+    // Video players may send large or open-ended ranges: serve at most
+    // 8 MiB per 206 response instead of failing the whole request.
+    long long start = 0, end = 0;
+    constexpr long long maxSpan = 8388608;
+    if (bytes[1].str().empty() && bytes[2].str().empty()) {
+      throw winrt::hresult_invalid_argument();
+    } else if (bytes[1].str().empty()) {
+      auto suffix = std::stoll(bytes[2].str());
+      if (suffix <= 0) throw winrt::hresult_invalid_argument();
+      start = static_cast<long long>(size) - std::min<long long>(suffix, static_cast<long long>(size));
+      end = static_cast<long long>(size) - 1;
+    } else {
+      start = std::stoll(bytes[1].str());
+      end = bytes[2].str().empty()
+        ? std::min<long long>(static_cast<long long>(size) - 1, start + maxSpan - 1)
+        : std::stoll(bytes[2].str());
+    }
+    if (start < 0 || static_cast<uint64_t>(start) >= size) {
       throw winrt::hresult_invalid_argument();
     }
+    end = std::min(end, static_cast<long long>(size) - 1);
+    if (end < start) throw winrt::hresult_invalid_argument();
+    if (end - start + 1 > maxSpan) end = start + maxSpan - 1;
     std::vector<uint8_t> data(static_cast<size_t>(end - start + 1));
     std::ifstream input(path, std::ios::binary);
     if (!input.seekg(start).read(reinterpret_cast<char*>(data.data()), end - start + 1)) {

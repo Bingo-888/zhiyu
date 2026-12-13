@@ -15,6 +15,8 @@ export function Reader({
   project,
   appearance,
   preferencesStore,
+  playlist,
+  onOpenSource,
   onSync,
   onPreferencesSynced,
   close,
@@ -24,6 +26,8 @@ export function Reader({
   project: string;
   appearance: NativeReaderAppearance;
   preferencesStore?: ReaderPreferencesStore | null;
+  playlist?: { id: string; title: string }[];
+  onOpenSource?: (id: string) => void;
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
   close: () => void;
@@ -53,9 +57,9 @@ export function Reader({
     if (!resolvedStore || initialUri) return;
     setInitialUri(
       `https://reader.invalid/index.html?open=${++openSequence}#`
-      + encodeURIComponent(buildReaderHashPayload(source, resolvedStore, appearanceRef.current)),
+      + encodeURIComponent(buildReaderHashPayload(source, resolvedStore, appearanceRef.current, playlist)),
     );
-  }, [resolvedStore, initialUri, source]);
+  }, [resolvedStore, initialUri, source, playlist]);
 
   // Windows independent native reader window path
   useEffect(() => {
@@ -71,6 +75,7 @@ export function Reader({
       },
       onSync,
       onPreferencesSynced,
+      onOpenSource,
       onExit: () => {
         NativeZhiyuReader?.closeWindow();
       },
@@ -101,7 +106,7 @@ export function Reader({
       msgSub.remove();
       closeSub.remove();
     };
-  }, [initialUri, source, project, repo, onSync, onPreferencesSynced, close]);
+  }, [initialUri, source, project, repo, onSync, onPreferencesSynced, onOpenSource, close]);
 
   // Live appearance sync into open Android WebView (Windows receives updates from App)
   useEffect(() => {
@@ -148,6 +153,7 @@ export function Reader({
       sendToReader: sendToWebView,
       onSync,
       onPreferencesSynced,
+      onOpenSource,
       onExit: close,
       onError: fail,
     });

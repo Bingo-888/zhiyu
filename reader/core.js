@@ -26,6 +26,14 @@ import {
   readerThemePalette,
   resolveReaderPageAnimation,
 } from '../packages/storage/dist/reader-preferences.js';
+import {
+  activeCueAt,
+  cuesToVtt,
+  parseSubtitles,
+  timeLabel,
+  VIDEO_PLAYBACK_RATES,
+  videoPercent,
+} from '../packages/storage/dist/subtitles.js';
 import { READER_CSS } from './styles.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -219,7 +227,307 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
 }
 
 // The web host passes an OPFS File. Native supplies the same slice API over HTTP ranges.
+/**
+ * 视频播放器（Web HTML5 / Windows WebView2 共用）：倍速、播放列表、
+ * 本地 SRT/VTT 多轨字幕、断点续播与进度回写。Android 走原生播放器，
+ * 因此这里按 Blob（Web）或受控 Range 宿主 URL（Windows）确定媒体地址。
+ */
+function mountVideo(root, file, source, opts) {
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
+  const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
+  const onOpenSource = typeof opts.onOpenSource === 'function' ? opts.onOpenSource : null;
+  const abort = new AbortController();
+  const { signal } = abort;
+  const sourceTitle = String(source.title || source.filename || '未命名资料');
+
+  let appearance = {
+    style: opts.appearance?.style === 'md3' ? 'md3' : 'winui',
+    theme: opts.appearance?.theme === 'dark' ? 'dark' : 'light',
+    reducedMotion: Boolean(opts.appearance?.reducedMotion),
+  };
+
+  const styleEl = document.createElement('style');
+  styleEl.textContent = READER_CSS;
+  root.className = 'reading';
+  root.dataset.kind = 'video';
+  root.dataset.chrome = 'visible';
+  root.dataset.style = appearance.style;
+  root.dataset.theme = appearance.theme;
+  root.dataset.reducedMotion = String(appearance.reducedMotion);
+  root.replaceChildren(styleEl);
+
+  const playlist = (Array.isArray(opts.playlist) ? opts.playlist : [])
+    .filter((item) => item && item.id)
+    .map((item) => ({ id: String(item.id), title: String(item.title || item.filename || item.id) }));
+  const playlistIndex = playlist.findIndex((item) => item.id === source.id);
+
+  const topbar = el('header', 'reader-topbar');
+  const exitBtn = btn('退出阅读', '', { 'aria-label': '退出阅读' });
+  const heading = el('div', 'reader-heading');
+  heading.append(
+    el('span', 'reader-title', sourceTitle),
+    el('span', 'reader-subtitle', '视频'),
+  );
+  const actionsBar = el('div', 'reader-actions');
+  let playlistSelect = null;
+  if (playlist.length > 1 && onOpenSource) {
+    playlistSelect = el('select', 'reader-toc-select');
+    playlistSelect.setAttribute('aria-label', '播放列表');
+    for (const item of playlist) playlistSelect.add(new Option(item.title, item.id));
+    playlistSelect.value = source.id;
+    playlistSelect.addEventListener('change', () => {
+      const id = playlistSelect.value;
+      if (id && id !== source.id) {
+        persist();
+        onOpenSource(id);
+      }
+    });
+    actionsBar.append(playlistSelect);
+    if (playlistIndex > 0) {
+      const prev = btn('上一视频', '', { 'aria-label': '上一视频' });
+      prev.addEventListener('click', () => { persist(); onOpenSource(playlist[playlistIndex - 1].id); });
+      actionsBar.append(prev);
+    }
+    if (playlistIndex >= 0 && playlistIndex < playlist.length - 1) {
+      const next = btn('下一视频', '', { 'aria-label': '下一视频' });
+      next.addEventListener('click', () => { persist(); onOpenSource(playlist[playlistIndex + 1].id); });
+      actionsBar.append(next);
+    }
+  }
+  topbar.append(exitBtn, heading, actionsBar);
+
+  const body = el('div', 'reader-body');
+  const stage = el('main', 'reader-stage reader-video-stage');
+  stage.setAttribute('aria-label', '视频播放区域');
+
+  const video = document.createElement('video');
+  video.className = 'reader-video';
+  video.controls = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  video.setAttribute('aria-label', sourceTitle);
+  const videoTypes = {
+    mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm',
+    mov: 'video/quicktime', mkv: 'video/x-matroska', ogv: 'video/ogg', avi: 'video/x-msvideo',
+  };
+  let objectUrl = null;
+  if (typeof opts.videoSrc === 'string' && opts.videoSrc) {
+    video.src = opts.videoSrc;
+  } else if (typeof Blob !== 'undefined' && file instanceof Blob) {
+    const ext = String(file.name || source.filename || '').split('.').pop().toLowerCase();
+    const typed = file.type ? file : file.slice(0, file.size, videoTypes[ext] || '');
+    objectUrl = URL.createObjectURL(typed);
+    video.src = objectUrl;
+  } else {
+    video.src = 'https://sources.invalid/sources/' + source.id;
+  }
+
+  const bar = el('div', 'reader-video-bar');
+  const rateLabel = el('label', '', '倍速');
+  const rateSelect = el('select');
+  rateSelect.setAttribute('aria-label', '播放倍速');
+  for (const rate of VIDEO_PLAYBACK_RATES) rateSelect.add(new Option(rate + '×', String(rate)));
+  rateSelect.value = '1';
+  rateSelect.addEventListener('change', () => {
+    video.playbackRate = Number(rateSelect.value);
+    persist();
+  });
+  rateLabel.append(rateSelect);
+
+  const backBtn = btn('后退 10 秒');
+  backBtn.addEventListener('click', () => {
+    video.currentTime = Math.max(0, video.currentTime - 10);
+  });
+  const fwdBtn = btn('前进 10 秒');
+  fwdBtn.addEventListener('click', () => {
+    video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10);
+  });
+
+  const subtitleInput = document.createElement('input');
+  subtitleInput.type = 'file';
+  subtitleInput.accept = '.srt,.vtt';
+  subtitleInput.multiple = true;
+  subtitleInput.hidden = true;
+  subtitleInput.setAttribute('aria-label', '字幕文件');
+  const subtitleBtn = btn('导入字幕');
+  subtitleBtn.addEventListener('click', () => subtitleInput.click());
+  const subtitleSelect = el('select');
+  subtitleSelect.setAttribute('aria-label', '字幕轨道');
+  subtitleSelect.add(new Option('关闭字幕', '-1'));
+
+  const status = el('div', 'reader-video-status');
+  bar.append(rateLabel, backBtn, fwdBtn, subtitleBtn, subtitleSelect, status);
+
+  const panel = document.createElement('details');
+  panel.className = 'reader-video-panel';
+  const summary = el('summary', '', '字幕与逐字稿');
+  const transcript = el('div', 'reader-video-transcript');
+  panel.append(summary, transcript);
+
+  stage.append(video, bar, panel, subtitleInput);
+  body.append(stage);
+  root.append(topbar, body);
+
+  let metaDuration = 0;
+  try {
+    const duration = Number(JSON.parse(source.meta_json || '{}').duration);
+    if (Number.isFinite(duration) && duration > 0) metaDuration = duration;
+  } catch { /* 元信息损坏时以播放器时长为准 */ }
+  let ready = false;
+  let lastSaved = 0;
+  let tracks = [];
+  let selected = -1;
+  let cueButtons = [];
+
+  function duration() {
+    return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : metaDuration;
+  }
+  function persist() {
+    if (!ready || signal.aborted) return;
+    const at = video.currentTime;
+    if (!Number.isFinite(at)) return;
+    lastSaved = at;
+    onProgress(at, videoPercent(at, duration()));
+  }
+  function renderTranscript() {
+    cueButtons = [];
+    transcript.replaceChildren();
+    const track = tracks[selected];
+    if (!track) {
+      transcript.textContent = '导入 SRT 或 VTT 字幕后，可以按时间点跳转。';
+      return;
+    }
+    for (const cue of track.cues) {
+      const line = btn(timeLabel(cue.start) + '　' + cue.text, 'reader-video-cue');
+      line.type = 'button';
+      line.addEventListener('click', () => { video.currentTime = cue.start; });
+      cueButtons.push(line);
+      transcript.append(line);
+    }
+  }
+  function applyTrackSelection() {
+    tracks.forEach((track, index) => {
+      track.node.default = index === selected;
+      try { track.node.track.mode = index === selected ? 'showing' : 'hidden'; } catch { /* 轨道尚未就绪 */ }
+    });
+    subtitleSelect.value = String(selected);
+    renderTranscript();
+    markActiveCue();
+  }
+  function markActiveCue() {
+    const track = tracks[selected];
+    if (!track) return;
+    const active = activeCueAt(track.cues, video.currentTime);
+    track.cues.forEach((cue, index) => {
+      const on = active === cue;
+      cueButtons[index]?.classList.toggle('is-active', on);
+      if (on) cueButtons[index]?.setAttribute('aria-current', 'true');
+      else cueButtons[index]?.removeAttribute('aria-current');
+    });
+  }
+  subtitleSelect.addEventListener('change', () => {
+    selected = Number(subtitleSelect.value);
+    applyTrackSelection();
+  });
+  subtitleInput.addEventListener('change', async () => {
+    try {
+      for (const file of [...subtitleInput.files]) {
+        if (file.size > 2 * 1024 * 1024) {
+          status.textContent = '字幕文件过大，无法加载';
+          continue;
+        }
+        const cues = parseSubtitles(await file.text());
+        if (!cues.length) {
+          status.textContent = '字幕中没有可识别的 SRT 或 VTT 时间轴';
+          continue;
+        }
+        const url = URL.createObjectURL(new Blob([cuesToVtt(cues)], { type: 'text/vtt' }));
+        const node = document.createElement('track');
+        node.kind = 'subtitles';
+        node.label = file.name;
+        node.srclang = 'und';
+        node.src = url;
+        video.append(node);
+        tracks.push({ label: file.name, cues, url, node });
+        subtitleSelect.add(new Option(file.name, String(tracks.length - 1)));
+        selected = tracks.length - 1;
+        status.textContent = '已加载字幕：' + file.name;
+      }
+      if (tracks.length) {
+        applyTrackSelection();
+        panel.open = true;
+      }
+    } catch {
+      status.textContent = '字幕加载失败';
+    } finally {
+      subtitleInput.value = '';
+    }
+  });
+
+  video.addEventListener('loadedmetadata', () => {
+    ready = true;
+    const position = Number(source.position);
+    if (Number.isFinite(position) && position > 0 && position < video.duration) {
+      try { video.currentTime = position; } catch { /* 不可跳转时从头播放 */ }
+    }
+    lastSaved = video.currentTime;
+  }, { once: true, signal });
+  video.addEventListener('error', () => {
+    status.setAttribute('role', 'alert');
+    status.textContent = '无法播放此文件。请检查封装和编码，或尝试 H.264/AAC 的 MP4。';
+  }, { signal });
+  video.addEventListener('timeupdate', () => {
+    markActiveCue();
+    if (Math.abs(video.currentTime - lastSaved) >= 4) persist();
+  }, { signal });
+  for (const event of ['pause', 'seeked', 'ended', 'ratechange']) {
+    video.addEventListener(event, persist, { signal });
+  }
+  video.addEventListener('ended', () => {
+    if (onOpenSource && playlistIndex >= 0 && playlistIndex < playlist.length - 1) {
+      onOpenSource(playlist[playlistIndex + 1].id);
+    }
+  }, { signal });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persist();
+  }, { signal });
+  exitBtn.addEventListener('click', () => {
+    persist();
+    onExit();
+  });
+
+  renderTranscript();
+
+  function cleanup() {
+    if (signal.aborted) return;
+    persist();
+    abort.abort();
+    try { video.pause(); } catch { /* 已释放时忽略 */ }
+    video.remove();
+    video.removeAttribute('src');
+    try { video.load(); } catch { /* 已释放时忽略 */ }
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    for (const track of tracks) URL.revokeObjectURL(track.url);
+    root.replaceChildren();
+  }
+  cleanup.setAnnotations = () => {};
+  cleanup.setAppearance = (next) => {
+    if (signal.aborted || !next) return;
+    appearance = {
+      style: next.style === 'md3' ? 'md3' : 'winui',
+      theme: next.theme === 'dark' ? 'dark' : 'light',
+      reducedMotion: Boolean(next.reducedMotion),
+    };
+    root.dataset.style = appearance.style;
+    root.dataset.theme = appearance.theme;
+    root.dataset.reducedMotion = String(appearance.reducedMotion);
+  };
+  cleanup.setPreferences = () => {};
+  return cleanup;
+}
+
 export function mount(root, file, source, opts = {}) {
+  if (source.kind === 'video') return mountVideo(root, file, source, opts);
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onSaveAnnotation = typeof opts.onSaveAnnotation === 'function' ? opts.onSaveAnnotation : null;
