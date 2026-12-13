@@ -392,6 +392,7 @@ try {
   await page.getByLabel('任务名称').fill('看完视频');
   await page.getByLabel('学习范围').fill('');
   await click('添加任务');
+  await page.getByText('看完视频').scrollIntoViewIfNeeded();
   await page.getByText('看完视频').waitFor();
 
   await click('更多');
@@ -487,7 +488,7 @@ try {
   await page.getByLabel('任务点类型').selectOption('deck');
   await page.getByLabel('任务名称').fill('核心词汇');
   await click('添加任务');
-  await page.getByText('牌组 · 0 张卡片').waitFor();
+  await page.getByText('牌组 · 0 张卡片', { exact: true }).waitFor();
 
   await click('更多');
   await click('卡片');

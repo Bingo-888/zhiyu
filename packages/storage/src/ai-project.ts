@@ -9,6 +9,13 @@ import {
 } from './ai-settings.js';
 import type { AiMessage, AiMessageInput, AiOperationResult } from './conversations.js';
 import type { AiUndoStep } from './ai-undo.js';
+import { MAX_GENERATED_CARDS, validateCardBasis, validateCardText } from './decks.js';
+import {
+  QUIZ_BOOLEAN_OPTIONS,
+  normalizeQuizQuestion,
+  type QuizQuestion,
+  type QuizQuestionInput,
+} from './quizzes.js';
 import type { PermissionMode, SqlQueryExecutor } from './types.js';
 import {
   MAX_READ_CHARS,
@@ -30,6 +37,7 @@ export const MAX_HISTORY_MESSAGES = 24;
 
 export const MAX_CHAPTER_DEPTH = 3;
 export const MAX_OPERATION_TITLE_LENGTH = 120;
+export const MAX_GENERATED_QUESTIONS = 20;
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -98,7 +106,14 @@ export interface MaterialGoal {
   locator: MaterialLocator;
 }
 
-export type AiOperationType = 'chapter.create' | 'chapter.update' | 'chapter.delete' | 'taskPoint.create' | 'source.read';
+export type AiOperationType =
+  | 'chapter.create'
+  | 'chapter.update'
+  | 'chapter.delete'
+  | 'taskPoint.create'
+  | 'card.createMany'
+  | 'quiz.createMany'
+  | 'source.read';
 
 export interface ChapterCreateOperation {
   type: 'chapter.create';
@@ -128,8 +143,30 @@ export interface TaskPointCreateOperation {
   id?: string;
   chapterId: string;
   title: string;
-  taskType: 'material';
-  material: MaterialGoal;
+  taskType: 'material' | 'deck' | 'quiz';
+  material?: MaterialGoal;
+}
+
+export interface GeneratedCard {
+  front: string;
+  back: string;
+  basis: string;
+}
+
+export interface CardCreateManyOperation {
+  type: 'card.createMany';
+  projectId: string;
+  taskPointId: string;
+  cards: GeneratedCard[];
+}
+
+export type GeneratedQuestion = Omit<QuizQuestion, 'id'>;
+
+export interface QuizCreateManyOperation {
+  type: 'quiz.createMany';
+  projectId: string;
+  taskPointId: string;
+  questions: GeneratedQuestion[];
 }
 
 export interface SourceReadOperation {
@@ -145,9 +182,11 @@ export type AiOperation =
   | ChapterUpdateOperation
   | ChapterDeleteOperation
   | TaskPointCreateOperation
+  | CardCreateManyOperation
+  | QuizCreateManyOperation
   | SourceReadOperation;
 
-type FieldKind = 'string' | 'id' | 'idOrNull' | 'material' | 'locator' | 'offset' | 'taskType';
+type FieldKind = 'string' | 'id' | 'idOrNull' | 'material' | 'locator' | 'offset' | 'taskType' | 'cards' | 'questions';
 
 interface OperationSpec {
   label: string;
@@ -187,17 +226,65 @@ export const ASSISTANT_OPERATIONS: Record<AiOperationType, OperationSpec> = {
   'taskPoint.create': {
     label: '创建任务点',
     fields: { id: 'id', chapterId: 'id', title: 'string', taskType: 'taskType', material: 'material' },
-    required: ['chapterId', 'title', 'material'],
+    required: ['chapterId', 'title'],
     hint:
-      'chapterId：所属章节 id；taskType 固定为 material（资料任务点）；'
-      + 'material：{sourceId, locator}。locator 按资料类型：'
+      'chapterId：所属章节 id；taskType：material（默认，资料任务点）、deck（牌组任务点，'
+      + '会自动生成同名牌组）或 quiz（测验任务点，会自动生成空测验）；'
+      + 'material：{sourceId, locator}，仅资料任务点需要。locator 按资料类型：'
       + 'PDF {kind:"pages",start,end}；电子书 {kind:"chapter",chapter}（章节序号，从 1 开始）；'
       + '视频 {kind:"time",start,end}（秒）或 {kind:"percent",percent}（完成百分比）。',
     example: {
       type: 'taskPoint.create',
       chapterId: '<章节 id>',
       title: '阅读讲义第 1–2 页',
+      taskType: 'material',
       material: { sourceId: '<资料 id>', locator: { kind: 'pages', start: 1, end: 2 } },
+    },
+  },
+  'card.createMany': {
+    label: '生成卡片',
+    fields: { taskPointId: 'id', cards: 'cards' },
+    required: ['taskPointId', 'cards'],
+    hint:
+      'taskPointId：牌组任务点的 id（taskType 为 deck 的任务点）；cards：卡片数组，每张 '
+      + '{front, back, basis}，正面、背面和 basis（依据）都必填，一次最多 '
+      + `${MAX_GENERATED_CARDS} 张。`
+      + 'basis 写资料页码、电子书章节或视频时间点；没有可读文本时写「章节标题：…」或「任务点：…」。'
+      + '同一批里可以先用 taskPoint.create 建牌组任务点再写入。牌组里已存在的相同正反面会被跳过。',
+    example: {
+      type: 'card.createMany',
+      taskPointId: '<牌组任务点 id>',
+      cards: [
+        { front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' },
+        { front: '行列式互换两行会怎样？', back: '符号变为相反数', basis: '第 3 页' },
+      ],
+    },
+  },
+  'quiz.createMany': {
+    label: '生成测验题目',
+    fields: { taskPointId: 'id', questions: 'questions' },
+    required: ['taskPointId', 'questions'],
+    hint:
+      'taskPointId：测验任务点的 id（taskType 为 quiz 的任务点）；questions：题目数组，每题 '
+      + '{type, prompt, options, answer, explanation}。type 为 single（单选）、multiple（多选）或 '
+      + 'boolean（判断）；prompt 题干、explanation 解析必填；options 是 2–4 个不重复的选项'
+      + '（判断题不用给）；answer 是正确选项的下标（从 0 开始）数组，单选和判断只能有一个，'
+      + '多选至少两个，判断题也可以用 true/false 表示「正确/错误」。一次最多 '
+      + `${MAX_GENERATED_QUESTIONS} 道题。`
+      + '同一批里可以先用 taskPoint.create 建测验任务点再写入；任一题不合规整批拒绝。',
+    example: {
+      type: 'quiz.createMany',
+      taskPointId: '<测验任务点 id>',
+      questions: [
+        {
+          type: 'single',
+          prompt: '行列式的定义是什么？',
+          options: ['按一定顺序排列的数表', '一组方程', '一个矩阵'],
+          answer: [0],
+          explanation: '行列式是按一定顺序排列的数表。',
+        },
+        { type: 'boolean', prompt: '行列式互换两行会变号。', answer: true, explanation: '互换两行时行列式变号。' },
+      ],
     },
   },
   'source.read': {
@@ -220,7 +307,7 @@ export const SAFE_ASSISTANT_OPERATION_TYPES: readonly AiOperationType[] = [
 ];
 
 export const PROJECT_ASSISTANT_OPERATION_TYPES: readonly AiOperationType[] = [
-  ...SAFE_ASSISTANT_OPERATION_TYPES, 'chapter.update', 'chapter.delete',
+  ...SAFE_ASSISTANT_OPERATION_TYPES, 'chapter.update', 'chapter.delete', 'card.createMany', 'quiz.createMany',
 ];
 
 export function operationLabel(type: string): string {
@@ -543,6 +630,10 @@ export function validateAssistantOperations(
   const pendingParents = new Map<string, string | null>();
   const createdIds = new Set<string>();
   const deletedChapters = new Set<string>();
+  // 同一批里刚建的牌组任务点，可以在后面的 card.createMany 里立刻使用。
+  const createdDeckTaskPoints = new Set<string>();
+  // 同一批里刚建的测验任务点，可以在后面的 quiz.createMany 里立刻使用。
+  const createdQuizTaskPoints = new Set<string>();
   const operations: AiOperation[] = [];
 
   const requireChapter = (index: number, type: string, id: string): AiChapterNode => {
@@ -593,8 +684,8 @@ export function validateAssistantOperations(
       else if (kind === 'idOrNull') op[field] = value === null ? null : readIdField(index, type, value, field);
       else if (kind === 'offset') op[field] = readOffset(index, type, value, field);
       else if (kind === 'taskType') {
-        if (value !== 'material') {
-          throw invalidOperation(index, type, 'taskType 只能是 material（资料任务点）');
+        if (value !== 'material' && value !== 'deck' && value !== 'quiz') {
+          throw invalidOperation(index, type, 'taskType 只能是 material（资料任务点）、deck（牌组任务点）或 quiz（测验任务点）');
         }
         op[field] = value;
       } else if (kind === 'material') {
@@ -607,6 +698,72 @@ export function validateAssistantOperations(
           throw invalidOperation(index, type, `字段「${field}」需为包含 kind 的范围对象`);
         }
         op[field] = { ...(value as Record<string, unknown>) };
+      }
+      else if (kind === 'cards') {
+        if (!Array.isArray(value) || !value.length) {
+          throw invalidOperation(index, type, '字段「cards」需为至少一张卡片的数组');
+        }
+        if (value.length > MAX_GENERATED_CARDS) {
+          throw invalidOperation(index, type, `一次最多生成 ${MAX_GENERATED_CARDS} 张卡片，请分批返回`);
+        }
+        const cards: GeneratedCard[] = [];
+        for (const [position, raw] of value.entries()) {
+          const prefix = `第 ${position + 1} 张卡片`;
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            throw invalidOperation(index, type, `${prefix}必须是包含 front、back、basis 的对象`);
+          }
+          const cardRow = raw as Record<string, unknown>;
+          for (const key of Object.keys(cardRow)) {
+            if (!['front', 'back', 'basis'].includes(key)) {
+              throw invalidOperation(index, type, `${prefix}包含不支持的字段「${key}」`);
+            }
+          }
+          const front = validateCardText(cardRow.front, '正面');
+          if (!front.ok) throw invalidOperation(index, type, `${prefix}：${front.error}`);
+          const back = validateCardText(cardRow.back, '背面');
+          if (!back.ok) throw invalidOperation(index, type, `${prefix}：${back.error}`);
+          // 卡片必须写明依据：读过资料时是页码/章节/时间点，没有文本时是章节标题。
+          const basis = validateCardBasis(cardRow.basis);
+          if (!basis.ok) throw invalidOperation(index, type, `${prefix}：${basis.error}`);
+          cards.push({ front: front.text, back: back.text, basis: basis.text });
+        }
+        op[field] = cards;
+      } else if (kind === 'questions') {
+        if (!Array.isArray(value) || !value.length) {
+          throw invalidOperation(index, type, '字段「questions」需为至少一道题目的数组');
+        }
+        if (value.length > MAX_GENERATED_QUESTIONS) {
+          throw invalidOperation(index, type, `一次最多生成 ${MAX_GENERATED_QUESTIONS} 道题，请分批返回`);
+        }
+        const questions: GeneratedQuestion[] = [];
+        for (const [position, raw] of value.entries()) {
+          const prefix = `第 ${position + 1} 道题`;
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            throw invalidOperation(index, type, `${prefix}必须是包含 type、prompt、answer、explanation 的对象`);
+          }
+          const questionRow = raw as Record<string, unknown>;
+          for (const key of Object.keys(questionRow)) {
+            if (!['type', 'prompt', 'options', 'answer', 'explanation'].includes(key)) {
+              throw invalidOperation(index, type, `${prefix}包含不支持的字段「${key}」`);
+            }
+          }
+          // 判断题可省略选项、用 true/false 表示正误；其余题型复用单题校验，错误整批拒绝。
+          const candidate: Record<string, unknown> = { ...questionRow };
+          if (candidate.type === 'boolean') {
+            if (candidate.options === undefined) candidate.options = [...QUIZ_BOOLEAN_OPTIONS];
+            if (typeof candidate.answer === 'boolean') candidate.answer = [candidate.answer ? 0 : 1];
+          }
+          let normalized: QuizQuestion;
+          try {
+            normalized = normalizeQuizQuestion(candidate as QuizQuestionInput, 'generated');
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '题目不合规';
+            throw invalidOperation(index, type, `${prefix}：${message}`);
+          }
+          const { id: _ignored, ...generated } = normalized;
+          questions.push(generated);
+        }
+        op[field] = questions;
       }
     }
 
@@ -662,17 +819,55 @@ export function validateAssistantOperations(
       if (deletedChapters.has(chapterId) || (!chapterById(state, chapterId) && !createdChapters.has(chapterId))) {
         throw invalidOperation(index, type, `找不到所属章节「${chapterId}」`);
       }
-      const materialRow = op.material as Record<string, unknown>;
-      const sourceId = textOf(materialRow.sourceId).trim();
-      if (!sourceId) throw invalidOperation(index, type, 'material 缺少 sourceId');
-      const source = sourceById(state, sourceId);
-      if (!source) throw invalidOperation(index, type, `找不到任务点引用的资料「${sourceId}」`);
-      requireSourceScope(index, type, sourceId);
-      requireReadableSource(index, type, sourceId);
-      const normalized = normalizeMaterial(source, materialRow);
-      if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
-      op.material = normalized.material;
-      op.taskType = 'material';
+      const taskType = (op.taskType as 'material' | 'deck' | 'quiz' | undefined) ?? 'material';
+      if (taskType === 'deck' || taskType === 'quiz') {
+        // 牌组/测验任务点会自动生成同名牌组/空测验，因此不能带资料范围。
+        const label = taskType === 'deck' ? '牌组任务点' : '测验任务点';
+        if ('material' in op) {
+          throw invalidOperation(index, type, `${label}不需要资料范围，请去掉 material`);
+        }
+        op.taskType = taskType;
+        if (id) (taskType === 'deck' ? createdDeckTaskPoints : createdQuizTaskPoints).add(id);
+      } else {
+        if (!('material' in op)) {
+          throw invalidOperation(index, type, '资料任务点需要 material：引用的资料和范围');
+        }
+        const materialRow = op.material as Record<string, unknown>;
+        const sourceId = textOf(materialRow.sourceId).trim();
+        if (!sourceId) throw invalidOperation(index, type, 'material 缺少 sourceId');
+        const source = sourceById(state, sourceId);
+        if (!source) throw invalidOperation(index, type, `找不到任务点引用的资料「${sourceId}」`);
+        requireSourceScope(index, type, sourceId);
+        requireReadableSource(index, type, sourceId);
+        const normalized = normalizeMaterial(source, materialRow);
+        if (!normalized.ok) throw invalidOperation(index, type, normalized.error);
+        op.material = normalized.material;
+        op.taskType = 'material';
+      }
+    } else if (type === 'card.createMany') {
+      op.projectId = projectId;
+      const taskPointId = op.taskPointId as string;
+      const taskPoint = taskPointById(state, taskPointId);
+      if (!taskPoint && !createdDeckTaskPoints.has(taskPointId)) {
+        throw invalidOperation(index, type,
+          `找不到牌组任务点「${taskPointId}」，请先用 taskPoint.create 创建 taskType 为 deck 的任务点`);
+      }
+      if (taskPoint && taskPoint.taskType !== 'deck') {
+        throw invalidOperation(index, type,
+          `「${textOf(taskPoint.title)}」不是牌组任务点，只有牌组任务点可以生成卡片`);
+      }
+    } else if (type === 'quiz.createMany') {
+      op.projectId = projectId;
+      const taskPointId = op.taskPointId as string;
+      const taskPoint = taskPointById(state, taskPointId);
+      if (!taskPoint && !createdQuizTaskPoints.has(taskPointId)) {
+        throw invalidOperation(index, type,
+          `找不到测验任务点「${taskPointId}」，请先用 taskPoint.create 创建 taskType 为 quiz 的任务点`);
+      }
+      if (taskPoint && taskPoint.taskType !== 'quiz') {
+        throw invalidOperation(index, type,
+          `「${textOf(taskPoint.title)}」不是测验任务点，只有测验任务点可以生成题目`);
+      }
     } else if (type === 'source.read') {
       op.projectId = projectId;
       const sourceId = op.sourceId as string;
@@ -813,6 +1008,16 @@ export function assistantSystemPrompt(
     + '- 只能使用下面的操作和字段，不要编造 id；已有章节和任务点请使用项目结构里给出的 id。\n'
     + '- 新建章节或任务点时，可以自己指定 ASCII id（例如 ch-1、tp-1），方便同一批操作里引用。\n'
     + '- 学习目录最多三级章节；资料任务点必须引用项目内的资料，并写明资料范围。\n'
+    + (operations.includes('card.createMany')
+      ? '- 需要生成抽认卡时，先用 taskPoint.create 创建 taskType 为 deck 的牌组任务点'
+        + '（目录里已有合适的牌组任务点就直接使用，不要重复创建），再用 card.createMany 把卡片写进这个牌组任务点'
+        + '（同一批里可以先建任务点再写入）；每张卡片必须写明 basis 依据。\n'
+      : '')
+    + (operations.includes('quiz.createMany')
+      ? '- 需要生成测验时，先用 taskPoint.create 创建 taskType 为 quiz 的测验任务点'
+        + '（目录里已有合适的测验任务点就直接使用，不要重复创建），再用 quiz.createMany 写入题目'
+        + '（同一批里可以先建任务点再写入）；每道题的题干、选项、答案和解析都必须齐全。\n'
+      : '')
     + '- 用户要求生成或重新整理学习目录时，' + OUTLINE_READ_RULE + '\n'
     + '- ' + OUTLINE_SKIP_RULE + '\n'
     + '- ' + OUTLINE_SUMMARY_RULE + '\n'
@@ -884,6 +1089,11 @@ export interface AiOperationOutcome {
   result?: {
     chapter?: { id: string; title: string };
     taskPoint?: { id: string; title: string };
+    deck?: { id: string; title: string };
+    quiz?: { id: string; title: string };
+    cards?: Array<{ id: string; front: string; back: string; basis?: string }>;
+    questions?: GeneratedQuestion[];
+    skipped?: number;
   };
   warnings?: string[];
   undo?: AiUndoStep[];
@@ -932,7 +1142,29 @@ function describeOutcome(operation: AiOperation, outcome: AiOperationOutcome): s
   }
   if (operation.type === 'taskPoint.create') {
     const taskPoint = outcome.result?.taskPoint;
-    return taskPoint ? `任务点「${taskPoint.title}」（id: ${taskPoint.id}）` : '';
+    if (!taskPoint) return '';
+    if (operation.taskType === 'deck') {
+      return `牌组任务点「${taskPoint.title}」（任务点 id: ${taskPoint.id}，牌组 id: ${outcome.result?.deck?.id ?? ''}）`;
+    }
+    if (operation.taskType === 'quiz') {
+      return `测验任务点「${taskPoint.title}」（任务点 id: ${taskPoint.id}，测验 id: ${outcome.result?.quiz?.id ?? ''}）`;
+    }
+    return `任务点「${taskPoint.title}」（id: ${taskPoint.id}）`;
+  }
+  if (operation.type === 'card.createMany') {
+    const deck = outcome.result?.deck?.title || '未知牌组';
+    const added = outcome.result?.cards?.length ?? 0;
+    const skipped = outcome.result?.skipped ?? 0;
+    return `牌组「${deck}」新增 ${added} 张卡片` + (skipped ? `，跳过 ${skipped} 张重复卡片` : '');
+  }
+  if (operation.type === 'quiz.createMany') {
+    const title = outcome.result?.quiz?.title || '未知测验';
+    const questions = outcome.result?.questions ?? [];
+    const counts = { single: 0, multiple: 0, boolean: 0 };
+    for (const question of questions) counts[question.type] += 1;
+    const labels: Array<[keyof typeof counts, string]> = [['single', '单选'], ['multiple', '多选'], ['boolean', '判断']];
+    const types = labels.filter(([key]) => counts[key] > 0).map(([key, label]) => `${label} ${counts[key]} 道`);
+    return `测验「${title}」新增 ${questions.length} 道题` + (types.length ? `（${types.join('、')}）` : '');
   }
   return '';
 }
@@ -953,7 +1185,8 @@ function summarizeOperation(
       message: label + '失败：' + (outcome.error || '未知错误'),
     };
   }
-  const recordId = outcome.result?.chapter?.id ?? outcome.result?.taskPoint?.id ?? null;
+  const recordId = outcome.result?.chapter?.id ?? outcome.result?.taskPoint?.id
+    ?? outcome.result?.deck?.id ?? outcome.result?.quiz?.id ?? null;
   const detail = describeOutcome(operation, outcome);
   const warning = outcome.warnings?.[0];
   return {
@@ -1065,7 +1298,7 @@ async function executeBatch(
       continue;
     }
     const targetSourceId = operation.type === 'taskPoint.create'
-      ? operation.material.sourceId
+      ? operation.material?.sourceId ?? ''
       : '';
     let outcome: AiOperationOutcome;
     if (targetSourceId && unreadable.has(targetSourceId)) {
@@ -1177,7 +1410,7 @@ export async function resumeAssistantBatch(
       if (result.ok && result.recordId && typeof operation?.id === 'string') refs.set(operation.id, result.recordId);
     }
     const raw = suffix.map(({ projectId: _projectId, ...op }) => {
-      for (const field of ['parentId', 'chapterId']) {
+      for (const field of ['parentId', 'chapterId', 'taskPointId']) {
         const id = op[field];
         if (typeof id === 'string' && refs.has(id)) op[field] = refs.get(id);
       }

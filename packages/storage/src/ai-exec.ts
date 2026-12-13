@@ -110,14 +110,97 @@ export function createAiOperationExecutor(
           return { ok: true, result: { chapter: { id: operation.chapterId, title: String(undo[0].before?.title) } }, undo };
         }
         if (operation.type === 'taskPoint.create') {
+          const chapterId = resolveId(refs, operation.chapterId);
+          if (operation.taskType === 'deck') {
+            const created = await actions.saveDeckTask(projectId, { chapter: chapterId, title: operation.title });
+            const [taskAfter] = await undoRows(tx, projectId, 'task_points', 'id', created.taskPointId);
+            const [deckAfter] = await undoRows(tx, projectId, 'decks', 'id', created.deckId);
+            return {
+              ok: true,
+              result: {
+                taskPoint: { id: created.taskPointId, title: operation.title },
+                deck: { id: created.deckId, title: operation.title },
+              },
+              undo: [
+                { table: 'task_points', id: created.taskPointId, before: null, after: taskAfter },
+                { table: 'decks', id: created.deckId, before: null, after: deckAfter },
+              ],
+            };
+          }
+          if (operation.taskType === 'quiz') {
+            const created = await actions.createQuizTask(projectId, chapterId, operation.title);
+            const [taskAfter] = await undoRows(tx, projectId, 'task_points', 'id', created.taskPointId);
+            const [quizAfter] = await undoRows(tx, projectId, 'quizzes', 'id', created.quizId);
+            return {
+              ok: true,
+              result: {
+                taskPoint: { id: created.taskPointId, title: operation.title },
+                quiz: { id: created.quizId, title: operation.title },
+              },
+              undo: [
+                { table: 'task_points', id: created.taskPointId, before: null, after: taskAfter },
+                { table: 'quizzes', id: created.quizId, before: null, after: quizAfter },
+              ],
+            };
+          }
+          if (!operation.material) throw new Error('资料任务点缺少资料范围');
           const id = await actions.saveTask(projectId, {
-            chapter: resolveId(refs, operation.chapterId),
+            chapter: chapterId,
             title: operation.title,
             source: operation.material.sourceId,
             range: materialRange(operation.material),
           });
           const [after] = await undoRows(tx, projectId, 'task_points', 'id', id);
           return { ok: true, result: { taskPoint: { id, title: operation.title } }, undo: [{ table: 'task_points', id, before: null, after }] };
+        }
+        if (operation.type === 'card.createMany') {
+          const taskPointId = resolveId(refs, operation.taskPointId);
+          // 牌组更新时间会随写入变化，先快照，撤销时一并还原。
+          const deckRow = await tx.get<{ id: string }>(
+            'SELECT id FROM decks WHERE project_id=? AND task_point_id=?', [projectId, taskPointId],
+          );
+          const [deckBefore] = deckRow ? await undoRows(tx, projectId, 'decks', 'id', deckRow.id) : [];
+          const created = await actions.createManyCards(projectId, { taskPointId, cards: operation.cards });
+          const undo = [];
+          for (const card of created.cards) {
+            const [after] = await undoRows(tx, projectId, 'cards', 'id', card.id);
+            undo.push({ table: 'cards' as const, id: card.id, before: null, after });
+          }
+          if (deckBefore) {
+            const [deckAfter] = await undoRows(tx, projectId, 'decks', 'id', created.deck.id);
+            undo.push({ table: 'decks' as const, id: created.deck.id, before: deckBefore, after: deckAfter });
+          }
+          return {
+            ok: true,
+            result: {
+              deck: { id: created.deck.id, title: created.deck.title },
+              cards: created.cards,
+              skipped: created.skipped,
+            },
+            undo,
+          };
+        }
+        if (operation.type === 'quiz.createMany') {
+          const taskPointId = resolveId(refs, operation.taskPointId);
+          const quizRow = await tx.get<{ id: string }>(
+            'SELECT id FROM quizzes WHERE project_id=? AND task_point_id=?', [projectId, taskPointId],
+          );
+          const [quizBefore] = quizRow ? await undoRows(tx, projectId, 'quizzes', 'id', quizRow.id) : [];
+          const created = await actions.createManyQuestions(projectId, { taskPointId, questions: operation.questions });
+          const undo = [];
+          for (const question of created.questions) {
+            const [after] = await undoRows(tx, projectId, 'quiz_questions', 'id', question.id);
+            undo.push({ table: 'quiz_questions' as const, id: question.id, before: null, after });
+          }
+          if (quizBefore) {
+            const [quizAfter] = await undoRows(tx, projectId, 'quizzes', 'id', created.quiz.id);
+            undo.push({ table: 'quizzes' as const, id: created.quiz.id, before: quizBefore, after: quizAfter });
+          }
+          return {
+            ok: true,
+            result: { quiz: created.quiz, questions: created.questions },
+            undo,
+          };
         }
         return { ok: false, code: 'UNSUPPORTED_OPERATION', error: '当前环境不支持这个项目操作' };
       }, transaction);

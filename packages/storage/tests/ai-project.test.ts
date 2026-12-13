@@ -13,6 +13,7 @@ import {
   normalizeMaterial,
   outlineGenerationPrompt,
   parseAssistantReply,
+  PROJECT_ASSISTANT_OPERATION_TYPES,
   projectContext,
   runAssistantTurn,
   SAFE_ASSISTANT_OPERATION_TYPES,
@@ -770,6 +771,343 @@ test('真实 Turso 上多轮循环：修复 JSON、读取资料、写入目录�
     assert.equal(messages[1].operations.length, 1);
     assert.equal(messages[2].operations.length, 2);
     assert.equal(messages[3].text, '目录已生成');
+  } finally {
+    await db.close?.();
+  }
+});
+
+test('AI 可创建牌组/测验任务点并在同批批量写入卡片与三类题目', () => {
+  const state: AiProjectState = {
+    ...fixtureState(),
+    taskPoints: [
+      { id: 'tp-deck', chapterId: 'c1', title: '核心词牌组', taskType: 'deck', sourceId: null, completed: false },
+      { id: 'tp-quiz', chapterId: 'c1', title: '章节测验', taskType: 'quiz', sourceId: null, completed: false },
+      { id: 'tp-mat', chapterId: 'c1', title: '阅读任务', taskType: 'material', sourceId: 's-pdf', completed: false },
+    ],
+  };
+  const validQuestion = {
+    type: 'single',
+    prompt: '行列式是什么？',
+    options: ['按一定顺序排列的数表', '一组方程'],
+    answer: [0],
+    explanation: '行列式的定义。',
+  };
+  const operations = validateAssistantOperations(
+    [
+      { type: 'taskPoint.create', id: 'tp-new-deck', chapterId: 'c1', title: '新牌组', taskType: 'deck' },
+      {
+        type: 'card.createMany',
+        taskPointId: 'tp-new-deck',
+        cards: [
+          { front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' },
+          { front: ' 互换两行呢？ ', back: '变号', basis: ' 第 3 页 ' },
+        ],
+      },
+      { type: 'taskPoint.create', id: 'tp-new-quiz', chapterId: 'c1', title: '新测验', taskType: 'quiz' },
+      {
+        type: 'quiz.createMany',
+        taskPointId: 'tp-new-quiz',
+        questions: [
+          validQuestion,
+          {
+            type: 'multiple',
+            prompt: '哪些是行列式性质？',
+            options: ['互换两行变号', '转置不变', '每行同乘常数行列式不变'],
+            answer: [1, 0],
+            explanation: '前两项正确。',
+          },
+          { type: 'boolean', prompt: '行列式互换两行会变号。', answer: true, explanation: '互换两行时行列式变号。' },
+        ],
+      },
+      {
+        type: 'card.createMany',
+        taskPointId: 'tp-deck',
+        cards: [{ front: '已有牌组卡', back: '答案', basis: '第一章' }],
+      },
+    ],
+    { state, projectId: 'p1', allowedTypes: PROJECT_ASSISTANT_OPERATION_TYPES },
+  );
+  assert.equal(operations.length, 5);
+  const createdDeck = operations[0] as { taskType: string; material?: unknown };
+  assert.equal(createdDeck.taskType, 'deck');
+  assert.equal('material' in createdDeck, false);
+  const cardsOp = operations[1] as { cards: Array<{ front: string; basis: string }> };
+  assert.deepEqual(cardsOp.cards[1], { front: '互换两行呢？', back: '变号', basis: '第 3 页' });
+  const questionsOp = operations[3] as {
+    questions: Array<{ type: string; options: string[]; answer: number[] }>;
+  };
+  assert.deepEqual(questionsOp.questions[1].answer, [0, 1]);
+  assert.deepEqual(questionsOp.questions[2], {
+    type: 'boolean',
+    prompt: '行列式互换两行会变号。',
+    options: ['正确', '错误'],
+    answer: [0],
+    explanation: '互换两行时行列式变号。',
+  });
+
+  // 牌组/测验任务点不能带资料范围，资料任务点必须给 material。
+  assert.throws(
+    () => validateAssistantOperations(
+      [{
+        type: 'taskPoint.create', chapterId: 'c1', title: 'x', taskType: 'deck',
+        material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 1 } },
+      }],
+      { state, projectId: 'p1' },
+    ),
+    /牌组任务点不需要资料范围/,
+  );
+  assert.throws(
+    () => validateAssistantOperations(
+      [{ type: 'taskPoint.create', chapterId: 'c1', title: 'x' }],
+      { state, projectId: 'p1' },
+    ),
+    /资料任务点需要 material/,
+  );
+  assert.throws(
+    () => validateAssistantOperations(
+      [{ type: 'taskPoint.create', chapterId: 'c1', title: 'x', taskType: 'essay' }],
+      { state, projectId: 'p1' },
+    ),
+    /taskType 只能是/,
+  );
+});
+
+test('批量卡片与题目逐项校验，任一项非法整批拒绝', () => {
+  const state: AiProjectState = {
+    ...fixtureState(),
+    taskPoints: [
+      { id: 'tp-deck', chapterId: 'c1', title: '核心词牌组', taskType: 'deck', sourceId: null, completed: false },
+      { id: 'tp-quiz', chapterId: 'c1', title: '章节测验', taskType: 'quiz', sourceId: null, completed: false },
+      { id: 'tp-mat', chapterId: 'c1', title: '阅读任务', taskType: 'material', sourceId: 's-pdf', completed: false },
+    ],
+  };
+  const allowed = { state, projectId: 'p1', allowedTypes: PROJECT_ASSISTANT_OPERATION_TYPES };
+  const card = { front: '一', back: '二', basis: '第 1 页' };
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck' }], allowed), /缺少字段|cards/);
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [] }], allowed), /卡片/);
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-mat', cards: [card] }], allowed), /牌组/);
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'missing', cards: [card] }], allowed), /找不到/);
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [{ front: '一', back: '二' }] }], allowed), /依据/);
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [{ ...card, front: ' ' }] }], allowed), /正面/);
+  assert.throws(() => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [{ ...card, hint: '多余' }] }], allowed), /不支持的字段/);
+  assert.throws(
+    () => validateAssistantOperations(
+      [{ type: 'card.createMany', taskPointId: 'tp-deck', cards: Array.from({ length: 51 }, () => card) }],
+      allowed,
+    ),
+    /最多/,
+  );
+
+  const question = {
+    type: 'single',
+    prompt: '题干？',
+    options: ['甲', '乙'],
+    answer: [0],
+    explanation: '解析。',
+  };
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz' }], allowed), /缺少字段|questions/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [] }], allowed), /题目/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-mat', questions: [question] }], allowed), /测验/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'missing', questions: [question] }], allowed), /找不到/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, prompt: '' }] }], allowed), /题干/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, options: ['甲'] }] }], allowed), /选项/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, answer: [] }] }], allowed), /答案|正确/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, answer: [0, 1] }] }], allowed), /单选|唯一/);
+  assert.throws(
+    () => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, type: 'multiple' }] }], allowed),
+    /至少两个|多选/,
+  );
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, explanation: ' ' }] }], allowed), /解析/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, type: 'essay' }] }], allowed), /题型/);
+  assert.throws(() => validateAssistantOperations([{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: [{ ...question, hint: '多余' }] }], allowed), /不支持的字段/);
+  assert.throws(
+    () => validateAssistantOperations(
+      [{ type: 'quiz.createMany', taskPointId: 'tp-quiz', questions: Array.from({ length: 21 }, () => question) }],
+      allowed,
+    ),
+    /最多/,
+  );
+
+  // 默认安全操作集合不开放批量生成，项目助手集合开放且提示词列出。
+  assert.throws(
+    () => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [card] }], { state, projectId: 'p1' }),
+    /这个对话不允许/,
+  );
+  const prompt = assistantSystemPrompt(projectContext(state), { operations: PROJECT_ASSISTANT_OPERATION_TYPES });
+  assert.match(prompt, /card\.createMany/);
+  assert.match(prompt, /quiz\.createMany/);
+  assert.match(prompt, /basis/);
+});
+
+test('真实 Turso：AI 批量生成卡片去重、写入三类题目，生成内容可复习与作答', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  try {
+    const repo = createProjectRepository(db);
+    await repo.migrate();
+    const project = await repo.createProject({ title: '代数' });
+    const chapterId = await repo.chapter(project.id, '第一章');
+    const state = buildAiProjectState(project, await repo.workspace(project.id));
+    const operations = validateAssistantOperations(
+      [
+        { type: 'taskPoint.create', id: 'tp-d', chapterId, title: '行列式牌组', taskType: 'deck' },
+        {
+          type: 'card.createMany',
+          taskPointId: 'tp-d',
+          cards: [
+            { front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' },
+            { front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' },
+            { front: '互换两行会怎样？', back: '符号变为相反数', basis: '第 3 页' },
+          ],
+        },
+        { type: 'taskPoint.create', id: 'tp-q', chapterId, title: '行列式测验', taskType: 'quiz' },
+        {
+          type: 'quiz.createMany',
+          taskPointId: 'tp-q',
+          questions: [
+            { type: 'single', prompt: '行列式是什么？', options: ['数表', '方程'], answer: [0], explanation: '定义。' },
+            { type: 'multiple', prompt: '哪些正确？', options: ['互换变号', '转置不变', '同乘常数不变'], answer: [1, 0], explanation: '前两项。' },
+            { type: 'boolean', prompt: '互换两行会变号。', answer: true, explanation: '会变号。' },
+          ],
+        },
+      ],
+      { state, projectId: project.id, allowedTypes: PROJECT_ASSISTANT_OPERATION_TYPES },
+    );
+    const execute = createAiOperationExecutor(repo, project.id);
+    const refs = new Map<string, string>();
+    const outcomes = [];
+    for (const operation of operations) {
+      const outcome = await execute(operation, refs);
+      assert.equal(outcome.ok, true, outcome.error);
+      outcomes.push(outcome);
+    }
+    assert.equal(outcomes[1].result?.deck?.title, '行列式牌组');
+    assert.equal(outcomes[1].result?.cards?.length, 2);
+    assert.equal(outcomes[1].result?.skipped, 1);
+    assert.equal(outcomes[3].result?.questions?.length, 3);
+
+    const view = await repo.workspace(project.id);
+    assert.equal(view.decks.length, 1);
+    assert.equal(view.cards.length, 2);
+    assert.ok(view.cards.every((card) => card.basis));
+    assert.equal(view.quizzes.length, 1);
+    assert.deepEqual(view.quizzes[0].questions.map((q) => q.type), ['single', 'multiple', 'boolean']);
+    assert.deepEqual(view.quizzes[0].questions[1].answer, [0, 1]);
+    assert.deepEqual(view.quizzes[0].questions[2].options, ['正确', '错误']);
+    assert.deepEqual(view.quizzes[0].questions[2].answer, [0]);
+
+    // 生成的卡片可修正依据并正常复习，全部复习后牌组任务点自动完成。
+    const firstCard = view.cards[0];
+    const edited = await repo.updateCard(project.id, firstCard.id, { basis: '第 2 页（已核对）' });
+    assert.equal(edited.basis, '第 2 页（已核对）');
+    await repo.reviewCard(project.id, firstCard.id, 3);
+    const second = await repo.reviewCard(project.id, view.cards[1].id, 3);
+    assert.ok(second.taskPointCompleted);
+
+    // 生成的题目可正常作答判分。
+    const quiz = view.quizzes[0];
+    const attempt = await repo.submitQuiz(project.id, quiz.id, Object.fromEntries(
+      quiz.questions.map((question) => [question.id, question.answer]),
+    ));
+    assert.equal(attempt.score, 3);
+
+    // 执行层再校验：绕过协议层传入残缺批次时整批拒绝，不留半批内容。
+    const rejectedQuiz = await execute(
+      {
+        type: 'quiz.createMany', projectId: project.id, taskPointId: refs.get('tp-q') as string,
+        questions: [
+          { type: 'single', prompt: '好题？', options: ['甲', '乙'], answer: [0], explanation: '解析。' },
+          { type: 'single', prompt: '坏题？', options: ['甲', '乙'], answer: [0], explanation: '' },
+        ],
+      } as AiOperation,
+      refs,
+    );
+    assert.equal(rejectedQuiz.ok, false);
+    assert.equal((await repo.workspace(project.id)).quizzes[0].questions.length, 3);
+    const rejectedCards = await execute(
+      {
+        type: 'card.createMany', projectId: project.id, taskPointId: refs.get('tp-d') as string,
+        cards: [{ front: '新卡', back: '答案', basis: ' ' }],
+      } as AiOperation,
+      refs,
+    );
+    assert.equal(rejectedCards.ok, false);
+    assert.equal((await repo.workspace(project.id)).cards.length, 2);
+  } finally {
+    await db.close?.();
+  }
+});
+
+test('真实 Turso 多轮循环：AI 一批建牌组/测验并写入，回报计数且可一步撤销', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  try {
+    const repo = createProjectRepository(db);
+    await repo.migrate();
+    const project = await repo.createProject({ title: '代数', permissionMode: 'trust' });
+    const conversationId = (await repo.createConversation(project.id)).id;
+    await repo.appendMessage(project.id, conversationId, { role: 'user', text: '根据第一章生成牌组和测验' });
+    const getState = async () => buildAiProjectState(
+      (await repo.getProject(project.id)) ?? project,
+      await repo.workspace(project.id),
+    );
+    const replies = [
+      openaiReply(JSON.stringify({
+        reply: '生成牌组和测验',
+        operations: [
+          { type: 'chapter.create', id: 'ch-1', title: '第一章' },
+          { type: 'taskPoint.create', id: 'tp-d', chapterId: 'ch-1', title: '行列式牌组', taskType: 'deck' },
+          {
+            type: 'card.createMany',
+            taskPointId: 'tp-d',
+            cards: [{ front: '什么是行列式？', back: '按一定顺序排列的数表', basis: '第 2 页' }],
+          },
+          { type: 'taskPoint.create', id: 'tp-q', chapterId: 'ch-1', title: '行列式测验', taskType: 'quiz' },
+          {
+            type: 'quiz.createMany',
+            taskPointId: 'tp-q',
+            questions: [{ type: 'single', prompt: '行列式是什么？', options: ['数表', '方程'], answer: [0], explanation: '定义。' }],
+          },
+        ],
+      })),
+      openaiReply(JSON.stringify({ reply: '已生成', operations: [] })),
+    ];
+    const requests: { messages: unknown }[] = [];
+    const result = await runAssistantTurn({
+      provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+      transport: async (request) => {
+        requests.push(request.body as { messages: unknown });
+        return replies.shift();
+      },
+      state: await getState(),
+      getState,
+      projectId: project.id,
+      conversationId,
+      history: await repo.listMessages(project.id, conversationId),
+      execute: createAiOperationExecutor(repo, project.id),
+      read: async () => { throw new Error('不应读取'); },
+      record: (input) => repo.appendMessage(project.id, conversationId, input),
+      recordBatch: (mode, plan) => repo.recordAiBatch(project.id, conversationId, mode, plan),
+    });
+    assert.equal(result.status, 'done', result.error);
+    const batch = result.messages[0];
+    assert.match(batch.results[2].message, /新增 1 张卡片/);
+    assert.match(batch.results[4].message, /新增 1 道题（单选 1 道）/);
+    assert.match(JSON.stringify(requests[1].messages), /新增 1 张卡片/);
+
+    const view = await repo.workspace(project.id);
+    assert.equal(view.chapters.length, 1);
+    assert.equal(view.decks.length, 1);
+    assert.equal(view.cards.length, 1);
+    assert.equal(view.quizzes.length, 1);
+    assert.equal(view.quizzes[0].questions.length, 1);
+
+    const undone = await repo.undoAiMessage(project.id, conversationId, batch.id);
+    assert.ok((undone.undoRestored ?? 0) > 0);
+    const cleared = await repo.workspace(project.id);
+    assert.equal(cleared.chapters.length, 0);
+    assert.equal(cleared.tasks.length, 0);
+    assert.equal(cleared.decks.length, 0);
+    assert.equal(cleared.cards.length, 0);
+    assert.equal(cleared.quizzes.length, 0);
   } finally {
     await db.close?.();
   }

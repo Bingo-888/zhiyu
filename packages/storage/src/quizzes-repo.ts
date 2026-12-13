@@ -169,6 +169,53 @@ export function quizOperations(db: SqlDatabase, now: () => number) {
       });
     },
 
+    createManyQuestions(
+      project: string,
+      input: { taskPointId: string; questions: readonly QuizQuestionInput[] },
+    ) {
+      return db.transaction(async tx => {
+        const task = await tx.get<{ task_type: string }>(
+          'SELECT task_type FROM task_points WHERE project_id=? AND id=?', [project, input.taskPointId],
+        );
+        if (!task) throw new StorageError('TASK_POINT_NOT_FOUND', '找不到指定的任务点');
+        if (task.task_type !== 'quiz') {
+          throw new StorageError('INVALID_TASK_POINT_TYPE', '只有测验任务点可以生成题目');
+        }
+        const quiz = await tx.get<QuizRow>(
+          'SELECT * FROM quizzes WHERE project_id=? AND task_point_id=?', [project, input.taskPointId],
+        );
+        if (!quiz) throw new StorageError('QUIZ_NOT_FOUND', '找不到任务点对应的测验');
+        if (!Array.isArray(input.questions) || input.questions.length === 0) {
+          throw new StorageError('INVALID_QUESTIONS', '没有可新增的题目');
+        }
+        // 整批先校验再写入：任一题不合规时事务回滚，不留下半批题目。
+        const questions = input.questions.map((raw) => normalizeQuizQuestion(raw, generateId()));
+        const row = await tx.get<{ count: number; last_order: number }>(
+          'SELECT COUNT(*) AS count, COALESCE(MAX(sort_order), 0) AS last_order FROM quiz_questions WHERE project_id=? AND quiz_id=?',
+          [project, quiz.id],
+        );
+        if (Number(row?.count) + questions.length > 50) {
+          throw new StorageError('QUIZ_FULL', '每个测验最多 50 道题');
+        }
+        const time = now();
+        let order = Number(row?.last_order ?? 0);
+        for (const question of questions) {
+          order += 1;
+          await tx.run(
+            `INSERT INTO quiz_questions (id,project_id,quiz_id,sort_order,question_type,prompt,options_json,answer_json,explanation,created_at,updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+            [question.id, project, quiz.id, order, question.type, question.prompt,
+              JSON.stringify(question.options), JSON.stringify(question.answer), question.explanation, time, time],
+          );
+        }
+        await tx.run('UPDATE quizzes SET updated_at=? WHERE project_id=? AND id=?', [time, project, quiz.id]);
+        return {
+          quiz: { id: quiz.id, taskPointId: quiz.task_point_id, title: quiz.title },
+          questions,
+        };
+      });
+    },
+
     deleteQuizQuestion(project: string, quizId: string, questionId: string) {
       return db.transaction(async tx => {
         await requireQuiz(tx, project, quizId);

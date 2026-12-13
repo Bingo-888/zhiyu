@@ -78,6 +78,19 @@ def tap(label):
     tap_bounds(find(label, control=True)['bounds'])
 
 
+def tap_expect(label, expected, attempts=3):
+    # 模拟器上点击偶尔落在布局动画完成前的旧坐标上：点后短时确认目标出现，
+    # 没有出现就重新定位再点，避免一次未命中的点击让后续查找空等 40 秒。
+    for _ in range(attempts):
+        tap(label)
+        try:
+            find(expected, timeout=6)
+            return
+        except AssertionError:
+            continue
+    find(expected)
+
+
 def write_pdf(path):
     objects = [
         '<< /Type /Catalog /Pages 2 0 R >>',
@@ -164,17 +177,17 @@ try:
     start('暂无项目')
 
     # 1. 新建项目与改名
-    tap('新建项目')
+    tap_expect('新建项目', '项目名称')
     type_into('项目名称', 'ProjectA')
     tap('创建')
     find('ProjectA')
 
-    tap('新建项目')
+    tap_expect('新建项目', '项目名称')
     type_into('项目名称', 'ProjectB')
     tap('创建')
     find('ProjectB')
 
-    tap('重命名 ProjectA')
+    tap_expect('重命名 ProjectA', '项目名称')
     type_into('项目名称', '-v2', append=True)
     tap('保存')
     find('ProjectA-v2')
@@ -186,7 +199,7 @@ try:
     find('ProjectB')
 
     # 3. 二次确认删除项目并校验重启后仍已级联清理
-    tap('删除 ProjectB')
+    tap_expect('删除 ProjectB', '确认删除')
     confirm_attrs = find('确认删除')
     if confirm_attrs.get('enabled') != 'false':
         raise AssertionError('未勾选确认前不应允许删除项目')
@@ -200,7 +213,7 @@ try:
     wait_gone('ProjectB')
 
     # 4. 设置页：外观持久化与本地存储统计
-    tap('设置')
+    tap_expect('设置', '外观')
     find('外观')
     for option in ('WinUI', '深色', '减弱动效'):
         tap(option)
@@ -213,7 +226,7 @@ try:
 
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
-    tap('设置')
+    tap_expect('设置', '外观')
     find('外观')
     for option in ('WinUI', '深色', '减弱动效'):
         find(option, checked=True)

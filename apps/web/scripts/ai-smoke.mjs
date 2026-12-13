@@ -460,6 +460,72 @@ async function main() {
     await chapter('撤销保护父章节').waitFor();
     await chapter('手动子章节').waitFor();
 
+    // AI 批量生成：同批建牌组/测验任务点并写入带依据卡片与题目，生成内容在界面内可编辑、复习与作答。
+    mock.push((request) => JSON.stringify({
+      reply: '生成牌组和测验',
+      operations: [
+        {
+          type: 'taskPoint.create', id: 'tp-ai-deck',
+          chapterId: chapterIdFrom(request, '第一章 特征值'), title: 'AI 特征值牌组', taskType: 'deck',
+        },
+        {
+          type: 'card.createMany',
+          taskPointId: 'tp-ai-deck',
+          cards: [
+            { front: 'AI 生成：什么是特征值？', back: '满足 Ax = λx 的标量 λ', basis: '第 1 页' },
+            { front: 'AI 生成：什么是特征值？', back: '满足 Ax = λx 的标量 λ', basis: '第 1 页' },
+            { front: 'AI 生成：特征向量呢？', back: '非零向量 x', basis: '第 1 页' },
+          ],
+        },
+        {
+          type: 'taskPoint.create', id: 'tp-ai-quiz',
+          chapterId: chapterIdFrom(request, '第一章 特征值'), title: 'AI 特征值测验', taskType: 'quiz',
+        },
+        {
+          type: 'quiz.createMany',
+          taskPointId: 'tp-ai-quiz',
+          questions: [
+            { type: 'single', prompt: 'λ 是什么？', options: ['特征值', '行列式'], answer: [0], explanation: 'λ 是特征值。' },
+            { type: 'boolean', prompt: '特征向量可以为零向量。', answer: false, explanation: '特征向量必须非零。' },
+          ],
+        },
+      ],
+    }));
+    mock.push(JSON.stringify({ reply: '牌组与测验已生成', operations: [] }));
+    await composer.fill('生成特征值牌组和测验');
+    await button('发送').click();
+    await page.getByText('牌组与测验已生成', { exact: true }).waitFor();
+    await page.getByText(/新增 2 张卡片，跳过 1 张重复卡片/).waitFor();
+    await page.getByText(/新增 2 道题（单选 1 道、判断 1 道）/).waitFor();
+
+    await button('更多').click();
+    await button('卡片').click();
+    await page.getByRole('heading', { name: 'AI 特征值牌组', exact: true }).waitFor();
+    await page.getByText('AI 生成：什么是特征值？', { exact: true }).waitFor();
+    await page.getByText('依据：第 1 页', { exact: true }).first().waitFor();
+    await page.getByRole('button', { name: '编辑卡片「AI 生成：什么是特征值？」', exact: true }).click();
+    await page.getByLabel('依据', { exact: true }).fill('第 1 页（已核对）');
+    await button('保存').click();
+    await page.getByText('依据：第 1 页（已核对）', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /复习 2 张/ }).click();
+    await button('显示答案').click();
+    await page.getByRole('button', { name: /^良好/ }).click();
+    await button('显示答案').click();
+    await page.getByRole('button', { name: /^简单/ }).click();
+    await page.getByText('本轮复习完成', { exact: true }).waitFor();
+    await button('返回卡片').click();
+
+    await button('测验').click();
+    await heading('项目测验').waitFor();
+    await page.getByText('AI 特征值测验', { exact: true }).waitFor();
+    await button('开始作答').click();
+    await page.getByLabel('特征值', { exact: true }).check();
+    await page.getByLabel('错误', { exact: true }).check();
+    await button('提交答案').click();
+    await heading('总分：2 / 2').waitFor();
+    await button('返回测验').click();
+    await heading('项目测验').waitFor();
+
     // 阅读器将原文置入所属项目的草稿，用户发送之前不发起模型请求。
     await button('关闭 AI 助手').click();
     await button('更多').click();
