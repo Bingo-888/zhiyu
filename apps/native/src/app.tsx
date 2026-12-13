@@ -19,6 +19,7 @@ import {
 import {
   applyReaderPrefPatch,
   validateProjectTitle,
+  type AiSettings,
   type Project,
   type ProjectRepository,
   type ReaderPrefPatch,
@@ -28,6 +29,7 @@ import {
 import NativeAppearance from '../specs/NativeZhiyuAppearance';
 import NativeZhiyuReader from '../specs/NativeZhiyuReader';
 import { Insets } from './insets';
+import { AssistantPanel } from './assistant-panel';
 import { Center } from './workspace';
 import { ProjectsSection, type ProjectDialogState } from './projects-section';
 import { SettingsSection } from './settings-section';
@@ -50,6 +52,7 @@ export function App() {
   const [active,open]=useState<Project>();
   const [reader, showReader] = useState<React.ReactElement>();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [readerPreferences, setReaderPreferences] = useState<ReaderPreferencesStore | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
   const [projectMessage, setProjectMessage] = useState('');
@@ -58,11 +61,14 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<ProjectDialogState>({ kind: 'closed' });
   const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [refreshToken, setRefreshToken] = useState(0);
 
   const opacity = useRef(new Animated.Value(1)).current;
   const systemTheme = useSystemTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 600;
+  const assistantSidebar = width >= 900;
   const theme = appearance.theme === 'system' ? systemTheme : appearance.theme;
   const colors = palettes[appearance.style][theme];
   const md3 = appearance.style === 'md3';
@@ -85,14 +91,16 @@ export function App() {
   }, [duration, opacity]);
 
   const refreshData = useCallback(async (targetRepo: ProjectRepository) => {
-    const [nextProjects, nextSummary, nextPrefs] = await Promise.all([
+    const [nextProjects, nextSummary, nextPrefs, nextAi] = await Promise.all([
       targetRepo.listProjects(),
       targetRepo.getStorageSummary(),
       targetRepo.getReaderPreferences(),
+      targetRepo.getAiSettings(),
     ]);
     setProjects(nextProjects);
     setStorageSummary(nextSummary);
     setReaderPreferences(nextPrefs);
+    setAiSettings(nextAi);
     setStorageError('');
   }, []);
 
@@ -125,10 +133,11 @@ export function App() {
     setPage(next);
     if (next === '设置' && repo) {
       setStorageMessage('');
-      void Promise.all([repo.getStorageSummary(), repo.getReaderPreferences()])
-        .then(([summary, prefs]) => {
+      void Promise.all([repo.getStorageSummary(), repo.getReaderPreferences(), repo.getAiSettings()])
+        .then(([summary, prefs, ai]) => {
           setStorageSummary(summary);
           setReaderPreferences(prefs);
+          setAiSettings(ai);
         })
         .catch(() => {});
     }
@@ -281,7 +290,11 @@ export function App() {
         <View style={[styles.fill, wide && styles.horizontal]}>
           {wide && navigation}
           <ScrollView style={styles.fill} contentContainerStyle={[styles.page, wide && styles.widePage]}>
-            <Animated.View style={[styles.content, { opacity }]}>
+            <Animated.View style={[
+              styles.content,
+              { opacity },
+              page === '项目' && active && assistantOpen && assistantSidebar && { maxWidth: 1240 },
+            ]}>
               <View style={styles.pageHeader}>
                 <Text accessibilityRole="header" style={[styles.title, ink]}>{page}</Text>
                 {page === '项目' && !active && repo && (
@@ -309,20 +322,37 @@ export function App() {
 
               {page === '项目' ? (
                 active && repo ? (
-                  <Center
-                    project={active}
-                    repo={repo}
-                    colors={colors}
-                    appearance={{
-                      style: appearance.style,
-                      theme,
-                      reducedMotion: appearance.motion === 'reduced' || systemReduced,
-                    }}
-                    readerPreferences={readerPreferences}
-                    onPreferencesSynced={setReaderPreferences}
-                    showReader={showReader}
-                    back={() => { open(undefined); void refreshData(repo); }}
-                  />
+                  <View style={assistantOpen && assistantSidebar ? styles.assistantLayout : undefined}>
+                    <View style={styles.assistantMain}>
+                      <Center
+                        project={active}
+                        repo={repo}
+                        colors={colors}
+                        appearance={{
+                          style: appearance.style,
+                          theme,
+                          reducedMotion: appearance.motion === 'reduced' || systemReduced,
+                        }}
+                        readerPreferences={readerPreferences}
+                        onPreferencesSynced={setReaderPreferences}
+                        showReader={showReader}
+                        back={() => { setAssistantOpen(false); open(undefined); void refreshData(repo); }}
+                        assistantOpen={assistantOpen}
+                        onToggleAssistant={() => setAssistantOpen((current) => !current)}
+                        refreshToken={refreshToken}
+                      />
+                    </View>
+                    {assistantOpen && assistantSidebar && (
+                      <AssistantPanel
+                        project={active}
+                        repo={repo}
+                        colors={colors}
+                        variant="sidebar"
+                        close={() => setAssistantOpen(false)}
+                        onChanged={() => setRefreshToken((current) => current + 1)}
+                      />
+                    )}
+                  </View>
                 ) : <ProjectsSection onOpen={open}
                   ready={storageReady}
                   repo={repo}
@@ -345,6 +375,7 @@ export function App() {
                   appearance={appearance}
                   saveError={saveError}
                   repo={repo}
+                  aiSettings={aiSettings}
                   readerPreferences={readerPreferences}
                   reducedMotion={appearance.motion === 'reduced' || systemReduced}
                   storageSummary={storageSummary}
@@ -358,6 +389,7 @@ export function App() {
                   controlRadius={controlRadius}
                   onUpdateAppearance={update}
                   onUpdateReaderPreferences={(patch) => void updateReaderPreferences(patch)}
+                  onAiSettingsSaved={setAiSettings}
                   onRefreshStorage={() => {
                     if (repo) void refreshData(repo);
                   }}
@@ -371,6 +403,16 @@ export function App() {
         </View>
       </Insets>
       {reader}
+      {page === '项目' && active && repo && assistantOpen && !assistantSidebar && (
+        <AssistantPanel
+          project={active}
+          repo={repo}
+          colors={colors}
+          variant="modal"
+          close={() => setAssistantOpen(false)}
+          onChanged={() => setRefreshToken((current) => current + 1)}
+        />
+      )}
     </View>
   );
 }

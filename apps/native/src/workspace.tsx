@@ -42,6 +42,9 @@ export function Center({
   onPreferencesSynced,
   back,
   showReader,
+  assistantOpen,
+  onToggleAssistant,
+  refreshToken,
 }: {
   repo: ProjectRepository;
   project: Project;
@@ -51,6 +54,9 @@ export function Center({
   onPreferencesSynced: (store: ReaderPreferencesStore) => void;
   back: () => void;
   showReader: (reader?: React.ReactElement) => void;
+  assistantOpen: boolean;
+  onToggleAssistant: () => void;
+  refreshToken: number;
 }) {
   const [tab, go] = useState('首页');
   const [name, rename] = useState(project.title);
@@ -125,7 +131,7 @@ export function Center({
   }, [id, repo]);
   useEffect(() => {
     void run();
-  }, [run]);
+  }, [run, refreshToken]);
   function open(task: boolean, key?: string, preferredType?: 'quiz') {
     const c = data?.chapters.find((x) => x.id === key);
     const t = data?.tasks.find((x) => x.id === key);
@@ -204,6 +210,7 @@ export function Center({
           <View style={row}>
             {button('返回项目', back)}
             {button('项目设置', () => go('项目设置'))}
+            {button('AI 助手', onToggleAssistant, assistantOpen)}
           </View>
           <Text accessibilityRole="header" style={[ink, { fontSize: 22 }]}>
             {name}

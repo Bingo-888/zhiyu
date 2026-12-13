@@ -1,57 +1,10 @@
 import { mount } from './core.js';
+import { createRangeFile } from './range-file.js';
 
 const source = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 const bridge = window.ReactNativeWebView ?? window.chrome.webview;
 const send = (data) => bridge.postMessage(JSON.stringify(data));
-const size = source.size;
-const chunk = 512 * 1024;
-let cached;
-
-async function read(offset, limit) {
-  const windows = Boolean(window.chrome?.webview);
-  const origin = windows ? 'https://sources.invalid' : '';
-  // Android's WebView may seek a second time on an already sliced Range stream.
-  const header = windows ? 'Range' : 'X-Zhiyu-Range';
-  const response = await fetch(origin + '/sources/' + source.id, {
-    headers: { [header]: 'bytes=' + offset + '-' + (limit - 1) },
-  }).catch(() => {
-    throw Error('无法请求资料片段 ' + offset);
-  });
-  if (response.status !== (windows ? 206 : 200)) throw Error('无法读取资料片段');
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length !== limit - offset) throw Error('资料片段不完整');
-  return bytes;
-}
-
-const file = {
-  size,
-  name: source.filename,
-  type: '',
-  slice(start = 0, end = size) {
-    start = Math.max(0, start < 0 ? size + start : start);
-    end = Math.min(size, end < 0 ? size + end : end);
-    return {
-      async arrayBuffer() {
-        const result = new Uint8Array(Math.max(0, end - start));
-        // Reuse adjacent PalmDOC records during the MOBI index scan.
-        for (let offset = start; offset < end;) {
-          const base = Math.floor(offset / chunk) * chunk;
-          if (cached?.base !== base) cached = { base, bytes: read(base, Math.min(size, base + chunk)) };
-          const bytes = await cached.bytes;
-          const limit = Math.min(end, base + chunk);
-          result.set(bytes.subarray(offset - base, limit - base), offset - start);
-          offset = limit;
-        }
-        return result.buffer;
-      },
-    };
-  },
-  // zip.js uses this for small archives whose directory fits in the first chunk.
-  arrayBuffer() {
-    if (size > chunk) throw Error('资料需分段读取');
-    return this.slice().arrayBuffer();
-  },
-};
+const file = createRangeFile(source);
 
 let seq = 0;
 const pending = new Map();
@@ -78,6 +31,7 @@ const controller = mount(document.querySelector('#reader'), file, source, {
   onSaveAnnotation: (input) => invokeHost('saveAnnotation', { input }),
   onDeleteAnnotation: (id) => invokeHost('deleteAnnotation', { id }),
   onSavePreferences: (patch) => invokeHost('savePreferences', { patch }),
+  onSubtitles: (cues) => invokeHost('saveSubtitles', { cues }),
 });
 
 function handleHostMessage(raw) {

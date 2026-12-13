@@ -10,9 +10,11 @@ import {
   type AnnotationInput,
   type Project,
   type ProjectRepository,
+  type SubtitleCue,
   type VideoPlaylistItem,
   type Workspace,
 } from '@zhiyu/storage';
+import { AssistantPanel } from './assistant-panel';
 import { CardsSection } from './cards-section';
 import { QuizSession, QuizzesSection } from './quizzes-section';
 import { ReviewSection } from './review-section';
@@ -98,6 +100,11 @@ function Reader({
             writes = p.then(() => undefined, () => undefined);
             return p;
           },
+          onSubtitles: (cues: readonly SubtitleCue[]) => {
+            const p = writes.then(() => repo.saveSourceSubtitles(project, source.id, cues));
+            writes = p.then(() => undefined, () => undefined);
+            return p;
+          },
           onSavePreferences: (patch: ReaderPrefPatch) => {
             const p = writes.then(async () => {
               const saved = await applyReaderPrefPatch(repo, patch);
@@ -150,6 +157,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
   const [taskKind, setTaskKind] = useState<TaskKind>('material');
   const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
   const [quizId, setQuizId] = useState('');
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const id = project.id;
   async function run(action?: (repo: ProjectRepository) => Promise<unknown>, onError: (message: string) => void = fail) {
     try {
@@ -197,6 +205,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
     ? point.task_type
     : point ? 'material' : taskKind === 'material' && !data?.sources.length ? 'deck' : taskKind;
   const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
+  const assistantVisible = assistantOpen && tab !== '复习' && tab !== '作答';
   function openQuiz(id: string) {
     setQuizId(id);
     go('作答');
@@ -278,6 +287,9 @@ export function Center({ project, back }: { project: Project; back: () => void }
           <div className="bar">
             <button onClick={back}>返回项目</button>
             <h1>{name}</h1>
+            <button aria-label="AI 助手" aria-pressed={assistantOpen} onClick={() => setAssistantOpen((open) => !open)}>
+              AI 助手
+            </button>
             <button onClick={() => go('项目设置')}>项目设置</button>
           </div>
           <nav className="bar">
@@ -295,7 +307,8 @@ export function Center({ project, back }: { project: Project; back: () => void }
         </p>
       )}
       {data && (
-        <>
+        <div className={assistantVisible ? 'assistant-layout' : undefined}>
+          <div className="assistant-main">
           {tab === '首页' && (
             <article className="surface">
               <h2>
@@ -593,7 +606,16 @@ export function Center({ project, back }: { project: Project; back: () => void }
               ))}
             </>
           )}
-        </>
+          </div>
+          {assistantVisible && (
+            <AssistantPanel
+              project={project}
+              workspace={data}
+              onClose={() => setAssistantOpen(false)}
+              onChanged={() => void run()}
+            />
+          )}
+        </div>
       )}
     </section>
   );

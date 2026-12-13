@@ -168,6 +168,11 @@ export const DEFAULT_MIGRATIONS: readonly Migration[] = [
       'ALTER TABLE cards ADD COLUMN tags_json TEXT',
     ],
   },
+  {
+    version: 3,
+    name: 'add_source_subtitles',
+    statements: ['ALTER TABLE sources ADD COLUMN subtitles_json TEXT'],
+  },
 ];
 
 /**

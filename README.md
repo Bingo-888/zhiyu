@@ -45,6 +45,14 @@ Web 直接读取 OPFS 文件。原生构建会运行 `scripts/build-reader.mjs`�
 
 运行 `pnpm --filter @zhiyu/web dev --port 3219` 后，在另一终端执行 `node scripts/workspace-smoke.mjs`。默认使用 Edge，可通过 `ZHIYU_URL` 和 `ZHIYU_BROWSER_CHANNEL` 指定本地服务地址与浏览器通道。
 
+### AI 模型与项目助手
+
+在「设置 → AI 模型」添加 OpenAI 兼容、Anthropic 或 Google 入口，填写基础地址、模型与密钥。地址只接受 HTTPS，本机服务可使用 HTTP 回环地址；Web 默认经同源 `/api/ai-proxy` 转发（服务端重复校验目标且不跟随重定向），也可切换为浏览器直连，Android 与 Windows 始终直接请求。
+
+在项目内点击「AI 助手」打开右侧栏或窄屏全屏面板，可新建、切换、改名、删除对话。勾选资料后点击「按资料生成目录」，模型先通过 `source.read` 读取 PDF 页码、电子书章节/CFI 或已导入的视频字幕，再创建最多三级的章节与资料任务点；没有文字层或字幕的资料会被跳过，同一轮不能为它创建任务点。模型返回的 JSON 与项目操作先做不写入的校验，非法 JSON 会要求修复一次，超出单轮操作上限会要求分批，执行结果回填后继续下一轮。
+
+启动 Web 生产服务后可运行 `ZHIYU_BROWSER_CHANNEL=chromium node apps/web/scripts/ai-smoke.mjs`：脚本启动进程内 Mock OpenAI 服务，覆盖多厂商设置、受控代理与直连、对话持久化、资料分块读取、非法 JSON 修复与按资料生成目录。代理路由的安全拒绝行为另有 `node --test tests/ai-proxy.test.js` 覆盖。
+
 ## 0.5.2 旧版开发与打包
 
 - **基础：Node.js 24 & npm**

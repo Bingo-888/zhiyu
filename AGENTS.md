@@ -2,6 +2,12 @@
 
 The 0.6.0 branch adds a pnpm hoisted workspace with Next.js (`apps/web`), shared React Native Android/Windows (`apps/native`), and framework-independent appearance settings (`packages/appearance`). Use Node 24 and the pnpm version pinned in `package.json`. `pnpm typecheck` runs `tsrs` across the workspace, and `pnpm build:web`, `pnpm build:android`, and `pnpm build:windows` run that gate before bundling. `pnpm test` still runs the 0.5.2 regression suite. See `README.md` for SDK versions and native output paths, and `.github/workflows/build.yml` for the three production smoke jobs.
 
+## 0.6.0 AI integration
+
+- `packages/storage` owns the shared AI logic: `ai-settings.ts` (provider kinds, endpoint whitelist, per-vendor request/response mapping), `conversations.ts` (conversation/message model), `source-reading.ts` (read ranges and 6000-char chunking), `ai-project.ts` (JSON reply parsing, same-batch chapter depth/cycle checks, prompts, multi-round loop), `ai-exec.ts` (workspace snapshot and operation executor). AI settings and conversations go through `repository.ts` (`getAiSettings`/`saveAiSettings`, `listConversations`/`createConversation`/`renameConversation`/`deleteConversation`, `listMessages`/`appendMessage`); migration v3 adds `sources.subtitles_json` for video subtitles read by the AI.
+- Web `/api/ai-proxy` forwards only HTTPS or loopback HTTP targets, whitelists request headers, caps body size and never follows redirects; the settings page manages providers and switches proxy/direct mode; the assistant panel lives in `apps/web/app/assistant-panel.tsx` and source text extraction in `apps/web/app/lib/source-text.ts` (pdf.js for PDF, Foliate for ebooks, persisted subtitles for video). The Mock OpenAI end-to-end script is `apps/web/scripts/ai-smoke.mjs`.
+- Native settings and the project assistant call providers directly; video subtitles are persisted through the `onSubtitles` hook in `reader/core.js` and `reader-bridge.ts`, while PDF/ebook text is extracted through the hidden reader page in `reader/extract.js`.
+
 ## 0.5.2 migration reference
 
 知屿 (Zhiyu) is an offline-first, project-based study app: project-local video/PDF/EPUB/MOBI sources, an AI-generated outline of chapters and task points, FSRS flashcards, quizzes, Anki exchange, and user-supplied AI APIs. One vanilla-JS SPA (`src/`, Vite) shipped three ways: Electron/Windows (`desktop/`, CJS), Capacitor/Android (`android/`), and a plain browser for development. Product/docs are Chinese; see `README.md` and `docs/implementation.md` (module → acceptance map).

@@ -1,3 +1,10 @@
+## 0.6.0（进行中）
+
+- AI 接入：设置页支持 OpenAI 兼容、Anthropic、Google 多入口的增删改测，地址仅接受 HTTPS 或本机回环 HTTP；Web 新增同源 `/api/ai-proxy`（目标校验、请求头白名单、正文上限、不跟随重定向）并可切换浏览器直连；Android 与 Windows 直接请求。
+- 项目 AI 助手：项目内右侧栏或窄屏全屏面板，支持对话新建、切换、改名、删除；模型返回的 JSON 项目操作先做不写入校验（含同批章节深度与成环），非法 JSON 修复一次、超出单轮上限提示分批，执行结果回填后继续直至完成。
+- 按资料生成目录：通过 `source.read` 按 PDF 页码、电子书章节/CFI、视频时间段读取，长资料按 6000 字分块并回填 `nextOffset`；没有文字层或字幕的资料明确跳过，同一轮禁止为它创建任务点。
+- 数据与验收：迁移 v3 增加 `sources.subtitles_json` 保存视频字幕；AI 设置、对话与消息持久化在本地 Turso；真实 Turso 集成测试与 Mock OpenAI Web E2E 覆盖设置、代理、分块读取、非法 JSON 修复与目录生成。
+
 ## 0.5.2
 
 0.5.2 在零新增运行时动画依赖且兼容 Chrome 107 WebView 的前提下，全面升级双平台动效体系与交互连续性（详见 `docs/adr/0007-motion-architecture-and-shell-reuse.md` 与 `docs/ui.md`）：

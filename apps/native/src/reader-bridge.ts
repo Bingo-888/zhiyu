@@ -156,6 +156,18 @@ export function createReaderMessageHandler(options: {
           ok: false,
           error: err instanceof Error ? err.message : '保存阅读偏好失败',
         }));
+      return;
+    }
+
+    if (type === 'saveSubtitles') {
+      void enqueue(() => repo.saveSourceSubtitles(project, source.id, message.cues))
+        .then(() => sendToReader({ type: 'response', requestId, ok: true }))
+        .catch((err) => sendToReader({
+          type: 'response',
+          requestId,
+          ok: false,
+          error: err instanceof Error ? err.message : '保存字幕失败',
+        }));
     }
   }
 

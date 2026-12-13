@@ -6,6 +6,7 @@ import {
   type Appearance,
 } from '@zhiyu/appearance';
 import {
+  type AiSettings,
   formatStorageBytes,
   normalizeReaderStore,
   ORPHAN_CATEGORY_LABELS,
@@ -28,6 +29,7 @@ import {
   type ReaderPreferencesStore,
   type StorageSummary,
 } from '@zhiyu/storage';
+import { AiSettingsSection } from './ai-settings-section';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 
 const READER_THEME_DISPLAY: Record<string, string> = {
@@ -42,6 +44,7 @@ interface SettingsSectionProps {
   appearance: Appearance;
   saveError: boolean;
   repo: ProjectRepository | null;
+  aiSettings: AiSettings | null;
   readerPreferences: ReaderPreferencesStore | null;
   reducedMotion: boolean;
   storageSummary: StorageSummary | null;
@@ -55,6 +58,7 @@ interface SettingsSectionProps {
   controlRadius: { borderRadius: number };
   onUpdateAppearance: (key: keyof Appearance, value: string) => void;
   onUpdateReaderPreferences: (patch: ReaderPrefPatch) => void;
+  onAiSettingsSaved: (settings: AiSettings) => void;
   onRefreshStorage: () => void;
   onSetCleanupDialogOpen: (open: boolean) => void;
   onConfirmCleanup: () => void;
@@ -64,6 +68,7 @@ export function SettingsSection({
   appearance,
   saveError,
   repo,
+  aiSettings,
   readerPreferences,
   reducedMotion,
   storageSummary,
@@ -77,6 +82,7 @@ export function SettingsSection({
   controlRadius,
   onUpdateAppearance,
   onUpdateReaderPreferences,
+  onAiSettingsSaved,
   onRefreshStorage,
   onSetCleanupDialogOpen,
   onConfirmCleanup,
@@ -522,6 +528,17 @@ export function SettingsSection({
             </View>
           </View>
         </View>
+      )}
+
+      {repo && (
+        <AiSettingsSection
+          settings={aiSettings}
+          repo={repo}
+          colors={colors}
+          surface={surface}
+          controlRadius={controlRadius}
+          onSaved={onAiSettingsSaved}
+        />
       )}
 
       {repo && (

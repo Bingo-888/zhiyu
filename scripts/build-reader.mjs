@@ -8,7 +8,17 @@ const outDir = join(root, 'apps/native/reader-dist/reader');
 await build({
   configFile: false,
   root: join(root, 'reader'),
-  build: { outDir, target: 'chrome107', emptyOutDir: true },
+  build: {
+    outDir,
+    target: 'chrome107',
+    emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        index: join(root, 'reader/index.html'),
+        extract: join(root, 'reader/extract.html'),
+      },
+    },
+  },
 });
 for (const part of ['legacy/build/pdf.worker.min.mjs', 'cmaps', 'standard_fonts', 'wasm']) {
   cpSync(join(root, 'node_modules/pdfjs-dist', part), join(outDir, 'pdf-assets', part), { recursive: true });

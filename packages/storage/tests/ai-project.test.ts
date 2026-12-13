@@ -1,0 +1,609 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { connect } from '@tursodatabase/database';
+import {
+  adaptTursoDatabase,
+  assistantSystemPrompt,
+  buildAiProjectState,
+  buildChatMessages,
+  createAiOperationExecutor,
+  createProjectRepository,
+  goalText,
+  materialRange,
+  normalizeMaterial,
+  outlineGenerationPrompt,
+  parseAssistantReply,
+  projectContext,
+  runAssistantTurn,
+  SAFE_ASSISTANT_OPERATION_TYPES,
+  validateAssistantOperations,
+  type AiMessage,
+  type AiOperation,
+  type AiProjectSource,
+  type AiProjectState,
+} from '../dist/index.js';
+
+function pdfSource(overrides: Partial<AiProjectSource> = {}): AiProjectSource {
+  return {
+    id: 's-pdf',
+    title: '教材.pdf',
+    kind: 'pdf',
+    pages: 5,
+    outline: [],
+    chapters: 0,
+    subtitleCues: 0,
+    transcript: '',
+    ...overrides,
+  };
+}
+
+function fixtureState(): AiProjectState {
+  return {
+    project: { id: 'p1', title: '代数' },
+    chapters: [
+      { id: 'c1', title: '第一章', parentId: null },
+      { id: 'c2', title: '1.1', parentId: 'c1' },
+    ],
+    taskPoints: [],
+    sources: [
+      pdfSource(),
+      {
+        id: 's-book',
+        title: '读本.epub',
+        kind: 'book',
+        outline: [{ chapter: '第一章' }, { chapter: '第二章' }, { chapter: '第三章' }],
+        chapters: 3,
+        subtitleCues: 0,
+        transcript: '',
+      },
+      {
+        id: 's-video',
+        title: '课程.mp4',
+        kind: 'video',
+        duration: 60,
+        outline: [],
+        chapters: 0,
+        subtitleCues: 2,
+        transcript: '',
+      },
+    ],
+  };
+}
+
+function openaiReply(content: string) {
+  return { choices: [{ message: { content } }] };
+}
+
+function recordedMessage(
+  seed: number,
+  input: { role: 'user' | 'assistant'; text: string; operations?: unknown[]; results?: unknown[]; error?: string | null },
+): AiMessage {
+  const now = Date.now();
+  return {
+    id: 'm' + seed,
+    projectId: 'p1',
+    conversationId: 'conv',
+    seq: seed,
+    role: input.role,
+    text: input.text,
+    status: 'done',
+    operations: (input.operations ?? []) as Record<string, unknown>[],
+    results: (input.results ?? []) as AiMessage['results'],
+    sourceIds: [],
+    error: input.error ?? null,
+    createdAt: now,
+  };
+}
+
+test('解析模型 JSON 回复时兼容代码块与说明文字，非法输出给出可读错误', () => {
+  assert.deepEqual(parseAssistantReply('{"reply":"好的","operations":[]}'), {
+    reply: '好的',
+    operations: [],
+  });
+  assert.deepEqual(parseAssistantReply('说明：\n```json\n{"reply":"甲","operations":[{"type":"x"}]}\n```'), {
+    reply: '甲',
+    operations: [{ type: 'x' }],
+  });
+  assert.deepEqual(parseAssistantReply('{"operations":[]}'), { reply: '', operations: [] });
+  assert.throws(() => parseAssistantReply('不是 JSON'), /不是合法 JSON/);
+  assert.throws(() => parseAssistantReply('[]'), /不是对象/);
+  assert.throws(() => parseAssistantReply('{"reply":1,"operations":[]}'), /reply/);
+  assert.throws(() => parseAssistantReply('{"reply":"x","operations":{}}'), /operations/);
+  assert.throws(() => parseAssistantReply('{"other":1}'), /既没有回复也没有操作/);
+});
+
+test('校验同批章节深度与临时 id 引用，拒绝未知操作与未选中资料', () => {
+  const state = fixtureState();
+  const operations = validateAssistantOperations(
+    [
+      { type: 'chapter.create', id: 'ch-1', title: '第二章' },
+      { type: 'chapter.create', id: 'ch-2', title: '2.1', parentId: 'ch-1' },
+      {
+        type: 'taskPoint.create',
+        id: 'tp-1',
+        chapterId: 'ch-2',
+        title: '阅读第 1–2 页',
+        taskType: 'material',
+        material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+      },
+    ],
+    { state, projectId: 'p1' },
+  );
+  assert.equal(operations.length, 3);
+  assert.equal((operations[0] as { projectId: string }).projectId, 'p1');
+  assert.deepEqual((operations[2] as { material: unknown }).material, {
+    sourceId: 's-pdf',
+    locator: { kind: 'pages', start: 1, end: 2 },
+  });
+
+  assert.throws(
+    () =>
+      validateAssistantOperations(
+        [
+          { type: 'chapter.create', id: 'ch-1', title: '第二章' },
+          { type: 'chapter.create', id: 'ch-2', title: '2.1', parentId: 'ch-1' },
+          { type: 'chapter.create', id: 'ch-3', title: '2.1.1', parentId: 'ch-2' },
+          { type: 'chapter.create', id: 'ch-4', title: '四级', parentId: 'ch-3' },
+        ],
+        { state, projectId: 'p1' },
+      ),
+    /最多三级/,
+  );
+
+  assert.throws(
+    () => validateAssistantOperations([{ type: 'chapter.create', title: 'x', parentId: 'missing' }], { state, projectId: 'p1' }),
+    /找不到父章节/,
+  );
+  assert.throws(
+    () => validateAssistantOperations([{ type: 'chapter.create', title: 'x', extra: 1 }], { state, projectId: 'p1' }),
+    /不支持的字段/,
+  );
+  assert.throws(
+    () =>
+      validateAssistantOperations(
+        [
+          {
+            type: 'taskPoint.create',
+            chapterId: 'c1',
+            title: 'x',
+            material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+          },
+        ],
+        { state, projectId: 'p1', sourceIds: ['s-book'] },
+      ),
+    /未选中的资料/,
+  );
+  assert.throws(
+    () =>
+      validateAssistantOperations(
+        [
+          {
+            type: 'taskPoint.create',
+            chapterId: 'c1',
+            title: 'x',
+            material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+          },
+        ],
+        { state, projectId: 'p1', blockedSourceIds: ['s-pdf'] },
+      ),
+    /没有可读文本/,
+  );
+
+  const nine = Array.from({ length: 9 }, (_, index) => ({ type: 'chapter.create', title: 'c' + index }));
+  assert.throws(() => validateAssistantOperations(nine, { state, projectId: 'p1' }), /分批/);
+});
+
+test('chapter.update 校验同批成环与移动后超深，默认安全操作集合不开放', () => {
+  const state: AiProjectState = {
+    project: { id: 'p1', title: '代数' },
+    chapters: [
+      { id: 'c1', title: '一', parentId: null },
+      { id: 'c2', title: '1.1', parentId: 'c1' },
+      { id: 'c3', title: '1.1.1', parentId: 'c2' },
+      { id: 'c4', title: '二', parentId: null },
+    ],
+    taskPoints: [],
+    sources: [],
+  };
+  assert.throws(
+    () => validateAssistantOperations([{ type: 'chapter.update', chapterId: 'c1', parentId: 'c2' }], { state, projectId: 'p1' }),
+    /这个对话不允许/,
+  );
+  const allowed = [...SAFE_ASSISTANT_OPERATION_TYPES, 'chapter.update'] as const;
+  assert.throws(
+    () =>
+      validateAssistantOperations([{ type: 'chapter.update', chapterId: 'c1', parentId: 'c2' }], {
+        state,
+        projectId: 'p1',
+        allowedTypes: allowed,
+      }),
+    /自己的子章节/,
+  );
+  assert.throws(
+    () =>
+      validateAssistantOperations([{ type: 'chapter.update', chapterId: 'c1', parentId: 'c4' }], {
+        state,
+        projectId: 'p1',
+        allowedTypes: allowed,
+      }),
+    /超过三级/,
+  );
+  const renamed = validateAssistantOperations([{ type: 'chapter.update', chapterId: 'c2', title: '新名字' }], {
+    state,
+    projectId: 'p1',
+    allowedTypes: allowed,
+  });
+  assert.equal((renamed[0] as { title: string }).title, '新名字');
+});
+
+test('任务点资料范围按资料类型校验并可转换成仓储范围字符串', () => {
+  const state = fixtureState();
+  const pdf = state.sources[0];
+  const book = state.sources[1];
+  const video = state.sources[2];
+
+  assert.deepEqual(normalizeMaterial(pdf, { sourceId: 's-pdf', locator: { kind: 'pages', start: 2, end: 4 } }), {
+    ok: true,
+    material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 2, end: 4 } },
+  });
+  assert.equal(normalizeMaterial(pdf, { sourceId: 's-pdf', locator: { kind: 'pages', start: 4, end: 6 } }).ok, false);
+  assert.equal(normalizeMaterial(book, { sourceId: 's-book', locator: { kind: 'chapter', chapter: 2 } }).ok, true);
+  assert.equal(normalizeMaterial(book, { sourceId: 's-book', locator: { kind: 'chapter', chapter: 4 } }).ok, false);
+  assert.equal(normalizeMaterial(video, { sourceId: 's-video', locator: { kind: 'time', start: 10, end: 20 } }).ok, true);
+  assert.equal(normalizeMaterial(video, { sourceId: 's-video', locator: { kind: 'time', start: 10, end: 70 } }).ok, false);
+  assert.equal(normalizeMaterial(video, { sourceId: 's-video', locator: { kind: 'percent', percent: 90 } }).ok, true);
+  assert.equal(normalizeMaterial(video, { sourceId: 's-video', locator: { kind: 'percent', percent: 120 } }).ok, false);
+
+  assert.equal(materialRange({ sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 3 } }), '1-3');
+  assert.equal(materialRange({ sourceId: 's-book', locator: { kind: 'chapter', chapter: 2 } }), '2');
+  assert.equal(materialRange({ sourceId: 's-video', locator: { kind: 'time', start: 0, end: 30 } }), '0-30');
+  assert.equal(materialRange({ sourceId: 's-video', locator: { kind: 'percent', percent: 90 } }), '90%');
+});
+
+test('系统提示只列出安全操作，生成目录提示包含资料、读取规则与跳过规则', () => {
+  const state = fixtureState();
+  const context = projectContext(state);
+  assert.match(context, /代数/);
+  assert.match(context, /教材\.pdf/);
+  assert.match(context, /第一章/);
+
+  const outline = outlineGenerationPrompt([state.sources[0], state.sources[2]], { instruction: '面向考试' });
+  assert.match(outline, /source\.read/);
+  assert.match(outline, /最多三级/);
+  assert.match(outline, /跳过/);
+  assert.match(outline, /面向考试/);
+  assert.match(outline, /s-pdf/);
+  assert.match(outline, /s-video/);
+  assert.doesNotMatch(outline, /s-book/);
+
+  const prompt = assistantSystemPrompt(context);
+  assert.match(prompt, /chapter\.create/);
+  assert.match(prompt, /taskPoint\.create/);
+  assert.match(prompt, /source\.read/);
+  assert.doesNotMatch(prompt, /chapter\.update/);
+
+  const restricted = assistantSystemPrompt(context, { operations: ['chapter.create'] });
+  assert.match(restricted, /chapter\.create/);
+  assert.doesNotMatch(restricted, /taskPoint\.create/);
+});
+
+test('历史消息转换保留操作与执行结果，只回放最近一次读取正文', () => {
+  const history: AiMessage[] = [
+    recordedMessage(1, { role: 'user', text: '读资料' }),
+    recordedMessage(2, {
+      role: 'assistant',
+      text: '正在读取',
+      operations: [{ type: 'source.read', sourceId: 's-pdf' }],
+      results: [
+        { index: 0, type: 'source.read', label: '读取资料', ok: true, code: null, message: '读取资料成功：第 1 页', text: '旧的正文' },
+      ],
+    }),
+    recordedMessage(3, {
+      role: 'user',
+      text: '继续',
+    }),
+    recordedMessage(4, {
+      role: 'assistant',
+      text: '第二次读取',
+      results: [
+        { index: 0, type: 'source.read', label: '读取资料', ok: true, code: null, message: '读取资料成功：第 2 页', text: '新的正文' },
+      ],
+    }),
+    recordedMessage(5, { role: 'assistant', text: '', error: '失败消息' }),
+  ];
+  const messages = buildChatMessages(history);
+  const flattened = JSON.stringify(messages);
+  assert.match(flattened, /项目操作执行结果/);
+  assert.match(flattened, /新的正文/);
+  assert.doesNotMatch(flattened, /旧的正文/);
+  assert.doesNotMatch(flattened, /失败消息/);
+  // 两条用户消息 + 两次执行结果回填。
+  assert.equal(messages.filter((message) => message.role === 'user').length, 4);
+});
+
+test('多轮循环：非法 JSON 修复一次、执行结果回填并在无操作时结束', async () => {
+  const state = fixtureState();
+  const replies = [
+    openaiReply('这不是 JSON'),
+    openaiReply(
+      JSON.stringify({
+        reply: '先建目录',
+        operations: [
+          { type: 'chapter.create', id: 'ch-1', title: '第二章' },
+          {
+            type: 'taskPoint.create',
+            id: 'tp-1',
+            chapterId: 'ch-1',
+            title: '阅读第 1–2 页',
+            material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+          },
+        ],
+      }),
+    ),
+    openaiReply(JSON.stringify({ reply: '目录已生成', operations: [] })),
+  ];
+  const requests: { messages: unknown }[] = [];
+  const executed: AiOperation[] = [];
+  const recorded: AiMessage[] = [];
+  const result = await runAssistantTurn({
+    provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+    transport: async (request) => {
+      requests.push(request.body as { messages: unknown });
+      return replies.shift();
+    },
+    state,
+    projectId: 'p1',
+    conversationId: 'conv',
+    history: [recordedMessage(1, { role: 'user', text: '按资料生成目录' })],
+    execute: async (operation, refs) => {
+      executed.push(operation);
+      if (operation.type === 'chapter.create') {
+        if (operation.id) refs.set(operation.id, 'real-c1');
+        return { ok: true, result: { chapter: { id: 'real-c1', title: operation.title } } };
+      }
+      if (operation.type === 'taskPoint.create') {
+        assert.equal(operation.chapterId, 'ch-1');
+        assert.equal(refs.get('ch-1'), 'real-c1');
+        return { ok: true, result: { taskPoint: { id: 'real-tp1', title: operation.title } } };
+      }
+      return { ok: false, error: 'unexpected' };
+    },
+    read: async () => ({ ok: true, text: '', locator: { kind: 'pages', start: 1, end: 1 }, label: '', chapter: null, chars: 0, totalChars: 0, truncated: false, nextOffset: null, notice: '' }),
+    record: async (input) => {
+      const message = recordedMessage(recorded.length + 2, {
+        role: input.role,
+        text: input.text ?? '',
+        operations: input.operations,
+        results: input.results,
+        error: input.error,
+      });
+      recorded.push(message);
+      return message;
+    },
+  });
+
+  assert.equal(result.status, 'done');
+  assert.equal(requests.length, 3);
+  assert.equal(executed.length, 2);
+  assert.match(JSON.stringify(requests[1].messages), /上一条回复无法解析/);
+  assert.match(JSON.stringify(requests[2].messages), /创建章节成功/);
+  assert.match(JSON.stringify(requests[2].messages), /创建任务点成功/);
+  assert.equal(recorded.length, 2);
+  assert.equal(recorded[0].results?.[0].ok, true);
+  assert.equal(result.messages.length, 2);
+});
+
+test('操作超限时请求分批一次，写失败中止同批后续写入', async () => {
+  const state = fixtureState();
+  const tooMany = Array.from({ length: 9 }, (_, index) => ({ type: 'chapter.create', title: 'c' + index }));
+  const replies = [
+    openaiReply(JSON.stringify({ reply: '一次给完', operations: tooMany })),
+    openaiReply(
+      JSON.stringify({
+        reply: '建两个',
+        operations: [
+          { type: 'chapter.create', title: '甲' },
+          { type: 'chapter.create', title: '乙' },
+        ],
+      }),
+    ),
+    openaiReply(JSON.stringify({ reply: '结束', operations: [] })),
+  ];
+  const requests: { messages: unknown }[] = [];
+  let executions = 0;
+  const result = await runAssistantTurn({
+    provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+    transport: async (request) => {
+      requests.push(request.body as { messages: unknown });
+      return replies.shift();
+    },
+    state,
+    projectId: 'p1',
+    conversationId: 'conv',
+    history: [],
+    execute: async () => {
+      executions += 1;
+      return { ok: false, code: 'BOOM', error: '创建失败' };
+    },
+    read: async () => {
+      throw new Error('unused');
+    },
+    record: async (input) => recordedMessage(executions + 2, { role: input.role, text: input.text ?? '', results: input.results }),
+  });
+
+  assert.equal(result.status, 'done');
+  assert.equal(requests.length, 3);
+  assert.equal(executions, 1);
+  assert.match(JSON.stringify(requests[1].messages), /分批/);
+  const batch = result.messages[0];
+  assert.equal(batch.results.length, 2);
+  assert.equal(batch.results[0].ok, false);
+  assert.equal(batch.results[1].code, 'SKIPPED');
+});
+
+test('无文字资料在同轮被跳过，后续为它创建任务点会被校验拒绝', async () => {
+  const state = fixtureState();
+  const replies = [
+    openaiReply(
+      JSON.stringify({
+        reply: '先读资料',
+        operations: [{ type: 'source.read', sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } }],
+      }),
+    ),
+    openaiReply(
+      JSON.stringify({
+        reply: '建任务点',
+        operations: [
+          {
+            type: 'taskPoint.create',
+            chapterId: 'c1',
+            title: '阅读',
+            material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+          },
+        ],
+      }),
+    ),
+    openaiReply(JSON.stringify({ reply: '明白了，跳过这份资料', operations: [] })),
+  ];
+  const requests: { messages: unknown }[] = [];
+  const recorded: AiMessage[] = [];
+  let executes = 0;
+  const result = await runAssistantTurn({
+    provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+    transport: async (request) => {
+      requests.push(request.body as { messages: unknown });
+      return replies.shift();
+    },
+    state,
+    projectId: 'p1',
+    conversationId: 'conv',
+    history: [],
+    execute: async () => {
+      executes += 1;
+      return { ok: true };
+    },
+    read: async () => ({ ok: false, code: 'NO_TEXT_LAYER', error: '「教材.pdf」第 1–2 页没有文字层' }),
+    record: async (input) => {
+      const message = recordedMessage(recorded.length + 1, {
+        role: input.role,
+        text: input.text ?? '',
+        results: input.results,
+      });
+      recorded.push(message);
+      return message;
+    },
+  });
+
+  assert.equal(result.status, 'done');
+  assert.equal(executes, 0);
+  assert.equal(recorded[0].results[0].code, 'NO_TEXT_LAYER');
+  assert.match(JSON.stringify(requests[2].messages), /没有可读文本/);
+  assert.equal(requests.length, 3);
+});
+
+test('分块读取结果把 nextOffset 回填给模型', async () => {
+  const state = fixtureState();
+  const replies = [
+    openaiReply(
+      JSON.stringify({
+        reply: '先读第一块',
+        operations: [{ type: 'source.read', sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } }],
+      }),
+    ),
+    openaiReply(JSON.stringify({ reply: '继续读下一块', operations: [] })),
+  ];
+  const requests: { messages: unknown }[] = [];
+  const recorded: AiMessage[] = [];
+  const result = await runAssistantTurn({
+    provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+    transport: async (request) => {
+      requests.push(request.body as { messages: unknown });
+      return replies.shift();
+    },
+    state,
+    projectId: 'p1',
+    conversationId: 'conv',
+    history: [recordedMessage(1, { role: 'user', text: '读完整份讲义' })],
+    execute: async () => ({ ok: true }),
+    read: async (operation) => ({
+      ok: true,
+      text: '前 6000 字',
+      locator: operation.locator,
+      label: '第 1–2 页',
+      chapter: null,
+      chars: 6000,
+      totalChars: 12000,
+      truncated: true,
+      nextOffset: 6000,
+      notice: '内容较长，本次只返回 6000 字；继续读取请传 offset: 6000。',
+    }),
+    record: async (input) => {
+      const message = recordedMessage(recorded.length + 1, {
+        role: input.role,
+        text: input.text ?? '',
+        results: input.results,
+      });
+      recorded.push(message);
+      return message;
+    },
+  });
+
+  assert.equal(result.status, 'done');
+  assert.match(recorded[0].results[0].message, /offset: 6000/);
+  assert.match(JSON.stringify(requests[1].messages), /offset: 6000/);
+});
+
+test('真实 Turso 上执行 AI 生成目录批次，章节层级与资料范围写回仓储', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  try {
+    const repo = createProjectRepository(db);
+    await repo.migrate();
+    const project = await repo.createProject({ title: '代数' });
+    const sourceId = await repo.importSource(project.id, async (id) => ({ filename: `${id}.pdf`, size: 10 }));
+    await repo.cover(project.id, sourceId, { pages: 5 }, 0);
+
+    const workspace = await repo.workspace(project.id);
+    const state = buildAiProjectState(project, workspace);
+    const operations = validateAssistantOperations(
+      [
+        { type: 'chapter.create', id: 'ch-1', title: '第一章 行列式' },
+        { type: 'chapter.create', id: 'ch-2', title: '1.1 定义', parentId: 'ch-1' },
+        {
+          type: 'taskPoint.create',
+          id: 'tp-1',
+          chapterId: 'ch-2',
+          title: '阅读第 1–2 页',
+          material: { sourceId, locator: { kind: 'pages', start: 1, end: 2 } },
+        },
+      ],
+      { state, projectId: project.id },
+    );
+
+    const execute = createAiOperationExecutor(repo, project.id);
+    const refs = new Map<string, string>();
+    for (const operation of operations) {
+      const outcome = await execute(operation, refs);
+      assert.equal(outcome.ok, true, outcome.error);
+    }
+    assert.equal(refs.get('ch-1')?.length, 36);
+
+    const view = await repo.workspace(project.id);
+    assert.deepEqual(view.chapters.map((chapter) => [chapter.title, chapter.depth]), [
+      ['第一章 行列式', 1],
+      ['1.1 定义', 2],
+    ]);
+    assert.equal(view.tasks.length, 1);
+    assert.equal(view.tasks[0].source_id, sourceId);
+    assert.equal(goalText(view.tasks[0]), '1-2');
+
+    // 编辑章节（安全集合之外的操作由调用方显式决定是否开放）。
+    const update = await execute(
+      { type: 'chapter.update', projectId: project.id, chapterId: refs.get('ch-2') as string, title: '1.1 行列式的定义' },
+      refs,
+    );
+    assert.equal(update.ok, true);
+    assert.equal((await repo.workspace(project.id)).chapters[1].title, '1.1 行列式的定义');
+  } finally {
+    await db.close?.();
+  }
+});

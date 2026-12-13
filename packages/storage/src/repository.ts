@@ -1,6 +1,27 @@
 import { learning } from './workspace.js';
 import { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 import {
+  AI_SETTINGS_KEY,
+  DEFAULT_AI_SETTINGS,
+  MAX_AI_PROVIDERS,
+  normalizeAiSettings,
+  type AiSettings,
+} from './ai-settings.js';
+import {
+  conversationTitleFromText,
+  conversationsOf,
+  DEFAULT_CONVERSATION_TITLE,
+  messagesOf,
+  nextMessageSeq,
+  rowToAiMessage,
+  rowToConversation,
+  validateConversationTitle,
+  type AiMessage,
+  type AiMessageInput,
+  type Conversation,
+} from './conversations.js';
+import type { SubtitleCue } from './subtitles.js';
+import {
   normalizeAnnotation,
   serializeAnnotationLocator,
   sortAnnotations,
@@ -69,6 +90,40 @@ function sumCounts(counts: ProjectChildCounts): number {
 }
 
 const READER_PREFERENCES_KEY = 'reader-preferences';
+const MAX_SOURCE_SUBTITLE_CUES = 20000;
+
+function validateMessageInput(input: AiMessageInput): AiMessageInput {
+  if (!input || typeof input !== 'object') {
+    throw new StorageError('INVALID_MESSAGE', '消息内容无效');
+  }
+  if (input.role !== 'user' && input.role !== 'assistant') {
+    throw new StorageError('INVALID_MESSAGE', '消息角色无效');
+  }
+  if (typeof input.text !== 'string') {
+    throw new StorageError('INVALID_MESSAGE', '消息正文无效');
+  }
+  return input;
+}
+
+function normalizeSubtitleCues(raw: unknown): SubtitleCue[] {
+  if (!Array.isArray(raw)) {
+    throw new StorageError('INVALID_SUBTITLES', '字幕内容无效');
+  }
+  const cues: SubtitleCue[] = [];
+  for (const item of raw.slice(0, MAX_SOURCE_SUBTITLE_CUES)) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const start = Number(row.start);
+    const end = Number(row.end);
+    const text = typeof row.text === 'string' ? row.text.trim() : '';
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || !text) {
+      continue;
+    }
+    cues.push({ start, end, text: text.slice(0, 4000) });
+  }
+  if (!cues.length) throw new StorageError('INVALID_SUBTITLES', '字幕中没有可用的时间轴');
+  return cues.sort((a, b) => a.start - b.start);
+}
 
 function rowToAnnotation(row: Record<string, unknown>): Annotation | null {
   return normalizeAnnotation({
@@ -117,6 +172,22 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
       throw new StorageError('PROJECT_NOT_FOUND', '找不到指定的项目');
     }
     return rowToProject(row);
+  }
+
+  async function requireConversation(
+    executor: SqlQueryExecutor,
+    project: Project,
+    rawId: string,
+  ): Promise<Conversation> {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id) throw new StorageError('INVALID_CONVERSATION_ID', '缺少对话标识');
+    const row = await executor.get(
+      'SELECT id, project_id, title, created_at, updated_at FROM conversations WHERE id = ? AND project_id = ?',
+      [id, project.id],
+    );
+    const conversation = row ? rowToConversation(row, now()) : null;
+    if (!conversation) throw new StorageError('CONVERSATION_NOT_FOUND', '找不到项目内的指定对话');
+    return conversation;
   }
 
   return {
@@ -338,6 +409,206 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
         [READER_PREFERENCES_KEY, JSON.stringify(normalized), now()],
       );
       return normalized;
+    },
+
+    async getAiSettings(): Promise<AiSettings> {
+      const row = await db.get<{ value_json: string }>(
+        'SELECT value_json FROM settings WHERE key = ?',
+        [AI_SETTINGS_KEY],
+      );
+      if (!row?.value_json) return { ...DEFAULT_AI_SETTINGS, providers: [] };
+      try {
+        return normalizeAiSettings(JSON.parse(row.value_json));
+      } catch {
+        return { ...DEFAULT_AI_SETTINGS, providers: [] };
+      }
+    },
+
+    async saveAiSettings(input: unknown): Promise<AiSettings> {
+      const providers = input && typeof input === 'object'
+        ? (input as { providers?: unknown }).providers
+        : undefined;
+      if (Array.isArray(providers) && providers.length > MAX_AI_PROVIDERS) {
+        throw new StorageError('TOO_MANY_PROVIDERS', `最多配置 ${MAX_AI_PROVIDERS} 个模型接口`);
+      }
+      const normalized = normalizeAiSettings(input);
+      await db.run(
+        'INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at',
+        [AI_SETTINGS_KEY, JSON.stringify(normalized), now()],
+      );
+      return normalized;
+    },
+
+    async listConversations(rawProjectId: string): Promise<Conversation[]> {
+      const project = await requireProject(db, rawProjectId);
+      const rows = await db.all(
+        'SELECT id, project_id, title, created_at, updated_at FROM conversations WHERE project_id = ?',
+        [project.id],
+      );
+      return conversationsOf(
+        rows
+          .map((row) => rowToConversation(row, now()))
+          .filter((item): item is Conversation => item !== null),
+        project.id,
+      );
+    },
+
+    async createConversation(rawProjectId: string, rawTitle?: string): Promise<Conversation> {
+      const project = await requireProject(db, rawProjectId);
+      const title = rawTitle === undefined || rawTitle === null || rawTitle === ''
+        ? DEFAULT_CONVERSATION_TITLE
+        : validateConversationTitle(rawTitle);
+      const timestamp = now();
+      const conversation: Conversation = {
+        id: generateId(),
+        projectId: project.id,
+        title,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      await db.run(
+        'INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        [conversation.id, conversation.projectId, conversation.title, conversation.createdAt, conversation.updatedAt],
+      );
+      return conversation;
+    },
+
+    async renameConversation(
+      rawProjectId: string,
+      rawConversationId: string,
+      rawTitle: string,
+    ): Promise<Conversation> {
+      return db.transaction(async (tx) => {
+        const project = await requireProject(tx, rawProjectId);
+        const conversation = await requireConversation(tx, project, rawConversationId);
+        const title = validateConversationTitle(rawTitle);
+        const updatedAt = Math.max(now(), conversation.updatedAt + 1);
+        await tx.run('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?', [
+          title,
+          updatedAt,
+          conversation.id,
+        ]);
+        return { ...conversation, title, updatedAt };
+      });
+    },
+
+    async deleteConversation(rawProjectId: string, rawConversationId: string): Promise<void> {
+      await db.transaction(async (tx) => {
+        const project = await requireProject(tx, rawProjectId);
+        const conversation = await requireConversation(tx, project, rawConversationId);
+        await tx.run('DELETE FROM messages WHERE project_id = ? AND conversation_id = ?', [
+          project.id,
+          conversation.id,
+        ]);
+        await tx.run('DELETE FROM conversations WHERE id = ? AND project_id = ?', [
+          conversation.id,
+          project.id,
+        ]);
+      });
+    },
+
+    async listMessages(rawProjectId: string, rawConversationId: string): Promise<AiMessage[]> {
+      const project = await requireProject(db, rawProjectId);
+      const conversationId = typeof rawConversationId === 'string' ? rawConversationId.trim() : '';
+      if (!conversationId) return [];
+      const conversationRow = await db.get(
+        'SELECT id FROM conversations WHERE id = ? AND project_id = ?',
+        [conversationId, project.id],
+      );
+      if (!conversationRow) return [];
+      const rows = await db.all(
+        'SELECT id, project_id, conversation_id, seq, role, content, meta_json, created_at FROM messages WHERE project_id = ? AND conversation_id = ?',
+        [project.id, conversationId],
+      );
+      return messagesOf(
+        rows
+          .map((row) => rowToAiMessage(row, now()))
+          .filter((item): item is AiMessage => item !== null),
+        conversationId,
+      );
+    },
+
+    async appendMessage(
+      rawProjectId: string,
+      rawConversationId: string,
+      rawInput: AiMessageInput,
+    ): Promise<AiMessage> {
+      const input = validateMessageInput(rawInput);
+      return db.transaction(async (tx) => {
+        const project = await requireProject(tx, rawProjectId);
+        const conversation = await requireConversation(tx, project, rawConversationId);
+        const row = await tx.get<{ max_seq: number | null }>(
+          'SELECT MAX(seq) AS max_seq FROM messages WHERE project_id = ? AND conversation_id = ?',
+          [project.id, conversation.id],
+        );
+        const seq = Math.max(0, Number(row?.max_seq) || 0) + 1;
+        const timestamp = now();
+        const message: AiMessage = {
+          id: generateId(),
+          projectId: project.id,
+          conversationId: conversation.id,
+          seq,
+          role: input.role,
+          text: input.text ?? '',
+          status: input.status === 'failed' ? 'failed' : 'done',
+          operations: Array.isArray(input.operations) ? input.operations : [],
+          results: Array.isArray(input.results) ? input.results : [],
+          sourceIds: Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [],
+          error: typeof input.error === 'string' && input.error.trim() ? input.error.trim() : null,
+          createdAt: timestamp,
+        };
+        await tx.run(
+          'INSERT INTO messages (id, project_id, conversation_id, seq, role, content, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            message.id,
+            message.projectId,
+            message.conversationId,
+            message.seq,
+            message.role,
+            message.text,
+            JSON.stringify({
+              status: message.status,
+              operations: message.operations,
+              results: message.results,
+              sourceIds: message.sourceIds,
+              error: message.error,
+            }),
+            message.createdAt,
+          ],
+        );
+        const title = conversation.title === DEFAULT_CONVERSATION_TITLE && message.role === 'user' && message.text.trim()
+          ? conversationTitleFromText(message.text)
+          : conversation.title;
+        await tx.run('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?', [
+          title,
+          Math.max(timestamp, conversation.updatedAt),
+          conversation.id,
+        ]);
+        return message;
+      });
+    },
+
+    async saveSourceSubtitles(
+      rawProjectId: string,
+      rawSourceId: string,
+      rawCues: unknown,
+    ): Promise<SubtitleCue[]> {
+      const project = await requireProject(db, rawProjectId);
+      const sourceId = typeof rawSourceId === 'string' ? rawSourceId.trim() : '';
+      if (!sourceId) throw new StorageError('INVALID_SOURCE_ID', '缺少资料标识');
+      const source = await db.get<{ id: string }>(
+        'SELECT id FROM sources WHERE id = ? AND project_id = ?',
+        [sourceId, project.id],
+      );
+      if (!source) throw new StorageError('SOURCE_NOT_FOUND', '找不到项目内的指定资料');
+      const cues = normalizeSubtitleCues(rawCues);
+      await db.run('UPDATE sources SET subtitles_json = ?, updated_at = ? WHERE id = ? AND project_id = ?', [
+        JSON.stringify(cues),
+        now(),
+        sourceId,
+        project.id,
+      ]);
+      return cues;
     },
 
     async cleanupOrphans(): Promise<CleanupResult> {

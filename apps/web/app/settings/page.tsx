@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { AppearanceSettings } from './appearance-settings';
+import { AiSettingsSection } from './ai-settings';
 import { ReaderSettings } from './reader-settings';
 import { StorageSettings } from './storage-settings';
 
@@ -16,6 +17,10 @@ export default function Settings() {
       <section className="surface settings" aria-labelledby="reading-heading">
         <h2 id="reading-heading">阅读偏好</h2>
         <ReaderSettings />
+      </section>
+      <section className="surface settings" aria-labelledby="ai-heading">
+        <h2 id="ai-heading">AI 模型</h2>
+        <AiSettingsSection />
       </section>
       <section className="surface settings" aria-labelledby="storage-heading">
         <h2 id="storage-heading">本地存储</h2>

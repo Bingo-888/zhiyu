@@ -71,6 +71,7 @@ function decodeUtf8(bytes: Uint8Array): string {
 export function VideoPlayer({ source, project, repo, playlist, colors, onSync, close, onOpenSource }: VideoPlayerProps) {
   const [uri, setUri] = useState('');
   const [error, setError] = useState('');
+  const [hint, setHint] = useState('');
   const [rate, setRate] = useState(1);
   const [tracks, setTracks] = useState<LoadedTrack[]>([]);
   const [selected, setSelected] = useState(-1);
@@ -189,6 +190,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
     if (busy) return;
     setBusy(true);
     setError('');
+    setHint('');
     try {
       const key = 'sub-' + source.id + '-' + Date.now().toString(36);
       const picked = await material('pick', key);
@@ -217,6 +219,12 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
         cues,
       }]);
       setSelected(tracks.length);
+      try {
+        await repo.saveSourceSubtitles(project, source.id, cues);
+        setHint('字幕已保存，AI 助手可以按时间点读取这份字幕。');
+      } catch {
+        setHint('字幕已加载，但保存失败，AI 助手暂时无法读取这份字幕。');
+      }
     } catch {
       setError('字幕加载失败');
     } finally {
@@ -283,6 +291,9 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
             ))}
           </View>
           {activeCue && <Text style={[ink, styles.cueNow]}>{activeCue.text}</Text>}
+          {!!hint && (
+            <Text accessibilityLiveRegion="polite" style={{ color: colors.muted }}>{hint}</Text>
+          )}
           {playlist.length > 1 && (
             <>
               <Text style={[ink, styles.section]}>播放列表</Text>

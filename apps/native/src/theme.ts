@@ -68,6 +68,8 @@ export const nativeStyles = StyleSheet.create({
   page: { padding: 20 },
   widePage: { padding: 44 },
   content: { width: '100%', maxWidth: 800, alignSelf: 'center', gap: 24 },
+  assistantLayout: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
+  assistantMain: { flex: 1, minWidth: 0 },
   pageHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 },
   title: { fontSize: 32, fontWeight: '600' },
   heading: { fontSize: 20, fontWeight: '600' },

@@ -237,6 +237,7 @@ function mountVideo(root, file, source, opts) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onOpenSource = typeof opts.onOpenSource === 'function' ? opts.onOpenSource : null;
+  const onSubtitles = typeof opts.onSubtitles === 'function' ? opts.onSubtitles : null;
   const abort = new AbortController();
   const { signal } = abort;
   const sourceTitle = String(source.title || source.filename || '未命名资料');
@@ -456,6 +457,14 @@ function mountVideo(root, file, source, opts) {
         subtitleSelect.add(new Option(file.name, String(tracks.length - 1)));
         selected = tracks.length - 1;
         status.textContent = '已加载字幕：' + file.name;
+        if (onSubtitles) {
+          try {
+            await onSubtitles(cues);
+            if (!signal.aborted) status.textContent = '已加载字幕并保存给 AI 读取：' + file.name;
+          } catch {
+            if (!signal.aborted) status.textContent = '已加载字幕：' + file.name + '（保存给 AI 读取失败）';
+          }
+        }
       }
       if (tracks.length) {
         applyTrackSelection();

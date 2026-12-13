@@ -34,6 +34,7 @@ type Source = Entry & {
   kind: string;
   thumb_state: string;
   meta_json: string | null;
+  subtitles_json: string | null;
 };
 
 function titleOf(value: string) {
@@ -212,10 +213,10 @@ export function learning(
         await pruneSourcePreferences(tx, [id], now());
       });
     },
-    saveTask(
+    async saveTask(
       project: string,
       input: { chapter: string; title: string; source: string; range: string; id?: string },
-    ) {
+    ): Promise<string> {
       const { chapter, title, source, range, id } = input;
       return db.transaction(async (tx) => {
         const view = await read(tx, project);
@@ -242,11 +243,15 @@ export function learning(
               id,
             ],
           );
-        } else
+        } else {
+          const key = generateId();
           await tx.run(
             "INSERT INTO task_points (id,project_id,chapter_id,title,task_type,source_id,material_json,sort_order,created_at,updated_at) VALUES (?,?,?,?,'material',?,?,?,?,?)",
-            [generateId(), project, chapter, titleOf(title), source, material, order, now(), now()],
+            [key, project, chapter, titleOf(title), source, material, order, now(), now()],
           );
+          return key;
+        }
+        return id as string;
       });
     },
     progress(project: string, source: string, position: number, percent = 0, location?: BookLocation) {
