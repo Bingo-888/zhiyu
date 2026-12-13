@@ -21,7 +21,7 @@ export const FSRS_GRADES = [
 
 export type ReviewGrade = Grade;
 export type CardSchedule = FsrsCard;
-export type CardReviewLog = FsrsReviewLog;
+export type CardReviewLog = FsrsReviewLog & { imported?: boolean };
 
 export interface GenericFlashcard {
   id: string;

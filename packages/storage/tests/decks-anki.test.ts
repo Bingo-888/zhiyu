@@ -318,21 +318,36 @@ test('Anki .apkg 与 .tsv 在真实 Turso 和 sql.js 间双向往返，保留状
     assert.equal(parsedTsv[0].deck, '源牌组');
     assert.deepEqual(parsedTsv[0].tags, ['重点', '代数']);
 
-    // 4. 导入含复习历史的卡片不会直接完成任务点；全部卡片复习过才完成（暂停卡片同样计入）
+    // 4. 导入含复习历史的卡片不会直接完成任务点；即使牌组中其他卡片被复习，仍须所有卡片均经过应用内实际复习才完成
+    const manualInDst = await repo.createCard(projectId, { deckId: dst.deckId, front: '手建卡', back: '背面' });
     clock += 10000;
-    const importedReviewCard = dstCards.find((c) => c.front === '2 < 4？')!;
-    const partial = await repo.reviewCard(projectId, importedReviewCard.id, 3);
-    assert.equal(partial.taskPointCompleted, null, '仍有暂停且未复习的卡片');
     const pausedCard = dstCards.find((c) => c.front === 'pause')!;
     await repo.suspendCard(projectId, pausedCard.id, false);
     clock += 1000;
-    const completed = await repo.reviewCard(projectId, pausedCard.id, 3);
+    await repo.reviewCard(projectId, pausedCard.id, 3);
+    clock += 1000;
+    const afterManualOnly = await repo.reviewCard(projectId, manualInDst.id, 3);
+    assert.equal(afterManualOnly.taskPointCompleted, null, '仅有导入历史的卡片尚未在应用内复习，不能完成任务点');
+
+    clock += 1000;
+    const importedReviewCard = dstCards.find((c) => c.front === '2 < 4？')!;
+    const completed = await repo.reviewCard(projectId, importedReviewCard.id, 3);
     assert.equal(completed.taskPointCompleted?.id, dst.taskPointId);
 
-    // 5. 项目级联删除清理 decks 与 cards
+    // 5. 按文件内牌组名称自动创建/匹配多牌组导入
+    const multi = await repo.importAnkiByDecks(projectId, ch, [
+      { front: '多1', back: '答1', deck: '新分组甲' },
+      { front: '多2', back: '答2', deck: '新分组乙' },
+      { front: '手建卡', back: '背面', deck: '目标牌组' },
+    ]);
+    assert.equal(multi.imported, 2);
+    assert.equal(multi.duplicates, 1);
+    assert.equal(multi.decksCreated, 2);
+
+    // 6. 项目级联删除清理 decks 与 cards
     const summary = await repo.getProjectDeletionSummary(projectId);
-    assert.equal(summary.counts.decks, 2);
-    assert.equal(summary.counts.cards, 4);
+    assert.equal(summary.counts.decks, 4);
+    assert.equal(summary.counts.cards, 7);
     await repo.deleteProject(projectId);
     assert.equal((await db.all('SELECT id FROM decks WHERE project_id=?', [projectId])).length, 0);
     assert.equal((await db.all('SELECT id FROM cards WHERE project_id=?', [projectId])).length, 0);

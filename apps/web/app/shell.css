@@ -259,7 +259,7 @@ legend { padding: 0; margin-bottom: 8px; color: var(--muted); }
 }
 .card-pair { display: grid; gap: 4px; min-width: 0; }
 .card-pair strong { min-width: 0; }
-.card-basis { color: var(--accent); font-size: 12px; }
+.card-basis { color: var(--muted); font-size: 13px; }
 .card-state {
   padding: 4px 10px;
   border-radius: 999px;

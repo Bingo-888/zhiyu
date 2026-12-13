@@ -484,7 +484,7 @@ try {
 
   // 5. 牌组任务点、抽认卡 CRUD、FSRS 四档评分复习与 Anki (.apkg/.tsv) 双向交换
   await click('目录');
-  await page.getByLabel('任务类型').selectOption('deck');
+  await page.getByLabel('任务点类型').selectOption('deck');
   await page.getByLabel('任务名称').fill('核心词汇');
   await click('添加任务');
   await page.getByText('牌组 · 0 张卡片').waitFor();
@@ -541,6 +541,7 @@ try {
   await page.getByRole('button', { name: '恢复卡片「正交矩阵」', exact: true }).click();
   await page.getByText('已恢复卡片', { exact: true }).waitFor();
   await click('复习 2 张');
+  assert.equal(await page.getByRole('button', { name: '返回项目', exact: true }).count(), 0);
   await click('显示答案');
   await page.getByRole('button', { name: /^良好/ }).click();
   await click('显示答案');

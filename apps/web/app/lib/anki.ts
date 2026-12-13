@@ -120,10 +120,7 @@ export async function exportWebAnkiBlob(
   return new Blob([writeAnkiText(cards)], { type: 'text/tab-separated-values;charset=utf-8' });
 }
 
-export function ankiExportFilename(title: string, format: 'apkg' | 'tsv'): string {
-  const safe = String(title).replace(/[\\/:*?"<>|]/g, '-').trim().slice(0, 60) || 'zhiyu';
-  return `zhiyu-${safe}.${format}`;
-}
+export { ankiExportFilename } from '@zhiyu/storage';
 
 export function triggerWebDownload(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);

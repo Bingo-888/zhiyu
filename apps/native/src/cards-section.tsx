@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import {
+  buildCardUpdatePatch,
   cardDueLabel,
   deckCards,
   deckProgress,
@@ -8,7 +9,6 @@ import {
   exportableProjectCards,
   importedProjectCards,
   sortDecks,
-  validateCardBasis,
   validateCardText,
   validateDeckTitle,
   type Card,
@@ -175,30 +175,20 @@ export function NativeCardsSection({
     }
 
     if (panelState.kind === 'editCard') {
-      const f = validateCardText(panelState.front, '正面');
-      if (!f.ok) return setLocalError(f.error);
-      const b = validateCardText(panelState.back, '背面');
-      if (!b.ok) return setLocalError(b.error);
-      const patch: { front?: string; back?: string; basis?: string | null } = {};
-      if (f.text !== panelState.card.front) patch.front = f.text;
-      if (b.text !== panelState.card.back) patch.back = b.text;
-      if (panelState.hasBasisField) {
-        const trimmed = panelState.basis.trim();
-        if (!trimmed) {
-          if (panelState.card.basis) patch.basis = '';
-        } else {
-          const checkedBasis = validateCardBasis(trimmed);
-          if (!checkedBasis.ok) return setLocalError(checkedBasis.error);
-          if (checkedBasis.text !== panelState.card.basis) patch.basis = checkedBasis.text;
-        }
-      }
-      if (Object.keys(patch).length === 0) {
+      const built = buildCardUpdatePatch(panelState.card, {
+        front: panelState.front,
+        back: panelState.back,
+        basis: panelState.basis,
+        hasBasisField: panelState.hasBasisField,
+      });
+      if (!built.ok) return setLocalError(built.error);
+      if (Object.keys(built.patch).length === 0) {
         setPanelState({ kind: 'none' });
         return;
       }
       setBusy(true);
       try {
-        await run(() => repo.updateCard(project.id, panelState.card.id, patch));
+        await run(() => repo.updateCard(project.id, panelState.card.id, built.patch));
         setStatus('已保存卡片');
         setPanelState({ kind: 'none' });
       } finally {
@@ -248,10 +238,35 @@ export function NativeCardsSection({
     if (panelState.kind === 'importAnki') {
       if (!panelState.parsed.length) return setLocalError('请先选择有效的 Anki 文件');
       const isNew = panelState.destination === 'new';
+      const isByDeck = panelState.destination === 'byDeck';
       if (isNew) {
         const checked = validateDeckTitle(panelState.title);
         if (!checked.ok) return setLocalError(checked.error);
-        if (!panelState.chapterId) return setLocalError('请选择牌组所属章节');
+      }
+      if ((isNew || isByDeck) && !panelState.chapterId) {
+        return setLocalError('请选择牌组所属章节');
+      }
+      if (isByDeck) {
+        setBusy(true);
+        try {
+          let outcome = { imported: 0, duplicates: 0, decksCreated: 0 };
+          await run(async () => {
+            outcome = await repo.importAnkiByDecks(project.id, panelState.chapterId, panelState.parsed);
+          });
+          setStatus(
+            outcome.imported === 0
+              ? `没有新的卡片可导入，已跳过 ${outcome.duplicates} 张重复卡片`
+              : `已导入 ${outcome.imported} 张卡片`
+                  + (outcome.decksCreated ? `（新建 ${outcome.decksCreated} 个牌组）` : '')
+                  + (outcome.duplicates ? `，跳过 ${outcome.duplicates} 张重复卡片` : ''),
+          );
+          setPanelState({ kind: 'none' });
+        } catch (e) {
+          setLocalError(e instanceof Error ? e.message : '导入失败');
+        } finally {
+          setBusy(false);
+        }
+        return;
       }
       const existing = isNew ? [] : deckCards(cards, panelState.destination);
       const mapped = importedProjectCards(panelState.parsed, existing);
@@ -409,6 +424,12 @@ export function NativeCardsSection({
                     () => setPanelState({ ...panelState, destination: 'new' }),
                     panelState.destination === 'new',
                   )}
+                {data.chapters.length > 0 &&
+                  btn(
+                    '按文件牌组自动导入',
+                    () => setPanelState({ ...panelState, destination: 'byDeck' }),
+                    panelState.destination === 'byDeck',
+                  )}
                 {decks.map((d) => (
                   <View key={d.id}>
                     {btn(
@@ -419,11 +440,12 @@ export function NativeCardsSection({
                   </View>
                 ))}
               </View>
-              {panelState.destination === 'new' && (
+              {panelState.destination === 'new' &&
+                inputField('牌组名称', panelState.title, (title) =>
+                  setPanelState({ ...panelState, title }),
+                )}
+              {(panelState.destination === 'new' || panelState.destination === 'byDeck') && (
                 <>
-                  {inputField('牌组名称', panelState.title, (title) =>
-                    setPanelState({ ...panelState, title }),
-                  )}
                   <Text style={{ color: colors.muted }}>所属章节</Text>
                   <View style={rowStyle}>
                     {data.chapters.map((c) => (
@@ -505,7 +527,7 @@ export function NativeCardsSection({
               共 {decks.length} 个牌组 · {cards.length} 张卡片 · 待复习 {totalDue} 张
             </Text>
             <View style={rowStyle}>
-              {totalDue > 0 && btn(`复习到期卡片（${totalDue}）`, () => onStartReview())}
+              {totalDue > 0 && btn('开始复习', () => onStartReview())}
               {btn('新增卡片', () => {
                 setLocalError('');
                 setPanelState({ kind: 'createCard', deckId: decks[0].id, front: '', back: '' });

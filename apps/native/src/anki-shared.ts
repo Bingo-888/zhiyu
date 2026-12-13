@@ -47,10 +47,7 @@ async function writeTempBytes(tempId: string, bytes: Uint8Array): Promise<void> 
   }
 }
 
-export function ankiExportFilename(title: string, format: 'apkg' | 'tsv'): string {
-  const safe = String(title).replace(/[\\/:*?"<>|]/g, '-').trim().slice(0, 60) || 'zhiyu';
-  return `zhiyu-${safe}.${format}`;
-}
+export { ankiExportFilename } from '@zhiyu/storage';
 
 export async function pickAndReadNativeAnki(
   openTempDb: (tempId: string) => Promise<SqlDatabase>,

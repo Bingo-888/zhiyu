@@ -121,6 +121,7 @@ export {
   deckProgress,
   emptyCardSchedule,
   isCardReviewed,
+  isCardReviewedInApp,
   MAX_ANKI_KEY_LENGTH,
   MAX_CARD_BASIS_LENGTH,
   MAX_CARD_TAGS,
@@ -142,10 +143,14 @@ export {
   type Deck,
 } from './decks.js';
 export {
+  ankiExportFilename,
+  buildCardUpdatePatch,
   exportableProjectCards,
   importedProjectCards,
   projectCardSignature,
   qaSignature,
+  reviewDoneSummary,
+  reviewEmptySummary,
   type ExportableAnkiCard,
   type ImportedCardInput,
 } from './project-anki.js';

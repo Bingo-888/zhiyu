@@ -42,6 +42,16 @@ inline std::filesystem::path storageRoot() {
   return root;
 }
 
+inline std::filesystem::path pickedDialogPath(IFileDialog *dialog) {
+  winrt::com_ptr<IShellItem> item;
+  winrt::check_hresult(dialog->GetResult(item.put()));
+  PWSTR path{};
+  winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
+  std::filesystem::path result(path);
+  CoTaskMemFree(path);
+  return result;
+}
+
 inline winrt::fire_and_forget perform(
     std::string op, std::string id, std::string argument,
     winrt::Microsoft::ReactNative::ReactPromise<std::string> result) {
@@ -71,12 +81,7 @@ inline winrt::fire_and_forget perform(
         co_return;
       }
       winrt::check_hresult(status);
-      winrt::com_ptr<IShellItem> item;
-      winrt::check_hresult(dialog->GetResult(item.put()));
-      PWSTR path{};
-      winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
-      std::filesystem::path original(path);
-      CoTaskMemFree(path);
+      std::filesystem::path original = pickedDialogPath(dialog.get());
       const auto &target = op == "pickAnki" ? temp : source;
       std::filesystem::copy_file(original, target, std::filesystem::copy_options::overwrite_existing);
       meta.Insert(L"filename", JsonValue::CreateStringValue(original.filename().wstring()));
@@ -97,12 +102,7 @@ inline winrt::fire_and_forget perform(
         co_return;
       }
       winrt::check_hresult(status);
-      winrt::com_ptr<IShellItem> item;
-      winrt::check_hresult(dialog->GetResult(item.put()));
-      PWSTR path{};
-      winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
-      std::filesystem::path destination(path);
-      CoTaskMemFree(path);
+      std::filesystem::path destination = pickedDialogPath(dialog.get());
       std::filesystem::copy_file(temp, destination, std::filesystem::copy_options::overwrite_existing);
       std::error_code ec;
       std::filesystem::remove(temp, ec);

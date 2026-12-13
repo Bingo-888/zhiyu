@@ -1,11 +1,19 @@
-import type { CardReviewLog, CardSchedule } from './cards.js';
-import { MAX_CARD_TAGS, type Card, type Deck } from './decks.js';
+import { intervalLabel, type CardReviewLog, type CardSchedule } from './cards.js';
+import {
+  isCardReviewed,
+  MAX_CARD_TAGS,
+  validateCardBasis,
+  validateCardText,
+  type Card,
+  type Deck,
+} from './decks.js';
 
 const SEPARATOR = '\u0000';
 
 export interface ImportedCardInput {
   front: string;
   back: string;
+  deck?: string;
   suspended?: boolean;
   schedule?: CardSchedule | Record<string, unknown> | null;
   reviews?: CardReviewLog[] | unknown[];
@@ -68,9 +76,11 @@ export function importedProjectCards(
     if (!front || !back) continue;
     const ankiKey = textOf(card?.ankiKey);
     const tags = tagsOf(card);
+    const deck = textOf(card?.deck);
     const payload: ImportedCardInput = {
       front,
       back,
+      ...(deck ? { deck } : {}),
       suspended: Boolean(card?.suspended),
       ...(card?.schedule ? { schedule: card.schedule } : {}),
       ...(Array.isArray(card?.reviews) ? { reviews: card.reviews } : {}),
@@ -115,4 +125,63 @@ export function exportableProjectCards(
       },
     ];
   });
+}
+
+export function ankiExportFilename(title: string, format: 'apkg' | 'tsv'): string {
+  const safe = String(title).replace(/[\\/:*?"<>|]/g, '-').trim().slice(0, 60) || 'zhiyu';
+  return `zhiyu-${safe}.${format}`;
+}
+
+export function buildCardUpdatePatch(
+  card: Card,
+  input: { front: string; back: string; basis?: string; hasBasisField: boolean },
+): { ok: true; patch: { front?: string; back?: string; basis?: string | null } } | { ok: false; error: string } {
+  const f = validateCardText(input.front, '正面');
+  if (!f.ok) return { ok: false, error: f.error };
+  const b = validateCardText(input.back, '背面');
+  if (!b.ok) return { ok: false, error: b.error };
+  const patch: { front?: string; back?: string; basis?: string | null } = {};
+  if (f.text !== card.front) patch.front = f.text;
+  if (b.text !== card.back) patch.back = b.text;
+  if (input.hasBasisField) {
+    const trimmed = (input.basis ?? '').trim();
+    if (!trimmed) {
+      if (card.basis) patch.basis = '';
+    } else {
+      const checked = validateCardBasis(trimmed);
+      if (!checked.ok) return { ok: false, error: checked.error };
+      if (checked.text !== card.basis) patch.basis = checked.text;
+    }
+  }
+  return { ok: true, patch };
+}
+
+export function reviewEmptySummary(
+  scoped: readonly Card[],
+  deck: Deck | null,
+  nextDue: Card | null,
+): { title: string; description: string } {
+  const suspendedUnreviewed = scoped.filter((c) => c.suspended && !isCardReviewed(c)).length;
+  const title = scoped.length ? '没有到期的卡片' : deck ? '牌组里没有卡片' : '项目里没有卡片';
+  const description = !scoped.length
+    ? '这个牌组还没有卡片，先到卡片页添加或导入 Anki 卡片。'
+    : suspendedUnreviewed
+      ? `还有 ${suspendedUnreviewed} 张暂停的卡片没有复习，恢复后即可继续。`
+      : nextDue
+        ? `下一张卡预计 ${intervalLabel(nextDue.schedule.due)} 后到期。`
+        : '新的到期卡片会在这里出现。';
+  return { title, description };
+}
+
+export function reviewDoneSummary(
+  total: number,
+  deck: Deck | null,
+  taskCompleted: boolean,
+  nextDue: Card | null,
+): string {
+  return (
+    `本轮共复习 ${total} 张卡片。`
+    + (deck && taskCompleted ? `「${deck.title}」牌组任务点已完成。` : '')
+    + (nextDue ? `下一张卡预计 ${intervalLabel(nextDue.schedule.due)} 后到期。` : '')
+  );
 }

@@ -152,6 +152,7 @@ export function normalizeReviewLogs(raw: unknown): CardReviewLog[] {
       last_elapsed_days: clampedNumber(obj.last_elapsed_days, 0, true),
       scheduled_days: clampedNumber(obj.scheduled_days, 0, true),
       learning_steps: clampedNumber(obj.learning_steps, 0, true),
+      ...(obj.imported === true ? { imported: true } : {}),
     });
   }
   return logs;
@@ -174,6 +175,11 @@ export function deckCards<T extends { id: string; deckId: string; createdAt?: nu
 
 export function isCardReviewed(card: Pick<Card, 'reviews'> | null | undefined): boolean {
   return Array.isArray(card?.reviews) && card.reviews.length > 0;
+}
+
+/** 卡片是否在应用内经过实际复习（导入的 Anki 历史不视作应用内复习）。 */
+export function isCardReviewedInApp(card: Pick<Card, 'reviews'> | null | undefined): boolean {
+  return Array.isArray(card?.reviews) && card.reviews.some((log) => !log?.imported);
 }
 
 export function cardDueState(
@@ -215,7 +221,7 @@ export function deckComplete(
 ): boolean {
   if (!deck) return false;
   const list = deckCards(cards, deck.id);
-  return list.length > 0 && list.every(isCardReviewed);
+  return list.length > 0 && list.every(isCardReviewedInApp);
 }
 
 export function nextDueCard<T extends { id: string; deckId: string; suspended?: boolean; schedule: CardSchedule; createdAt?: number }>(

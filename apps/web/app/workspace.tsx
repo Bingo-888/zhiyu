@@ -250,18 +250,22 @@ export function Center({ project, back }: { project: Project; back: () => void }
   ));
   return (
     <section className="workspace">
-      <div className="bar">
-        <button onClick={back}>返回项目</button>
-        <h1>{name}</h1>
-        <button onClick={() => go('项目设置')}>项目设置</button>
-      </div>
-      <nav className="bar">
-        {['首页', '目录', '更多'].map((t) => (
-          <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
-            {t}
-          </button>
-        ))}
-      </nav>
+      {tab !== '复习' && (
+        <>
+          <div className="bar">
+            <button onClick={back}>返回项目</button>
+            <h1>{name}</h1>
+            <button onClick={() => go('项目设置')}>项目设置</button>
+          </div>
+          <nav className="bar">
+            {['首页', '目录', '更多'].map((t) => (
+              <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
+                {t}
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
       {error && (
         <p role="alert" className="danger-text">
           {error}
@@ -289,7 +293,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                     }
                   }}
                 >
-                  {dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '去复习' : '查看牌组'}
+                  {dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '前往复习' : '前往卡片'}
                 </button>
               )}
               {dueTotal > 0 && (
@@ -301,7 +305,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                       go('复习');
                     }}
                   >
-                    复习到期卡片
+                    开始复习
                   </button>
                 </p>
               )}
@@ -438,14 +442,14 @@ export function Center({ project, back }: { project: Project; back: () => void }
                   <form onSubmit={(e) => submit(e, true)}>
                     {!point && (
                       <select
-                        aria-label="任务类型"
+                        aria-label="任务点类型"
                         value={activeTaskKind}
                         onChange={(e) => setTaskKind(e.target.value as 'material' | 'deck')}
                       >
                         <option value="material" disabled={!material}>
-                          资料任务
+                          资料任务点
                         </option>
-                        <option value="deck">牌组任务</option>
+                        <option value="deck">牌组任务点</option>
                       </select>
                     )}
                     <input

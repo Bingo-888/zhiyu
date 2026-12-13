@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  buildCardUpdatePatch,
   cardDueLabel,
   cardDueState,
   deckCards,
@@ -13,7 +14,6 @@ import {
   MAX_CARD_TEXT_LENGTH,
   MAX_DECK_TITLE_LENGTH,
   sortDecks,
-  validateCardBasis,
   validateCardText,
   validateDeckTitle,
   type Card,
@@ -163,39 +163,23 @@ export function CardsSection({
     }
 
     if (modal.kind === 'editCard') {
-      const f = validateCardText(modal.front, '正面');
-      if (!f.ok) {
-        setModal({ ...modal, error: f.error });
+      const built = buildCardUpdatePatch(modal.card, {
+        front: modal.front,
+        back: modal.back,
+        basis: modal.basis,
+        hasBasisField: modal.hasBasisField,
+      });
+      if (!built.ok) {
+        setModal({ ...modal, error: built.error });
         return;
       }
-      const b = validateCardText(modal.back, '背面');
-      if (!b.ok) {
-        setModal({ ...modal, error: b.error });
-        return;
-      }
-      const patch: { front?: string; back?: string; basis?: string | null } = {};
-      if (f.text !== modal.card.front) patch.front = f.text;
-      if (b.text !== modal.card.back) patch.back = b.text;
-      if (modal.hasBasisField) {
-        const trimmedBasis = modal.basis.trim();
-        if (!trimmedBasis) {
-          if (modal.card.basis) patch.basis = '';
-        } else {
-          const checkedBasis = validateCardBasis(trimmedBasis);
-          if (!checkedBasis.ok) {
-            setModal({ ...modal, error: checkedBasis.error });
-            return;
-          }
-          if (checkedBasis.text !== modal.card.basis) patch.basis = checkedBasis.text;
-        }
-      }
-      if (Object.keys(patch).length === 0) {
+      if (Object.keys(built.patch).length === 0) {
         setModal({ kind: 'closed' });
         return;
       }
       setBusy(true);
       try {
-        await run((repo) => repo.updateCard(project.id, modal.card.id, patch));
+        await run((repo) => repo.updateCard(project.id, modal.card.id, built.patch));
         setStatus('已保存卡片');
         setModal({ kind: 'closed' });
       } catch (e) {
@@ -259,22 +243,38 @@ export function CardsSection({
         return;
       }
       const isNew = modal.destination === 'new';
+      const isByDeck = modal.destination === 'byDeck';
       if (isNew) {
         const checked = validateDeckTitle(modal.title);
         if (!checked.ok) {
           setModal({ ...modal, error: checked.error });
           return;
         }
-        if (!modal.chapterId) {
-          setModal({ ...modal, error: '请选择牌组所属章节' });
-          return;
-        }
+      }
+      if ((isNew || isByDeck) && !modal.chapterId) {
+        setModal({ ...modal, error: '请选择牌组所属章节' });
+        return;
       }
       setBusy(true);
       try {
         const parsed = await readWebAnkiFile(modal.file);
         if (!parsed.length) {
           setModal({ ...modal, error: '没有找到可导入的问答卡' });
+          return;
+        }
+        if (isByDeck) {
+          let outcome = { imported: 0, duplicates: 0, decksCreated: 0 };
+          await run(async (repo) => {
+            outcome = await repo.importAnkiByDecks(project.id, modal.chapterId, parsed);
+          });
+          setStatus(
+            outcome.imported === 0
+              ? `没有新的卡片可导入，已跳过 ${outcome.duplicates} 张重复卡片`
+              : `已导入 ${outcome.imported} 张卡片`
+                  + (outcome.decksCreated ? `（新建 ${outcome.decksCreated} 个牌组）` : '')
+                  + (outcome.duplicates ? `，跳过 ${outcome.duplicates} 张重复卡片` : ''),
+          );
+          setModal({ kind: 'closed' });
           return;
         }
         const existingCards = isNew ? [] : deckCards(cards, modal.destination);
@@ -374,7 +374,7 @@ export function CardsSection({
               <div className="card-actions">
                 {totalDue > 0 && (
                   <button type="button" className="button primary" onClick={() => onStartReview()}>
-                    复习到期卡片（{totalDue}）
+                    开始复习
                   </button>
                 )}
                 <button type="button" className="button" onClick={() => openCreateCard()}>
@@ -694,6 +694,9 @@ export function CardsSection({
                     <option value="new" disabled={data.chapters.length === 0}>
                       新建牌组…
                     </option>
+                    <option value="byDeck" disabled={data.chapters.length === 0}>
+                      按文件牌组自动导入（保留多牌组）
+                    </option>
                     {decks.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.title}（{deckCards(cards, d.id).length} 张）
@@ -702,33 +705,33 @@ export function CardsSection({
                   </select>
                 </label>
                 {modal.destination === 'new' && (
-                  <>
-                    <label className="field">
-                      <span>牌组名称</span>
-                      <input
-                        aria-label="牌组名称"
-                        type="text"
-                        maxLength={MAX_DECK_TITLE_LENGTH}
-                        value={modal.title}
-                        onChange={(e) => setModal({ ...modal, title: e.target.value, error: '' })}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>所属章节</span>
-                      <select
-                        aria-label="所属章节"
-                        value={modal.chapterId}
-                        onChange={(e) => setModal({ ...modal, chapterId: e.target.value, error: '' })}
-                      >
-                        {data.chapters.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {'　'.repeat(Math.max(0, c.depth - 1))}
-                            {c.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
+                  <label className="field">
+                    <span>牌组名称</span>
+                    <input
+                      aria-label="牌组名称"
+                      type="text"
+                      maxLength={MAX_DECK_TITLE_LENGTH}
+                      value={modal.title}
+                      onChange={(e) => setModal({ ...modal, title: e.target.value, error: '' })}
+                    />
+                  </label>
+                )}
+                {(modal.destination === 'new' || modal.destination === 'byDeck') && (
+                  <label className="field">
+                    <span>所属章节</span>
+                    <select
+                      aria-label="所属章节"
+                      value={modal.chapterId}
+                      onChange={(e) => setModal({ ...modal, chapterId: e.target.value, error: '' })}
+                    >
+                      {data.chapters.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {'　'.repeat(Math.max(0, c.depth - 1))}
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
                 <p className="muted smaller">
                   支持 .apkg 牌组包或制表符文本；按 Anki 标识或正反面自动去重，不会自动完成牌组任务点。

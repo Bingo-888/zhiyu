@@ -6,9 +6,10 @@ import {
   dueCards,
   FSRS_GRADES,
   intervalLabel,
-  isCardReviewed,
   nextDueCard,
   reviewChoices,
+  reviewDoneSummary,
+  reviewEmptySummary,
   sortDecks,
   type Card,
   type Project,
@@ -60,20 +61,8 @@ export function ReviewSection({
 
   if (total === 0) {
     const scoped = deck ? deckCards(data.cards, deck.id) : data.cards;
-    const suspendedUnreviewed = scoped.filter((c) => c.suspended && !isCardReviewed(c)).length;
     const next = nextDueCard(data.cards, deck?.id);
-    const emptyTitle = scoped.length
-      ? '没有到期的卡片'
-      : deck
-        ? '牌组里没有卡片'
-        : '项目里没有卡片';
-    const description = !scoped.length
-      ? '这个牌组还没有卡片，先到卡片页添加或导入 Anki 卡片。'
-      : suspendedUnreviewed
-        ? `还有 ${suspendedUnreviewed} 张暂停的卡片没有复习，恢复后即可继续。`
-        : next
-          ? `下一张卡预计 ${intervalLabel(next.schedule.due)} 后到期。`
-          : '新的到期卡片会在这里出现。';
+    const { title: emptyTitle, description } = reviewEmptySummary(scoped, deck, next);
 
     return (
       <article className="surface">
@@ -115,10 +104,7 @@ export function ReviewSection({
 
   if (!current) {
     const next = nextDueCard(data.cards, deck?.id);
-    const doneText =
-      `本轮共复习 ${total} 张卡片。`
-      + (deck && taskPoint?.completed ? `「${deck.title}」牌组任务点已完成。` : '')
-      + (next ? `下一张卡预计 ${intervalLabel(next.schedule.due)} 后到期。` : '');
+    const doneText = reviewDoneSummary(total, deck, Boolean(taskPoint?.completed), next);
 
     return (
       <article className="surface">

@@ -185,28 +185,32 @@ export function Center({
   const kind = data?.sources.find((x) => x.id === source)?.kind;
   return (
     <View style={{ gap: 12 }}>
-      <View style={row}>
-        {button('返回项目', back)}
-        {button('项目设置', () => go('项目设置'))}
-      </View>
-      <Text accessibilityRole="header" style={[ink, { fontSize: 22 }]}>
-        {name}
-      </Text>
-      <View style={row}>
-        {['首页', '目录', '更多'].map((t) => (
-          <View key={t}>
-            {button(
-              t,
-              () => {
-                go(t);
-                ask(undefined);
-                edit(undefined);
-              },
-              tab === t,
-            )}
+      {tab !== '复习' && (
+        <>
+          <View style={row}>
+            {button('返回项目', back)}
+            {button('项目设置', () => go('项目设置'))}
           </View>
-        ))}
-      </View>
+          <Text accessibilityRole="header" style={[ink, { fontSize: 22 }]}>
+            {name}
+          </Text>
+          <View style={row}>
+            {['首页', '目录', '更多'].map((t) => (
+              <View key={t}>
+                {button(
+                  t,
+                  () => {
+                    go(t);
+                    ask(undefined);
+                    edit(undefined);
+                  },
+                  tab === t,
+                )}
+              </View>
+            ))}
+          </View>
+        </>
+      )}
       {!!error && <Text style={{ color: colors.danger }}>{error}</Text>}
       {confirm && (
         <View style={panel}>
@@ -229,7 +233,7 @@ export function Center({
               {next && button(next.kind === 'video' ? '播放' : '阅读', () => setReading(next))}
               {nextDeck &&
                 button(
-                  dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '去复习' : '查看牌组',
+                  dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '前往复习' : '前往卡片',
                   () => {
                     if (dueCards(deckCards(data.cards, nextDeck.id)).length > 0) {
                       setReviewDeckId(nextDeck.id);
@@ -240,7 +244,7 @@ export function Center({
                   },
                 )}
               {dueTotal > 0 &&
-                button(`复习到期卡片（${dueTotal}）`, () => {
+                button(`开始复习（${dueTotal}）`, () => {
                   setReviewDeckId(undefined);
                   go('复习');
                 })}
@@ -355,12 +359,12 @@ export function Center({
                     <View style={row}>
                       {data.sources.length > 0 &&
                         button(
-                          '资料任务',
+                          '资料任务点',
                           () => edit({ ...editor, taskType: 'material' }),
                           editor.taskType !== 'deck',
                         )}
                       {button(
-                        '牌组任务',
+                        '牌组任务点',
                         () => edit({ ...editor, taskType: 'deck' }),
                         editor.taskType === 'deck',
                       )}
