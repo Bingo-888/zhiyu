@@ -21,3 +21,4 @@ apps/native/android/local.properties
 apps/web/public/pdf-assets/
 apps/web/public/anki-assets/
 apps/native/reader-dist/
+__pycache__/
