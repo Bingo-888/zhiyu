@@ -501,6 +501,82 @@ test('无文字资料在同轮被跳过，后续为它创建任务点会被校�
   assert.equal(requests.length, 3);
 });
 
+test('同批读取失败后不再为同一资料创建任务点，无字幕视频也不能建任务点', async () => {
+  const state = fixtureState();
+  const videoState: AiProjectState = {
+    ...state,
+    sources: [
+      ...state.sources,
+      {
+        id: 's-silent',
+        title: '无字幕课程.mp4',
+        kind: 'video',
+        duration: 60,
+        outline: [],
+        chapters: 0,
+        subtitleCues: 0,
+        transcript: '',
+      },
+    ],
+  };
+  assert.throws(
+    () =>
+      validateAssistantOperations(
+        [
+          {
+            type: 'taskPoint.create',
+            chapterId: 'c1',
+            title: '观看课程',
+            material: { sourceId: 's-silent', locator: { kind: 'time', start: 0, end: 30 } },
+          },
+        ],
+        { state: videoState, projectId: 'p1' },
+      ),
+    /没有可读文本/,
+  );
+
+  const replies = [
+    openaiReply(
+      JSON.stringify({
+        reply: '先读资料再建任务点',
+        operations: [
+          { type: 'source.read', sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+          {
+            type: 'taskPoint.create',
+            chapterId: 'c1',
+            title: '阅读讲义的被扫描页面',
+            material: { sourceId: 's-pdf', locator: { kind: 'pages', start: 1, end: 2 } },
+          },
+        ],
+      }),
+    ),
+    openaiReply(JSON.stringify({ reply: '明白了', operations: [] })),
+  ];
+  let executes = 0;
+  const result = await runAssistantTurn({
+    provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+    transport: async () => replies.shift(),
+    state,
+    projectId: 'p1',
+    conversationId: 'conv',
+    history: [recordedMessage(1, { role: 'user', text: '按资料生成目录' })],
+    execute: async () => {
+      executes += 1;
+      return { ok: true };
+    },
+    read: async () => ({ ok: false, code: 'NO_TEXT_LAYER', error: '「教材.pdf」没有文字层' }),
+    record: async (input) => recordedMessage(2, {
+      role: input.role,
+      text: input.text ?? '',
+      results: input.results,
+    }),
+  });
+
+  assert.equal(result.status, 'done');
+  assert.equal(executes, 0);
+  assert.equal(result.messages[0].results[1].code, 'UNREADABLE_SOURCE');
+});
+
 test('分块读取结果把 nextOffset 回填给模型', async () => {
   const state = fixtureState();
   const replies = [
@@ -603,6 +679,97 @@ test('真实 Turso 上执行 AI 生成目录批次，章节层级与资料范围
     );
     assert.equal(update.ok, true);
     assert.equal((await repo.workspace(project.id)).chapters[1].title, '1.1 行列式的定义');
+  } finally {
+    await db.close?.();
+  }
+});
+
+test('真实 Turso 上多轮循环：修复 JSON、读取资料、写入目录并持久化消息', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  try {
+    const repo = createProjectRepository(db);
+    await repo.migrate();
+    const project = await repo.createProject({ title: '代数' });
+    const sourceId = await repo.importSource(project.id, async (id) => ({ filename: `${id}.pdf`, size: 10 }));
+    await repo.cover(project.id, sourceId, { pages: 2 }, 0);
+    const conversation = await repo.createConversation(project.id);
+    await repo.appendMessage(project.id, conversation.id, { role: 'user', text: '按资料生成目录' });
+    const history = await repo.listMessages(project.id, conversation.id);
+
+    const replies = [
+      openaiReply('这不是 JSON'),
+      openaiReply(
+        JSON.stringify({
+          reply: '先读资料',
+          operations: [{ type: 'source.read', sourceId, locator: { kind: 'pages', start: 1, end: 2 } }],
+        }),
+      ),
+      openaiReply(
+        JSON.stringify({
+          reply: '写入目录',
+          operations: [
+            { type: 'chapter.create', id: 'ch-1', title: '第一章' },
+            {
+              type: 'taskPoint.create',
+              id: 'tp-1',
+              chapterId: 'ch-1',
+              title: '阅读第 1–2 页',
+              material: { sourceId, locator: { kind: 'pages', start: 1, end: 2 } },
+            },
+          ],
+        }),
+      ),
+      openaiReply(JSON.stringify({ reply: '目录已生成', operations: [] })),
+    ];
+    const requests: { messages: unknown }[] = [];
+    let reads = 0;
+    const result = await runAssistantTurn({
+      provider: { id: 'p', name: 'p', kind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+      transport: async (request) => {
+        requests.push(request.body as { messages: unknown });
+        return replies.shift();
+      },
+      state: buildAiProjectState(project, await repo.workspace(project.id)),
+      getState: async () => buildAiProjectState(
+        (await repo.getProject(project.id)) ?? project,
+        await repo.workspace(project.id),
+      ),
+      projectId: project.id,
+      conversationId: conversation.id,
+      history,
+      execute: createAiOperationExecutor(repo, project.id),
+      read: async (operation) => {
+        reads += 1;
+        return {
+          ok: true,
+          text: '[第 1 页]\nEigenvalue Linear Algebra',
+          locator: operation.locator,
+          label: '第 1–2 页',
+          chapter: null,
+          chars: 36,
+          totalChars: 36,
+          truncated: false,
+          nextOffset: null,
+          notice: '',
+        };
+      },
+      record: (input) => repo.appendMessage(project.id, conversation.id, input),
+    });
+
+    assert.equal(result.status, 'done');
+    assert.equal(reads, 1);
+    assert.equal(requests.length, 4);
+    assert.match(JSON.stringify(requests[1].messages), /无法解析/);
+    assert.match(JSON.stringify(requests[2].messages), /Eigenvalue Linear Algebra/);
+    const view = await repo.workspace(project.id);
+    assert.equal(view.chapters.length, 1);
+    assert.equal(view.tasks.length, 1);
+    assert.equal(goalText(view.tasks[0]), '1-2');
+    const messages = await repo.listMessages(project.id, conversation.id);
+    assert.equal(messages.length, 4);
+    assert.equal(messages[1].operations.length, 1);
+    assert.equal(messages[2].operations.length, 2);
+    assert.equal(messages[3].text, '目录已生成');
   } finally {
     await db.close?.();
   }

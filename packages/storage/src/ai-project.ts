@@ -280,6 +280,10 @@ function sourceById(state: AiProjectState, id: string): AiProjectSource | null {
   return state.sources.find((source) => source.id === id) ?? null;
 }
 
+function sourceHasNoReadableText(source: AiProjectSource): boolean {
+  return source.kind === 'video' && !source.subtitleCues && !source.transcript.trim();
+}
+
 function chapterDepth(chapters: readonly AiChapterNode[], id: string): number {
   let depth = 1;
   let current = chapters.find((chapter) => chapter.id === id);
@@ -335,18 +339,6 @@ function locatorRange(locator: MaterialLocator): string {
 
 export function materialRange(material: MaterialGoal): string {
   return locatorRange(material.locator);
-}
-
-export function materialLabel(material: MaterialGoal, source?: AiProjectSource | null): string {
-  const locator = material.locator;
-  if (locator.kind === 'pages') {
-    return locator.start === locator.end ? `第 ${locator.start} 页` : `第 ${locator.start}–${locator.end} 页`;
-  }
-  if (locator.kind === 'chapter') return `第 ${locator.chapter} 章`;
-  if (locator.kind === 'time') {
-    return `${locator.start}–${locator.end} 秒`;
-  }
-  return `播放到 ${locator.percent}%`;
 }
 
 export function normalizeMaterial(source: AiProjectSource, raw: unknown): MaterialResult {
@@ -515,13 +507,15 @@ export function validateAssistantOperations(
     }
   };
   const requireReadableSource = (index: number, type: string, sourceId: string) => {
-    if (!unreadableSourceIds.has(sourceId)) return;
     const source = sourceById(state, sourceId);
-    throw invalidOperation(
-      index,
-      type,
-      `「${textOf(source?.title || sourceId)}」没有可读文本，已跳过，不能为它创建任务点`,
-    );
+    if (!source) return;
+    if (unreadableSourceIds.has(sourceId) || sourceHasNoReadableText(source)) {
+      throw invalidOperation(
+        index,
+        type,
+        `「${textOf(source.title || sourceId)}」没有可读文本，已跳过，不能为它创建任务点`,
+      );
+    }
   };
 
   const createdChapters = new Map<string, string | null>();
@@ -1032,15 +1026,26 @@ async function executeBatch(
       results.push(summarizeRead(operation, result, index, source?.title || operation.sourceId));
       continue;
     }
+    const targetSourceId = operation.type === 'taskPoint.create'
+      ? operation.material.sourceId
+      : '';
     let outcome: AiOperationOutcome;
-    try {
-      outcome = await execute(operation, refs);
-    } catch (error) {
+    if (targetSourceId && unreadable.has(targetSourceId)) {
       outcome = {
         ok: false,
-        code: 'EXECUTION_FAILED',
-        error: error instanceof Error ? error.message : '执行失败',
+        code: 'UNREADABLE_SOURCE',
+        error: '这份资料没有可读文本，已跳过，不能为它创建任务点',
       };
+    } else {
+      try {
+        outcome = await execute(operation, refs);
+      } catch (error) {
+        outcome = {
+          ok: false,
+          code: 'EXECUTION_FAILED',
+          error: error instanceof Error ? error.message : '执行失败',
+        };
+      }
     }
     if (!outcome || typeof outcome.ok !== 'boolean') {
       outcome = { ok: false, code: 'EXECUTION_FAILED', error: '项目操作没有返回有效结果' };

@@ -287,7 +287,12 @@ export function Center({ project, back }: { project: Project; back: () => void }
           <div className="bar">
             <button onClick={back}>返回项目</button>
             <h1>{name}</h1>
-            <button aria-label="AI 助手" aria-pressed={assistantOpen} onClick={() => setAssistantOpen((open) => !open)}>
+            <button
+              aria-label="AI 助手"
+              aria-pressed={assistantOpen}
+              aria-controls="project-assistant"
+              onClick={() => setAssistantOpen((open) => !open)}
+            >
               AI 助手
             </button>
             <button onClick={() => go('项目设置')}>项目设置</button>

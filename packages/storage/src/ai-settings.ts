@@ -156,6 +156,16 @@ function isPrivateIpHost(hostname: string): boolean {
   );
 }
 
+// 整数、八进制、十六进制 IP 字面量在不同运行时可能解析到同一内网地址。
+function isAmbiguousIpHost(hostname: string): boolean {
+  if (hostname.startsWith('[')) return false;
+  if (/^\d+$/.test(hostname) || /(?:^|\.)0x[0-9a-f]+$/i.test(hostname)) return true;
+  if (!/^[\d.]+$/.test(hostname)) return false;
+  const parts = hostname.split('.');
+  if (parts.length !== 4) return true;
+  return parts.some((part) => !/^(?:0|[1-9]\d{0,2})$/.test(part) || Number(part) > 255);
+}
+
 // 只允许 HTTPS；HTTP 仅限本机回环。
 export function normalizeAiEndpoint(raw: unknown): AiEndpointResult {
   if (typeof raw !== 'string' || !raw.trim()) {
@@ -178,6 +188,9 @@ export function normalizeAiEndpoint(raw: unknown): AiEndpointResult {
   }
   if (url.search || url.hash) {
     return { ok: false, code: 'INVALID_ENDPOINT', error: '地址里不要包含查询串或片段' };
+  }
+  if (isAmbiguousIpHost(url.hostname)) {
+    return { ok: false, code: 'INVALID_ENDPOINT', error: '请使用标准域名或点分十进制 IP 地址' };
   }
   if (url.protocol === 'http:' && !isLoopbackHost(url.hostname)) {
     return {
@@ -241,7 +254,6 @@ export function normalizeAiSettings(raw: unknown): AiSettings {
   const providers: AiProvider[] = [];
   const seen = new Set<string>();
   for (const candidate of Array.isArray(row.providers) ? row.providers : []) {
-    if (providers.length >= MAX_AI_PROVIDERS) break;
     const provider = normalizeAiProvider(candidate);
     if (!provider || seen.has(provider.id)) continue;
     seen.add(provider.id);

@@ -178,7 +178,7 @@ async function main() {
     await page.getByText('Mock 模型', { exact: false }).waitFor();
     await page.getByRole('link', { name: '项目', exact: true }).click();
 
-    // 2. 项目与资料：普通 PDF、超长 PDF、电子书、无字幕视频
+    // 2. 项目与资料：普通 PDF、超长 PDF、电子书
     await button('新建项目').first().click();
     await page.getByRole('textbox').fill('线性代数');
     await button('创建').click();
@@ -293,17 +293,24 @@ async function main() {
     await button('发送').click();
     await page.getByText('长讲义已读完', { exact: true }).waitFor();
 
-    // 5. 会话改名与删除、刷新后持久化
+    // 5. 对话改名与删除、刷新后持久化
     await button('重命名对话').click();
     await page.getByLabel('对话名称').fill('讲义目录');
     await button('保存').click();
-    await page.waitForFunction(() =>
-      document.querySelector('select[aria-label="当前对话"] option:checked')?.textContent === '讲义目录',
-    );
+    await page.waitForFunction(() => {
+      const select = document.querySelector('select[aria-label="当前对话"]');
+      return select?.selectedOptions?.[0]?.textContent === '讲义目录';
+    });
     await page.reload();
     await button('线性代数').click();
     await openAssistant();
     await page.getByText('长讲义已读完', { exact: true }).waitFor();
+    page.once('dialog', (dialog) => dialog.accept());
+    await button('删除对话').click();
+    await page.waitForFunction(() => {
+      const options = [...document.querySelectorAll('select[aria-label="当前对话"] option')];
+      return !options.some((option) => option.textContent === '讲义目录');
+    });
 
     console.log('AI 设置、受控代理、对话持久化、资料分块读取、非法 JSON 修复与按资料生成目录冒烟全部通过');
   } catch (error) {

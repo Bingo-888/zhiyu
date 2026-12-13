@@ -13,7 +13,7 @@ import {
   type SubtitleCue,
   type Workspace,
 } from '@zhiyu/storage';
-import { flattenToc } from '../../../../src/reader/toc.js';
+import { bookSectionRows, textFromPdfItems } from '../../../../reader/text-extract.js';
 import { original } from './materials';
 
 type SourceRow = Workspace['sources'][number];
@@ -23,29 +23,11 @@ export interface SourceReadRequest {
   offset: number;
 }
 
-interface BookSection {
-  cfi?: string;
-  createDocument?: () => Promise<Document>;
-}
-
 interface Book {
   toc: unknown;
-  sections?: BookSection[];
+  sections?: unknown[];
   resolveHref?: (href: string) => unknown;
   resolveCFI?: (cfi: string) => unknown;
-}
-
-interface OutlineEntry {
-  label: string;
-  depth: number;
-  index: number;
-}
-
-interface OutlineRange {
-  label: string;
-  depth: number;
-  start: number;
-  end: number;
 }
 
 const ASSET_BASE = '/pdf-assets/';
@@ -123,20 +105,6 @@ async function pdfDocument(row: SourceRow): Promise<PdfDocument> {
   })) as PdfDocument;
 }
 
-function textFromPdfItems(items: readonly unknown[]): string {
-  const cjk = /[\u3400-\u9fff\uf900-\ufaff]/;
-  let output = '';
-  for (const item of items) {
-    const text = typeof (item as { str?: unknown })?.str === 'string' ? (item as { str: string }).str : '';
-    if (!text) continue;
-    // 中文逐字排版不加空格，西文单词之间保留空格。
-    const last = output.at(-1) || '';
-    const needSpace = Boolean(output) && !/\s$/.test(output) && !cjk.test(last) && !cjk.test(text[0] ?? '');
-    output += (needSpace ? ' ' : '') + text;
-  }
-  return output.replace(/\s+/g, ' ').trim();
-}
-
 async function pdfContent(row: SourceRow, start: number, end: number): Promise<ReadSourceContent> {
   const doc = await pdfDocument(row);
   const pages: { page: number; text: string }[] = [];
@@ -144,7 +112,7 @@ async function pdfContent(row: SourceRow, start: number, end: number): Promise<R
     try {
       const pdfPage = await doc.getPage(page);
       const content = await pdfPage.getTextContent();
-      pages.push({ page, text: textFromPdfItems(content.items) });
+      pages.push({ page, text: textFromPdfItems(content.items) as string });
     } catch {
       pages.push({ page, text: '' });
     }
@@ -162,127 +130,10 @@ async function bookDocument(row: SourceRow): Promise<Book> {
   })) as Book;
 }
 
-async function bookOutline(book: Book): Promise<OutlineEntry[]> {
-  const entries: OutlineEntry[] = [];
-  for (const item of flattenToc(book.toc) as { href?: unknown; label?: unknown; depth?: unknown }[]) {
-    let index = Number.NaN;
-    const href = typeof item.href === 'string' ? item.href : '';
-    if (href) {
-      try {
-        const resolved: unknown = book.resolveHref?.(href);
-        const resolvedIndex = typeof resolved === 'number'
-          ? resolved
-          : (resolved as { index?: unknown } | null)?.index;
-        if (Number.isFinite(resolvedIndex)) index = Number(resolvedIndex);
-      } catch {}
-    }
-    entries.push({
-      label: typeof item.label === 'string' ? item.label : '',
-      depth: Number(item.depth) || 0,
-      index,
-    });
-  }
-  const sections = book.sections ?? [];
-  // 目录项解析失败时按顺序补位，让每个章节都落到一个页区间。
-  let cursor = 0;
-  for (const entry of entries) {
-    if (!Number.isFinite(entry.index)) entry.index = Math.min(cursor, Math.max(0, sections.length - 1));
-    cursor = Math.max(cursor, entry.index + 1);
-  }
-  entries.sort((a, b) => a.index - b.index || a.depth - b.depth);
-  return entries;
-}
-
-function outlineRanges(entries: readonly OutlineEntry[], sectionCount: number): OutlineRange[] {
-  if (!entries.length) {
-    return Array.from({ length: sectionCount }, (_, position) => ({
-      label: '第 ' + (position + 1) + ' 节',
-      depth: 0,
-      start: position,
-      end: position + 1,
-    }));
-  }
-  const ranges: OutlineRange[] = [];
-  for (const [position, entry] of entries.entries()) {
-    let end = sectionCount;
-    for (const next of entries.slice(position + 1)) {
-      // 下一个同级或更高级目录项开始的位置就是本章节结束。
-      if (next.index > entry.index && next.depth <= entry.depth) {
-        end = next.index;
-        break;
-      }
-    }
-    const start = Math.max(0, Math.min(entry.index, sectionCount - 1));
-    ranges.push({
-      label: entry.label || '第 ' + (start + 1) + ' 节',
-      depth: entry.depth,
-      start,
-      end: Math.max(start + 1, Math.min(end, sectionCount)),
-    });
-  }
-  return ranges;
-}
-
-function sectionText(doc: Document): string {
-  for (const node of doc.querySelectorAll('script, style, nav, noscript')) node.remove();
-  const blocks = [...doc.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,dd,dt,figcaption')];
-  const text = (blocks.length
-    ? blocks.map((node) => node.textContent?.trim() ?? '').filter(Boolean).join('\n\n')
-    : doc.body?.textContent ?? '').trim();
-  return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-}
-
 async function bookContent(row: SourceRow, locator: ReadLocator): Promise<ReadSourceContent> {
   if (locator.kind !== 'chapter' && locator.kind !== 'cfi') throw new Error('电子书资料需按章节或 CFI 读取');
   const book = await bookDocument(row);
-  const sections = book.sections ?? [];
-  if (!sections.length) return { sections: [] };
-  const ranges = outlineRanges(await bookOutline(book), sections.length);
-
-  let range: OutlineRange | undefined;
-  let start = 0;
-  if (locator.kind === 'chapter') {
-    const chapter = locator.chapter;
-    range = ranges.find((item) => item.label === chapter)
-      ?? ranges.find((item) => item.label.toLowerCase() === chapter.toLowerCase());
-    if (!range) throw new Error('电子书里找不到章节「' + chapter + '」');
-    start = range.start;
-  } else {
-    let index = Number.NaN;
-    try {
-      const resolved: unknown = book.resolveCFI?.(locator.cfi);
-      const resolvedIndex = typeof resolved === 'number'
-        ? resolved
-        : (resolved as { index?: unknown } | null)?.index;
-      if (Number.isFinite(resolvedIndex)) index = Number(resolvedIndex);
-    } catch {}
-    if (!Number.isFinite(index)) {
-      const baseOf = (value: string) => (value.endsWith(')') ? value.slice(0, -1) : value);
-      const base = baseOf(locator.cfi);
-      index = sections.findIndex((section) => {
-        const cfi = typeof section?.cfi === 'string' ? section.cfi : '';
-        if (!cfi) return false;
-        return cfi === locator.cfi || locator.cfi.startsWith(baseOf(cfi)) || cfi.startsWith(base);
-      });
-    }
-    if (!Number.isFinite(index) || index < 0) throw new Error('找不到 CFI「' + locator.cfi + '」所在的位置');
-    start = index;
-    range = ranges.find((item) => item.start <= index && index < item.end)
-      ?? ranges.find((item) => item.start >= index)
-      ?? ranges.at(-1);
-  }
-
-  const end = range ? Math.max(start + 1, range.end) : Math.min(start + 1, sections.length);
-  const rows: { index: number; chapter: string; cfi: string; text: string }[] = [];
-  for (let index = start; index < Math.min(end, sections.length); index += 1) {
-    let text = '';
-    try {
-      const doc = await sections[index]?.createDocument?.();
-      text = doc ? sectionText(doc) : '';
-    } catch {}
-    rows.push({ index, chapter: range?.label ?? '', cfi: sections[index]?.cfi ?? '', text });
-  }
-  return { sections: rows };
+  return { sections: await bookSectionRows(book, locator) };
 }
 
 function videoContent(row: SourceRow): ReadSourceContent {

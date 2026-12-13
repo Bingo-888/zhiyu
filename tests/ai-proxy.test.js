@@ -46,6 +46,10 @@ test('AI 代理只接受 POST 且拒绝非本机 HTTP 目标', async () => {
   assert.equal(credentials.status, 400);
   assert.equal((await credentials.json()).code, 'CREDENTIALS');
 
+  const privateTarget = await POST(proxyRequest({ url: 'https://10.0.0.8/v1', body: {} }));
+  assert.equal(privateTarget.status, 400);
+  assert.equal((await privateTarget.json()).code, 'PRIVATE_TARGET');
+
   const malformed = await POST(
     new Request('http://127.0.0.1:3000/api/ai-proxy', {
       method: 'POST',

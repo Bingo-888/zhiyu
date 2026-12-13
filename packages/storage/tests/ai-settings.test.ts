@@ -54,6 +54,13 @@ test('代理目标校验拒绝公网 HTTP 与 URL 凭据，放行 HTTPS 与 loop
 
   const scheme = validateAiProxyTarget('file:///etc/passwd');
   assert.equal(scheme.ok ? '' : scheme.code, 'UNSUPPORTED_PROTOCOL');
+
+  const privateHttps = validateAiProxyTarget('https://10.0.0.8/v1');
+  assert.equal(privateHttps.ok ? '' : privateHttps.code, 'PRIVATE_TARGET');
+  assert.equal(validateAiProxyTarget('https://169.254.169.254/').ok, false);
+  assert.equal(validateAiProxyTarget('https://3232235777/v1').ok, false);
+  assert.equal(validateAiProxyTarget('https://127.1/v1').ok, false);
+  assert.equal(validateAiProxyTarget('https://0177.0.0.1/v1').ok, false);
 });
 
 test('AI 设置规范化为可持久化结构并回退无效条目', () => {
@@ -80,6 +87,17 @@ test('AI 设置规范化为可持久化结构并回退无效条目', () => {
   assert.equal(normalized.activeProviderId, 'p1');
   assert.equal(normalizeAiSettings({ providers: [] }).activeProviderId, '');
   assert.equal(normalizeAiSettings({ mode: 'sideways' }).mode, 'proxy');
+  assert.equal(
+    normalizeAiSettings({
+      providers: Array.from({ length: 9 }, (_, index) => ({
+        id: 'provider-' + index,
+        kind: 'openai',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'model-' + index,
+      })),
+    }).providers.length,
+    9,
+  );
 });
 
 test('三种厂商的对话请求构造与回复解析保持一致的外部行为', () => {

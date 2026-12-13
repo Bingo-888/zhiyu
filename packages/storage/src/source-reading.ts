@@ -114,7 +114,7 @@ export function parseClock(value: string): number {
   return parts.reduce((total, part) => total * 60 + Number(part), 0);
 }
 
-export function formatClock(seconds: number): string {
+function formatClock(seconds: number): string {
   return timeLabel(seconds);
 }
 

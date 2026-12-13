@@ -257,7 +257,7 @@ export function AssistantPanel({
   }
 
   return (
-    <aside className="assistant-panel overlay" aria-label="AI 助手面板">
+    <aside id="project-assistant" className="assistant-panel overlay" aria-label="AI 助手面板">
       <header>
         <h2>AI 助手</h2>
         <button type="button" aria-label="关闭 AI 助手" onClick={onClose}>关闭</button>

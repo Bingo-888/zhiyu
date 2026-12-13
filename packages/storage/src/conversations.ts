@@ -176,28 +176,6 @@ export function messagesOf(rows: readonly AiMessage[], conversationId: string): 
     );
 }
 
-export function nextMessageSeq(messages: readonly AiMessage[]): number {
-  return messages.reduce((max, message) => Math.max(max, message.seq), 0) + 1;
-}
-
-export interface AiMessageMeta {
-  status: AiMessageStatus;
-  operations: Record<string, unknown>[];
-  results: AiOperationResult[];
-  sourceIds: string[];
-  error: string | null;
-}
-
-export function messageMetaOf(message: AiMessage): AiMessageMeta {
-  return {
-    status: message.status,
-    operations: message.operations,
-    results: message.results,
-    sourceIds: message.sourceIds,
-    error: message.error,
-  };
-}
-
 export function rowToConversation(row: Record<string, unknown>, now = Date.now()): Conversation | null {
   return normalizeConversation(
     {
@@ -212,12 +190,12 @@ export function rowToConversation(row: Record<string, unknown>, now = Date.now()
 }
 
 export function rowToAiMessage(row: Record<string, unknown>, now = Date.now()): AiMessage | null {
-  let meta: Partial<AiMessageMeta> = {};
+  let meta: Partial<Pick<AiMessage, 'status' | 'operations' | 'results' | 'sourceIds' | 'error'>> = {};
   if (typeof row.meta_json === 'string' && row.meta_json) {
     try {
       const parsed = JSON.parse(row.meta_json);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        meta = parsed as Partial<AiMessageMeta>;
+        meta = parsed as Partial<Pick<AiMessage, 'status' | 'operations' | 'results' | 'sourceIds' | 'error'>>;
       }
     } catch {
       meta = {};

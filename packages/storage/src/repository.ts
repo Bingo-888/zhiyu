@@ -12,7 +12,6 @@ import {
   conversationsOf,
   DEFAULT_CONVERSATION_TITLE,
   messagesOf,
-  nextMessageSeq,
   rowToAiMessage,
   rowToConversation,
   validateConversationTitle,
