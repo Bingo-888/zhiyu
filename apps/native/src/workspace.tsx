@@ -1,8 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Image, Pressable, Text, TextInput, View } from 'react-native';
-import { goalText, type ProjectRepository, type Workspace, type Project } from '@zhiyu/storage';
+import {
+  goalText,
+  type ProjectRepository,
+  type ReaderPreferencesStore,
+  type Workspace,
+  type Project,
+} from '@zhiyu/storage';
 import { material } from './storage';
 import { Reader } from './reader';
+import type { NativeReaderAppearance } from './reader-bridge';
 import { generate } from './materials';
 import type { ThemeColors } from './theme';
 
@@ -22,12 +29,16 @@ export function Center({
   repo,
   project,
   colors,
+  appearance,
+  readerPreferences,
   back,
   showReader,
 }: {
   repo: ProjectRepository;
   project: Project;
   colors: ThemeColors;
+  appearance: NativeReaderAppearance;
+  readerPreferences: ReaderPreferencesStore | null;
   back: () => void;
   showReader: (reader?: React.ReactElement) => void;
 }) {
@@ -86,7 +97,7 @@ export function Center({
       />
     );
   }
-  async function run(action?: () => Promise<unknown>) {
+  const run = useCallback(async (action?: () => Promise<unknown>) => {
     try {
       fail('');
       await action?.();
@@ -99,10 +110,10 @@ export function Center({
     } catch (e) {
       fail(e instanceof Error ? e.message : '操作失败');
     }
-  }
+  }, [id, repo]);
   useEffect(() => {
     void run();
-  }, [id]);
+  }, [run]);
   function open(task: boolean, key?: string) {
     const c = data?.chapters.find((x) => x.id === key);
     const t = data?.tasks.find((x) => x.id === key);
@@ -126,8 +137,12 @@ export function Center({
     );
   }
   const next = data?.sources.find(s => s.id === data.next?.source_id);
+  const syncWorkspace = useCallback(() => { void run(); }, [run]);
   function setReading(source: Workspace['sources'][number]) {
     showReader(<Reader source={source} project={id} repo={repo}
+      appearance={appearance}
+      preferencesStore={readerPreferences}
+      onSync={syncWorkspace}
       close={() => {
         showReader();
         void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());

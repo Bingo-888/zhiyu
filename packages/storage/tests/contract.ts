@@ -382,4 +382,127 @@ export function storageContract(
       await cleanup();
     }
   });
+
+  test('标注 CRUD、阅读偏好持久化与移除资料/删除项目时的级联清理', async () => {
+    const { db, reopen, cleanup } = await openTempDb();
+    try {
+      const repo = createProjectRepository(db);
+      await repo.migrate();
+
+      const p1 = await repo.createProject({ title: '阅读项目甲' });
+      const p2 = await repo.createProject({ title: '阅读项目乙' });
+      const s1 = await repo.importSource(p1.id, async () => ({ filename: '教材.pdf', size: 100 }));
+      const s2 = await repo.importSource(p2.id, async () => ({ filename: '读本.epub', size: 200 }));
+
+      // 拒绝跨项目或无效标注
+      await assert.rejects(
+        () => repo.saveAnnotation(p1.id, { sourceId: s2, kind: 'bookmark', page: 1 }),
+        /资料/,
+      );
+      await assert.rejects(
+        () => repo.saveAnnotation(p1.id, { sourceId: s1, kind: 'note', page: 1, note: '   ' }),
+        /标注/,
+      );
+
+      // 创建并编辑 PDF 书签、高亮与笔记
+      const bm = await repo.saveAnnotation(p1.id, {
+        sourceId: s1,
+        kind: 'bookmark',
+        page: 2,
+        chapter: '第二章',
+        quote: '第 2 页',
+        percent: 50,
+      });
+      const hl = await repo.saveAnnotation(p1.id, {
+        sourceId: s1,
+        kind: 'highlight',
+        page: 1,
+        rects: [{ x: 0.1, y: 0.2, w: 0.4, h: 0.05 }],
+        color: 'yellow',
+        quote: '关键句',
+        percent: 25,
+      });
+      const note = await repo.saveAnnotation(p1.id, {
+        sourceId: s1,
+        kind: 'note',
+        page: 1,
+        rects: [{ x: 0.1, y: 0.2, w: 0.4, h: 0.05 }],
+        quote: '关键句',
+        note: '第一版笔记',
+        percent: 25,
+      });
+      const updatedNote = await repo.saveAnnotation(p1.id, {
+        id: note.id,
+        sourceId: s1,
+        kind: 'note',
+        page: 1,
+        rects: [{ x: 0.1, y: 0.2, w: 0.4, h: 0.05 }],
+        quote: '关键句',
+        note: '修订后笔记',
+        percent: 25,
+      });
+      assert.equal(updatedNote.note, '修订后笔记');
+
+      const bookHl = await repo.saveAnnotation(p2.id, {
+        sourceId: s2,
+        kind: 'highlight',
+        cfi: 'epubcfi(/6/4)',
+        color: 'blue',
+        quote: '电子书摘录',
+        percent: 30,
+      });
+      assert.equal(bookHl.color, 'blue');
+
+      const list1 = await repo.listAnnotations(p1.id, s1);
+      assert.deepEqual(list1.map((a) => a.id), [hl.id, note.id, bm.id]);
+
+      await repo.deleteAnnotation(p1.id, hl.id);
+      assert.equal((await repo.listAnnotations(p1.id, s1)).length, 2);
+
+      // 全局与单文件阅读偏好持久化
+      const prefs0 = await repo.getReaderPreferences();
+      assert.equal(prefs0.global.fontSize, 18);
+      const savedPrefs = await repo.saveReaderPreferences({
+        ...prefs0,
+        global: { ...prefs0.global, fontSize: 21, theme: 'sepia' },
+        perResource: {
+          [s1]: { ...prefs0.global, fontSize: 24, layout: 'double' },
+          [s2]: { ...prefs0.global, fontSize: 16, theme: 'dark' },
+        },
+        pdf: { mode: 'single', fit: 'page' },
+      });
+      assert.equal(savedPrefs.global.fontSize, 21);
+      assert.equal(savedPrefs.perResource[s1]?.fontSize, 24);
+      assert.equal(savedPrefs.pdf.fit, 'page');
+
+      // 重开数据库验证持久化
+      await db.close?.();
+      const reopenedRaw = await reopen();
+      const reopenedRepo = createProjectRepository(reopenedRaw);
+      await reopenedRepo.migrate();
+      assert.equal((await reopenedRepo.listAnnotations(p1.id, s1)).length, 2);
+      const reloadedPrefs = await reopenedRepo.getReaderPreferences();
+      assert.equal(reloadedPrefs.global.theme, 'sepia');
+      assert.equal(reloadedPrefs.perResource[s1]?.layout, 'double');
+
+      // 移除资料级联清理关联标注和单文件偏好
+      await reopenedRepo.removeSource(p1.id, s1);
+      const remainingAnnotations = await reopenedRaw.all('SELECT id FROM annotations WHERE source_id = ?', [s1]);
+      assert.equal(remainingAnnotations.length, 0);
+      const prefsAfterRemoveSource = await reopenedRepo.getReaderPreferences();
+      assert.equal(prefsAfterRemoveSource.perResource[s1], undefined);
+      assert.equal(prefsAfterRemoveSource.perResource[s2]?.theme, 'dark');
+
+      // 删除项目级联清理关联标注和单文件偏好
+      await reopenedRepo.deleteProject(p2.id);
+      const remainingBookAnnotations = await reopenedRaw.all('SELECT id FROM annotations WHERE source_id = ?', [s2]);
+      assert.equal(remainingBookAnnotations.length, 0);
+      const prefsAfterDeleteProject = await reopenedRepo.getReaderPreferences();
+      assert.equal(prefsAfterDeleteProject.perResource[s2], undefined);
+
+      await reopenedRaw.close?.();
+    } finally {
+      await cleanup();
+    }
+  });
 }

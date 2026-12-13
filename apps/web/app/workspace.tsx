@@ -1,9 +1,22 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { goalText, type Project, type ProjectRepository, type Workspace } from '@zhiyu/storage';
+import {
+  goalText,
+  type AnnotationInput,
+  type Project,
+  type ProjectRepository,
+  type Workspace,
+} from '@zhiyu/storage';
 import { getWebRepository } from './lib/storage';
 import { generate, save, thumbnail, original } from './lib/materials';
+import {
+  applyReaderPrefPatch,
+  resolveReaderStateForSource,
+  resolveWebAppearance,
+  subscribeReaderPreferences,
+  type ReaderPrefPatch,
+} from './lib/reader-preferences';
 
 type Source = Workspace['sources'][number];
 
@@ -15,20 +28,72 @@ function Reader({ source, project, close }: { source: Source; project: string; c
     root.showModal();
     root.style.cssText = 'margin:0;border:0;padding:0;width:100%;height:100%;max-width:none;max-height:none';
     let active = true;
-    let dispose: (() => void) | undefined;
+    let controller: ReturnType<typeof import('../../../reader/core.js').mount> | undefined;
     let writes = Promise.resolve();
     const exit = () => { void writes.then(close); };
-    root.oncancel = e => { e.preventDefault(); exit(); };
+    root.oncancel = (e) => { e.preventDefault(); exit(); };
+
+    const observer = new MutationObserver(() => {
+      controller?.setAppearance(resolveWebAppearance());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-style', 'data-theme', 'data-motion'],
+    });
+    const stopPrefs = subscribeReaderPreferences((store) => {
+      controller?.setPreferences(resolveReaderStateForSource(store, source.id));
+    });
+
     Promise.all([import('../../../reader/core.js'), original(source), getWebRepository()])
-      .then(([reader, file, repo]) => {
+      .then(async ([reader, file, repo]) => {
         if (!active) return;
-        dispose = reader.mount(root, file, source, (page: number, percent: number,
-          location?: { cfi: string; starts: number[] }) => {
-          writes = writes.then(() => repo.progress(project, source.id, page, percent, location))
-            .catch(() => { root.close(); fail('阅读进度保存失败'); });
-        }, exit);
-      }).catch(() => { root.close(); fail('无法打开资料'); });
-    return () => { active = false; dispose?.(); root.remove(); };
+        const [annotations, prefsStore] = await Promise.all([
+          repo.listAnnotations(project, source.id),
+          repo.getReaderPreferences(),
+        ]);
+        if (!active) return;
+        const resolved = resolveReaderStateForSource(prefsStore, source.id);
+        controller = reader.mount(root, file, source, {
+          annotations,
+          preferences: resolved.preferences,
+          customized: resolved.customized,
+          pdfSettings: resolved.pdfSettings,
+          ui: resolved.ui,
+          appearance: resolveWebAppearance(),
+          onProgress: (page: number, percent: number, location?: { cfi: string; starts: number[]; titles?: string[] }) => {
+            writes = writes.then(() => repo.progress(project, source.id, page, percent, location))
+              .catch(() => { root.close(); fail('阅读进度保存失败'); });
+          },
+          onExit: exit,
+          onSaveAnnotation: (input: AnnotationInput) => {
+            const p = writes.then(() => repo.saveAnnotation(project, { ...input, sourceId: source.id }));
+            writes = p.then(() => undefined, () => undefined);
+            return p;
+          },
+          onDeleteAnnotation: (id: string) => {
+            const p = writes.then(() => repo.deleteAnnotation(project, id));
+            writes = p.then(() => undefined, () => undefined);
+            return p;
+          },
+          onSavePreferences: (patch: ReaderPrefPatch) => {
+            const p = writes.then(async () => {
+              const saved = await applyReaderPrefPatch(repo, patch);
+              return resolveReaderStateForSource(saved, source.id);
+            });
+            writes = p.then(() => undefined, () => undefined);
+            return p;
+          },
+        });
+      })
+      .catch(() => { root.close(); fail('无法打开资料'); });
+
+    return () => {
+      active = false;
+      observer.disconnect();
+      stopPrefs();
+      controller?.();
+      root.remove();
+    };
   }, [source, project, close]);
   return error ? <button onClick={close}>{error}，返回项目</button> : null;
 }

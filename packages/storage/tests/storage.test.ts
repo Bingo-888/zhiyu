@@ -4,7 +4,30 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from '@tursodatabase/database';
-import { adaptTursoDatabase, createProjectRepository } from '../dist/index.js';
+import {
+  adaptTursoDatabase,
+  annotationColor,
+  createProjectRepository,
+  DEFAULT_PDF_SETTINGS,
+  DEFAULT_READER_PREFERENCES,
+  findBookmark,
+  groupAnnotations,
+  hasResourceReaderSettings,
+  HIGHLIGHT_COLORS,
+  normalizeAnnotation,
+  normalizeReaderPreferences,
+  normalizeReaderStore,
+  readerSettingsFor,
+  readerStyleText,
+  readerThemePalette,
+  resolveReaderPageAnimation,
+  sortAnnotations,
+  withGlobalReaderSettings,
+  withoutResourceReaderSettings,
+  withPdfReaderSettings,
+  withReaderUi,
+  withResourceReaderSettings,
+} from '../dist/index.js';
 import { storageContract } from './contract.ts';
 
 storageContract(test, assert, async () => {
@@ -200,4 +223,119 @@ test('资料元信息就绪前不能保存未经校验的页码，文件删除�
   } finally {
     await db.close?.();
   }
+});
+
+test('标注规范化校验书籍 CFI 与 PDF 页码/矩形坐标，支持排序、分组与书签查重', () => {
+  assert.equal(HIGHLIGHT_COLORS.length, 4);
+  assert.ok(annotationColor('yellow', false).includes('rgba('));
+  assert.ok(annotationColor('blue', true).includes('rgba('));
+  assert.equal(annotationColor('unknown', false), '');
+
+  // 非法输入返回 null
+  assert.equal(normalizeAnnotation(null), null);
+  assert.equal(normalizeAnnotation({ id: 'a', projectId: 'p', sourceId: 's', kind: 'bookmark' }), null);
+  assert.equal(
+    normalizeAnnotation({ id: 'a', projectId: 'p', sourceId: 's', kind: 'highlight', cfi: 'epubcfi(/6/2)', color: 'red' }),
+    null,
+  );
+  assert.equal(
+    normalizeAnnotation({ id: 'a', projectId: 'p', sourceId: 's', kind: 'highlight', page: 2, color: 'yellow', rects: [] }),
+    null,
+  );
+  assert.equal(
+    normalizeAnnotation({ id: 'a', projectId: 'p', sourceId: 's', kind: 'note', page: 2, note: '   ' }),
+    null,
+  );
+
+  // 合法 PDF 高亮（归一化矩形）、笔记与书签，字段夹取与截断
+  const pdfHighlight = normalizeAnnotation({
+    id: 'h1',
+    projectId: 'p1',
+    sourceId: 's1',
+    kind: 'highlight',
+    page: 3.4,
+    rects: [{ x: 0.1, y: 0.2, w: 0.5, h: 0.04 }, { x: 0, y: 0, w: 0, h: 0.1 }],
+    color: 'green',
+    quote: '  ' + '字'.repeat(600),
+    chapter: '  第3章  ',
+    percent: 150,
+    createdAt: 200,
+    updatedAt: 250,
+  });
+  assert.ok(pdfHighlight);
+  assert.equal(pdfHighlight.page, 3);
+  assert.equal(pdfHighlight.rects.length, 1);
+  assert.equal(pdfHighlight.quote.length, 500);
+  assert.equal(pdfHighlight.chapter, '第3章');
+  assert.equal(pdfHighlight.percent, 100);
+
+  const bookNote = normalizeAnnotation({
+    id: 'n1',
+    projectId: 'p1',
+    sourceId: 's2',
+    kind: 'note',
+    cfi: 'epubcfi(/6/4)',
+    note: '核心定义',
+    percent: 12.345,
+    createdAt: 100,
+  });
+  assert.ok(bookNote);
+  assert.equal(bookNote.percent, 12.35);
+  assert.equal(bookNote.color, '');
+
+  const bookmark = normalizeAnnotation({
+    id: 'b1',
+    projectId: 'p1',
+    sourceId: 's1',
+    kind: 'bookmark',
+    page: 2,
+    percent: 40,
+    createdAt: 150,
+  });
+  assert.ok(bookmark);
+
+  const sorted = sortAnnotations([pdfHighlight, bookmark, bookNote]);
+  assert.deepEqual(sorted.map((item) => item.id), ['n1', 'b1', 'h1']);
+  const grouped = groupAnnotations(sorted);
+  assert.equal(grouped.bookmarks.length, 1);
+  assert.equal(grouped.highlights.length, 1);
+  assert.equal(grouped.notes.length, 1);
+  assert.equal(findBookmark(sorted, { page: 2 })?.id, 'b1');
+  assert.equal(findBookmark(sorted, { page: 5 }), null);
+});
+
+test('阅读偏好支持全局默认、单文件独立设置、样式文本生成与减弱动效降级', () => {
+  assert.deepEqual(normalizeReaderPreferences({}), DEFAULT_READER_PREFERENCES);
+  assert.deepEqual(normalizeReaderPreferences({ fontSize: 99, lineHeight: 0.5, mode: 'paginated' }), {
+    ...DEFAULT_READER_PREFERENCES,
+    fontSize: 32,
+    lineHeight: 1.2,
+    layout: 'single',
+  });
+  assert.equal(resolveReaderPageAnimation({ pageAnimation: 'slide' }, { reducedMotion: false }), 'slide');
+  assert.equal(resolveReaderPageAnimation({ pageAnimation: 'slide' }, { reducedMotion: true }), 'none');
+
+  let store = normalizeReaderStore(null);
+  assert.deepEqual(store.pdf, DEFAULT_PDF_SETTINGS);
+  store = withGlobalReaderSettings(store, { fontSize: 20, theme: 'sepia' });
+  store = withResourceReaderSettings(store, 'src-1', { layout: 'double', pageAnimation: 'slide' });
+  store = withPdfReaderSettings(store, { mode: 'single', fit: 'page' });
+  store = withReaderUi(store, { navPinned: true, navTab: 'highlights' });
+
+  assert.equal(hasResourceReaderSettings(store, 'src-1'), true);
+  assert.equal(hasResourceReaderSettings(store, 'src-2'), false);
+  assert.equal(readerSettingsFor(store, 'src-1').layout, 'double');
+  assert.equal(readerSettingsFor(store, 'src-1').fontSize, 20);
+  assert.equal(readerSettingsFor(store, 'src-2').theme, 'sepia');
+  assert.equal(store.pdf.fit, 'page');
+  assert.equal(store.ui.navPinned, true);
+
+  store = withoutResourceReaderSettings(store, 'src-1');
+  assert.equal(hasResourceReaderSettings(store, 'src-1'), false);
+
+  const palette = readerThemePalette('sepia');
+  assert.ok(palette);
+  const css = readerStyleText({ fontFamily: 'sans', fontSize: 22 }, palette);
+  assert.ok(css.includes('22px'));
+  assert.ok(css.includes(palette.paper));
 });

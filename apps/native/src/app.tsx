@@ -17,12 +17,16 @@ import {
   type Appearance,
 } from '@zhiyu/appearance';
 import {
+  applyReaderPrefPatch,
   validateProjectTitle,
   type Project,
   type ProjectRepository,
+  type ReaderPrefPatch,
+  type ReaderPreferencesStore,
   type StorageSummary,
 } from '@zhiyu/storage';
 import NativeAppearance from '../specs/NativeZhiyuAppearance';
+import NativeZhiyuReader from '../specs/NativeZhiyuReader';
 import { Insets } from './insets';
 import { Center } from './workspace';
 import { ProjectsSection, type ProjectDialogState } from './projects-section';
@@ -46,6 +50,7 @@ export function App() {
   const [active,open]=useState<Project>();
   const [reader, showReader] = useState<React.ReactElement>();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [readerPreferences, setReaderPreferences] = useState<ReaderPreferencesStore | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
   const [projectMessage, setProjectMessage] = useState('');
   const [storageMessage, setStorageMessage] = useState('');
@@ -80,12 +85,14 @@ export function App() {
   }, [duration, opacity]);
 
   const refreshData = useCallback(async (targetRepo: ProjectRepository) => {
-    const [nextProjects, nextSummary] = await Promise.all([
+    const [nextProjects, nextSummary, nextPrefs] = await Promise.all([
       targetRepo.listProjects(),
       targetRepo.getStorageSummary(),
+      targetRepo.getReaderPreferences(),
     ]);
     setProjects(nextProjects);
     setStorageSummary(nextSummary);
+    setReaderPreferences(nextPrefs);
     setStorageError('');
   }, []);
 
@@ -131,6 +138,25 @@ export function App() {
     const next: Appearance = { ...appearance, [key]: value };
     setAppearance(next);
     setSaveError(!NativeAppearance.setAppearance(JSON.stringify(next)));
+    if (Platform.OS === 'windows' && NativeZhiyuReader && reader) {
+      const nextTheme = next.theme === 'system' ? systemTheme : next.theme;
+      const nextReduced = next.motion === 'reduced' || systemReduced;
+      NativeZhiyuReader.postMessage(JSON.stringify({
+        type: 'appearance',
+        appearance: { style: next.style, theme: nextTheme, reducedMotion: nextReduced },
+      }));
+    }
+  }
+
+  async function updateReaderPreferences(patch: ReaderPrefPatch) {
+    if (!repo) return;
+    try {
+      const saved = await applyReaderPrefPatch(repo, patch);
+      setReaderPreferences(saved);
+      setStorageError('');
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : '保存阅读偏好失败');
+    }
   }
 
   function openCreateDialog() {
@@ -277,7 +303,21 @@ export function App() {
               )}
 
               {page === '项目' ? (
-                active && repo ? <Center project={active} repo={repo} colors={colors} showReader={showReader} back={()=>{open(undefined);void refreshData(repo);}}/> : <ProjectsSection onOpen={open}
+                active && repo ? (
+                  <Center
+                    project={active}
+                    repo={repo}
+                    colors={colors}
+                    appearance={{
+                      style: appearance.style,
+                      theme,
+                      reducedMotion: appearance.motion === 'reduced' || systemReduced,
+                    }}
+                    readerPreferences={readerPreferences}
+                    showReader={showReader}
+                    back={() => { open(undefined); void refreshData(repo); }}
+                  />
+                ) : <ProjectsSection onOpen={open}
                   ready={storageReady}
                   repo={repo}
                   unavailableReason={storageUnavailableReason}
@@ -299,6 +339,8 @@ export function App() {
                   appearance={appearance}
                   saveError={saveError}
                   repo={repo}
+                  readerPreferences={readerPreferences}
+                  reducedMotion={appearance.motion === 'reduced' || systemReduced}
                   storageSummary={storageSummary}
                   storageMessage={storageMessage}
                   storageError={storageError}
@@ -309,6 +351,7 @@ export function App() {
                   surface={surface}
                   controlRadius={controlRadius}
                   onUpdateAppearance={update}
+                  onUpdateReaderPreferences={(patch) => void updateReaderPreferences(patch)}
                   onRefreshStorage={() => {
                     if (repo) void refreshData(repo);
                   }}

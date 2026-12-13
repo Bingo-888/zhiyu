@@ -21,6 +21,27 @@ using winrt::Windows::Data::Json::JsonValue;
 
 inline HWND owner{};
 
+inline std::filesystem::path storageRoot() {
+  wchar_t local[32768];
+  auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, ARRAYSIZE(local));
+  if (!length || length >= ARRAYSIZE(local)) throw winrt::hresult_invalid_argument();
+  auto root = std::filesystem::path(local) / L"Zhiyu";
+  wchar_t smoke[64];
+  auto smokeLen = GetEnvironmentVariableW(L"ZHIYU_STORAGE_SMOKE", smoke, ARRAYSIZE(smoke));
+  if (smokeLen == 32) {
+    bool hex = true;
+    for (DWORD i = 0; i < smokeLen; ++i) {
+      wchar_t ch = smoke[i];
+      if (!((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f') || (ch >= L'A' && ch <= L'F'))) {
+        hex = false;
+        break;
+      }
+    }
+    if (hex) root = root / L"smoke" / std::wstring_view(smoke, smokeLen);
+  }
+  return root;
+}
+
 inline winrt::fire_and_forget perform(
     std::string op, std::string id, std::string argument,
     winrt::Microsoft::ReactNative::ReactPromise<std::string> result) {
@@ -28,12 +49,10 @@ inline winrt::fire_and_forget perform(
     co_await winrt::resume_background();
     if (id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
       throw winrt::hresult_invalid_argument();
-    wchar_t local[32768];
-    auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, ARRAYSIZE(local));
-    if (!length || length >= ARRAYSIZE(local)) throw winrt::hresult_invalid_argument();
-    const auto root = std::filesystem::path(local) / L"Zhiyu";
+    const auto root = storageRoot();
     const auto source = root / L"sources" / id;
     const auto cover = root / L"covers" / id;
+    std::filesystem::create_directories(root);
     for (const auto &folder : {root, source.parent_path(), cover.parent_path()}) {
       std::filesystem::create_directory(folder);
       if (GetFileAttributesW(folder.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) throw winrt::hresult_access_denied();

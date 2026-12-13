@@ -6,16 +6,35 @@ import {
 } from '@zhiyu/appearance';
 import {
   formatStorageBytes,
+  normalizeReaderStore,
   ORPHAN_CATEGORY_LABELS,
+  READER_FONTS,
+  READER_FONT_SIZE,
+  READER_LAYOUTS,
+  READER_PAGE_ANIMATIONS,
+  READER_THEMES,
+  resolveReaderPageAnimation,
   type ProjectRepository,
+  type ReaderPrefPatch,
+  type ReaderPreferencesStore,
   type StorageSummary,
 } from '@zhiyu/storage';
 import { nativeStyles as styles, type ThemeColors } from './theme';
+
+const READER_THEME_DISPLAY: Record<string, string> = {
+  auto: '跟随外观',
+  light: '纸白',
+  sepia: '米黄',
+  green: '护眼',
+  dark: '夜间',
+};
 
 interface SettingsSectionProps {
   appearance: Appearance;
   saveError: boolean;
   repo: ProjectRepository | null;
+  readerPreferences: ReaderPreferencesStore | null;
+  reducedMotion: boolean;
   storageSummary: StorageSummary | null;
   storageMessage: string;
   storageError: string;
@@ -26,6 +45,7 @@ interface SettingsSectionProps {
   surface: { backgroundColor: string; borderColor: string; borderRadius: number };
   controlRadius: { borderRadius: number };
   onUpdateAppearance: (key: keyof Appearance, value: string) => void;
+  onUpdateReaderPreferences: (patch: ReaderPrefPatch) => void;
   onRefreshStorage: () => void;
   onSetCleanupDialogOpen: (open: boolean) => void;
   onConfirmCleanup: () => void;
@@ -35,6 +55,8 @@ export function SettingsSection({
   appearance,
   saveError,
   repo,
+  readerPreferences,
+  reducedMotion,
   storageSummary,
   storageMessage,
   storageError,
@@ -45,12 +67,17 @@ export function SettingsSection({
   surface,
   controlRadius,
   onUpdateAppearance,
+  onUpdateReaderPreferences,
   onRefreshStorage,
   onSetCleanupDialogOpen,
   onConfirmCleanup,
 }: SettingsSectionProps) {
   const ink = { color: colors.ink };
   const muted = { color: colors.muted };
+  const store = readerPreferences ?? normalizeReaderStore(null);
+  const prefs = store.global;
+  const pdf = store.pdf;
+  const effectiveAnim = resolveReaderPageAnimation(prefs, { reducedMotion });
   const orphanItems = storageSummary
     ? ORPHAN_CATEGORY_LABELS.filter(([key]) => storageSummary.orphans.counts[key] > 0)
     : [];
@@ -90,6 +117,217 @@ export function SettingsSection({
         ))}
         {saveError && <Text accessibilityLiveRegion="polite" style={muted}>外观设置无法保存，将在本次使用期间生效。</Text>}
       </View>
+
+      {repo && (
+        <View style={[styles.surface, styles.settings, surface]}>
+          <View style={styles.pageHeader}>
+            <Text accessibilityRole="header" style={[styles.heading, ink]}>阅读偏好</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="恢复默认偏好"
+              onPress={() => onUpdateReaderPreferences({ scope: 'resetGlobalDefaults' })}
+              onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'resetGlobalDefaults' })}
+              style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+            >
+              <Text style={[styles.controlText, ink]}>恢复默认偏好</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={muted}>默认字体</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="默认字体" style={styles.choices}>
+              {READER_FONTS.map((font) => {
+                const checked = prefs.fontFamily === font.id;
+                return (
+                  <Pressable
+                    key={font.id}
+                    accessibilityRole="radio"
+                    accessibilityLabel={font.label}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontFamily: font.id } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontFamily: font.id } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{font.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={muted}>默认字号：{prefs.fontSize} px</Text>
+            <View style={styles.choices}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="缩小默认字号"
+                disabled={prefs.fontSize <= READER_FONT_SIZE.min}
+                onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize - 1 } })}
+                onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize - 1 } })}
+                style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+              >
+                <Text style={[styles.controlText, ink]}>A−</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="增大默认字号"
+                disabled={prefs.fontSize >= READER_FONT_SIZE.max}
+                onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize + 1 } })}
+                onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize + 1 } })}
+                style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+              >
+                <Text style={[styles.controlText, ink]}>A＋</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={muted}>默认背景主题</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="默认背景主题" style={styles.choices}>
+              {READER_THEMES.map(([value]) => {
+                const label = READER_THEME_DISPLAY[value] ?? value;
+                const checked = prefs.theme === value;
+                return (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`阅读主题 ${label}`}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { theme: value } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { theme: value } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={muted}>默认电子书布局</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="默认电子书布局" style={styles.choices}>
+              {READER_LAYOUTS.map(([value, label]) => {
+                const checked = prefs.layout === value;
+                return (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { layout: value } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { layout: value } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={muted}>翻页动画</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="翻页动画" style={styles.choices}>
+              {READER_PAGE_ANIMATIONS.map(([value, label]) => {
+                const checked = prefs.pageAnimation === value;
+                return (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { pageAnimation: value } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { pageAnimation: value } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={muted}>
+              {reducedMotion
+                ? '已开启全局减弱动效，翻页动画自动降级为无动画。'
+                : `当前生效：${effectiveAnim === 'slide' ? '平滑滑动' : '无动画'}`}
+            </Text>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={muted}>PDF 默认模式与适配</Text>
+            <View style={styles.choices}>
+              {([['continuous', '连续滚动'], ['single', '单页']] as const).map(([value, label]) => {
+                const checked = pdf.mode === value;
+                return (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'pdf', pdfSettings: { mode: value } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'pdf', pdfSettings: { mode: value } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+              {([['width', '适宽'], ['page', '适页']] as const).map(([value, label]) => {
+                const checked = pdf.fit === value;
+                return (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked }}
+                    onPress={() => onUpdateReaderPreferences({ scope: 'pdf', pdfSettings: { fit: value } })}
+                    onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'pdf', pdfSettings: { fit: value } })}
+                    style={[
+                      styles.control,
+                      styles.option,
+                      controlRadius,
+                      { borderColor: checked ? colors.accent : colors.line },
+                      checked && { backgroundColor: colors.selected },
+                    ]}
+                  >
+                    <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      )}
 
       {repo && (
         <View style={[styles.surface, styles.settings, surface]}>

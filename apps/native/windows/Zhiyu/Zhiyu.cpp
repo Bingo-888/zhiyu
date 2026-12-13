@@ -9,6 +9,7 @@
 #include "NativeModules.h"
 #include <string>
 #include "Materials.h"
+#include "ReaderWindow.h"
 #include <string_view>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -110,6 +111,55 @@ struct ZhiyuAppearance {
   UISettings::ColorValuesChanged_revoker colorChange_;
 };
 
+REACT_MODULE(ZhiyuReader, L"NativeZhiyuReader")
+struct ZhiyuReader {
+  REACT_INIT(initialize)
+  void initialize(winrt::Microsoft::ReactNative::ReactContext const &context) noexcept {
+    context_ = context;
+  }
+
+  REACT_METHOD(openWindow)
+  void openWindow(std::string title, std::string uri,
+      winrt::Microsoft::ReactNative::ReactPromise<bool> result) noexcept {
+    if (!context_) {
+      result.Resolve(false);
+      return;
+    }
+    auto ctx = context_;
+    ctx.UIDispatcher().Post([ctx, title = std::move(title), uri = std::move(uri), result]() mutable {
+      try {
+        bool ok = reader_window::openOrNavigate(ctx, winrt::to_hstring(title).c_str(), winrt::to_hstring(uri));
+        result.Resolve(ok);
+      } catch (...) {
+        result.Resolve(false);
+      }
+    });
+  }
+
+  REACT_METHOD(postMessage)
+  void postMessage(std::string payload) noexcept {
+    if (!context_) return;
+    context_.UIDispatcher().Post([payload = std::move(payload)]() {
+      if (auto& host = reader_window::activeHost()) {
+        host->sendJson(payload);
+      }
+    });
+  }
+
+  REACT_METHOD(closeWindow)
+  void closeWindow() noexcept {
+    if (!context_) return;
+    context_.UIDispatcher().Post([]() {
+      if (auto& host = reader_window::activeHost()) {
+        host->closeNative();
+      }
+    });
+  }
+
+ private:
+  winrt::Microsoft::ReactNative::ReactContext context_{nullptr};
+};
+
 // A PackageProvider containing any turbo modules you define within this app project
 struct CompReactPackageProvider
     : winrt::implements<CompReactPackageProvider, winrt::Microsoft::ReactNative::IReactPackageProvider> {
@@ -182,6 +232,12 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   if (const auto root = island.RootVisual().try_as<winrt::Microsoft::UI::Composition::SpriteVisual>()) {
     root.Brush(island.Compositor().CreateColorBrush(startupBackground()));
   }
+
+  appWindow.Closing([](auto const&, auto const&) noexcept {
+    if (auto& host = reader_window::activeHost()) {
+      host->closeNative();
+    }
+  });
 
   // Get the ReactViewOptions so we can set the initial RN component to load
   auto viewOptions{reactNativeWin32App.ReactViewOptions()};

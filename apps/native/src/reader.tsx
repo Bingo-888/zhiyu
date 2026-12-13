@@ -1,45 +1,180 @@
-import { useRef, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { DeviceEventEmitter, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-import type { Workspace, ProjectRepository } from '@zhiyu/storage';
+import { normalizeReaderStore, type ProjectRepository, type ReaderPreferencesStore, type Workspace } from '@zhiyu/storage';
+import NativeZhiyuReader from '../specs/NativeZhiyuReader';
+import { buildReaderHashPayload, createReaderMessageHandler, type NativeReaderAppearance } from './reader-bridge';
 
 type Source = Workspace['sources'][number];
 
-export function Reader({ source, repo, project, close }: {
+export function Reader({
+  source,
+  repo,
+  project,
+  appearance,
+  preferencesStore,
+  onSync,
+  close,
+}: {
   source: Source;
   repo: ProjectRepository;
   project: string;
+  appearance: NativeReaderAppearance;
+  preferencesStore?: ReaderPreferencesStore | null;
+  onSync?: () => void;
   close: () => void;
 }) {
-  const writes = useRef(Promise.resolve());
+  const webRef = useRef<{ injectJavaScript?: (script: string) => void } | null>(null);
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
+
   const [error, fail] = useState('');
-  const exit = () => { void writes.current.then(close); };
-  const { id, filename, kind, position } = source;
-  const resume = kind === 'book' && position ? JSON.stringify({ cfi: JSON.parse(position).cfi }) : position;
-  const uri = 'https://reader.invalid/index.html#' + encodeURIComponent(JSON.stringify({
-    id, filename, kind, position: resume, size: Number(source.size_bytes),
-  }));
+  const [resolvedStore, setResolvedStore] = useState<ReaderPreferencesStore | null>(preferencesStore ?? null);
+  const [initialUri, setInitialUri] = useState('');
+  const handlerRef = useRef<ReturnType<typeof createReaderMessageHandler> | null>(null);
+
+  useEffect(() => {
+    if (preferencesStore) {
+      setResolvedStore(preferencesStore);
+      return;
+    }
+    let active = true;
+    repo.getReaderPreferences()
+      .then((store) => { if (active) setResolvedStore(store); })
+      .catch(() => { if (active) setResolvedStore(normalizeReaderStore(null)); });
+    return () => { active = false; };
+  }, [repo, preferencesStore]);
+
+  useEffect(() => {
+    if (!resolvedStore || initialUri) return;
+    setInitialUri(
+      'https://reader.invalid/index.html#'
+      + encodeURIComponent(buildReaderHashPayload(source, resolvedStore, appearanceRef.current)),
+    );
+  }, [resolvedStore, initialUri, source]);
+
+  // Windows independent native reader window path
+  useEffect(() => {
+    if (Platform.OS !== 'windows' || !initialUri || !NativeZhiyuReader) return;
+    let active = true;
+    const handler = createReaderMessageHandler({
+      source,
+      project,
+      repo,
+      appearance: appearanceRef.current,
+      sendToReader: (payload) => {
+        if (active) NativeZhiyuReader?.postMessage(JSON.stringify(payload));
+      },
+      onSync,
+      onExit: () => {
+        NativeZhiyuReader?.closeWindow();
+      },
+      onError: (msg) => {
+        if (active) fail(msg);
+      },
+    });
+    handlerRef.current = handler;
+
+    const msgSub = DeviceEventEmitter.addListener('zhiyuReaderMessage', (raw: string) => {
+      if (active) handler.handleMessage(raw);
+    });
+    const closeSub = DeviceEventEmitter.addListener('zhiyuReaderClosed', () => {
+      if (!active) return;
+      void handler.flush().then(() => {
+        if (active) close();
+      });
+    });
+
+    const windowTitle = `${source.title || source.filename} · 知屿阅读`;
+    NativeZhiyuReader.openWindow(windowTitle, initialUri).catch(() => {
+      if (active) fail('无法打开独立阅读窗口');
+    });
+
+    return () => {
+      active = false;
+      handlerRef.current = null;
+      msgSub.remove();
+      closeSub.remove();
+    };
+  }, [initialUri, source, project, repo, onSync, close]);
+
+  // Live appearance sync into open reader
+  useEffect(() => {
+    if (!initialUri) return;
+    if (Platform.OS === 'windows' && NativeZhiyuReader) {
+      NativeZhiyuReader.postMessage(JSON.stringify({ type: 'appearance', appearance }));
+    } else if (webRef.current) {
+      const serialized = JSON.stringify({ type: 'appearance', appearance });
+      webRef.current.injectJavaScript?.(
+        `window.__zhiyuReceive&&window.__zhiyuReceive(${JSON.stringify(serialized)});true;`,
+      );
+    }
+  }, [appearance, initialUri]);
+
+  if (Platform.OS === 'windows' && NativeZhiyuReader) {
+    if (error) {
+      return (
+        <View style={{ padding: 12 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${error}，返回项目`}
+            onPress={close}
+          >
+            <Text>{error}，返回项目</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return null;
+  }
+
+  // Android (or fallback if NativeZhiyuReader unavailable)
+  const sendToWebView = (payload: Record<string, unknown>) => {
+    const serialized = JSON.stringify(payload);
+    webRef.current?.injectJavaScript?.(
+      `window.__zhiyuReceive&&window.__zhiyuReceive(${JSON.stringify(serialized)});true;`,
+    );
+  };
+
+  if (!handlerRef.current) {
+    handlerRef.current = createReaderMessageHandler({
+      source,
+      project,
+      repo,
+      appearance: appearanceRef.current,
+      sendToReader: sendToWebView,
+      onSync,
+      onExit: close,
+      onError: fail,
+    });
+  }
+
+  const exit = () => {
+    void handlerRef.current?.flush().then(close);
+  };
+
   const content = (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'white' }]}>
-      {error ? <Pressable onPress={exit}><Text>{error}，返回项目</Text></Pressable> :
-        <WebView source={{ uri }} allowFileAccess={false}
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: appearance.theme === 'dark' ? '#18181b' : '#ffffff' }]}>
+      {error ? (
+        <Pressable accessibilityRole="button" onPress={exit}>
+          <Text>{error}，返回项目</Text>
+        </Pressable>
+      ) : initialUri ? (
+        <WebView
+          {...({ ref: webRef } as object)}
+          source={{ uri: initialUri }}
+          allowFileAccess={false}
           originWhitelist={['https://reader.invalid', 'blob:https:']}
-          onShouldStartLoadWithRequest={({ url }) =>
-            url === 'about:blank' || url.startsWith('https://reader.invalid/') ||
-            url.startsWith('blob:https://reader.invalid/')}
+          onShouldStartLoadWithRequest={({ url }: { url: string }) =>
+            url === 'about:blank'
+            || url.startsWith('https://reader.invalid/')
+            || url.startsWith('blob:https://reader.invalid/')}
           onError={() => fail('无法打开阅读器')}
-          onMessage={({ nativeEvent }) => {
-            try {
-              const message = JSON.parse(nativeEvent.data);
-              if (message.exit) return exit();
-              const { page, percent, location } = message;
-              writes.current = writes.current.then(() => repo.progress(project, id, page, percent, location))
-                .catch(() => fail('阅读进度保存失败'));
-            } catch { fail('阅读位置无效'); }
-          }}
-        />}
+          onMessage={({ nativeEvent }: { nativeEvent: { data: string } }) => handlerRef.current?.handleMessage(nativeEvent.data)}
+        />
+      ) : null}
     </View>
   );
-  // WebView2 needs the main window's ContentIsland to attach its XAML child.
+
   return Platform.OS === 'windows' ? content : <Modal visible onRequestClose={exit}>{content}</Modal>;
 }
