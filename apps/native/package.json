@@ -1,0 +1,45 @@
+{
+  "name": "@zhiyu/native",
+  "version": "0.6.0",
+  "private": true,
+  "scripts": {
+    "start": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native start",
+    "android": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native run-android",
+    "windows": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native run-windows",
+    "build:android": "node ../../scripts/build-reader.mjs && node ../../scripts/build-native-android.mjs",
+    "build:windows": "node ../../scripts/build-reader.mjs && react-native run-windows --release --no-packager --no-deploy --no-launch --arch x64 --msbuildprops WindowsTargetPlatformVersion=10.0.26100.0,PlatformToolset=v145",
+    "typecheck": "tsrs -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@tursodatabase/sync-react-native": "0.8.4",
+    "@zhiyu/appearance": "workspace:*",
+    "@zhiyu/storage": "workspace:*",
+    "base64-js": "1.5.1",
+    "fflate": "0.8.4",
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "react-native-nitro-modules": "0.37.2",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-video": "7.0.0-rc.0",
+    "react-native-webview": "15.0.0",
+    "react-native-windows": "0.85.4"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.1.0",
+    "@react-native-community/cli-platform-android": "20.1.0",
+    "@react-native/babel-preset": "0.85.3",
+    "@react-native/jest-preset": "0.85.3",
+    "@react-native/metro-config": "0.85.3",
+    "@types/react": "^19.2.0"
+  },
+  "codegenConfig": {
+    "name": "ZhiyuAppearanceSpec",
+    "type": "modules",
+    "jsSrcsDir": "specs",
+    "android": {
+      "javaPackageName": "org.zhiyu.study"
+    }
+  }
+}

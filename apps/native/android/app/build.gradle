@@ -1,0 +1,67 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+def releaseVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../../../package.json')).version
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def keystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def releaseKeystoreFile = keystorePath ? (new File(keystorePath).isAbsolute() ? file(keystorePath) : rootProject.file("../../../${keystorePath}")) : null
+def hasReleaseSigning = releaseKeystoreFile?.exists() && keystorePassword && releaseKeyAlias && releaseKeyPassword
+
+react {
+    def workspaceModules = rootProject.file("../../../node_modules")
+    def hermesBinary = System.getProperty("os.name").startsWith("Windows") ? "hermesc.exe" : "hermesc"
+    reactNativeDir = new File(workspaceModules, "react-native")
+    codegenDir = new File(workspaceModules, "@react-native/codegen")
+    cliFile = new File(workspaceModules, "react-native/cli.js")
+    entryFile = rootProject.file("../index.ts")
+    hermesCommand = new File(workspaceModules, "hermes-compiler/hermesc/%OS-BIN%/${hermesBinary}").absolutePath
+    autolinkLibrariesWithApp()
+}
+
+android {
+    sourceSets.main.assets.srcDir("../../reader-dist")
+    namespace "org.zhiyu.study"
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "org.zhiyu.study"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 11
+        versionName releaseVersion
+    }
+
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        release {
+            if (hasReleaseSigning) {
+                storeFile releaseKeystoreFile
+                storePassword keystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Fall back to debug signing for CI and local smoke builds when release secrets are absent.
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+}

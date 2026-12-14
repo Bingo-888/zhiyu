@@ -674,43 +674,29 @@ class MOBI6 {
     #textCache = new Map()
     #cache = new Map()
     #sections
+    #offsets = []
     #fileposList = []
     #type = MIME.HTML
     constructor(mobi) {
         this.mobi = mobi
     }
     async init() {
-        const recordBuffers = []
+        // Zhiyu: index record offsets and split tags without retaining the entire book.
+        const breaks = [0], links = new Set()
+        let offset = 0, tail = ''
         for (let i = 0; i < this.mobi.headers.palmdoc.numTextRecords; i++) {
-            const buf = await this.mobi.loadText(i)
-            recordBuffers.push(buf)
+            const record = await this.mobi.loadText(i)
+            this.#offsets.push(offset)
+            const text = tail + rawBytesToString(record)
+            for (const match of text.matchAll(mbpPagebreakRegex))
+                breaks.push(offset - tail.length + match.index)
+            for (const match of text.matchAll(fileposRegex)) links.add(match[1])
+            const open = text.lastIndexOf('<')
+            tail = open > text.lastIndexOf('>') ? text.slice(open) : ''
+            offset += record.byteLength
         }
-        const totalLength = recordBuffers.reduce((sum, buf) => sum + buf.byteLength, 0)
-        // load all text records in an array
-        const array = new Uint8Array(totalLength)
-        recordBuffers.reduce((offset, buf) => {
-            array.set(new Uint8Array(buf), offset)
-            return offset + buf.byteLength
-        }, 0)
-        // convert to string so we can use regex
-        // note that `filepos` are byte offsets
-        // so it needs to preserve each byte as a separate character
-        // (see https://stackoverflow.com/q/50198017)
-        const str = rawBytesToString(array)
-
-        // split content into sections at each `<mbp:pagebreak>`
-        this.#sections = [0]
-            .concat(Array.from(str.matchAll(mbpPagebreakRegex), m => m.index))
-            .map((start, i, a) => {
-                const end = a[i + 1] ?? array.length
-                return { book: this, raw: array.subarray(start, end) }
-            })
-            // get start and end filepos for each section
-            .map((section, i, arr) => {
-                section.start = arr[i - 1]?.end ?? 0
-                section.end = section.start + section.raw.byteLength
-                return section
-            })
+        this.#offsets.push(offset)
+        this.#sections = breaks.map((start, i) => ({ start, end: breaks[i + 1] ?? offset }))
 
         this.sections = this.#sections.map((section, index) => ({
             id: index,
@@ -724,8 +710,7 @@ class MOBI6 {
         // because only then can they be referenced in the DOM
         // NOTE: must be built BEFORE getGuide()/createDocument() so that sections
         // cached during init() already have anchor elements inserted.
-        this.#fileposList = [...new Set(
-            Array.from(str.matchAll(fileposRegex), m => m[1]))]
+        this.#fileposList = [...links]
             .map(filepos => ({ filepos, number: Number(filepos) }))
             .sort((a, b) => a.number - b.number)
 
@@ -823,7 +808,14 @@ class MOBI6 {
     }
     async loadText(section) {
         if (this.#textCache.has(section)) return this.#textCache.get(section)
-        const { raw } = section
+        const raw = new Uint8Array(section.end - section.start)
+        let i = this.#offsets.findIndex(end => end > section.start) - 1
+        for (; i >= 0 && this.#offsets[i] < section.end; i++) {
+            const data = await this.mobi.loadText(i)
+            const start = this.#offsets[i]
+            raw.set(data.subarray(Math.max(0, section.start - start), section.end - start),
+                Math.max(0, start - section.start))
+        }
 
         // insert anchor elements for each `filepos`
         const fileposList = this.#fileposList
@@ -839,6 +831,7 @@ class MOBI6 {
             })
         }
         const str = this.mobi.decode(arr).replaceAll(mbpPagebreakRegex, '')
+        this.#textCache.clear()
         this.#textCache.set(section, str)
         return str
     }

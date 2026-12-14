@@ -1,0 +1,12 @@
+[package]
+name = "zhiyu_turso"
+version = "0.6.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+turso = { version = "=0.8.4", default-features = false }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time"] }

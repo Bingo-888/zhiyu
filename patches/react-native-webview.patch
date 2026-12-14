@@ -1,0 +1,179 @@
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+index 209b855..6387ca8 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+@@ -74,6 +74,44 @@ public class RNCWebViewClient extends WebViewClient {
+           createWebViewEvent(webView, url)));
+     }
+ 
++    @Override
++    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
++        android.net.Uri uri = request.getUrl();
++        if (!"https".equals(uri.getScheme()) || !"reader.invalid".equals(uri.getAuthority()))
++            return super.shouldInterceptRequest(view, request);
++        String path = uri.getEncodedPath();
++        try {
++            if (!"GET".equals(request.getMethod()) || path == null || path.contains(".."))
++                throw new java.io.IOException();
++            if (path.matches("/sources/[a-zA-Z0-9_-]+")) {
++                String range = request.getRequestHeaders().get("X-Zhiyu-Range");
++                if (range == null) range = request.getRequestHeaders().get("x-zhiyu-range");
++                if (range == null || !range.matches("bytes=[0-9]+-[0-9]+")) throw new java.io.IOException();
++                String[] parts = range.substring(6).split("-");
++                long start = Long.parseLong(parts[0]), end = Long.parseLong(parts[1]);
++                java.io.File file = new java.io.File(view.getContext().getFilesDir(), "zhiyu-files" + path);
++                long size = file.length();
++                if (end >= size || end < start || end - start >= 524288) throw new java.io.IOException();
++                byte[] bytes = new byte[(int)(end - start + 1)];
++                try (java.io.RandomAccessFile input = new java.io.RandomAccessFile(file, "r")) {
++                    input.seek(start);
++                    input.readFully(bytes);
++                }
++                java.util.Map<String,String> headers = new java.util.HashMap<>();
++                headers.put("Content-Length", Integer.toString(bytes.length));
++                headers.put("Cache-Control", "no-store");
++                return new WebResourceResponse("application/octet-stream", null, 200, "OK",
++                    headers, new java.io.ByteArrayInputStream(bytes));
++            }
++            if (!path.matches("/[a-zA-Z0-9_./-]+")) throw new java.io.IOException();
++            String mime = path.endsWith(".html") ? "text/html" : path.endsWith(".wasm") ? "application/wasm" :
++                path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript" : "application/octet-stream";
++            return new WebResourceResponse(mime, null, view.getContext().getAssets().open("reader" + path));
++        } catch (Exception e) {
++            return new WebResourceResponse("text/plain", null, 404, "Not Found", null, null);
++        }
++    }
++
+     @Override
+     public void onPageStarted(WebView webView, String url, Bitmap favicon) {
+       super.onPageStarted(webView, url, favicon);
+diff --git a/windows/ReactNativeWebView/RCTWebView2ComponentView.cpp b/windows/ReactNativeWebView/RCTWebView2ComponentView.cpp
+index 3910258..d1d89f0 100644
+--- a/windows/ReactNativeWebView/RCTWebView2ComponentView.cpp
++++ b/windows/ReactNativeWebView/RCTWebView2ComponentView.cpp
+@@ -14,6 +14,9 @@
+ #include <winrt/Windows.Storage.Streams.h>
+ #include <winrt/Windows.Security.Cryptography.h>
+ #include <limits>
++#include <filesystem>
++#include <fstream>
++#include <regex>
+ #include <optional>
+ #include <string>
+ #include <thread>
+@@ -189,7 +192,10 @@ void RCTWebView2ComponentView::UpdateProps(
+     if (newProps->newSource.uri.has_value() && !newProps->newSource.uri.value().empty()) {
+         try {
+             auto uri = winrt::Windows::Foundation::Uri(winrt::to_hstring(newProps->newSource.uri.value()));
+-            m_webView.Source(uri);
++            if (uri.Host() == L"reader.invalid") {
++                m_readerUri = uri;
++                if (m_webView.CoreWebView2() && !m_webView.Source()) m_webView.Source(uri);
++            } else m_webView.Source(uri);
+         } catch (...) {
+             // Invalid URI
+         }
+@@ -402,6 +408,15 @@ void RCTWebView2ComponentView::OnCoreWebView2Initialized(
+     if (!m_webView || !m_webView.CoreWebView2()) return;
+     
+     RegisterCoreWebView2Events();
++    using namespace winrt::Microsoft::Web::WebView2::Core;
++    wchar_t exe[32768];
++    auto length = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
++    if (!length || length >= ARRAYSIZE(exe)) return;
++    auto reader = std::filesystem::path(exe).parent_path() / L"reader";
++    auto core = m_webView.CoreWebView2();
++    core.SetVirtualHostNameToFolderMapping(L"reader.invalid", reader.c_str(), CoreWebView2HostResourceAccessKind::Deny);
++    core.AddWebResourceRequestedFilter(L"https://sources.invalid/sources/*", CoreWebView2WebResourceContext::All);
++    if (m_readerUri) m_webView.Source(m_readerUri);
+     
+     // Apply user agent if set
+     if (!m_userAgent.empty()) {
+@@ -419,10 +434,72 @@ void RCTWebView2ComponentView::OnCoreWebView2Initialized(
+     }
+ }
+ 
++static winrt::fire_and_forget ReadSource(
++    winrt::Microsoft::Web::WebView2::Core::CoreWebView2Environment env,
++    winrt::Microsoft::Web::WebView2::Core::CoreWebView2WebResourceRequestedEventArgs args) {
++    auto deferral = args.GetDeferral();
++    winrt::apartment_context ui;
++    using namespace winrt::Windows::Storage::Streams;
++    InMemoryRandomAccessStream stream;
++    std::wstring headers;
++    bool success = false;
++    try {
++        auto request = args.Request();
++        std::wstring uri(request.Uri()), range(request.Headers().GetHeader(L"Range"));
++        std::wsmatch match, bytes;
++        if (request.Method() != L"GET" ||
++            !std::regex_match(uri, match, std::wregex(L"https://sources[.]invalid/sources/([a-zA-Z0-9_-]+)")) ||
++            !std::regex_match(range, bytes, std::wregex(L"bytes=([0-9]*)-([0-9]*)"))) throw winrt::hresult_invalid_argument();
++        co_await winrt::resume_background();
++        wchar_t local[32768];
++        auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, ARRAYSIZE(local));
++        if (!length || length >= ARRAYSIZE(local)) throw winrt::hresult_invalid_argument();
++        auto path = std::filesystem::path(local) / L"Zhiyu" / L"sources" / match[1].str();
++        auto size = std::filesystem::file_size(path);
++        long long start = 0, end = 0;
++        constexpr long long maxSpan = 8388608;
++        if (bytes[1].str().empty() && bytes[2].str().empty()) throw winrt::hresult_invalid_argument();
++        else if (bytes[1].str().empty()) {
++            auto suffix = std::stoll(bytes[2].str());
++            if (suffix <= 0) throw winrt::hresult_invalid_argument();
++            start = static_cast<long long>(size) - std::min<long long>(suffix, static_cast<long long>(size));
++            end = static_cast<long long>(size) - 1;
++        } else {
++            start = std::stoll(bytes[1].str());
++            end = bytes[2].str().empty()
++                ? std::min<long long>(static_cast<long long>(size) - 1, start + maxSpan - 1)
++                : std::stoll(bytes[2].str());
++        }
++        if (start < 0 || static_cast<uint64_t>(start) >= size) throw winrt::hresult_invalid_argument();
++        end = std::min(end, static_cast<long long>(size) - 1);
++        if (end < start) throw winrt::hresult_invalid_argument();
++        if (end - start + 1 > maxSpan) end = start + maxSpan - 1;
++        std::vector<uint8_t> data(static_cast<size_t>(end - start + 1));
++        std::ifstream input(path, std::ios::binary);
++        if (!input.seekg(start).read(reinterpret_cast<char*>(data.data()), end - start + 1))
++            throw winrt::hresult_invalid_argument();
++
++        DataWriter writer(stream);
++        writer.WriteBytes(data);
++        headers = L"Access-Control-Allow-Origin: https://reader.invalid\r\nCache-Control: no-store\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes " +
++            std::to_wstring(start) + L"-" + std::to_wstring(end) + L"/" + std::to_wstring(size);
++        co_await writer.StoreAsync();
++        writer.DetachStream();
++        stream.Seek(0);
++        success = true;
++    } catch (...) {}
++    co_await ui;
++    try {
++        args.Response(success ? env.CreateWebResourceResponse(stream, 206, L"Partial Content", headers)
++                              : env.CreateWebResourceResponse(nullptr, 404, L"Not Found", L""));
++    } catch (...) {}
++    deferral.Complete();
++}
++
+ void RCTWebView2ComponentView::OnCoreWebView2ResourceRequested(
+-    winrt::Microsoft::Web::WebView2::Core::CoreWebView2 const& /*sender*/,
+-    winrt::Microsoft::Web::WebView2::Core::CoreWebView2WebResourceRequestedEventArgs const& /*args*/) {
+-    // Handle web resource requests if needed
++    winrt::Microsoft::Web::WebView2::Core::CoreWebView2 const& sender,
++    winrt::Microsoft::Web::WebView2::Core::CoreWebView2WebResourceRequestedEventArgs const& args) {
++    ReadSource(sender.Environment(), args);
+ }
+ 
+ void RCTWebView2ComponentView::OnCoreWebView2DOMContentLoaded(
+diff --git a/windows/ReactNativeWebView/RCTWebView2ComponentView.h b/windows/ReactNativeWebView/RCTWebView2ComponentView.h
+index 11379a2..f0c0aa6 100644
+--- a/windows/ReactNativeWebView/RCTWebView2ComponentView.h
++++ b/windows/ReactNativeWebView/RCTWebView2ComponentView.h
+@@ -103,6 +103,7 @@ private:
+     winrt::hstring m_injectedJavascript{L""};
+     winrt::hstring m_userAgent{L""};
+     bool m_updating{false};
++    winrt::Windows::Foundation::Uri m_readerUri{nullptr};
+     std::string m_pendingHtml{};
+ };
+ 

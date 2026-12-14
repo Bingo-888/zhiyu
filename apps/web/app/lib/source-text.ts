@@ -1,0 +1,155 @@
+'use client';
+
+import {
+  normalizeReadRequest,
+  parseJsonObject,
+  readSourceText,
+  type ReadLocator,
+  type ReadRequest,
+  type ReadResult,
+  type ReadSourceContent,
+  type ReadableKind,
+  type ReadableSource,
+  type SubtitleCue,
+  type Workspace,
+} from '@zhiyu/storage';
+import { extractBookSections, extractPdfPages } from '../../../../reader/text-extract.js';
+import { original } from './materials';
+
+type SourceRow = Workspace['sources'][number];
+
+export interface SourceReadRequest {
+  locator: ReadLocator;
+  offset: number;
+}
+
+interface Book {
+  toc: unknown;
+  sections?: unknown[];
+  resolveHref?: (href: string) => unknown;
+  resolveCFI?: (cfi: string) => unknown;
+}
+
+const ASSET_BASE = '/pdf-assets/';
+const CACHE_LIMIT = 2;
+const documents = new Map<string, Promise<unknown>>();
+
+function readableSourceOf(row: SourceRow): ReadableSource | null {
+  const kind = row.kind as ReadableKind;
+  if (kind !== 'pdf' && kind !== 'book' && kind !== 'video') return null;
+  const meta = parseJsonObject(row.meta_json);
+  return {
+    id: row.id,
+    title: row.title,
+    kind,
+    pages: Number(meta.pages) > 0 ? Number(meta.pages) : undefined,
+    duration: Number(meta.duration) > 0 ? Number(meta.duration) : undefined,
+  };
+}
+
+function dispose(value: unknown) {
+  try {
+    void (value as { destroy?: () => Promise<unknown> }).destroy?.()?.catch(() => {});
+  } catch {}
+}
+
+async function cachedDocument(key: string, load: () => Promise<unknown>): Promise<unknown> {
+  const hit = documents.get(key);
+  if (hit) {
+    documents.delete(key);
+    documents.set(key, hit);
+    return hit;
+  }
+  const pending = load().catch((error: unknown) => {
+    documents.delete(key);
+    throw error;
+  });
+  documents.set(key, pending);
+  while (documents.size > CACHE_LIMIT) {
+    const oldest = documents.entries().next();
+    if (oldest.done) break;
+    documents.delete(oldest.value[0]);
+    void oldest.value[1].then(dispose, () => {});
+  }
+  return pending;
+}
+
+type PdfDocument = import('pdfjs-dist').PDFDocumentProxy;
+
+async function pdfDocument(row: SourceRow): Promise<PdfDocument> {
+  return (await cachedDocument('pdf:' + row.id, async () => {
+    const [file, pdfjs] = await Promise.all([original(row), import('pdfjs-dist/legacy/build/pdf.mjs')]);
+    pdfjs.GlobalWorkerOptions.workerSrc = ASSET_BASE + 'legacy/build/pdf.worker.min.mjs';
+    const data = new Uint8Array(await file.arrayBuffer());
+    return pdfjs.getDocument({
+      data,
+      cMapUrl: ASSET_BASE + 'cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: ASSET_BASE + 'standard_fonts/',
+      wasmUrl: ASSET_BASE + 'wasm/',
+      useWorkerFetch: true,
+      enableXfa: false,
+    }).promise;
+  })) as PdfDocument;
+}
+
+async function pdfContent(row: SourceRow, start: number, end: number): Promise<ReadSourceContent> {
+  return extractPdfPages(await pdfDocument(row), start, end);
+}
+
+async function bookDocument(row: SourceRow): Promise<Book> {
+  return (await cachedDocument('book:' + row.id, async () => {
+    const file = await original(row);
+    const { makeBook } = await import('../../../../vendor/foliate/view.js');
+    const book: unknown = await makeBook(file);
+    if (!book) throw new Error('无法解析电子书格式');
+    return book;
+  })) as Book;
+}
+
+async function bookContent(row: SourceRow, locator: ReadLocator): Promise<ReadSourceContent> {
+  return extractBookSections(await bookDocument(row), locator);
+}
+
+function videoContent(row: SourceRow): ReadSourceContent {
+  const meta = parseJsonObject(row.meta_json);
+  let cues: SubtitleCue[] = [];
+  if (row.subtitles_json) {
+    try {
+      const parsed: unknown = JSON.parse(row.subtitles_json);
+      if (Array.isArray(parsed)) cues = parsed as SubtitleCue[];
+    } catch {}
+  }
+  return { cues, transcript: typeof meta.transcript === 'string' ? meta.transcript : '' };
+}
+
+async function loadSourceContent(row: SourceRow, kind: ReadableKind, request: ReadRequest): Promise<ReadSourceContent> {
+  if (kind === 'video') return videoContent(row);
+  if (kind === 'pdf') {
+    const locator = request.locator;
+    if (locator.kind !== 'pages') throw new Error('PDF 资料需按页码范围读取');
+    return pdfContent(row, locator.start, locator.end);
+  }
+  return bookContent(row, request.locator);
+}
+
+export async function readProjectSource(
+  source: SourceRow | null | undefined,
+  request: SourceReadRequest,
+): Promise<ReadResult> {
+  if (!source) return { ok: false, code: 'SOURCE_NOT_FOUND', error: '找不到要读取的资料' };
+  const readable = readableSourceOf(source);
+  if (!readable) return { ok: false, code: 'UNSUPPORTED_SOURCE_KIND', error: '不支持的资料类型' };
+  const normalized = normalizeReadRequest(readable, { locator: request.locator, offset: request.offset });
+  if (!normalized.ok) return normalized;
+  try {
+    const content = await loadSourceContent(source, readable.kind, normalized.request);
+    return readSourceText(readable, content, normalized.request);
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'READ_FAILED',
+      error: '读取资料失败：' + (error instanceof Error ? error.message : '未知错误'),
+    };
+  }
+}

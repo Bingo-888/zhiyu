@@ -1,4 +1,9 @@
 node_modules/
+.turbo/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.pnpm-store/
 dist/
 release/
 .tools/
@@ -6,5 +11,14 @@ release/
 *.local
 android/.gradle/
 android/local.properties
+apps/native/android/**/build/
+apps/native/android/**/.cxx/
+apps/native/android/.gradle/
+apps/native/android/.kotlin/
+apps/native/android/local.properties
 
 .slim/deepwork/
+apps/web/public/pdf-assets/
+apps/web/public/anki-assets/
+apps/native/reader-dist/
+__pycache__/
