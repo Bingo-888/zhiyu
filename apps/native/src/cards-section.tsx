@@ -73,7 +73,7 @@ export function NativeCardsSection({
   const ink = { color: colors.ink };
   const panelStyle = {
     backgroundColor: colors.surface,
-    borderColor: colors.controlBorder,
+    borderColor: colors.line,
     borderWidth: 1,
     padding: 12,
     borderRadius: 12,
@@ -564,7 +564,7 @@ export function NativeCardsSection({
                         key={card.id}
                         style={{
                           borderTopWidth: 1,
-                          borderTopColor: colors.controlBorder,
+                          borderTopColor: colors.line,
                           paddingTop: 8,
                           gap: 6,
                         }}

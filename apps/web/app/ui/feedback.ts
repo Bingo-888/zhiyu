@@ -54,7 +54,8 @@ export function installControlFeedback(): () => void {
       timers.delete(timer);
       ripple.remove();
     };
-    const timer = window.setTimeout(cleanup, motionTokens(style, 'standard').durations.ripple + 120);
+    const effective = motionTokens(style, motion);
+    const timer = window.setTimeout(cleanup, effective.durations.ripple + effective.durations.exit);
     timers.add(timer);
     ripple.addEventListener('animationend', cleanup, { once: true });
     host.append(ripple);

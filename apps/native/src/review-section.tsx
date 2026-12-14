@@ -50,7 +50,7 @@ export function NativeReviewSection({
   const ink = { color: colors.ink };
   const panelStyle = {
     backgroundColor: colors.surface,
-    borderColor: colors.controlBorder,
+    borderColor: colors.line,
     borderWidth: 1,
     padding: 12,
     borderRadius: 12,
@@ -173,7 +173,7 @@ export function NativeReviewSection({
         <Text style={{ color: colors.muted }}>{deckTitleById.get(current.deckId) || '牌组'}</Text>
         <Text style={[ink, { fontSize: 18, fontWeight: '600' }]}>{current.front}</Text>
         {shown && (
-          <View style={{ borderTopWidth: 1, borderTopColor: colors.controlBorder, paddingTop: 10, gap: 6 }}>
+          <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 6 }}>
             <Text style={ink}>{current.back}</Text>
             {!!current.basis && <Text style={{ color: colors.accent }}>依据：{current.basis}</Text>}
           </View>

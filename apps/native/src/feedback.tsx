@@ -57,7 +57,7 @@ export function usePressFeedback(options: {
     const curve = plan.curve;
     const animation = Animated.timing(scale, {
       toValue,
-      duration: Math.max(1, plan.duration),
+      duration: plan.duration,
       easing: Easing.bezier(curve[0], curve[1], curve[2], curve[3]),
       useNativeDriver: true,
     });

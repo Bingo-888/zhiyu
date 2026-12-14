@@ -190,7 +190,7 @@ export function AiSettingsSection({
       </Text>
 
       {Boolean(message) && (
-        <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.controlBorder }]}>
+        <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.line }]}>
           <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{message}</Text>
         </View>
       )}
@@ -210,7 +210,7 @@ export function AiSettingsSection({
             <View
               key={provider.id}
               accessibilityLabel={`模型接口「${provider.name}」`}
-              style={[styles.residueBox, controlRadius, { borderColor: colors.controlBorder, backgroundColor: colors.surface }]}
+              style={[styles.residueBox, controlRadius, { borderColor: colors.line, backgroundColor: colors.surface }]}
             >
               <Text style={[ink, { fontWeight: '600' }]}>
                 {provider.name}{active ? '（当前）' : ''}

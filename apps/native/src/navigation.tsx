@@ -5,13 +5,13 @@ import settingsIcon from '../assets/icons/settings.png';
 import {
   layout,
   navigationLayout,
+  shape,
   space,
   styleTokens,
   typography,
   type DesignMotion,
   type DesignStyle,
   type NavigationPlatform,
-  type NavigationSkeleton,
 } from '@zhiyu/design';
 import { FeedbackPressable } from './feedback';
 import type { ThemeColors } from './theme';
@@ -22,17 +22,6 @@ const items: ReadonlyArray<{ page: NativePage; label: string; icon: ImageSourceP
   { page: '项目', label: '项目', icon: projectsIcon },
   { page: '设置', label: '设置', icon: settingsIcon },
 ];
-
-export type NativeNavigationLayout = {
-  readonly skeleton: NavigationSkeleton;
-  readonly width: number;
-  readonly expanded: boolean;
-};
-
-export function nativeNavigationLayout(platform: NavigationPlatform, width: number): NativeNavigationLayout {
-  const result = navigationLayout(platform, width);
-  return { skeleton: result.skeleton, width: result.width, expanded: result.expanded };
-}
 
 type BrandProps = {
   appearanceStyle: DesignStyle;
@@ -64,7 +53,7 @@ export function NativeBrand({ appearanceStyle, motion, colors, variant, onPress 
         variant === 'compact' && brandStyles.compact,
         {
           backgroundColor: variant === 'bar' ? colors.canvas : colors.nav,
-          borderRadius: variant === 'bar' ? 0 : styleTokens[appearanceStyle].radii.control,
+          borderRadius: variant === 'bar' ? shape.none : styleTokens[appearanceStyle].radii.control,
         },
       ]}
       contentStyle={[brandStyles.content, { flexDirection: contentDirection }]}
@@ -83,15 +72,13 @@ const brandStyles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: layout.navigation.minTarget,
     padding: space.xs,
-    borderRadius: styleTokens.md3.radii.control,
   },
   bar: {
     flexDirection: 'row',
     justifyContent: 'flex-start',
     alignSelf: 'stretch',
-    minHeight: 56,
+    minHeight: layout.navigation.brandBarHeight,
     paddingHorizontal: space.md,
-    borderRadius: 0,
   },
   rail: {
     alignSelf: 'center',
@@ -122,7 +109,7 @@ type NavigationProps = {
 };
 
 export function NativeNavigation({ page, onNavigate, appearanceStyle, motion, colors, width, platform }: NavigationProps) {
-  const navLayout = nativeNavigationLayout(platform, width);
+  const navLayout = navigationLayout(platform, width);
   const { skeleton } = navLayout;
   const rounded = appearanceStyle === 'md3';
   const tokens = styleTokens[appearanceStyle];
@@ -141,13 +128,13 @@ export function NativeNavigation({ page, onNavigate, appearanceStyle, motion, co
         {
           backgroundColor: colors.nav,
           borderColor: colors.line,
-          padding: skeleton === 'rail' ? space.xs : skeleton === 'compactRail' ? space.xxs : space.sm,
+          padding: skeleton === 'rail' ? space.xs : skeleton === 'compactRail' ? shape.none : space.sm,
         },
       ]}
     >
       {items.map(({ page: target, label, icon }) => {
         const current = target === page;
-        const selectedBackground = rounded && current ? colors.accentSoft : 'transparent';
+        const selectedBackground = rounded && current ? colors.accentSoft : colors.nav;
         return (
           <FeedbackPressable
             key={target}
@@ -169,7 +156,7 @@ export function NativeNavigation({ page, onNavigate, appearanceStyle, motion, co
               isCompactRail && navStyles.compactItem,
               {
                 backgroundColor: selectedBackground,
-                borderRadius: rounded ? tokens.radii.navItem : (skeleton === 'expandedSidebar' ? tokens.radii.control : 0),
+                borderRadius: rounded ? tokens.radii.navItem : (skeleton === 'expandedSidebar' ? tokens.radii.control : shape.none),
                 minHeight: isBottom ? layout.navigation.androidMinTarget : layout.navigation.minTarget,
               },
             ]}
@@ -187,7 +174,10 @@ export function NativeNavigation({ page, onNavigate, appearanceStyle, motion, co
             {!rounded && current && (
               <View
                 accessible={false}
-                style={[navStyles.selectionBar, { width: tokens.selection.barWidth, backgroundColor: colors.accent }]}
+                style={[
+                  navStyles.selectionBar,
+                  { width: tokens.selection.barWidth, borderRadius: tokens.radii.pill, backgroundColor: colors.accent },
+                ]}
               />
             )}
             <Image
@@ -298,7 +288,7 @@ const navStyles = StyleSheet.create({
   },
   itemContentStacked: {
     flexDirection: 'column',
-    gap: 2,
+    gap: space.xxs,
   },
   itemContentCompact: {
     flexDirection: 'column',
@@ -328,6 +318,5 @@ const navStyles = StyleSheet.create({
     left: 0,
     top: '22%',
     bottom: '22%',
-    borderRadius: 999,
   },
 });

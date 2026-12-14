@@ -58,10 +58,6 @@ export const presencePolicies: Record<PresenceRole, PresencePolicy> = {
   },
 };
 
-export function presencePolicy(role: PresenceRole): PresencePolicy {
-  return presencePolicies[role];
-}
-
 /** Decides where focus goes after presenting a layer of this role. */
 export function focusReturnTarget(role: PresenceRole, focusWasInside: boolean): 'trigger' | 'none' {
   const policy = presencePolicies[role];

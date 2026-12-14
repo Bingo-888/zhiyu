@@ -16,7 +16,7 @@ import {
   withAppearanceValue,
   type Appearance,
 } from '@zhiyu/appearance';
-import type { NavigationPlatform } from '@zhiyu/design';
+import { navigationLayout, type NavigationPlatform } from '@zhiyu/design';
 import {
   applyReaderPrefPatch,
   validateProjectTitle,
@@ -37,7 +37,7 @@ import { SettingsSection } from './settings-section';
 import { getNativeStorage } from './storage';
 import { useSystemTheme } from './system-theme';
 import { FeedbackPressable } from './feedback';
-import { NativeBrand, nativeNavigationLayout, NativeNavigation } from './navigation';
+import { NativeBrand, NativeNavigation } from './navigation';
 import { nativeDesign, nativeStyles as styles, palettes } from './theme';
 import type { NativeReaderAppearance } from './reader-bridge';
 
@@ -47,7 +47,9 @@ const pages = ['项目', '设置'] as const;
 export function App() {
   const [appearance, setAppearance] = useState(() => readAppearance(NativeAppearance.getAppearance(), defaults));
   const [page, setPage] = useState<(typeof pages)[number]>('项目');
-  const [systemReduced, setSystemReduced] = useState(true);
+  // Start at standard until the asynchronous system query resolves; a failed
+  // query must not leave `auto` permanently stuck in reduced motion.
+  const [systemReduced, setSystemReduced] = useState(false);
   const [saveError, setSaveError] = useState(false);
 
   const [repo, setRepo] = useState<ProjectRepository | null>(null);
@@ -74,7 +76,7 @@ export function App() {
   const wide = width >= 600;
   const assistantSidebar = width >= 900;
   const platform: NavigationPlatform = Platform.OS === 'android' ? 'android' : Platform.OS === 'windows' ? 'windows' : 'web';
-  const navLayout = nativeNavigationLayout(platform, width);
+  const navLayout = navigationLayout(platform, width);
   const resolved = resolveAppearance(appearance, { colorScheme: systemTheme, reducedMotion: systemReduced });
   const style = resolved.style;
   const theme = resolved.theme;
@@ -354,7 +356,7 @@ export function App() {
                     accessibilityLabel="新建项目"
                     onPress={openCreateDialog}
                     onAccessibilityTap={openCreateDialog}
-                    style={[styles.control, controlRadius, { backgroundColor: colors.accent }]}
+                    style={[styles.control, controlRadius, { minHeight: tokens.density.controlHeight, backgroundColor: colors.accent }]}
                     contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
                   >
                     <Text style={[styles.controlText, { color: colors.onAccent, fontWeight: '600' }]}>新建项目</Text>

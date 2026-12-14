@@ -91,7 +91,7 @@ export function Center({
   const ink = { color: colors.ink };
   const panel = {
     backgroundColor: colors.surface,
-    borderColor: colors.controlBorder,
+    borderColor: colors.line,
     borderWidth: 1,
     padding: 12,
     borderRadius: 12,

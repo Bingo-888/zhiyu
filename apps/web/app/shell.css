@@ -218,7 +218,7 @@ time,
 :root[data-style='md3'] .nav-link[aria-current='page'] {
   background: var(--color-accent-soft);
   color: var(--color-accent);
-  font-weight: 700;
+  font-weight: var(--font-weight-display);
 }
 
 :root[data-style='md3'] .nav-link[aria-current='page'] .nav-icon {
@@ -232,7 +232,7 @@ time,
 /* 紧凑：无涟漪、低位移按压缩放与约 3px 的选中强调条。 */
 :root[data-style='winui'] .nav-link[aria-current='page'] {
   color: var(--color-accent);
-  font-weight: 700;
+  font-weight: var(--font-weight-display);
 }
 
 :root[data-style='winui'] .nav-link[aria-current='page']::before {
@@ -327,9 +327,9 @@ time,
     z-index: 35;
     align-self: stretch;
     gap: var(--space-xs);
-    height: calc(56px + env(safe-area-inset-top));
+    height: calc(var(--nav-brand-bar-height) + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) var(--space-md) 0;
-    border-radius: 0;
+    border-radius: var(--radius-none);
     background: var(--color-canvas);
     border-bottom: 1px solid var(--color-line);
   }
@@ -361,8 +361,8 @@ time,
   .nav-link {
     flex-direction: column;
     justify-content: center;
-    gap: 2px;
-    min-height: 48px;
+    gap: var(--space-xxs);
+    min-height: var(--nav-android-min-target);
     padding: var(--space-xxs) var(--space-xs);
   }
 
@@ -382,7 +382,7 @@ time,
   .page {
     grid-column: 1;
     grid-row: 2;
-    padding-top: calc(56px + env(safe-area-inset-top) + var(--space-md));
+    padding-top: calc(var(--nav-brand-bar-height) + env(safe-area-inset-top) + var(--space-md));
     padding-bottom: calc(var(--nav-web-bottom-height) + env(safe-area-inset-bottom) + var(--space-lg));
   }
 }
@@ -530,7 +530,7 @@ time,
 
 .ripple {
   position: absolute;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   pointer-events: none;
   background: var(--color-ripple);
   transform: scale(0);
@@ -615,7 +615,7 @@ legend {
   color: var(--color-accent);
   background: var(--color-accent-soft);
   border-color: var(--color-accent);
-  font-weight: 700;
+  font-weight: var(--font-weight-display);
 }
 
 .choice input:focus-visible + span {
@@ -800,7 +800,7 @@ legend {
   margin: 0;
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
-  font-weight: 600;
+  font-weight: var(--font-weight-label);
 }
 
 .storage-residue {
@@ -947,7 +947,7 @@ legend {
 .flashcard-question {
   font-size: var(--font-size-section);
   line-height: var(--line-height-section);
-  font-weight: 600;
+  font-weight: var(--font-weight-label);
   white-space: pre-wrap;
 }
 
@@ -969,13 +969,13 @@ legend {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-xxs);
   min-width: 84px;
 }
 
 .review-actions button small {
   font-size: var(--font-size-meta);
-  font-weight: 400;
+  font-weight: var(--font-weight-body);
   opacity: 0.85;
 }
 
@@ -1043,12 +1043,12 @@ legend {
   flex-shrink: 0;
   accent-color: var(--color-accent);
   border: 1.5px solid var(--color-control-border);
-  border-radius: 4px;
+  border-radius: var(--radius-checkbox);
   background: var(--color-surface);
 }
 
 .workspace .quiz-choice-input[type='radio'] {
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
 }
 
 .workspace .quiz-choice-input:checked {
@@ -1064,7 +1064,7 @@ legend {
 
 .quiz-question legend {
   color: var(--color-ink);
-  font-weight: 600;
+  font-weight: var(--font-weight-label);
   padding-inline: var(--space-xxs);
 }
 
@@ -1119,13 +1119,13 @@ legend {
 
 .ai-provider-active {
   margin-inline-start: var(--space-xs);
-  padding: 2px var(--space-xs);
+  padding: var(--space-xxs) var(--space-xs);
   border-radius: var(--radius-pill);
   background: var(--color-accent-soft);
   color: var(--color-accent);
   font-size: var(--font-size-meta);
   line-height: var(--line-height-meta);
-  font-weight: 600;
+  font-weight: var(--font-weight-label);
 }
 
 .ai-provider-form {
@@ -1330,7 +1330,7 @@ legend {
     inset: 0;
     z-index: 20;
     max-height: none;
-    border-radius: 0;
+    border-radius: var(--radius-none);
   }
 }
 

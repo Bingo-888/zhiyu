@@ -85,7 +85,7 @@ export function AssistantPanel({
   const muted = { color: colors.muted };
   const panelStyle = {
     backgroundColor: colors.surface,
-    borderColor: colors.controlBorder,
+    borderColor: colors.line,
     borderWidth: 1,
     padding: 12,
     borderRadius: 12,
@@ -596,7 +596,7 @@ export function AssistantPanel({
       </Text>
 
       {Boolean(notice) && (
-        <View style={[styles.banner, { borderRadius: 10, backgroundColor: colors.selected, borderColor: colors.controlBorder }]}>
+        <View style={[styles.banner, { borderRadius: 10, backgroundColor: colors.selected, borderColor: colors.line }]}>
           <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{notice}</Text>
         </View>
       )}
@@ -710,7 +710,7 @@ export function AssistantPanel({
         width: 340,
         height: Math.max(420, Math.min(height - 160, 900)),
         borderWidth: 1,
-        borderColor: colors.controlBorder,
+        borderColor: colors.line,
         borderRadius: 12,
         backgroundColor: colors.surface,
         overflow: 'hidden',

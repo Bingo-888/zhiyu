@@ -109,17 +109,21 @@ function readStored(): { raw: string | null; appearance: Appearance } {
   return { raw, appearance: readAppearance(raw, webDefaultAppearance) };
 }
 
+function persistMigrated(raw: string | null, appearance: Appearance) {
+  if (raw === null) return;
+  const serialized = serializeAppearance(appearance);
+  if (raw === serialized) return;
+  try {
+    window.localStorage.setItem(appearanceStorageKey, serialized);
+  } catch {
+    // private mode / quota: the migrated value still applies for this session
+  }
+}
+
 function syncFromStorage() {
   const { raw, appearance } = readStored();
   // Reading storage in response to a storage event must not write back and loop.
-  if (raw !== null) {
-    const serialized = serializeAppearance(appearance);
-    try {
-      if (raw !== serialized) window.localStorage.setItem(appearanceStorageKey, serialized);
-    } catch {
-      // private mode / quota: the migrated value still applies for this session
-    }
-  }
+  persistMigrated(raw, appearance);
   commit(appearance, systemPreferences(), false);
 }
 
@@ -148,16 +152,7 @@ export function initializeAppearance(): () => void {
   if (stopRuntime) return stopRuntime;
 
   const { raw, appearance } = readStored();
-  if (raw !== null) {
-    const serialized = serializeAppearance(appearance);
-    if (raw !== serialized) {
-      try {
-        window.localStorage.setItem(appearanceStorageKey, serialized);
-      } catch {
-        // keep the in-memory preference when persistence is unavailable
-      }
-    }
-  }
+  persistMigrated(raw, appearance);
   const system = systemPreferences();
   const effective = resolveAppearance(appearance, system);
   applyToDocument(effective);

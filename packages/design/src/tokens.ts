@@ -118,6 +118,9 @@ export const fontFamilies = {
 /** 间距刻度：4/8/12/16/20/24/32/40/48/64。 */
 export const spacing = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64] as const;
 
+/** Non-style-dependent shape primitives (checkboxes, circles, hard resets). */
+export const shape = { none: 0, checkbox: 4, circle: '50%' } as const;
+
 export const space = {
   xxs: 4,
   xs: 8,
@@ -145,6 +148,7 @@ export const layout = {
     iconSize: 24,
     compactIconSize: 20,
     brandSize: 32,
+    brandBarHeight: 56,
     minTarget: 44,
     androidMinTarget: 48,
     web: { bottomHeight: 64, railWidth: 88, expandedWidth: 248 },

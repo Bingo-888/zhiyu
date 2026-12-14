@@ -2,18 +2,15 @@ import { StyleSheet } from 'react-native';
 import {
   colors as designColors,
   layout,
-  motionTokens,
   resolveDesignTokens,
+  shape,
   space,
-  styleTokens,
   typography,
   type ColorScheme,
   type ColorTokens,
   type DesignMotion,
   type DesignStyle,
-  type EffectiveMotion,
   type ResolvedDesign,
-  type StyleTokens,
 } from '@zhiyu/design';
 
 /** Legacy-compatible palette shape consumed by existing native components. */
@@ -60,14 +57,6 @@ export function nativeDesign(style: DesignStyle, scheme: ColorScheme, motion: De
   return resolveDesignTokens(style, scheme, motion);
 }
 
-export function nativeMotion(style: DesignStyle, motion: DesignMotion): EffectiveMotion {
-  return motionTokens(style, motion);
-}
-
-export function styleShape(style: DesignStyle): StyleTokens {
-  return styleTokens[style];
-}
-
 export const nativeStyles = StyleSheet.create({
   fill: { flex: 1 },
   horizontal: { flexDirection: 'row' },
@@ -108,7 +97,7 @@ export const nativeStyles = StyleSheet.create({
   settings: { gap: space.lg },
   field: { gap: space.xs },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
-  control: { minHeight: layout.navigation.androidMinTarget, justifyContent: 'center', paddingHorizontal: space.sm },
+  control: { minHeight: layout.navigation.minTarget, justifyContent: 'center', paddingHorizontal: space.sm },
   controlText: {
     fontSize: typography.body.size,
     lineHeight: typography.body.lineHeight,
@@ -118,8 +107,8 @@ export const nativeStyles = StyleSheet.create({
   modalBackdrop: { flex: 1, backgroundColor: designColors.dark.scrim, padding: space.lg },
   modalScroll: { flexGrow: 1, justifyContent: 'center' },
   modalCard: { width: '100%', maxWidth: 460, alignSelf: 'center', gap: space.md },
-  input: { minHeight: layout.navigation.androidMinTarget, borderWidth: 1, paddingHorizontal: space.sm, fontSize: typography.body.size },
+  input: { minHeight: layout.navigation.minTarget, borderWidth: 1, paddingHorizontal: space.sm, fontSize: typography.body.size },
   checkRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', paddingHorizontal: 0, gap: space.xs },
-  checkboxBox: { width: 20, height: 20, borderRadius: 4, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  checkboxBox: { width: 20, height: 20, borderRadius: shape.checkbox, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.xs },
 });

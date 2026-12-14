@@ -33,7 +33,7 @@ const row = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const;
 const stack = { gap: 12 };
 
 function panel(colors: ThemeColors) {
-  return { padding: 12, gap: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.controlBorder, backgroundColor: colors.surface };
+  return { padding: 12, gap: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface };
 }
 
 function heading(colors: ThemeColors) {

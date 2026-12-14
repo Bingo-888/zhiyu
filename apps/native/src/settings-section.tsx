@@ -34,6 +34,7 @@ import {
   type StorageSummary,
 } from '@zhiyu/storage';
 import { AiSettingsSection } from './ai-settings-section';
+import { FeedbackPressable } from './feedback';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 
 const READER_THEME_DISPLAY: Record<string, string> = {
@@ -160,8 +161,11 @@ export function SettingsSection({
               {Object.entries(appearanceOptions[key].values).map(([value, label]) => {
                 const checked = appearance[key] === value;
                 return (
-                  <Pressable
+                  <FeedbackPressable
                     key={value}
+                    feedbackStyle={appearance.style}
+                    motion={effectiveMotion}
+                    rippleColor={colors.ripple}
                     accessibilityRole="radio"
                     accessibilityLabel={label}
                     accessibilityState={{ checked }}
@@ -174,9 +178,10 @@ export function SettingsSection({
                       { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
+                    contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
                   >
                     <Text style={[styles.controlText, checked ? { color: colors.accent } : ink]}>{label}</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 );
               })}
             </View>
@@ -211,7 +216,7 @@ export function SettingsSection({
           </View>
 
           {confirmReset && (
-            <View style={[styles.residueBox, controlRadius, { borderColor: colors.controlBorder, backgroundColor: colors.surface }]}>
+            <View style={[styles.residueBox, controlRadius, { borderColor: colors.line, backgroundColor: colors.surface }]}>
               <Text style={ink}>确定恢复全局与 PDF 默认阅读偏好吗？单文件独立设置不受影响。</Text>
               <View style={styles.choices}>
                 <Pressable
@@ -247,7 +252,7 @@ export function SettingsSection({
             style={[
               styles.surface,
               controlRadius,
-              { backgroundColor: previewPalette.paper, borderColor: colors.controlBorder, padding: 14 },
+              { backgroundColor: previewPalette.paper, borderColor: colors.line, padding: 14 },
             ]}
           >
             <Text
@@ -575,7 +580,7 @@ export function SettingsSection({
           </View>
 
           {Boolean(storageMessage) && (
-            <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.controlBorder }]}>
+            <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.line }]}>
               <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{storageMessage}</Text>
             </View>
           )}

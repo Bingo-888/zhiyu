@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import {
   colors,
@@ -263,5 +265,18 @@ test('Web 令牌样式表由共享来源生成并覆盖减弱动效', () => {
   assert.ok(css.includes('transition: none !important'));
   for (const value of [colors.light.canvas, colors.light.accent, colors.dark.canvas, colors.dark.accent]) {
     assert.ok(css.includes(value), `CSS 缺少共享颜色 ${value}`);
+  }
+});
+
+test('原生启动背景色与共享画布令牌保持一致', () => {
+  // The pre-JS startup background is compiled into Kotlin/C++ and cannot import
+  // the TS package. This test guards against drift from @zhiyu/design.
+  const kotlin = readFileSync(resolve('apps/native/android/app/src/main/java/org/zhiyu/study/AppearancePackage.kt'), 'utf8');
+  const cpp = readFileSync(resolve('apps/native/windows/Zhiyu/Zhiyu.cpp'), 'utf8');
+  for (const scheme of schemes) {
+    const hex = colors[scheme].canvas.slice(1).toLowerCase();
+    assert.ok(kotlin.includes(`0xff${hex}.toInt()`), `Android startupBackground 未使用 ${scheme} 画布 ${hex}`);
+    const bytes = hex.match(/../g)?.map((part) => `0x${part}`).join(', ');
+    assert.ok(cpp.includes(`Color{255, ${bytes}}`), `Windows startupBackground 未使用 ${scheme} 画布 ${hex}`);
   }
 });

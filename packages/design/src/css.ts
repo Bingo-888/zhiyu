@@ -3,6 +3,7 @@ import {
   fontFamilies,
   layout,
   motionTokens,
+  shape,
   space,
   spacing,
   styleTokens,
@@ -65,13 +66,18 @@ function layoutVariables(): Record<string, string> {
     '--nav-icon-size': px(layout.navigation.iconSize),
     '--nav-icon-size-compact': px(layout.navigation.compactIconSize),
     '--nav-brand-size': px(layout.navigation.brandSize),
+    '--nav-brand-bar-height': px(layout.navigation.brandBarHeight),
     '--nav-min-target': px(layout.navigation.minTarget),
+    '--nav-android-min-target': px(layout.navigation.androidMinTarget),
     '--nav-web-rail-width': px(layout.navigation.web.railWidth),
     '--nav-web-expanded-width': px(layout.navigation.web.expandedWidth),
     '--nav-web-bottom-height': px(layout.navigation.web.bottomHeight),
     '--nav-android-rail-width': px(layout.navigation.android.railWidth),
     '--nav-windows-rail-width': px(layout.navigation.windows.compactRailWidth),
     '--nav-windows-expanded-width': px(layout.navigation.windows.expandedWidth),
+    '--radius-none': px(shape.none),
+    '--radius-checkbox': px(shape.checkbox),
+    '--radius-circle': shape.circle,
   };
   for (const [name, value] of Object.entries(space)) result[`--space-${name}`] = px(value);
   result['--spacing-scale'] = spacing.map(px).join(' ');
