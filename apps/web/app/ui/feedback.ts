@@ -13,6 +13,9 @@ function resolveRippleHost(target: EventTarget | null): HTMLElement | null {
   }
   const host = target.closest(INTERACTIVE_SELECTOR);
   if (!(host instanceof HTMLElement)) return null;
+  // Larger composite targets (for example a stretched project-card title)
+  // provide their own card-level press state instead of a title-only ripple.
+  if (host.hasAttribute('data-no-ripple')) return null;
   if (host.matches(':disabled, [aria-disabled="true"]')) return null;
   return host;
 }

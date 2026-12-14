@@ -79,6 +79,7 @@ export {
 } from './subtitles.js';
 export {
   formatProjectDeletionLines,
+  formatRelativeTime,
   formatStorageBytes,
   ORPHAN_CATEGORY_LABELS,
   parseJsonObject,

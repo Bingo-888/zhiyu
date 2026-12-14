@@ -66,6 +66,22 @@ export interface ProjectDeletionSummary {
   totalRelated: number;
 }
 
+/**
+ * 项目总览读取模型：由现有项目、章节、资料、任务点与卡片数据派生，
+ * 不新增数据表，也不改变项目数据。
+ */
+export interface ProjectOverview {
+  project: Project;
+  totalTasks: number;
+  completedTasks: number;
+  sourceCount: number;
+  chapterCount: number;
+  /** 未暂停且已到期的抽认卡数量。 */
+  dueCardCount: number;
+  /** 项目自身与全部学习内容最近一次更新的时间戳（毫秒）。 */
+  recentActivityAt: number;
+}
+
 export interface StorageOrphans {
   chapters: string[];
   taskPoints: string[];

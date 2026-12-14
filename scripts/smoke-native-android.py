@@ -78,6 +78,37 @@ def find_with_scroll(label, max_swipes=20):
     raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
 
 
+def screen_metrics():
+    sizes = re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))
+    width, height = map(int, sizes[-1])
+    density = re.findall(r'(\d+)', adb('shell', 'wm', 'density'))
+    return width, height, int(density[-1]) / 160
+
+
+def find_edit(label, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for node in dump_tree().iter('node'):
+            attrs = node.attrib
+            if (
+                attrs.get('package') == APP
+                and attrs.get('class') == 'android.widget.EditText'
+                and label in (attrs.get('text'), attrs.get('content-desc'))
+            ):
+                return attrs
+        time.sleep(0.3)
+    raise AssertionError(f'找不到输入框 {label}')
+
+
+def assert_hit_target(label, timeout=20):
+    attrs = find(label, control=True, timeout=timeout)
+    x1, y1, x2, y2 = map(int, re.findall(r'\d+', attrs['bounds']))
+    _, _, density = screen_metrics()
+    minimum = int(44 * density) - 1
+    if (x2 - x1) < minimum or (y2 - y1) < minimum:
+        raise AssertionError(f'{label} 命中区不足 44dp：{x2 - x1}x{y2 - y1}px @ {density}x')
+
+
 def wait_gone(label, timeout=20):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -287,10 +318,24 @@ def start(expected='暂无项目'):
 try:
     adb('install', '-r', sys.argv[1])
     start('暂无项目')
+    assert_hit_target('新建项目')
 
     # 1. 新建项目与改名
+    # 圆润风格窄屏：新建表单是底部表单（输入框靠近屏幕下部），取消后表单关闭。
+    tap_expect('新建项目', '项目名称')
+    _, height, _ = screen_metrics()
+    _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
+    if input_top < height * 0.55:
+        raise AssertionError(f'圆润窄屏的新建表单应贴近底部：input top={input_top}, screen={height}')
+    tap('取消')
+    wait_gone('项目名称')
+
     create_project('ProjectA')
     create_project('ProjectB')
+    find('已完成 0 / 0 个任务点')
+    find('资料 0')
+    find('章节 0')
+    find('到期卡片 0')
     rename_project('ProjectA', 'ProjectA-v2')
     wait_gone('ProjectA')
 
@@ -298,6 +343,10 @@ try:
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     find('ProjectB')
+    assert_hit_target('新建项目')
+    assert_hit_target('ProjectA-v2')
+    assert_hit_target('重命名 ProjectA-v2')
+    assert_hit_target('删除 ProjectB')
 
     # 3. 二次确认删除项目并校验重启后仍已级联清理
     tap_expect('删除 ProjectB', '确认删除')
@@ -331,6 +380,15 @@ try:
     find('外观')
     for option in ('紧凑', '深色', '减弱动效'):
         find(option, checked=True)
+    # 紧凑风格下同一表单改为居中对话框（输入框回到屏幕中部上方）。
+    tap_expect('项目', 'ProjectA-v2')
+    tap_expect('重命名 ProjectA-v2', '项目名称')
+    _, height, _ = screen_metrics()
+    _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
+    if input_top > height * 0.55:
+        raise AssertionError(f'紧凑风格的重命名表单应居中：input top={input_top}, screen={height}')
+    tap('取消')
+    wait_gone('项目名称')
     if '--reader-excerpt' in sys.argv[2:]:
         check_reader_excerpt()
 except Exception:

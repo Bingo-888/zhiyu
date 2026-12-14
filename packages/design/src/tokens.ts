@@ -27,6 +27,7 @@ export type ColorTokens = {
   buoySoft: string;
   danger: string;
   dangerSoft: string;
+  onDanger: string;
   hover: string;
   pressed: string;
   scrim: string;
@@ -51,6 +52,7 @@ export const colors = {
     buoySoft: '#F6DED3',
     danger: '#AB342D',
     dangerSoft: '#F8DEDA',
+    onDanger: '#FFFFFF',
     hover: 'rgba(17, 107, 88, 0.08)',
     pressed: 'rgba(17, 107, 88, 0.14)',
     scrim: 'rgba(6, 24, 18, 0.48)',
@@ -73,6 +75,7 @@ export const colors = {
     buoySoft: '#45271D',
     danger: '#FF9E91',
     dangerSoft: '#46201B',
+    onDanger: '#06251E',
     hover: 'rgba(122, 217, 189, 0.10)',
     pressed: 'rgba(122, 217, 189, 0.16)',
     scrim: 'rgba(0, 0, 0, 0.60)',
@@ -492,6 +495,17 @@ export function navigationLayout(platform: NavigationPlatform, width: number): N
     return { skeleton: 'rail', width: nav.web.railWidth, expanded: false };
   }
   return { skeleton: 'expandedSidebar', width: nav.web.expandedWidth, expanded: true };
+}
+
+export type DialogPlacement = 'sheet' | 'centered';
+
+/**
+ * 模态容器形态：圆润风格在窄屏（与全局导航底栏断点一致）从底部出现，
+ * 其余风格与宽度始终为居中对话框。原生据此选底部表单或居中布局，Web 的
+ * 媒体查询与此断点保持一致。
+ */
+export function dialogPlacement(style: DesignStyle, viewportWidth: number): DialogPlacement {
+  return style === 'md3' && viewportWidth < layout.breakpoints.compactRail ? 'sheet' : 'centered';
 }
 
 export type ResolvedDesign = {

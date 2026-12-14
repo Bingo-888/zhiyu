@@ -43,3 +43,54 @@ export function SettingsIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+/** 关闭：两条交叉的线，用于弹窗右上角的关闭按钮。 */
+export function CloseIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </IconBase>
+  );
+}
+
+/** 新建：加号。 */
+export function PlusIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </IconBase>
+  );
+}
+
+/** 重试：环形箭头。 */
+export function RefreshIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M20 11a8 8 0 0 0-14.6-3.5L4 9" />
+      <path d="M4 4v5h5" />
+      <path d="M4 13a8 8 0 0 0 14.6 3.5L20 15" />
+      <path d="M20 20v-5h-5" />
+    </IconBase>
+  );
+}
+
+/** 成功：圆环内的对勾。 */
+export function CheckCircleIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M8.2 12.4l2.6 2.6 5-5.2" />
+    </IconBase>
+  );
+}
+
+/** 失败：圆环内的感叹号。 */
+export function AlertCircleIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.6v5.2" />
+      <path d="M12 16.2h.01" />
+    </IconBase>
+  );
+}

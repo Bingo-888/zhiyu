@@ -3,14 +3,22 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   formatProjectDeletionLines,
+  formatRelativeTime,
   MAX_PROJECT_TITLE_LENGTH,
-  PERMISSION_MODE_LABELS,
   validateProjectTitle,
   type Project,
   type ProjectDeletionSummary,
+  type ProjectOverview,
 } from '@zhiyu/storage';
 import { Center } from './workspace';
 import { getWebRepository } from './lib/storage';
+import { Button } from './ui/button';
+import { Dialog } from './ui/dialog';
+import { TextField } from './ui/field';
+import { AlertCircleIcon, PlusIcon } from './ui/icons';
+import { Badge, Card, TideProgress } from './ui/primitives';
+import { EmptyState, ErrorState, LoadingState } from './ui/states';
+import { ToastRegion, useToast } from './ui/toast';
 
 type DialogState =
   | { kind: 'closed' }
@@ -18,293 +26,475 @@ type DialogState =
   | { kind: 'rename'; project: Project; title: string; error: string }
   | { kind: 'delete'; summary: ProjectDeletionSummary; acknowledged: boolean; error: string };
 
-export function ProjectsPanel() {
-  const [activeProject,open]=useState<Project>();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [ready, setReady] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [statusMessage, setStatusMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<DialogState>({ kind: 'closed' });
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const mountedRef = useRef(true);
+type LoadMode = 'initial' | 'refresh';
 
-  const loadProjects = useCallback(async (isActive: () => boolean = () => mountedRef.current) => {
+function ProjectCard({
+  overview,
+  onOpen,
+  onRename,
+  onDelete,
+}: {
+  overview: ProjectOverview;
+  onOpen: (project: Project) => void;
+  onRename: (project: Project, trigger: HTMLElement | null) => void;
+  onDelete: (project: Project, trigger: HTMLElement | null) => void;
+}) {
+  const {
+    project,
+    totalTasks,
+    completedTasks,
+    sourceCount,
+    chapterCount,
+    dueCardCount,
+    recentActivityAt,
+  } = overview;
+  const titleId = `project-title-${project.id}`;
+  const relative = formatRelativeTime(recentActivityAt, Date.now()) || '—';
+  return (
+    <Card className="project-card" labelledBy={titleId} role="listitem">
+      <div className="project-card-main">
+        <h2 id={titleId} className="project-card-title">
+          <button
+            type="button"
+            className="project-card-link"
+            data-no-ripple
+            onClick={() => onOpen(project)}
+          >
+            {project.title}
+          </button>
+        </h2>
+        <TideProgress done={completedTasks} total={totalTasks} />
+        <ul className="project-facts" aria-label="项目概况">
+          <li>
+            <Badge>
+              资料 <strong className="tabular">{sourceCount}</strong>
+            </Badge>
+          </li>
+          <li>
+            <Badge>
+              章节 <strong className="tabular">{chapterCount}</strong>
+            </Badge>
+          </li>
+          <li>
+            <Badge tone={dueCardCount > 0 ? 'accent' : 'neutral'}>
+              到期卡片 <strong className="tabular">{dueCardCount}</strong>
+            </Badge>
+          </li>
+        </ul>
+      </div>
+      <div className="project-card-actions">
+        <Button
+          variant="text"
+          className="project-manage"
+          aria-label={`重命名 ${project.title}`}
+          onClick={(event) => onRename(project, event.currentTarget)}
+        >
+          重命名
+        </Button>
+        <Button
+          variant="dangerText"
+          className="project-manage"
+          aria-label={`删除 ${project.title}`}
+          onClick={(event) => onDelete(project, event.currentTarget)}
+        >
+          删除
+        </Button>
+      </div>
+      <p className="project-activity">
+        <span className="project-activity-label">最近活动</span>{' '}
+        <time
+          dateTime={new Date(recentActivityAt).toISOString()}
+          title={new Date(recentActivityAt).toLocaleString('zh-CN')}
+        >
+          {relative}
+        </time>
+      </p>
+    </Card>
+  );
+}
+
+export function ProjectsPanel() {
+  const [activeProject, openProject] = useState<Project>();
+  const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadError, setLoadError] = useState('');
+  const [pageError, setPageError] = useState('');
+  const [failedDelete, setFailedDelete] = useState<Project | null>(null);
+  const [dialog, setDialog] = useState<DialogState>({ kind: 'closed' });
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const requestRef = useRef(0);
+  const deleteRequestRef = useRef(0);
+  const dialogTriggerRef = useRef<HTMLElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const { toast, show: showToast } = useToast();
+
+  const loadOverviews = useCallback(async (mode: LoadMode) => {
+    const request = ++requestRef.current;
+    if (mode === 'initial') {
+      setStatus('loading');
+      setLoadError('');
+    }
     try {
       const repo = await getWebRepository();
-      const list = await repo.listProjects();
-      if (!isActive()) return;
-      setProjects(list);
+      const list = await repo.listProjectOverviews();
+      if (!mountedRef.current || request !== requestRef.current) return;
+      setOverviews(list);
       setLoadError('');
+      setStatus('ready');
     } catch (error) {
-      if (!isActive()) return;
-      setLoadError(error instanceof Error ? error.message : '无法加载本地项目');
-    } finally {
-      if (isActive()) setReady(true);
+      if (!mountedRef.current || request !== requestRef.current) return;
+      const message = error instanceof Error ? error.message : '无法加载本地项目';
+      setLoadError(message);
+      if (mode === 'initial') setStatus('error');
     }
   }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    let active = true;
-    void loadProjects(() => active);
+    void loadOverviews('initial');
     return () => {
-      active = false;
       mountedRef.current = false;
     };
-  }, [loadProjects]);
+  }, [loadOverviews]);
 
-  useEffect(() => {
-    const node = dialogRef.current;
-    if (!node) return;
-    if (dialog.kind === 'closed') {
-      if (node.open) node.close();
-    } else if (!node.open) {
-      node.showModal();
-    }
-  }, [dialog.kind]);
+  const closeDialog = useCallback(() => {
+    if (busyRef.current) return;
+    setDialogOpen(false);
+  }, []);
 
-  function closeDialog() {
-    if (busy) return;
+  const handleDialogClosed = useCallback(() => {
     setDialog({ kind: 'closed' });
-  }
+    dialogTriggerRef.current = null;
+  }, []);
 
-  function openCreateDialog() {
-    setStatusMessage('');
+  function openCreateDialog(trigger: HTMLElement | null) {
+    dialogTriggerRef.current = trigger;
     setDialog({ kind: 'create', title: '', error: '' });
+    setDialogOpen(true);
   }
 
-  function openRenameDialog(project: Project) {
-    setStatusMessage('');
+  function openRenameDialog(project: Project, trigger: HTMLElement | null) {
+    dialogTriggerRef.current = trigger;
     setDialog({ kind: 'rename', project, title: project.title, error: '' });
+    setDialogOpen(true);
   }
 
-  async function openDeleteDialog(project: Project) {
-    setStatusMessage('');
+  async function openDeleteDialog(project: Project, trigger: HTMLElement | null) {
+    const request = ++deleteRequestRef.current;
+    dialogTriggerRef.current = trigger;
     try {
       const repo = await getWebRepository();
       const summary = await repo.getProjectDeletionSummary(project.id);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || request !== deleteRequestRef.current) return;
+      setPageError('');
+      setFailedDelete(null);
       setDialog({ kind: 'delete', summary, acknowledged: false, error: '' });
+      setDialogOpen(true);
     } catch (error) {
-      if (!mountedRef.current) return;
-      setLoadError(error instanceof Error ? error.message : '无法读取项目关联数据');
+      if (!mountedRef.current || request !== deleteRequestRef.current) return;
+      setFailedDelete(project);
+      setPageError(error instanceof Error ? error.message : '无法读取项目关联数据');
     }
   }
 
-  async function handleFormSubmit(event: FormEvent) {
+  async function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (dialog.kind === 'closed' || busy) return;
+    if (dialog.kind === 'closed' || busyRef.current) return;
 
     if (dialog.kind === 'create' || dialog.kind === 'rename') {
       const checked = validateProjectTitle(dialog.title);
       if (!checked.ok) {
         setDialog({ ...dialog, error: checked.error });
+        requestAnimationFrame(() => titleInputRef.current?.focus());
         return;
       }
-
+      const current = dialog;
+      setDialog({ ...current, error: '' });
+      busyRef.current = true;
       setBusy(true);
       try {
         const repo = await getWebRepository();
-        if (dialog.kind === 'create') {
-          await repo.createProject({ title: checked.title });
+        if (current.kind === 'create') {
+          const saved = await repo.createProject({ title: checked.title });
           if (!mountedRef.current) return;
-          setStatusMessage('已创建项目');
+          setOverviews((list) => [
+            {
+              project: saved,
+              totalTasks: 0,
+              completedTasks: 0,
+              sourceCount: 0,
+              chapterCount: 0,
+              dueCardCount: 0,
+              recentActivityAt: saved.updatedAt,
+            },
+            ...list,
+          ]);
+          setDialogOpen(false);
+          showToast('已创建项目');
         } else {
-          await repo.renameProject(dialog.project.id, checked.title);
+          const saved = await repo.renameProject(current.project.id, checked.title);
           if (!mountedRef.current) return;
-          setStatusMessage('已重命名项目');
+          setOverviews((list) =>
+            list.map((row) => (row.project.id === saved.id ? { ...row, project: saved } : row)),
+          );
+          setDialogOpen(false);
+          showToast('已重命名项目');
         }
-        const nextProjects = await repo.listProjects();
-        if (!mountedRef.current) return;
-        setProjects(nextProjects);
-        setDialog({ kind: 'closed' });
+        void loadOverviews('refresh');
       } catch (error) {
         if (!mountedRef.current) return;
-        setDialog({ ...dialog, error: error instanceof Error ? error.message : '保存项目失败' });
+        setDialog({
+          ...current,
+          error: error instanceof Error ? error.message : '保存项目失败',
+        });
+        requestAnimationFrame(() => titleInputRef.current?.focus());
       } finally {
+        busyRef.current = false;
         if (mountedRef.current) setBusy(false);
       }
       return;
     }
 
-    if (dialog.kind === 'delete') {
-      if (!dialog.acknowledged) {
-        setDialog({ ...dialog, error: '请先勾选「我已知晓，删除后无法恢复」' });
-        return;
-      }
-      setBusy(true);
-      try {
-        const repo = await getWebRepository();
-        await repo.deleteProject(dialog.summary.project.id);
-        const nextProjects = await repo.listProjects();
-        if (!mountedRef.current) return;
-        setProjects(nextProjects);
-        setStatusMessage('已删除项目');
-        setDialog({ kind: 'closed' });
-      } catch (error) {
-        if (!mountedRef.current) return;
-        setDialog({ ...dialog, error: error instanceof Error ? error.message : '删除项目失败' });
-      } finally {
-        if (mountedRef.current) setBusy(false);
-      }
+    if (!dialog.acknowledged) {
+      setDialog({ ...dialog, error: '请先勾选「我已知晓，删除后无法恢复」' });
+      return;
+    }
+    const current = dialog;
+    setDialog({ ...current, error: '' });
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const repo = await getWebRepository();
+      await repo.deleteProject(current.summary.project.id);
+      if (!mountedRef.current) return;
+      setOverviews((list) => list.filter((row) => row.project.id !== current.summary.project.id));
+      setDialogOpen(false);
+      showToast('已删除项目');
+      void loadOverviews('refresh');
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setDialog({
+        ...current,
+        error: error instanceof Error ? error.message : '删除项目失败',
+      });
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 
-  if(activeProject) return <Center project={activeProject} back={()=>{open(undefined);void loadProjects();}}/>;
+  if (activeProject) {
+    return (
+      <Center
+        project={activeProject}
+        back={() => {
+          openProject(undefined);
+          void loadOverviews('refresh');
+        }}
+      />
+    );
+  }
+
+  const dialogTitle =
+    dialog.kind === 'create'
+      ? '新建项目'
+      : dialog.kind === 'rename'
+        ? '重命名项目'
+        : dialog.kind === 'delete'
+          ? '删除项目'
+          : '';
   const deletionLines = dialog.kind === 'delete' ? formatProjectDeletionLines(dialog.summary) : [];
+  const description =
+    status === 'ready' && overviews.length > 0
+      ? `共 ${overviews.length} 个项目，全部保存在本机。`
+      : '围绕一个学习目标组织资料、学习目录、抽认卡与测验。';
 
   return (
     <>
-      <div className="page-head">
-        <div>
+      <header className="page-head projects-head">
+        <div className="projects-head-copy">
           <h1>项目</h1>
-          <p className="muted smaller">
-            {projects.length > 0
-              ? `共 ${projects.length} 个项目，离线存储在本地 Turso 数据库。`
-              : '围绕一个学习目标组织资料、学习目录、抽认卡与测验。'}
-          </p>
+          <p className="muted smaller">{description}</p>
         </div>
-        <button type="button" className="button primary" onClick={openCreateDialog} disabled={!ready}>
-          新建项目
-        </button>
-      </div>
+        {status === 'ready' && overviews.length > 0 && (
+          <Button
+            variant="primary"
+            icon={<PlusIcon width={20} height={20} />}
+            onClick={(event) => openCreateDialog(event.currentTarget)}
+          >
+            新建项目
+          </Button>
+        )}
+      </header>
 
-      {statusMessage && <p role="status" className="status-banner">{statusMessage}</p>}
-      {loadError && <p role="alert" className="danger-text">{loadError}</p>}
-
-      {!ready ? (
-        <section className="surface empty" aria-label="项目列表">
-          <p className="muted">正在打开本地数据库…</p>
-        </section>
-      ) : projects.length === 0 ? (
-        <section className="surface empty" aria-label="项目列表">
-          <div className="empty-inner">
-            <p>暂无项目</p>
-            <button type="button" className="button soft" onClick={openCreateDialog}>
-              新建项目
-            </button>
-          </div>
-        </section>
-      ) : (
-        <div className="project-grid" role="list" aria-label="项目列表">
-          {projects.map((project) => (
-            <article key={project.id} className="surface project-card" role="listitem">
-              <div className="project-card-body">
-                <h2><button className="button soft" onClick={()=>open(project)}>{project.title}</button></h2>
-                <p className="muted smaller">AI 权限模式：{PERMISSION_MODE_LABELS[project.permissionMode]}</p>
-              </div>
-              <div className="card-actions">
-                <button
-                  type="button"
-                  className="button"
-                  aria-label={`重命名 ${project.title}`}
-                  onClick={() => openRenameDialog(project)}
-                >
-                  重命名
-                </button>
-                <button
-                  type="button"
-                  className="button danger"
-                  aria-label={`删除 ${project.title}`}
-                  onClick={() => void openDeleteDialog(project)}
-                >
-                  删除
-                </button>
-              </div>
-            </article>
-          ))}
+      {pageError && (
+        <div className="ui-inline-error" role="alert">
+          <span className="ui-inline-error-copy">
+            <AlertCircleIcon width={18} height={18} />
+            {pageError}
+          </span>
+          {failedDelete && (
+            <Button
+              variant="secondary"
+              onClick={() => void openDeleteDialog(failedDelete, dialogTriggerRef.current)}
+            >
+              重试
+            </Button>
+          )}
         </div>
       )}
 
-      <dialog
-        ref={dialogRef}
-        className="surface modal"
-        aria-labelledby="project-dialog-title"
-        onCancel={(event) => {
-          event.preventDefault();
-          closeDialog();
-        }}
-      >
-        {dialog.kind !== 'closed' && (
-          <form className="modal-form" onSubmit={(event) => void handleFormSubmit(event)}>
-            <h2 id="project-dialog-title">
-              {dialog.kind === 'create'
-                ? '新建项目'
-                : dialog.kind === 'rename'
-                  ? '重命名项目'
-                  : '删除项目'}
-            </h2>
+      {status === 'loading' && <LoadingState label="正在加载项目列表…" />}
 
-            {dialog.kind === 'create' || dialog.kind === 'rename' ? (
-              <label className="field">
-                <span>项目名称</span>
-                <input
-                  type="text"
-                  name="title"
-                  required
-                  maxLength={MAX_PROJECT_TITLE_LENGTH}
-                  placeholder="例如：线性代数、英语精读"
-                  value={dialog.title}
-                  onChange={(event) => setDialog({ ...dialog, title: event.target.value, error: '' })}
-                  autoFocus
+      {status === 'error' && (
+        <ErrorState
+          title="无法加载项目列表"
+          message={loadError || '读取本地项目时出现问题。'}
+          onRetry={() => void loadOverviews('initial')}
+        />
+      )}
+
+      {status === 'ready' && (
+        <>
+          {loadError && (
+            <div className="ui-inline-error" role="alert">
+              <span className="ui-inline-error-copy">
+                <AlertCircleIcon width={18} height={18} />
+                {loadError}
+              </span>
+              <Button variant="secondary" onClick={() => void loadOverviews('initial')}>
+                重试
+              </Button>
+            </div>
+          )}
+          {overviews.length === 0 ? (
+            <EmptyState
+              title="暂无项目"
+              description="从一个学习目标开始：新建项目后，你可以把资料、章节、抽认卡和测验放在一起。"
+              action={
+                <Button
+                  variant="primary"
+                  icon={<PlusIcon width={20} height={20} />}
+                  onClick={(event) => openCreateDialog(event.currentTarget)}
+                >
+                  新建项目
+                </Button>
+              }
+            />
+          ) : (
+            <div className="projects-grid" role="list" aria-label="项目列表">
+              {overviews.map((overview) => (
+                <ProjectCard
+                  key={overview.project.id}
+                  overview={overview}
+                  onOpen={openProject}
+                  onRename={openRenameDialog}
+                  onDelete={(project, trigger) => void openDeleteDialog(project, trigger)}
                 />
-              </label>
-            ) : (
-              <div className="delete-confirm-body">
-                <p>
-                  确定删除项目 <strong>{dialog.summary.project.title}</strong> 吗？
-                  该项目下的全部数据会一起从本机删除，且无法恢复。
-                </p>
-                {deletionLines.length > 0 ? (
-                  <ul className="summary-list">
-                    {deletionLines.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="muted smaller">该项目暂无关联学习记录。</p>
-                )}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={dialog.acknowledged}
-                    onChange={(event) =>
-                      setDialog({ ...dialog, acknowledged: event.target.checked, error: '' })
-                    }
-                  />
-                  <span>我已知晓，删除后无法恢复</span>
-                </label>
-              </div>
-            )}
+              ))}
+            </div>
+          )}
+        </>
+      )}
 
-            {dialog.error && (
-              <p role="alert" className="danger-text">
-                {dialog.error}
-              </p>
-            )}
-
-            <div className="modal-actions">
-              <button type="button" className="button" onClick={closeDialog} disabled={busy}>
+      <Dialog
+        open={dialogOpen}
+        title={dialogTitle}
+        busy={busy}
+        onRequestClose={closeDialog}
+        onClosed={handleDialogClosed}
+        returnFocusTo={dialogTriggerRef.current}
+        onSubmit={(event) => void handleFormSubmit(event)}
+        actions={
+          dialog.kind !== 'closed' && (
+            <>
+              <Button variant="secondary" onClick={closeDialog} disabled={busy}>
                 取消
-              </button>
+              </Button>
               {dialog.kind === 'delete' ? (
-                <button
+                <Button
                   type="submit"
-                  className="button danger"
+                  variant="danger"
+                  busy={busy}
+                  busyLabel="正在删除…"
                   disabled={!dialog.acknowledged || busy}
                 >
                   确认删除
-                </button>
+                </Button>
               ) : (
-                <button type="submit" className="button primary" disabled={busy}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  busy={busy}
+                  busyLabel={dialog.kind === 'create' ? '正在创建…' : '正在保存…'}
+                >
                   {dialog.kind === 'create' ? '创建' : '保存'}
-                </button>
+                </Button>
               )}
-            </div>
-          </form>
-        )}
-      </dialog>
+            </>
+          )
+        }
+      >
+        {dialog.kind === 'create' || dialog.kind === 'rename' ? (
+          <TextField
+            ref={titleInputRef}
+            id="project-title"
+            name="title"
+            label="项目名称"
+            placeholder="例如：线性代数、英语精读"
+            maxLength={MAX_PROJECT_TITLE_LENGTH}
+            autoComplete="off"
+            disabled={busy}
+            value={dialog.title}
+            error={dialog.error || undefined}
+            onChange={(event) => {
+              if (dialog.kind === 'create' || dialog.kind === 'rename') {
+                setDialog({ ...dialog, title: event.target.value, error: '' });
+              }
+            }}
+          />
+        ) : dialog.kind === 'delete' ? (
+          <div className="delete-confirm-body">
+            <p>
+              删除项目 <strong>{dialog.summary.project.title}</strong>{' '}
+              后，以下内容会从本机永久移除，且无法恢复。
+            </p>
+            {deletionLines.length > 0 ? (
+              <>
+                <p className="delete-confirm-label">将同时删除：</p>
+                <ul className="summary-list" aria-label="级联删除清单">
+                  {deletionLines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="muted smaller">该项目暂无关联学习记录。</p>
+            )}
+            <label className="check ui-check">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={dialog.acknowledged}
+                onChange={(event) =>
+                  setDialog({ ...dialog, acknowledged: event.target.checked, error: '' })
+                }
+              />
+              <span>我已知晓，删除后无法恢复</span>
+            </label>
+            {dialog.error && (
+              <p className="ui-field-error" role="alert">
+                {dialog.error}
+              </p>
+            )}
+          </div>
+        ) : null}
+      </Dialog>
+
+      <ToastRegion toast={toast} />
     </>
   );
 }

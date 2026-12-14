@@ -7,6 +7,7 @@ import {
   contrastRatio,
   controlFeedback,
   designTokenCss,
+  dialogPlacement,
   layout,
   motionTokens,
   navigationLayout,
@@ -189,6 +190,14 @@ test('导航骨架只由平台与视口宽度决定', () => {
   assert.equal('skeleton' in styleTokens.winui, false);
 });
 
+test('模态形态：只有圆润窄屏是底部表单，其余居中', () => {
+  assert.equal(dialogPlacement('md3', 390), 'sheet');
+  assert.equal(dialogPlacement('md3', 599), 'sheet');
+  assert.equal(dialogPlacement('md3', 600), 'centered');
+  assert.equal(dialogPlacement('winui', 390), 'centered');
+  assert.equal(dialogPlacement('winui', 720), 'centered');
+});
+
 type Pair = readonly [string, string, string];
 const textPairs = (scheme: 'light' | 'dark'): Pair[] => {
   const c = colors[scheme];
@@ -206,6 +215,7 @@ const textPairs = (scheme: 'light' | 'dark'): Pair[] => {
   pairs.push(['buoy on buoySoft', c.buoy, c.buoySoft]);
   pairs.push(['danger on dangerSoft', c.danger, c.dangerSoft]);
   pairs.push(['onAccent on accent', c.onAccent, c.accent]);
+  pairs.push(['onDanger on danger', c.onDanger, c.danger]);
   return pairs;
 };
 

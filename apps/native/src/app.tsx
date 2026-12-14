@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   AccessibilityInfo,
   Platform,
@@ -22,6 +22,7 @@ import {
   validateProjectTitle,
   type AiSettings,
   type Project,
+  type ProjectOverview,
   type ProjectRepository,
   type ReaderPrefPatch,
   type ReaderPreferencesStore,
@@ -36,10 +37,10 @@ import { ProjectsSection, type ProjectDialogState } from './projects-section';
 import { SettingsSection } from './settings-section';
 import { getNativeStorage } from './storage';
 import { useSystemTheme } from './system-theme';
-import { FeedbackPressable } from './feedback';
 import { NativeBrand, NativeNavigation } from './navigation';
 import { nativeDesign, nativeStyles as styles, palettes } from './theme';
 import type { NativeReaderAppearance } from './reader-bridge';
+import { AppButton, Toast, useToast } from './ui';
 
 const defaults = defaultAppearance(Platform.OS === 'android' ? 'md3' : 'winui');
 const pages = ['项目', '设置'] as const;
@@ -57,22 +58,29 @@ export function App() {
   const [storageUnavailableReason, setStorageUnavailableReason] = useState('');
   const [active,open]=useState<Project>();
   const [reader, showReader] = useState<React.ReactElement>();
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
+  const [projectsStatus, setProjectsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [projectsError, setProjectsError] = useState('');
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [readerPreferences, setReaderPreferences] = useState<ReaderPreferencesStore | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
-  const [projectMessage, setProjectMessage] = useState('');
   const [storageMessage, setStorageMessage] = useState('');
   const [storageError, setStorageError] = useState('');
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<ProjectDialogState>({ kind: 'closed' });
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const dialogReturnFocusRef = useRef<View | null>(null);
+  const createButtonRef = useRef<View | null>(null);
+  const { toast, show: showToast } = useToast();
   const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDrafts, setAssistantDrafts] = useState<Record<string, string>>({});
   const [refreshToken, setRefreshToken] = useState(0);
 
   const systemTheme = useSystemTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const wide = width >= 600;
   const assistantSidebar = width >= 900;
   const platform: NavigationPlatform = Platform.OS === 'android' ? 'android' : Platform.OS === 'windows' ? 'windows' : 'web';
@@ -113,43 +121,78 @@ export function App() {
     };
   }, []);
 
-  const refreshData = useCallback(async (targetRepo: ProjectRepository) => {
-    const [nextProjects, nextSummary, nextPrefs, nextAi] = await Promise.all([
-      targetRepo.listProjects(),
+  const refreshAux = useCallback(async (targetRepo: ProjectRepository) => {
+    const [nextSummary, nextPrefs, nextAi] = await Promise.all([
       targetRepo.getStorageSummary(),
       targetRepo.getReaderPreferences(),
       targetRepo.getAiSettings(),
     ]);
-    setProjects(nextProjects);
     setStorageSummary(nextSummary);
     setReaderPreferences(nextPrefs);
     setAiSettings(nextAi);
     setStorageError('');
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    getNativeStorage()
-      .then(async (handle) => {
-        if (!active) return;
-        if (!handle.available) {
-          setStorageUnavailableReason(handle.reason);
-          setStorageReady(true);
-          return;
-        }
-        setRepo(handle.repo);
-        await refreshData(handle.repo);
-        if (active) setStorageReady(true);
-      })
-      .catch((error) => {
-        if (!active) return;
-        setStorageError(error instanceof Error ? error.message : '无法打开本地数据库');
+  const loadProjectOverviews = useCallback(
+    async (targetRepo: ProjectRepository, mode: 'initial' | 'refresh') => {
+      if (mode === 'initial') {
+        setProjectsStatus('loading');
+        setProjectsError('');
+      }
+      try {
+        const list = await targetRepo.listProjectOverviews();
+        setOverviews(list);
+        setProjectsError('');
+        setProjectsStatus('ready');
+      } catch (error) {
+        setProjectsError(error instanceof Error ? error.message : '无法加载本地项目');
+        if (mode === 'initial') setProjectsStatus('error');
+      }
+    },
+    [],
+  );
+
+  const bootStorage = useCallback(async () => {
+    setProjectsStatus('loading');
+    setProjectsError('');
+    try {
+      const handle = await getNativeStorage();
+      if (!mountedRef.current) return;
+      if (!handle.available) {
+        setStorageUnavailableReason(handle.reason);
+        setRepo(null);
         setStorageReady(true);
-      });
+        setProjectsStatus('ready');
+        return;
+      }
+      setRepo(handle.repo);
+      const [auxResult] = await Promise.allSettled([
+        refreshAux(handle.repo),
+        loadProjectOverviews(handle.repo, 'initial'),
+      ]);
+      if (auxResult.status === 'rejected' && mountedRef.current) {
+        setStorageError(
+          auxResult.reason instanceof Error ? auxResult.reason.message : '无法读取本地设置',
+        );
+      }
+      if (mountedRef.current) setStorageReady(true);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      const message = error instanceof Error ? error.message : '无法打开本地数据库';
+      setStorageError(message);
+      setProjectsError(message);
+      setProjectsStatus('error');
+      setStorageReady(true);
+    }
+  }, [loadProjectOverviews, refreshAux]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void bootStorage();
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, [refreshData]);
+  }, [bootStorage]);
 
   async function openAssistantExcerpt(projectId: string, draft: string) {
     showReader(undefined);
@@ -189,6 +232,9 @@ export function App() {
         })
         .catch(() => {});
     }
+    if (next === '项目' && repo) {
+      void loadProjectOverviews(repo, 'refresh');
+    }
   }
 
   function update(key: keyof Appearance, value: string) {
@@ -223,29 +269,47 @@ export function App() {
     }
   }
 
-  function openCreateDialog() {
-    setProjectMessage('');
+  function openCreateDialog(trigger: View | null) {
+    dialogReturnFocusRef.current = trigger;
     setDialog({ kind: 'create', title: '', error: '' });
+    setDialogOpen(true);
   }
 
-  function openRenameDialog(project: Project) {
-    setProjectMessage('');
+  function openRenameDialog(project: Project, trigger: View | null) {
+    dialogReturnFocusRef.current = trigger;
     setDialog({ kind: 'rename', project, title: project.title, error: '' });
+    setDialogOpen(true);
   }
 
-  async function openDeleteDialog(project: Project) {
+  async function openDeleteDialog(project: Project, trigger: View | null) {
     if (!repo) return;
-    setProjectMessage('');
+    dialogReturnFocusRef.current = trigger;
     try {
       const summary = await repo.getProjectDeletionSummary(project.id);
       setDialog({ kind: 'delete', summary, acknowledged: false, error: '' });
+      setDialogOpen(true);
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : '无法读取项目关联数据');
     }
   }
 
+  function closeDialog() {
+    if (busyRef.current) return;
+    setDialogOpen(false);
+  }
+
+  function handleDialogClosed() {
+    setDialog({ kind: 'closed' });
+    dialogReturnFocusRef.current = null;
+  }
+
+  function retryProjects() {
+    if (repo) void loadProjectOverviews(repo, 'initial');
+    else void bootStorage();
+  }
+
   async function submitDialog() {
-    if (!repo || dialog.kind === 'closed' || busy) return;
+    if (!repo || dialog.kind === 'closed' || busyRef.current) return;
 
     if (dialog.kind === 'create' || dialog.kind === 'rename') {
       const checked = validateProjectTitle(dialog.title);
@@ -253,20 +317,39 @@ export function App() {
         setDialog({ ...dialog, error: checked.error });
         return;
       }
+      const current = dialog;
+      setDialog({ ...current, error: '' });
+      busyRef.current = true;
       setBusy(true);
       try {
-        if (dialog.kind === 'create') {
-          await repo.createProject({ title: checked.title });
-          setProjectMessage('已创建项目');
+        if (current.kind === 'create') {
+          const saved = await repo.createProject({ title: checked.title });
+          setOverviews((list) => [
+            {
+              project: saved,
+              totalTasks: 0,
+              completedTasks: 0,
+              sourceCount: 0,
+              chapterCount: 0,
+              dueCardCount: 0,
+              recentActivityAt: saved.updatedAt,
+            },
+            ...list,
+          ]);
+          showToast('已创建项目');
         } else {
-          await repo.renameProject(dialog.project.id, checked.title);
-          setProjectMessage('已重命名项目');
+          const saved = await repo.renameProject(current.project.id, checked.title);
+          setOverviews((list) =>
+            list.map((row) => (row.project.id === saved.id ? { ...row, project: saved } : row)),
+          );
+          showToast('已重命名项目');
         }
-        await refreshData(repo);
-        setDialog({ kind: 'closed' });
+        setDialogOpen(false);
+        void loadProjectOverviews(repo, 'refresh');
       } catch (error) {
-        setDialog({ ...dialog, error: error instanceof Error ? error.message : '保存项目失败' });
+        setDialog({ ...current, error: error instanceof Error ? error.message : '保存项目失败' });
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
       return;
@@ -277,15 +360,20 @@ export function App() {
         setDialog({ ...dialog, error: '请先勾选「我已知晓，删除后无法恢复」' });
         return;
       }
+      const current = dialog;
+      setDialog({ ...current, error: '' });
+      busyRef.current = true;
       setBusy(true);
       try {
-        await repo.deleteProject(dialog.summary.project.id);
-        await refreshData(repo);
-        setProjectMessage('已删除项目');
-        setDialog({ kind: 'closed' });
+        await repo.deleteProject(current.summary.project.id);
+        setOverviews((list) => list.filter((row) => row.project.id !== current.summary.project.id));
+        setDialogOpen(false);
+        showToast('已删除项目');
+        void loadProjectOverviews(repo, 'refresh');
       } catch (error) {
-        setDialog({ ...dialog, error: error instanceof Error ? error.message : '删除项目失败' });
+        setDialog({ ...current, error: error instanceof Error ? error.message : '删除项目失败' });
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
     }
@@ -296,7 +384,7 @@ export function App() {
     setBusy(true);
     try {
       const result = await repo.cleanupOrphans();
-      await refreshData(repo);
+      await Promise.all([refreshAux(repo), loadProjectOverviews(repo, 'refresh')]);
       setCleanupDialogOpen(false);
       setStorageMessage(`已清理 ${result.orphans.total} 项残留数据`);
     } catch (error) {
@@ -347,28 +435,22 @@ export function App() {
             ]}>
               <View style={styles.pageHeader}>
                 <Text accessibilityRole="header" style={[styles.title, ink]}>{page}</Text>
-                {page === '项目' && !active && repo && (
-                  <FeedbackPressable
-                    feedbackStyle={style}
-                    motion={motion}
-                    rippleColor={colors.ripple}
-                    accessibilityRole="button"
-                    accessibilityLabel="新建项目"
-                    onPress={openCreateDialog}
-                    onAccessibilityTap={openCreateDialog}
-                    style={[styles.control, controlRadius, { minHeight: tokens.density.controlHeight, backgroundColor: colors.accent }]}
-                    contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
-                  >
-                    <Text style={[styles.controlText, { color: colors.onAccent, fontWeight: '600' }]}>新建项目</Text>
-                  </FeedbackPressable>
+                {page === '项目' &&
+                  !active &&
+                  repo &&
+                  projectsStatus === 'ready' &&
+                  overviews.length > 0 && (
+                    <AppButton
+                      ref={createButtonRef}
+                      label="新建项目"
+                      variant="primary"
+                      appearanceStyle={style}
+                      motion={motion}
+                      colors={colors}
+                      onPress={() => openCreateDialog(createButtonRef.current)}
+                    />
                 )}
               </View>
-
-              {page === '项目' && !active && Boolean(projectMessage) && (
-                <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.line }]}>
-                  <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{projectMessage}</Text>
-                </View>
-              )}
 
               {page === '项目' && Boolean(storageError) && (
                 <Text accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{storageError}</Text>
@@ -387,14 +469,22 @@ export function App() {
                         readerPreferences={readerPreferences}
                         onPreferencesSynced={setReaderPreferences}
                         showReader={showReader}
-                        back={() => { setAssistantOpen(false); open(undefined); void refreshData(repo); }}
+                        back={() => {
+                          setAssistantOpen(false);
+                          open(undefined);
+                          void loadProjectOverviews(repo, 'refresh');
+                        }}
                         assistantOpen={assistantOpen}
                          onToggleAssistant={() => setAssistantOpen((current) => !current)}
                          onAssistantExcerpt={(projectId, draft) => void openAssistantExcerpt(projectId, draft)}
-                         onProjectChanged={(saved) => {
-                           open((current) => current?.id === saved.id ? saved : current);
-                           setProjects((current) => current.map((project) => project.id === saved.id ? saved : project));
-                         }}
+                        onProjectChanged={(saved) => {
+                          open((current) => current?.id === saved.id ? saved : current);
+                          setOverviews((current) =>
+                            current.map((row) =>
+                              row.project.id === saved.id ? { ...row, project: saved } : row,
+                            ),
+                          );
+                        }}
                         refreshToken={refreshToken}
                       />
                     </View>
@@ -412,20 +502,29 @@ export function App() {
                       />
                     )}
                   </View>
-                ) : <ProjectsSection onOpen={open}
-                  ready={storageReady}
+                ) : <ProjectsSection
                   repo={repo}
                   unavailableReason={storageUnavailableReason}
-                  projects={projects}
+                  status={storageReady ? projectsStatus : 'loading'}
+                  overviews={overviews}
+                  loadError={projectsError}
+                  onRetryLoad={retryProjects}
                   dialog={dialog}
+                  dialogOpen={dialogOpen}
                   busy={busy}
-                  duration={duration}
+                  appearanceStyle={style}
+                  motion={motion}
                   theme={theme}
                   colors={colors}
-                  surface={surface}
-                  controlRadius={controlRadius}
+                  windowWidth={width}
+                  windowHeight={height}
+                  returnFocusRef={dialogReturnFocusRef}
+                  onOpen={open}
+                  onCreate={openCreateDialog}
                   onRename={openRenameDialog}
-                  onDelete={(project) => void openDeleteDialog(project)}
+                  onDelete={(project, trigger) => void openDeleteDialog(project, trigger)}
+                  onCloseDialog={closeDialog}
+                  onDialogClosed={handleDialogClosed}
                   onDialogChange={setDialog}
                   onSubmitDialog={() => void submitDialog()}
                 />
@@ -452,7 +551,7 @@ export function App() {
                   onUpdateReaderPreferences={(patch) => void updateReaderPreferences(patch)}
                   onAiSettingsSaved={setAiSettings}
                   onRefreshStorage={() => {
-                    if (repo) void refreshData(repo);
+                    if (repo) void refreshAux(repo);
                   }}
                   onSetCleanupDialogOpen={setCleanupDialogOpen}
                   onConfirmCleanup={() => void handleCleanupOrphans()}
@@ -488,6 +587,13 @@ export function App() {
           onChanged={() => setRefreshToken((current) => current + 1)}
         />
       )}
+      <Toast
+        toast={toast}
+        appearanceStyle={style}
+        motion={motion}
+        colors={colors}
+        bottom={isBottom ? 80 : 24}
+      />
     </View>
   );
 }

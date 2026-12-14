@@ -1,13 +1,28 @@
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useRef, type RefObject } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   formatProjectDeletionLines,
+  formatRelativeTime,
   MAX_PROJECT_TITLE_LENGTH,
-  PERMISSION_MODE_LABELS,
   type Project,
   type ProjectDeletionSummary,
+  type ProjectOverview,
   type ProjectRepository,
 } from '@zhiyu/storage';
-import { nativeStyles as styles, type ThemeColors } from './theme';
+import { shape, space, styleTokens, typography, type DesignMotion, type DesignStyle } from '@zhiyu/design';
+import { FeedbackPressable } from './feedback';
+import type { ThemeColors } from './theme';
+import {
+  AppButton,
+  AppModal,
+  AppTextField,
+  Badge,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  SurfaceCard,
+  TideProgress,
+} from './ui';
 
 export type ProjectDialogState =
   | { kind: 'closed' }
@@ -15,218 +30,511 @@ export type ProjectDialogState =
   | { kind: 'rename'; project: Project; title: string; error: string }
   | { kind: 'delete'; summary: ProjectDeletionSummary; acknowledged: boolean; error: string };
 
-interface ProjectsSectionProps {
-  ready: boolean;
-  repo: ProjectRepository | null;
-  unavailableReason: string;
-  projects: Project[];
-  dialog: ProjectDialogState;
-  busy: boolean;
-  duration: number;
+interface ProjectCardProps {
+  overview: ProjectOverview;
+  columns: number;
+  appearanceStyle: DesignStyle;
+  motion: DesignMotion;
   theme: 'light' | 'dark';
   colors: ThemeColors;
-  surface: { backgroundColor: string; borderColor: string; borderRadius: number };
-  controlRadius: { borderRadius: number };
   onOpen: (project: Project) => void;
-  onRename: (project: Project) => void;
-  onDelete: (project: Project) => void;
+  onRename: (project: Project, trigger: View | null) => void;
+  onDelete: (project: Project, trigger: View | null) => void;
+}
+
+function ProjectCard({
+  overview,
+  columns,
+  appearanceStyle,
+  motion,
+  theme,
+  colors,
+  onOpen,
+  onRename,
+  onDelete,
+}: ProjectCardProps) {
+  const renameRef = useRef<View>(null);
+  const deleteRef = useRef<View>(null);
+  const tokens = styleTokens[appearanceStyle];
+  const { project } = overview;
+  const relative = formatRelativeTime(overview.recentActivityAt, Date.now()) || '—';
+  return (
+    <SurfaceCard
+      appearanceStyle={appearanceStyle}
+      theme={theme}
+      colors={colors}
+      style={[
+        projectStyles.card,
+        { flexGrow: 1, flexBasis: columns === 1 ? '100%' : columns === 2 ? '46%' : '30%' },
+      ]}
+    >
+      <FeedbackPressable
+        feedbackStyle={appearanceStyle}
+        motion={motion}
+        rippleColor={colors.ripple}
+        accessibilityRole="button"
+        accessibilityLabel={project.title}
+        accessibilityHint="打开项目"
+        onPress={() => onOpen(project)}
+        onAccessibilityTap={() => onOpen(project)}
+        style={{
+          alignSelf: 'flex-start',
+          minWidth: tokens.density.minTarget,
+          minHeight: tokens.density.minTarget,
+          justifyContent: 'center',
+          borderRadius: tokens.radii.inset,
+        }}
+        contentStyle={{ alignSelf: 'flex-start' }}
+      >
+        <Text style={[projectStyles.cardTitle, { color: colors.ink }]}>{project.title}</Text>
+      </FeedbackPressable>
+
+      <TideProgress
+        done={overview.completedTasks}
+        total={overview.totalTasks}
+        appearanceStyle={appearanceStyle}
+        colors={colors}
+      />
+
+      <View style={projectStyles.badgeRow}>
+        <Badge
+          label={`资料 ${overview.sourceCount}`}
+          appearanceStyle={appearanceStyle}
+          colors={colors}
+        />
+        <Badge
+          label={`章节 ${overview.chapterCount}`}
+          appearanceStyle={appearanceStyle}
+          colors={colors}
+        />
+        <Badge
+          label={`到期卡片 ${overview.dueCardCount}`}
+          tone={overview.dueCardCount > 0 ? 'accent' : 'neutral'}
+          appearanceStyle={appearanceStyle}
+          colors={colors}
+        />
+      </View>
+
+      <Text style={[projectStyles.activity, { color: colors.inkSecondary }]}>
+        最近活动 {relative}
+      </Text>
+
+      <View style={projectStyles.cardActions}>
+        <AppButton
+          ref={renameRef}
+          label="重命名"
+          accessibilityLabel={`重命名 ${project.title}`}
+          variant="text"
+          appearanceStyle={appearanceStyle}
+          motion={motion}
+          colors={colors}
+          onPress={() => onRename(project, renameRef.current)}
+          style={projectStyles.manageButton}
+        />
+        <AppButton
+          ref={deleteRef}
+          label="删除"
+          accessibilityLabel={`删除 ${project.title}`}
+          variant="dangerText"
+          appearanceStyle={appearanceStyle}
+          motion={motion}
+          colors={colors}
+          onPress={() => onDelete(project, deleteRef.current)}
+          style={projectStyles.manageButton}
+        />
+      </View>
+    </SurfaceCard>
+  );
+}
+
+interface ProjectsSectionProps {
+  repo: ProjectRepository | null;
+  unavailableReason: string;
+  status: 'loading' | 'ready' | 'error';
+  overviews: ProjectOverview[];
+  loadError: string;
+  onRetryLoad: () => void;
+  dialog: ProjectDialogState;
+  dialogOpen: boolean;
+  busy: boolean;
+  appearanceStyle: DesignStyle;
+  motion: DesignMotion;
+  theme: 'light' | 'dark';
+  colors: ThemeColors;
+  windowWidth: number;
+  windowHeight: number;
+  returnFocusRef: RefObject<View | null>;
+  onOpen: (project: Project) => void;
+  onCreate: (trigger: View | null) => void;
+  onRename: (project: Project, trigger: View | null) => void;
+  onDelete: (project: Project, trigger: View | null) => void;
+  onCloseDialog: () => void;
+  onDialogClosed: () => void;
   onDialogChange: (next: ProjectDialogState) => void;
   onSubmitDialog: () => void;
 }
 
 export function ProjectsSection({
-  ready,
   repo,
   unavailableReason,
-  projects,
+  status,
+  overviews,
+  loadError,
+  onRetryLoad,
   dialog,
+  dialogOpen,
   busy,
-  duration,
+  appearanceStyle,
+  motion,
   theme,
   colors,
-  surface,
-  controlRadius,
+  windowWidth,
+  windowHeight,
+  returnFocusRef,
   onOpen,
+  onCreate,
   onRename,
   onDelete,
+  onCloseDialog,
+  onDialogClosed,
   onDialogChange,
   onSubmitDialog,
 }: ProjectsSectionProps) {
-  const ink = { color: colors.ink };
-  const muted = { color: colors.muted };
+  const inputRef = useRef<TextInput>(null);
+  const checkboxRef = useRef<View>(null);
+  const emptyCreateRef = useRef<View>(null);
+  const columns = windowWidth >= 1008 ? 3 : windowWidth >= 600 ? 2 : 1;
   const deletionLines = dialog.kind === 'delete' ? formatProjectDeletionLines(dialog.summary) : [];
+  const dialogTitle =
+    dialog.kind === 'create'
+      ? '新建项目'
+      : dialog.kind === 'rename'
+        ? '重命名项目'
+        : dialog.kind === 'delete'
+          ? '删除项目'
+          : '';
+
+  let content;
+  if (status === 'loading') {
+    content = (
+      <LoadingState
+        label="正在加载项目列表…"
+        appearanceStyle={appearanceStyle}
+        theme={theme}
+        colors={colors}
+      />
+    );
+  } else if (status === 'error') {
+    content = (
+      <ErrorState
+        title="无法加载项目列表"
+        message={loadError || '读取本地项目时出现问题。'}
+        onRetry={onRetryLoad}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        theme={theme}
+        colors={colors}
+      />
+    );
+  } else if (!repo) {
+    content = (
+      <EmptyState
+        title="暂无项目"
+        description={unavailableReason || '当前环境无法打开本地数据库。'}
+        appearanceStyle={appearanceStyle}
+        theme={theme}
+        colors={colors}
+        action={
+          <AppButton
+            label="重试"
+            onPress={onRetryLoad}
+            appearanceStyle={appearanceStyle}
+            motion={motion}
+            colors={colors}
+          />
+        }
+      />
+    );
+  } else if (overviews.length === 0) {
+    content = (
+      <EmptyState
+        title="暂无项目"
+        description="从一个学习目标开始：新建项目后，你可以把资料、章节、抽认卡和测验放在一起。"
+        appearanceStyle={appearanceStyle}
+        theme={theme}
+        colors={colors}
+        action={
+          <AppButton
+            ref={emptyCreateRef}
+            label="新建项目"
+            variant="primary"
+            onPress={() => onCreate(emptyCreateRef.current)}
+            appearanceStyle={appearanceStyle}
+            motion={motion}
+            colors={colors}
+          />
+        }
+      />
+    );
+  } else {
+    content = (
+      <>
+        {Boolean(loadError) && (
+          <View
+            accessibilityLiveRegion="polite"
+            style={[
+              projectStyles.inlineError,
+              { borderColor: colors.danger, backgroundColor: colors.dangerSoft, borderRadius: styleTokens[appearanceStyle].radii.inset },
+            ]}
+          >
+            <Text style={[projectStyles.inlineErrorText, { color: colors.ink }]}>{loadError}</Text>
+            <AppButton
+              label="重试"
+              onPress={onRetryLoad}
+              appearanceStyle={appearanceStyle}
+              motion={motion}
+              colors={colors}
+            />
+          </View>
+        )}
+        <View style={projectStyles.grid}>
+          {overviews.map((overview) => (
+            <ProjectCard
+              key={overview.project.id}
+              overview={overview}
+              columns={columns}
+              appearanceStyle={appearanceStyle}
+              motion={motion}
+              theme={theme}
+              colors={colors}
+              onOpen={onOpen}
+              onRename={onRename}
+              onDelete={onDelete}
+            />
+          ))}
+        </View>
+      </>
+    );
+  }
 
   return (
     <>
-      {!ready ? (
-        <View style={[styles.surface, styles.empty, surface]}>
-          <Text style={muted}>正在打开本地数据库…</Text>
-        </View>
-      ) : !repo ? (
-        <View style={[styles.surface, styles.empty, surface]}>
-          <Text style={muted}>暂无项目</Text>
-          {Boolean(unavailableReason) && <Text style={[muted, styles.hint]}>{unavailableReason}</Text>}
-        </View>
-      ) : projects.length === 0 ? (
-        <View style={[styles.surface, styles.empty, surface]}>
-          <Text style={muted}>暂无项目</Text>
-        </View>
-      ) : (
-        <View style={styles.list}>
-          {projects.map((project) => (
-            <View key={project.id} style={[styles.surface, styles.projectCard, surface]}>
-              <View style={styles.projectInfo}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={project.title}
-                  onPress={() => onOpen(project)}
-                  onAccessibilityTap={() => onOpen(project)}
-                >
-                  <Text style={[styles.heading, ink]}>{project.title}</Text>
-                </Pressable>
-                <Text style={muted}>AI 权限模式：{PERMISSION_MODE_LABELS[project.permissionMode]}</Text>
-              </View>
-              <View style={styles.choices}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`重命名 ${project.title}`}
-                  onPress={() => onRename(project)}
-                  onAccessibilityTap={() => onRename(project)}
-                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
-                >
-                  <Text style={[styles.controlText, ink]}>重命名</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`删除 ${project.title}`}
-                  onPress={() => onDelete(project)}
-                  onAccessibilityTap={() => onDelete(project)}
-                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.danger }]}
-                >
-                  <Text style={[styles.controlText, { color: colors.danger }]}>删除</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-
-      <Modal
-        visible={dialog.kind !== 'closed'}
-        transparent
-        animationType={duration ? 'fade' : 'none'}
-        onRequestClose={() => { if (!busy) onDialogChange({ kind: 'closed' }); }}
+      {content}
+      <AppModal
+        visible={dialogOpen}
+        title={dialogTitle}
+        onRequestClose={onCloseDialog}
+        onClosed={onDialogClosed}
+        busy={busy}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        theme={theme}
+        colors={colors}
+        windowWidth={windowWidth}
+        windowHeight={windowHeight}
+        initialFocusRef={dialog.kind === 'delete' ? checkboxRef : inputRef}
+        returnFocusRef={returnFocusRef}
+        actions={
+          dialog.kind !== 'closed' ? (
+            <>
+              <AppButton
+                label="取消"
+                onPress={onCloseDialog}
+                disabled={busy}
+                appearanceStyle={appearanceStyle}
+                motion={motion}
+                colors={colors}
+              />
+              {dialog.kind === 'delete' ? (
+                <AppButton
+                  label="确认删除"
+                  variant="danger"
+                  busy={busy}
+                  busyLabel="正在删除…"
+                  disabled={!dialog.acknowledged || busy}
+                  onPress={onSubmitDialog}
+                  appearanceStyle={appearanceStyle}
+                  motion={motion}
+                  colors={colors}
+                />
+              ) : (
+                <AppButton
+                  label={dialog.kind === 'create' ? '创建' : '保存'}
+                  variant="primary"
+                  busy={busy}
+                  busyLabel={dialog.kind === 'create' ? '正在创建…' : '正在保存…'}
+                  onPress={onSubmitDialog}
+                  appearanceStyle={appearanceStyle}
+                  motion={motion}
+                  colors={colors}
+                />
+              )}
+            </>
+          ) : undefined
+        }
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-          style={styles.modalBackdrop}
-        >
-          <ScrollView
-            style={styles.fill}
-            contentContainerStyle={styles.modalScroll}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={[styles.surface, styles.modalCard, surface]}>
-            {dialog.kind !== 'closed' && (
-              <>
-                <Text accessibilityRole="header" style={[styles.heading, ink]}>
-                  {dialog.kind === 'create' ? '新建项目' : dialog.kind === 'rename' ? '重命名项目' : '删除项目'}
+        {dialog.kind === 'create' || dialog.kind === 'rename' ? (
+          <AppTextField
+            ref={inputRef}
+            label="项目名称"
+            placeholder="例如：线性代数、英语精读"
+            maxLength={MAX_PROJECT_TITLE_LENGTH}
+            value={dialog.title}
+            error={dialog.error || undefined}
+            editable={!busy}
+            onChangeText={(text) => onDialogChange({ ...dialog, title: text, error: '' })}
+            returnKeyType="done"
+            onSubmitEditing={onSubmitDialog}
+            autoCorrect={false}
+            appearanceStyle={appearanceStyle}
+            colors={colors}
+          />
+        ) : dialog.kind === 'delete' ? (
+          <View style={projectStyles.deleteBody}>
+            <Text style={[projectStyles.deleteText, { color: colors.ink }]}>
+              删除项目「{dialog.summary.project.title}」后，以下内容会从本机永久移除，且无法恢复。
+            </Text>
+            {deletionLines.length > 0 ? (
+              <View style={projectStyles.deleteList}>
+                <Text style={[projectStyles.deleteText, { color: colors.ink, fontWeight: '600' }]}>
+                  将同时删除：
                 </Text>
-
-                {dialog.kind === 'create' || dialog.kind === 'rename' ? (
-                  <View style={styles.field}>
-                    <Text style={muted}>项目名称</Text>
-                    <TextInput
-                      accessibilityLabel="项目名称"
-                      placeholder="例如：线性代数、英语精读"
-                      placeholderTextColor={colors.muted}
-                      maxLength={MAX_PROJECT_TITLE_LENGTH}
-                      returnKeyType="done"
-                      value={dialog.title}
-                      onChangeText={(text) => onDialogChange({ ...dialog, title: text, error: '' })}
-                      onSubmitEditing={onSubmitDialog}
-                      style={[styles.input, controlRadius, { borderColor: colors.controlBorder, color: colors.ink, backgroundColor: colors.canvas }]}
-                    />
-                  </View>
-                ) : (
-                  <View style={styles.field}>
-                    <Text style={ink}>
-                      确定删除项目「{dialog.summary.project.title}」吗？该项目下的全部数据会一起从本机删除，且无法恢复。
+                {deletionLines.map((line) => (
+                  <View key={line} style={projectStyles.deleteRow}>
+                    <View style={[projectStyles.deleteBullet, { backgroundColor: colors.inkSecondary }]} />
+                    <Text style={[projectStyles.deleteLine, { color: colors.inkSecondary }]}>
+                      {line}
                     </Text>
-                    {deletionLines.length > 0 ? (
-                      deletionLines.map((line) => (
-                        <Text key={line} style={muted}>{line}</Text>
-                      ))
-                    ) : (
-                      <Text style={muted}>该项目暂无关联学习记录。</Text>
-                    )}
-                    <Pressable
-                      accessibilityRole="checkbox"
-                      accessibilityLabel="我已知晓，删除后无法恢复"
-                      accessibilityState={{ checked: dialog.acknowledged }}
-                      onPress={() => onDialogChange({ ...dialog, acknowledged: !dialog.acknowledged, error: '' })}
-                      onAccessibilityTap={() => onDialogChange({ ...dialog, acknowledged: !dialog.acknowledged, error: '' })}
-                      style={[styles.control, styles.checkRow]}
-                    >
-                      <View style={[styles.checkboxBox, { borderColor: dialog.acknowledged ? colors.accent : colors.controlBorder, backgroundColor: dialog.acknowledged ? colors.accent : 'transparent' }]}>
-                        {dialog.acknowledged && <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: '700' }}>✓</Text>}
-                      </View>
-                      <Text style={ink}>我已知晓，删除后无法恢复</Text>
-                    </Pressable>
                   </View>
-                )}
-
-                {Boolean(dialog.error) && <Text style={{ color: colors.danger }}>{dialog.error}</Text>}
-
-                <View style={styles.modalActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="取消"
-                    disabled={busy}
-                    onPress={() => onDialogChange({ kind: 'closed' })}
-                    onAccessibilityTap={() => onDialogChange({ kind: 'closed' })}
-                    style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
-                  >
-                    <Text style={[styles.controlText, ink]}>取消</Text>
-                  </Pressable>
-                  {dialog.kind === 'delete' ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="确认删除"
-                      accessibilityState={{ disabled: !dialog.acknowledged || busy }}
-                      disabled={!dialog.acknowledged || busy}
-                      onPress={onSubmitDialog}
-                      onAccessibilityTap={onSubmitDialog}
-                      style={[
-                        styles.control,
-                        styles.option,
-                        controlRadius,
-                        { borderColor: colors.danger, opacity: !dialog.acknowledged || busy ? 0.5 : 1 },
-                      ]}
-                    >
-                      <Text style={[styles.controlText, { color: colors.danger, fontWeight: '600' }]}>确认删除</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={dialog.kind === 'create' ? '创建' : '保存'}
-                      disabled={busy}
-                      onPress={onSubmitDialog}
-                      onAccessibilityTap={onSubmitDialog}
-                      style={[styles.control, controlRadius, { backgroundColor: colors.accent }]}
-                    >
-                      <Text style={[styles.controlText, { color: colors.onAccent, fontWeight: '600' }]}>
-                        {dialog.kind === 'create' ? '创建' : '保存'}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              </>
+                ))}
+              </View>
+            ) : (
+              <Text style={[projectStyles.deleteLine, { color: colors.inkSecondary }]}>
+                该项目暂无关联学习记录。
+              </Text>
             )}
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </Modal>
+            <FeedbackPressable
+              ref={checkboxRef}
+              feedbackStyle={appearanceStyle}
+              motion={motion}
+              rippleColor={colors.ripple}
+              accessibilityRole="checkbox"
+              accessibilityLabel="我已知晓，删除后无法恢复"
+              accessibilityState={{ checked: dialog.acknowledged, disabled: busy }}
+              disabled={busy}
+              onPress={() =>
+                onDialogChange({ ...dialog, acknowledged: !dialog.acknowledged, error: '' })
+              }
+              onAccessibilityTap={busy ? undefined : () =>
+                onDialogChange({ ...dialog, acknowledged: !dialog.acknowledged, error: '' })
+              }
+              style={projectStyles.checkRow}
+              contentStyle={projectStyles.checkContent}
+            >
+              <View
+                style={[
+                  projectStyles.checkbox,
+                  {
+                    borderColor: dialog.acknowledged ? colors.accent : colors.controlBorder,
+                    backgroundColor: dialog.acknowledged ? colors.accent : 'transparent',
+                  },
+                ]}
+              >
+                {dialog.acknowledged ? (
+                  <Text accessible={false} style={[projectStyles.checkGlyph, { color: colors.onAccent }]}>
+                    ✓
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={[projectStyles.checkLabel, { color: colors.ink }]}>
+                我已知晓，删除后无法恢复
+              </Text>
+            </FeedbackPressable>
+            {Boolean(dialog.error) && (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={[projectStyles.dialogError, { color: colors.danger }]}
+              >
+                {dialog.error}
+              </Text>
+            )}
+          </View>
+        ) : null}
+      </AppModal>
     </>
   );
 }
+
+const projectStyles = StyleSheet.create({
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, alignItems: 'stretch' },
+  card: { gap: space.sm, minWidth: 0 },
+  cardTitle: {
+    fontSize: typography.section.size,
+    lineHeight: typography.section.lineHeight,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  activity: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+  },
+  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xxs, marginStart: -space.xs },
+  manageButton: { paddingHorizontal: space.sm },
+  inlineError: {
+    borderWidth: 1,
+    padding: space.sm,
+    gap: space.xs,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  inlineErrorText: {
+    flexShrink: 1,
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  deleteBody: { gap: space.sm },
+  deleteText: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+  },
+  deleteList: { gap: space.xxs },
+  deleteRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xs },
+  deleteBullet: { width: 5, height: 5, borderRadius: shape.circle, marginTop: 7 },
+  deleteLine: {
+    flexShrink: 1,
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+  },
+  checkRow: { justifyContent: 'center', minHeight: 48 },
+  checkContent: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.xs },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: shape.checkbox,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkGlyph: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '700',
+  },
+  checkLabel: {
+    flexShrink: 1,
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  dialogError: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+});

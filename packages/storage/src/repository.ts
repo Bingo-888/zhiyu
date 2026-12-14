@@ -1,4 +1,5 @@
 import { learning } from './workspace.js';
+import { readProjectOverview, readProjectOverviews } from './overview.js';
 import { applyAiUndo } from './ai-undo.js';
 import { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 import {
@@ -58,6 +59,7 @@ import type {
   Project,
   ProjectChildCounts,
   ProjectDeletionSummary,
+  ProjectOverview,
   SqlDatabase,
   SqlQueryExecutor,
   StorageSummary,
@@ -254,6 +256,14 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
         'SELECT id, title, permission_mode, created_at, updated_at FROM projects ORDER BY updated_at DESC, created_at DESC, id ASC',
       );
       return rows.map(rowToProject);
+    },
+
+    async listProjectOverviews(): Promise<ProjectOverview[]> {
+      return readProjectOverviews(db, now);
+    },
+
+    async getProjectOverview(rawId: string): Promise<ProjectOverview | null> {
+      return readProjectOverview(db, rawId, now);
     },
 
     async getProject(rawId: string): Promise<Project | null> {

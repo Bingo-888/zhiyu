@@ -39,6 +39,7 @@ function colorVariables(scheme: ColorScheme): Record<string, string> {
     '--color-buoy-soft': palette.buoySoft,
     '--color-danger': palette.danger,
     '--color-danger-soft': palette.dangerSoft,
+    '--color-on-danger': palette.onDanger,
     '--color-hover': palette.hover,
     '--color-pressed': palette.pressed,
     '--color-scrim': palette.scrim,

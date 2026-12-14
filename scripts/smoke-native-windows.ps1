@@ -105,6 +105,13 @@ function Assert-Checked($Control) {
     }
 }
 
+function Assert-HitTarget($Control) {
+    $rect = $Control.Current.BoundingRectangle
+    if ($rect.Width -lt 44 -or $rect.Height -lt 44) {
+        throw "命中区不足 44x44：$($Control.Current.Name) $($rect.Width)x$($rect.Height)"
+    }
+}
+
 function Open-Settings($Process, $ExpectedProject) {
     $null = Wait-Control $Process '新建项目' ([System.Windows.Automation.ControlType]::Button)
     $null = Wait-Control $Process $ExpectedProject
@@ -170,9 +177,27 @@ try {
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
     Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
     if (-not (Test-Path -LiteralPath "$root\zhiyu.db")) { throw '测试数据库未创建' }
+    $dialogWindow = Get-MainWindow $app
+    $dialogWindowRect = $dialogWindow.Current.BoundingRectangle
+    $dialogInput = Wait-Control $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
+    $dialogInputRect = $dialogInput.Current.BoundingRectangle
+    if ($dialogInputRect.Top -lt ($dialogWindowRect.Top + $dialogWindowRect.Height * 0.15) -or
+        $dialogInputRect.Bottom -gt ($dialogWindowRect.Bottom - $dialogWindowRect.Height * 0.15)) {
+        throw "居中对话框的输入框应位于窗口中段：$($dialogInputRect.Top)-$($dialogInputRect.Bottom) / $($dialogWindowRect.Top)-$($dialogWindowRect.Bottom)"
+    }
     Set-ProjectName $app '代数' '创建'
+    $null = Wait-Control $app '已完成 0 / 0 个任务点'
+    $null = Wait-Control $app '资料 0'
+    $null = Wait-Control $app '章节 0'
+    $null = Wait-Control $app '到期卡片 0'
+    Assert-HitTarget (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
+    Assert-HitTarget (Wait-Control $app '代数' ([System.Windows.Automation.ControlType]::Button))
+    Assert-HitTarget (Wait-Control $app '重命名 代数')
+    Assert-HitTarget (Wait-Control $app '删除 代数')
     Invoke-Control (Wait-Control $app '重命名 代数')
     Set-ProjectName $app '线性代数' '保存'
+    Assert-HitTarget (Wait-Control $app '重命名 线性代数')
+    Assert-HitTarget (Wait-Control $app '删除 线性代数')
     Open-Settings $app '线性代数'
     Invoke-Control (Wait-Control $app '清理残留')
     Invoke-Control (Wait-Control $app '清理')
@@ -314,8 +339,14 @@ try {
     }
     if (-not $app.WaitForExit(10000)) { throw '知屿未关闭' }
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
+    $null = Wait-Control $app '已完成 1 / 1 个任务点'
+    $null = Wait-Control $app '资料 1'
+    $null = Wait-Control $app '章节 1'
+    $null = Wait-Control $app '到期卡片 0'
     Invoke-Control (Wait-Control $app '删除 线性代数')
     if ((Wait-Control $app '确认删除').Current.IsEnabled) { throw '未确认时不应允许删除' }
+    $null = Wait-Control $app '资料 1 份（含本地文件与封面）'
+    $null = Wait-Control $app '章节 1 个 · 任务点 1 个'
     Invoke-Control (Wait-Control $app '我已知晓，删除后无法恢复')
     Start-Sleep -Milliseconds 300
     Invoke-Control (Wait-Control $app '确认删除')

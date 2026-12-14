@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Easing,
   Platform,
   Pressable,
+  type View,
   type GestureResponderEvent,
   type PressableProps,
   type StyleProp,
@@ -99,7 +100,7 @@ export type FeedbackPressableProps = Omit<PressableProps, 'style' | 'children' |
  * - compact: ~0.985 button / ~0.95 icon Animated scale;
  * - reduced: no ripple and no scale animation.
  */
-export function FeedbackPressable({
+export const FeedbackPressable = forwardRef<View, FeedbackPressableProps>(function FeedbackPressable({
   feedbackStyle,
   motion,
   kind = 'button',
@@ -110,7 +111,7 @@ export function FeedbackPressable({
   onPressIn,
   onPressOut,
   ...rest
-}: FeedbackPressableProps) {
+}, ref) {
   const feedback = usePressFeedback({ style: feedbackStyle, motion, kind });
   const [pressed, setPressed] = useState(false);
   const useAndroidRipple = Platform.OS === 'android' && feedback.plan.ripple;
@@ -121,6 +122,7 @@ export function FeedbackPressable({
   return (
     <Pressable
       {...rest}
+      ref={ref}
       android_ripple={
         useAndroidRipple
           ? { color: rippleColor, borderless: false }
@@ -151,4 +153,4 @@ export function FeedbackPressable({
       </Animated.View>
     </Pressable>
   );
-}
+});
