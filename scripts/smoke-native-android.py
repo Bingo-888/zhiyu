@@ -175,17 +175,42 @@ def type_into(label, text, append=False):
     if append:
         adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
     adb('shell', 'input', 'text', text)
-    if re.search(r'mInputShown=true|mIsInputViewShown=true', adb('shell', 'dumpsys', 'input_method')):
-        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    # 不在这里收输入法：BACK 若赶在输入法窗口挂载前发出会把对话框一起关掉。
+    # 输入后的按钮点击由 dialog_action 以结果为准重试，必要时才收键盘。
+
+
+def ime_shown():
+    out = adb('shell', 'dumpsys', 'input_method')
+    return bool(re.search(r'mInputShown=true|mIsInputViewShown=true|mShowInputMethod=true', out))
+
+
+def tap_stable(label):
+    # 输入法弹出/收起时对话框整体位移：等连续两次 dump 的按钮 bounds 一致再点，
+    # 避免在位移途中按旧坐标点到对话框外（RN 模态框点外部会直接关闭）。
+    bounds = find(label, control=True, timeout=8)['bounds']
+    for _ in range(10):
+        time.sleep(0.4)
+        current = find(label, control=True, timeout=3)['bounds']
+        if current == bounds:
+            break
+        bounds = current
+    tap_bounds(bounds)
 
 
 def dialog_action(action, expected, attempts=3):
-    # 输入法弹出/收起会让对话框整体位移，期间点击可能落在对话框外把它关掉：
-    # 点后以结果出现为准，失败就重新定位按钮再点（不重开对话框，输入内容还在）。
-    for _ in range(attempts):
-        tap(action)
+    # 先收键盘再等布局稳定后点按钮；收键盘若误关对话框（输入法本就未弹出时 BACK 会关弹窗），
+    # 由外层 create_project/rename_project 整段重试重开并重填。
+    time.sleep(0.8)
+    for attempt in range(attempts):
+        if ime_shown():
+            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+            time.sleep(0.8)
+            find('项目名称', timeout=4)
+        tap_stable(action)
         try:
+            # 成功 = 结果出现且对话框已关闭（否则 find 会把输入框里的文本误判为结果）。
             find(expected, timeout=6)
+            wait_gone('项目名称', timeout=6)
             return
         except AssertionError:
             continue
@@ -203,6 +228,7 @@ def close_dialog_if_open():
 
 def create_project(name):
     # 整段流程可重入：对话框被误关时重新打开并重填，最多尝试三次。
+    close_dialog_if_open()
     for _ in range(3):
         tap_expect('新建项目', '项目名称')
         type_into('项目名称', name)
@@ -215,6 +241,7 @@ def create_project(name):
 
 
 def rename_project(old, new):
+    close_dialog_if_open()
     for _ in range(3):
         tap_expect(f'重命名 {old}', '项目名称')
         type_into('项目名称', new[len(old):], append=True)

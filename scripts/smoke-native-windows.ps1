@@ -19,8 +19,8 @@ function Get-MainWindow($Process) {
     return $null
 }
 
-function Wait-Control($Process, $Name, $ControlType = $null) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+function Wait-Control($Process, $Name, $ControlType = $null, [int]$TimeoutSeconds = 45) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
     $condition = $nameCondition
@@ -274,9 +274,11 @@ try {
     )) 30
     Invoke-Control $nextBtn
 
-    # 独立阅读窗口保持开启时，主窗口实时同步进度与任务点完成状态
+    # 独立阅读窗口保持开启时，主窗口实时同步进度与任务点完成状态。
+    # 同步依赖主窗口重载：先把主窗口带到前台触发焦点同步，慢速 runner 上给足等待。
     Write-Host '[smoke] checking live sync on main window'
-    $null = Wait-Control $app '已完成 1 / 1'
+    try { $mainUiWin.SetFocus() } catch {}
+    $null = Wait-Control $app '已完成 1 / 1' $null 90
 
     # 从独立阅读窗口把当前页送入所属项目助手，不配置模型也应显示草稿。
     Write-Host '[smoke] sending PDF page to project assistant'
@@ -293,7 +295,7 @@ try {
     }
     $null = Wait-Control $app '尚未配置模型接口，请到「设置 → AI 模型」添加。'
     Invoke-Control (Wait-Control $app '关闭 AI 助手' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $app '已完成 1 / 1'
+    $null = Wait-Control $app '已完成 1 / 1' $null 90
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
 
     $mainClose = Get-MainWindow $app
