@@ -181,7 +181,7 @@ def type_into(label, text, append=False):
 
 def ime_shown():
     out = adb('shell', 'dumpsys', 'input_method')
-    return bool(re.search(r'mInputShown=true|mIsInputViewShown=true|mShowInputMethod=true', out))
+    return bool(re.search(r'(inputshown|inputviewshown|showinputmethod)=true', out, re.I))
 
 
 def tap_stable(label):
@@ -206,7 +206,16 @@ def dialog_action(action, expected, attempts=3):
             adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
             time.sleep(0.8)
             find('项目名称', timeout=4)
-        tap_stable(action)
+        try:
+            tap_stable(action)
+        except AssertionError:
+            # 输入法打开时个别系统版本的 dump 不含被遮挡窗口：先收键盘再重新定位按钮。
+            if ime_shown():
+                adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+                time.sleep(0.8)
+                find('项目名称', timeout=4)
+                continue
+            raise
         try:
             # 成功 = 结果出现且对话框已关闭（否则 find 会把输入框里的文本误判为结果）。
             find(expected, timeout=6)

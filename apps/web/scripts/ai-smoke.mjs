@@ -323,20 +323,25 @@ async function main() {
     // 项目权限的默认值与变更都通过正式项目设置界面读取。
     const projectSettings = page.getByRole('dialog', { name: '项目设置' });
     const permission = (name) => projectSettings.getByRole('radio', { name, exact: true });
+    // 权限模式由异步加载/保存驱动：轮询等待选中态，给慢速 CI 留足加载时间。
+    async function waitPermissionChecked(name) {
+      await page.waitForFunction((label) => [...document.querySelectorAll('dialog[open] input[type="radio"]')]
+        .some((radio) => radio.checked && (radio.closest('label')?.textContent || '').includes(label)), name, { timeout: 60000 });
+    }
     async function setPermission(name) {
       if (!(await projectSettings.isVisible())) await button('项目设置').click();
       await permission(name).click();
       await projectSettings.getByText('AI 权限模式已保存', { exact: true }).waitFor();
-      assert.equal(await permission(name).isChecked(), true);
+      await waitPermissionChecked(name);
       await projectSettings.getByRole('button', { name: '完成' }).click();
     }
     await button('项目设置').click();
-    assert.equal(await permission('逐次确认').isChecked(), true);
+    await waitPermissionChecked('逐次确认');
     await setPermission('完全信任');
     await page.reload();
     await button('线性代数').click();
     await button('项目设置').click();
-    assert.equal(await permission('完全信任').isChecked(), true);
+    await waitPermissionChecked('完全信任');
 
     // 逐次确认：先执行安全前缀，刷新后确认卡仍在；取消保留此前的安全操作。
     await setPermission('逐次确认');
