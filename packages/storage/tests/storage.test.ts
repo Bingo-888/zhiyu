@@ -129,7 +129,7 @@ test('重开数据库后保留视频进度和跨章移动的电子书任务', as
     const { id } = await repo.createProject({ title: '语言' });
     const chapter = await repo.chapter(id, '视听');
     const other = await repo.chapter(id, '精读');
-    const video = await repo.importSource(id, async () => ({ filename: '课程.mp4', size: 123 }));
+    const video = await repo.importSource(id, async () => ({ filename: '教程.mp4', size: 123 }));
     const book = await repo.importSource(id, async () => ({ filename: '书.epub', size: 123 }));
     await repo.cover(id, video, { duration: 60 }, 4);
     await repo.cover(id, book, { chapters: 3 }, 4);
@@ -362,9 +362,9 @@ test('视频任务点按各自百分比与时间范围独立完成，断点在�
   try {
     const repo = createProjectRepository(db);
     await repo.migrate();
-    const { id } = await repo.createProject({ title: '视频课' });
+    const { id } = await repo.createProject({ title: '视频学习' });
     const chapter = await repo.chapter(id, '视频章');
-    const video = await repo.importSource(id, async () => ({ filename: '课程.mp4', size: 123 }));
+    const video = await repo.importSource(id, async () => ({ filename: '教程.mp4', size: 123 }));
     await repo.cover(id, video, { duration: 100 }, 4);
     await repo.saveTask(id, { chapter, title: '整段进度', source: video, range: '' });
     await repo.saveTask(id, { chapter, title: '时间片段', source: video, range: '10-20' });

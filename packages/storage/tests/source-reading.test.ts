@@ -128,7 +128,7 @@ test('电子书按章节或 CFI 定位并返回章节文字', () => {
 });
 
 test('视频按字幕时间范围读取，无字幕明确拒绝，无时间轴逐字稿返回全文提示', () => {
-  const source = { id: 'v1', title: '课程', kind: 'video' as const, duration: 60 };
+  const source = { id: 'v1', title: '视频教程', kind: 'video' as const, duration: 60 };
   const cues = [
     { start: 0, end: 4, text: '开场' },
     { start: 8, end: 12, text: '主题' },

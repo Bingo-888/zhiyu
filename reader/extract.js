@@ -2,7 +2,7 @@
 import { makeBook } from '../vendor/foliate/view.js';
 import { readSourceText } from '../packages/storage/dist/source-reading.js';
 import { createRangeFile } from './range-file.js';
-import { bookSectionRows, textFromPdfItems } from './text-extract.js';
+import { extractBookSections, extractPdfPages } from './text-extract.js';
 
 const source = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 const bridge = window.ReactNativeWebView ?? window.chrome.webview;
@@ -61,19 +61,7 @@ function pdfDocument() {
 
 async function pdfContent(request) {
   const locator = request.locator;
-  const doc = await pdfDocument();
-  const pages = [];
-  const last = Math.min(locator.end, Number(doc.numPages) || locator.end);
-  for (let page = locator.start; page <= last; page += 1) {
-    try {
-      const sheet = await doc.getPage(page);
-      const content = await sheet.getTextContent();
-      pages.push({ page, text: textFromPdfItems(content.items) });
-    } catch {
-      pages.push({ page, text: '' });
-    }
-  }
-  return { pages };
+  return extractPdfPages(await pdfDocument(), locator.start, locator.end);
 }
 
 let bookTask = null;
@@ -92,10 +80,7 @@ function bookDocument() {
 }
 
 async function bookContent(request) {
-  const locator = request.locator;
-  if (locator.kind !== 'chapter' && locator.kind !== 'cfi') throw Error('电子书资料需按章节或 CFI 读取');
-  const book = await bookDocument();
-  return { sections: await bookSectionRows(book, locator) };
+  return extractBookSections(await bookDocument(), request.locator);
 }
 
 async function contentFor(request) {

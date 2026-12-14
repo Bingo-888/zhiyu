@@ -168,3 +168,25 @@ export async function bookSectionRows(book, locator) {
   }
   return rows;
 }
+
+export async function extractPdfPages(doc, start, end) {
+  const pages = [];
+  const last = Math.min(end, Number(doc.numPages) || end);
+  for (let page = start; page <= last; page += 1) {
+    try {
+      const sheet = await doc.getPage(page);
+      const content = await sheet.getTextContent();
+      pages.push({ page, text: textFromPdfItems(content.items) });
+    } catch {
+      pages.push({ page, text: '' });
+    }
+  }
+  return { pages };
+}
+
+export async function extractBookSections(book, locator) {
+  if (locator.kind !== 'chapter' && locator.kind !== 'cfi') {
+    throw Error('电子书资料需按章节或 CFI 读取');
+  }
+  return { sections: await bookSectionRows(book, locator) };
+}

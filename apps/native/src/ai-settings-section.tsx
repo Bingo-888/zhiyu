@@ -8,11 +8,12 @@ import {
   MAX_AI_API_KEY_LENGTH,
   MAX_AI_BASE_URL_LENGTH,
   MAX_AI_MODEL_LENGTH,
-  MAX_AI_PROVIDERS,
   MAX_AI_PROVIDER_NAME_LENGTH,
-  normalizeAiEndpoint,
   normalizeAiSettings,
+  removeAiProvider,
+  saveAiProviderDraft,
   type AiProvider,
+  type AiProviderDraft,
   type AiProviderKind,
   type AiSettings,
   type ProjectRepository,
@@ -20,15 +21,7 @@ import {
 import { testAiProvider } from './ai-client';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 
-interface DraftProvider {
-  name: string;
-  kind: AiProviderKind;
-  baseUrl: string;
-  model: string;
-  apiKey: string;
-}
-
-function blankDraft(kind: AiProviderKind = 'openai'): DraftProvider {
+function blankDraft(kind: AiProviderKind = 'openai'): AiProviderDraft {
   return {
     name: '',
     kind,
@@ -38,7 +31,7 @@ function blankDraft(kind: AiProviderKind = 'openai'): DraftProvider {
   };
 }
 
-function draftFrom(provider: AiProvider): DraftProvider {
+function draftFrom(provider: AiProvider): AiProviderDraft {
   return {
     name: provider.name,
     kind: provider.kind,
@@ -64,7 +57,7 @@ export function AiSettingsSection({
   onSaved: (settings: AiSettings) => void;
 }) {
   const value = settings ?? DEFAULT_AI_SETTINGS;
-  const [draft, setDraft] = useState<DraftProvider>(() => blankDraft());
+  const [draft, setDraft] = useState<AiProviderDraft>(() => blankDraft());
   const [editingId, setEditingId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -154,56 +147,23 @@ export function AiSettingsSection({
 
   async function saveDraft() {
     if (!repo || busy) return;
-    const endpoint = normalizeAiEndpoint(draft.baseUrl);
-    if (!endpoint.ok) {
-      setError(endpoint.error);
-      return;
-    }
-    const name = draft.name.trim();
-    if (!name) {
-      setError('请输入接口名称');
-      return;
-    }
-    const model = draft.model.trim();
-    if (!model) {
-      setError('请输入模型名称');
-      return;
-    }
-    const provider: AiProvider = {
-      id: editingId || 'provider-' + Date.now().toString(36),
-      name,
-      kind: draft.kind,
-      baseUrl: endpoint.url,
-      model,
-      apiKey: draft.apiKey.trim(),
-    };
-    const providers = editingId
-      ? value.providers.map((item) => (item.id === editingId ? provider : item))
-      : [...value.providers, provider];
-    if (!editingId && providers.length > MAX_AI_PROVIDERS) {
-      setError(`最多配置 ${MAX_AI_PROVIDERS} 个模型接口`);
-      return;
-    }
-    const saved = await persist(
-      { ...value, providers, activeProviderId: value.activeProviderId || provider.id },
-      editingId ? '模型接口已更新' : '模型接口已添加',
+    const savedDraft = saveAiProviderDraft(
+      value,
+      draft,
+      editingId,
+      () => 'provider-' + Date.now().toString(36),
     );
+    if (!savedDraft.ok) {
+      setError(savedDraft.error);
+      return;
+    }
+    const saved = await persist(savedDraft.settings, savedDraft.message);
     if (saved) beginAdd();
   }
 
   async function removeProvider(provider: AiProvider) {
-    const providers = value.providers.filter((item) => item.id !== provider.id);
     setDeletingId('');
-    await persist(
-      {
-        ...value,
-        providers,
-        activeProviderId: value.activeProviderId === provider.id
-          ? providers[0]?.id ?? ''
-          : value.activeProviderId,
-      },
-      '模型接口已删除',
-    );
+    await persist(removeAiProvider(value, provider.id), '模型接口已删除');
     if (editingId === provider.id) beginAdd();
   }
 

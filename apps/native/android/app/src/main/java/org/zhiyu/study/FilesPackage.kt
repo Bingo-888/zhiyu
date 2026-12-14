@@ -88,7 +88,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
     val source = File(File(filesRoot(), SOURCES_DIR).apply { mkdirs() }, id)
     val cover = File(File(filesRoot(), COVERS_DIR).apply { mkdirs() }, id)
     val temp = File(ankiTempDir(), id)
-    if (op == "pick" || op == "pickAnki" || op == "saveAnki") {
+    if (op == "pick" || op == "pickAnki" || op == "pickTemp" || op == "saveAnki") {
       reactApplicationContext.runOnUiQueueThread {
         if (selection != null) {
           promise.reject("BUSY", "正在处理文件选择")
@@ -96,7 +96,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
         }
         try {
           val reqCode = when (op) {
-            "pickAnki" -> 4502
+            "pickAnki", "pickTemp" -> 4502
             "saveAnki" -> 4503
             else -> 4501
           }
@@ -154,6 +154,10 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
           "path" -> {
             require(source.isFile) { "资料文件不存在" }
             promise.resolve("file://" + source.absolutePath)
+          }
+          "tempPath" -> {
+            require(temp.isFile) { "临时文件不存在" }
+            promise.resolve("file://" + temp.absolutePath)
           }
           else -> promise.resolve(render(source, cover, op, argument))
         }

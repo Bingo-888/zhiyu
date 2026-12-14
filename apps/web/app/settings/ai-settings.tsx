@@ -6,22 +6,19 @@ import {
   AI_PROVIDER_KIND_LABELS,
   AI_PROVIDER_PRESETS,
   DEFAULT_AI_SETTINGS,
-  normalizeAiEndpoint,
   normalizeAiSettings,
+  removeAiProvider,
+  saveAiProviderDraft,
   type AiProvider,
+  type AiProviderDraft,
   type AiProviderKind,
   type AiSettings,
 } from '@zhiyu/storage';
 import { getWebRepository } from '../lib/storage';
-import { sendAiChat } from '../lib/ai-transport';
+import { testWebAiProvider } from '../lib/ai-transport';
 
-interface DraftProvider {
+interface DraftProvider extends AiProviderDraft {
   id: string;
-  name: string;
-  kind: AiProviderKind;
-  baseUrl: string;
-  model: string;
-  apiKey: string;
 }
 
 function blankDraft(kind: AiProviderKind = 'openai'): DraftProvider {
@@ -98,51 +95,19 @@ export function AiSettingsSection() {
   }
 
   async function saveDraft() {
-    const endpoint = normalizeAiEndpoint(draft.baseUrl);
-    if (!endpoint.ok) {
-      setError(endpoint.error);
+    const saved = saveAiProviderDraft(settings, draft, editingId);
+    if (!saved.ok) {
+      setError(saved.error);
       return;
     }
-    const name = draft.name.trim();
-    if (!name) {
-      setError('请输入接口名称');
-      return;
-    }
-    const model = draft.model.trim();
-    if (!model) {
-      setError('请输入模型名称');
-      return;
-    }
-    const provider: AiProvider = {
-      id: editingId || (globalThis.crypto?.randomUUID?.() ?? `provider-${Date.now()}`),
-      name,
-      kind: draft.kind,
-      baseUrl: endpoint.url,
-      model,
-      apiKey: draft.apiKey.trim(),
-    };
-    const providers = editingId
-      ? settings.providers.map((item) => (item.id === editingId ? provider : item))
-      : [...settings.providers, provider];
-    await persist(
-      { ...settings, providers, activeProviderId: settings.activeProviderId || provider.id },
-      editingId ? '模型接口已更新' : '模型接口已添加',
-    );
+    await persist(saved.settings, saved.message);
     setEditingId('');
     setDraft(blankDraft());
   }
 
   async function removeProvider(provider: AiProvider) {
     if (!window.confirm(`删除模型接口「${provider.name}」？`)) return;
-    const providers = settings.providers.filter((item) => item.id !== provider.id);
-    await persist(
-      {
-        ...settings,
-        providers,
-        activeProviderId: settings.activeProviderId === provider.id ? providers[0]?.id ?? '' : settings.activeProviderId,
-      },
-      '模型接口已删除',
-    );
+    await persist(removeAiProvider(settings, provider.id), '模型接口已删除');
     if (editingId === provider.id) beginAdd();
   }
 
@@ -155,9 +120,7 @@ export function AiSettingsSection() {
     setError('');
     setMessage('');
     try {
-      const reply = await sendAiChat(settings, provider, '你是 API 连通性测试助手。', [
-        { role: 'user', content: '只回复 OK。' },
-      ]);
+      const reply = await testWebAiProvider(settings, provider);
       setMessage(`连接成功：「${provider.name}」返回 ${reply.slice(0, 40)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : '连接模型接口失败');

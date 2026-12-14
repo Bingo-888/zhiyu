@@ -1,5 +1,6 @@
 import {
-  chatMessagesRequest,
+  buildAiTestRequest,
+  readAiHttpResponse,
   responseText,
   type AiChatRequest,
   type AiProvider,
@@ -9,35 +10,6 @@ import {
 const REQUEST_TIMEOUT_MS = 120000;
 
 type DirectRequestInit = RequestInit & { redirect: 'error' };
-
-async function errorFromResponse(response: Response): Promise<string> {
-  const hint = response.status === 401 || response.status === 403
-    ? '，请检查 API 密钥和模型权限'
-    : response.status === 429
-      ? '，请稍后重试或检查用量'
-      : '，请检查地址、模型名称和请求限制';
-  let detail = '';
-  try {
-    const data = (await response.json()) as { error?: unknown; message?: unknown };
-    detail = typeof data.error === 'string'
-      ? data.error
-      : typeof data.message === 'string'
-        ? data.message
-        : '';
-  } catch {
-    detail = '';
-  }
-  return `模型接口请求失败（HTTP ${response.status}）${hint}${detail ? '：' + detail : ''}`;
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return { text };
-  }
-}
 
 export function createDirectTransport(timeoutMs = REQUEST_TIMEOUT_MS): AssistantTransport {
   return async (request: AiChatRequest) => {
@@ -61,8 +33,7 @@ export function createDirectTransport(timeoutMs = REQUEST_TIMEOUT_MS): Assistant
             + '；请确认设备能访问该接口，或检查网络与证书。',
         );
       });
-      if (!response.ok) throw new Error(await errorFromResponse(response));
-      return readJson(response);
+      return await readAiHttpResponse(response);
     } finally {
       clearTimeout(timer);
     }
@@ -70,9 +41,6 @@ export function createDirectTransport(timeoutMs = REQUEST_TIMEOUT_MS): Assistant
 }
 
 export async function testAiProvider(provider: AiProvider): Promise<string> {
-  const request = chatMessagesRequest(provider, '你是 API 连通性测试助手。', [
-    { role: 'user', content: '只回复 OK。' },
-  ]);
-  const data = await createDirectTransport()(request);
+  const data = await createDirectTransport()(buildAiTestRequest(provider));
   return responseText(provider.kind, data);
 }

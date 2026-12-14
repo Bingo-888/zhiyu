@@ -3,16 +3,21 @@ import assert from 'node:assert/strict';
 import { connect } from '@tursodatabase/database';
 import {
   adaptTursoDatabase,
+  buildAiTestRequest,
   chatMessagesRequest,
   conversationTitleFromText,
   conversationsOf,
   createProjectRepository,
   DEFAULT_AI_SETTINGS,
   DEFAULT_CONVERSATION_TITLE,
+  MAX_AI_PROVIDERS,
   normalizeAiEndpoint,
   normalizeAiProxyRequest,
   normalizeAiSettings,
+  readAiHttpResponse,
+  removeAiProvider,
   responseText,
+  saveAiProviderDraft,
   validateAiProxyTarget,
 } from '../dist/index.js';
 
@@ -263,4 +268,72 @@ test('真实 Turso 上持久化 AI 设置并隔离项目对话与消息', async 
   } finally {
     await db.close?.();
   }
+});
+
+test('模型接口草稿校验、上限约束、移除回退与响应解析保持一致', async () => {
+  let settings = DEFAULT_AI_SETTINGS;
+  for (let i = 0; i < MAX_AI_PROVIDERS; i += 1) {
+    const saved = saveAiProviderDraft(
+      settings,
+      {
+        name: `接口 ${i}`,
+        kind: 'openai',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-test',
+        apiKey: '',
+      },
+      '',
+      () => `p-${i}`,
+    );
+    assert.equal(saved.ok, true);
+    if (saved.ok) settings = saved.settings;
+  }
+  assert.equal(settings.activeProviderId, 'p-0');
+
+  const overflow = saveAiProviderDraft(settings, {
+    name: '超出上限',
+    kind: 'openai',
+    baseUrl: 'https://api.example.com/v1',
+    model: 'gpt-test',
+    apiKey: '',
+  });
+  assert.equal(overflow.ok, false);
+  if (!overflow.ok) assert.match(overflow.error, /最多配置/);
+
+  const updated = saveAiProviderDraft(
+    settings,
+    {
+      name: '主接口',
+      kind: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'gpt-test-2',
+      apiKey: 'secret',
+    },
+    'p-0',
+  );
+  assert.equal(updated.ok, true);
+  if (updated.ok) settings = updated.settings;
+
+  const afterRemove = removeAiProvider(settings, 'p-0');
+  assert.equal(afterRemove.providers.length, MAX_AI_PROVIDERS - 1);
+  assert.equal(afterRemove.activeProviderId, 'p-1');
+
+  const testReq = buildAiTestRequest(afterRemove.providers[0]);
+  assert.match(testReq.url, /chat\/completions$/);
+
+  const okJson = await readAiHttpResponse({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ choices: [{ message: { content: 'OK' } }] }),
+  });
+  assert.equal(responseText('openai', okJson), 'OK');
+
+  await assert.rejects(
+    readAiHttpResponse({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({ error: 'bad key' }),
+    }),
+    /HTTP 401.*bad key/,
+  );
 });

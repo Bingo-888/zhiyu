@@ -1,7 +1,9 @@
 'use client';
 
 import {
+  buildAiTestRequest,
   chatMessagesRequest,
+  readAiHttpResponse,
   responseText,
   type AiChatRequest,
   type AiChatMessage,
@@ -12,31 +14,6 @@ import {
 export const AI_PROXY_PATH = '/api/ai-proxy';
 const REQUEST_TIMEOUT_MS = 180000;
 
-async function errorFromResponse(response: Response): Promise<string> {
-  const hint = response.status === 401 || response.status === 403
-    ? '，请检查 API 密钥和模型权限'
-    : response.status === 429
-      ? '，请稍后重试或检查用量'
-      : '，请检查地址、模型名称和请求限制';
-  let detail = '';
-  try {
-    const data = (await response.json()) as { error?: unknown; message?: unknown };
-    detail = typeof data.error === 'string' ? data.error : typeof data.message === 'string' ? data.message : '';
-  } catch {
-    detail = '';
-  }
-  return `模型接口请求失败（HTTP ${response.status}）${hint}${detail ? '：' + detail : ''}`;
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return { text };
-  }
-}
-
 export async function sendAiChat(
   settings: AiSettings,
   provider: AiProvider,
@@ -45,6 +22,11 @@ export async function sendAiChat(
 ): Promise<string> {
   const request = chatMessagesRequest(provider, systemText, messages);
   const data = await sendAiChatRequest(settings, request);
+  return responseText(provider.kind, data);
+}
+
+export async function testWebAiProvider(settings: AiSettings, provider: AiProvider): Promise<string> {
+  const data = await sendAiChatRequest(settings, buildAiTestRequest(provider));
   return responseText(provider.kind, data);
 }
 
@@ -60,8 +42,7 @@ export async function sendAiChatRequest(settings: AiSettings, request: AiChatReq
         '无法连接同源 AI 代理：' + (error instanceof Error ? error.message : '网络错误'),
       );
     });
-    if (!response.ok) throw new Error(await errorFromResponse(response));
-    return readJson(response);
+    return readAiHttpResponse(response);
   }
   const response = await fetch(request.url, {
     method: 'POST',
@@ -76,6 +57,5 @@ export async function sendAiChatRequest(settings: AiSettings, request: AiChatReq
         + '；可切换到同源代理模式，或确认接口允许浏览器跨域。',
     );
   });
-  if (!response.ok) throw new Error(await errorFromResponse(response));
-  return readJson(response);
+  return readAiHttpResponse(response);
 }

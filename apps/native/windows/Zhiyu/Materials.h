@@ -144,7 +144,7 @@ inline winrt::fire_and_forget perform(
       if (!input.seekg(static_cast<std::streamoff>(offset)).read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(count)))
         throw winrt::hresult_invalid_argument();
       auto encoded = CryptographicBuffer::EncodeToBase64String(CryptographicBuffer::CreateFromByteArray(bytes));
-      result.Resolve((op == "read" ? "" : "data:image/jpeg;base64,") + winrt::to_string(encoded));
+      result.Resolve((op == "thumbnail" ? "data:image/jpeg;base64," : "") + winrt::to_string(encoded));
       co_return;
     } else {
       auto file = co_await StorageFile::GetFileFromPathAsync(source.wstring());

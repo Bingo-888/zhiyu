@@ -15,6 +15,7 @@ import {
   dueCards,
   exportableProjectCards,
   exportApkgToDb,
+  importAnkiToProject,
   importApkgFromDb,
   importedProjectCards,
   intervalLabel,
@@ -23,6 +24,7 @@ import {
   readAnkiText,
   reviewChoices,
   unpackApkg,
+  validateAnkiImportTarget,
   writeAnkiText,
   type SqlDatabase,
   type SqlRow,
@@ -419,6 +421,54 @@ test('边界校验：批量建卡去重、cloze 解析与无效输入拒绝', as
     assert.equal(parsed[0].back, '牛顿发现了万有引力\n\n补充说明');
     assert.equal(parsed[0].deck, 'ClozeDeck');
     assert.deepEqual(parsed[0].tags, ['tag1']);
+  } finally {
+    await db.close?.();
+  }
+});
+
+test('Anki 导入校验与分牌组/单牌组去重导入返回一致状态文案', async () => {
+  assert.equal(validateAnkiImportTarget({ destination: 'new', title: ' ', chapterId: 'c1' }).ok, false);
+  assert.equal(validateAnkiImportTarget({ destination: 'byDeck', title: '', chapterId: '' }).ok, false);
+  assert.equal(validateAnkiImportTarget({ destination: 'byDeck', title: '', chapterId: 'c1' }).ok, true);
+
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  try {
+    const repo = createProjectRepository(db, { now: () => 6000 });
+    await repo.migrate();
+    const { id: projectId } = await repo.createProject({ title: '导入汇总' });
+    const chapterId = await repo.chapter(projectId, '第一章');
+
+    const created = await importAnkiToProject(repo, {
+      projectId,
+      chapterId,
+      destination: 'new',
+      title: '英语牌组',
+      parsed: [
+        { front: 'apple', back: '苹果' },
+        { front: 'apple', back: '苹果' },
+      ],
+      existingCards: [],
+    });
+    assert.equal(created.imported, 1);
+    assert.equal(created.duplicates, 1);
+    assert.match(created.status, /已导入 1 张卡片，跳过 1 张重复卡片/);
+
+    const ws = await repo.workspace(projectId);
+    const byDeck = await importAnkiToProject(repo, {
+      projectId,
+      chapterId,
+      destination: 'byDeck',
+      title: '',
+      parsed: [
+        { front: 'apple', back: '苹果', deck: '英语牌组' },
+        { front: 'banana', back: '香蕉', deck: '水果牌组' },
+      ],
+      existingCards: ws.cards,
+    });
+    assert.equal(byDeck.imported, 1);
+    assert.equal(byDeck.duplicates, 1);
+    assert.equal(byDeck.decksCreated, 1);
+    assert.match(byDeck.status, /已导入 1 张卡片（新建 1 个牌组），跳过 1 张重复卡片/);
   } finally {
     await db.close?.();
   }

@@ -9,11 +9,12 @@ import {
   deckProgress,
   dueCards,
   exportableProjectCards,
-  importedProjectCards,
+  importAnkiToProject,
   MAX_CARD_BASIS_LENGTH,
   MAX_CARD_TEXT_LENGTH,
   MAX_DECK_TITLE_LENGTH,
   sortDecks,
+  validateAnkiImportTarget,
   validateCardText,
   validateDeckTitle,
   type Card,
@@ -242,17 +243,13 @@ export function CardsSection({
         setModal({ ...modal, error: '请选择要导入的 Anki 文件' });
         return;
       }
-      const isNew = modal.destination === 'new';
-      const isByDeck = modal.destination === 'byDeck';
-      if (isNew) {
-        const checked = validateDeckTitle(modal.title);
-        if (!checked.ok) {
-          setModal({ ...modal, error: checked.error });
-          return;
-        }
-      }
-      if ((isNew || isByDeck) && !modal.chapterId) {
-        setModal({ ...modal, error: '请选择牌组所属章节' });
+      const checked = validateAnkiImportTarget({
+        destination: modal.destination,
+        title: modal.title,
+        chapterId: modal.chapterId,
+      });
+      if (!checked.ok) {
+        setModal({ ...modal, error: checked.error });
         return;
       }
       setBusy(true);
@@ -262,45 +259,19 @@ export function CardsSection({
           setModal({ ...modal, error: '没有找到可导入的问答卡' });
           return;
         }
-        if (isByDeck) {
-          let outcome = { imported: 0, duplicates: 0, decksCreated: 0 };
-          await run(async (repo) => {
-            outcome = await repo.importAnkiByDecks(project.id, modal.chapterId, parsed);
-          });
-          setStatus(
-            outcome.imported === 0
-              ? `没有新的卡片可导入，已跳过 ${outcome.duplicates} 张重复卡片`
-              : `已导入 ${outcome.imported} 张卡片`
-                  + (outcome.decksCreated ? `（新建 ${outcome.decksCreated} 个牌组）` : '')
-                  + (outcome.duplicates ? `，跳过 ${outcome.duplicates} 张重复卡片` : ''),
-          );
-          setModal({ kind: 'closed' });
-          return;
-        }
-        const existingCards = isNew ? [] : deckCards(cards, modal.destination);
-        const mapped = importedProjectCards(parsed, existingCards);
-        if (!mapped.cards.length) {
-          setStatus(`没有新的卡片可导入，已跳过 ${mapped.duplicates} 张重复卡片`);
-          setModal({ kind: 'closed' });
-          return;
-        }
-        let importedCount = 0;
+        let status = '';
         await run(async (repo) => {
-          let targetDeckId = modal.destination;
-          if (isNew) {
-            const created = await repo.saveDeckTask(project.id, {
-              chapter: modal.chapterId,
-              title: modal.title.trim(),
-            });
-            targetDeckId = created.deckId;
-          }
-          const result = await repo.importCards(project.id, targetDeckId, mapped.cards);
-          importedCount = result.cards.length;
+          const outcome = await importAnkiToProject(repo, {
+            projectId: project.id,
+            chapterId: modal.chapterId,
+            destination: modal.destination,
+            title: modal.title,
+            parsed,
+            existingCards: cards,
+          });
+          status = outcome.status;
         });
-        setStatus(
-          `已导入 ${importedCount} 张卡片`
-            + (mapped.duplicates ? `，跳过 ${mapped.duplicates} 张重复卡片` : ''),
-        );
+        setStatus(status);
         setModal({ kind: 'closed' });
       } catch (e) {
         setModal({ ...modal, error: e instanceof Error ? e.message : '导入 Anki 卡片失败' });

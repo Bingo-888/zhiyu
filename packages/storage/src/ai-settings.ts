@@ -269,6 +269,70 @@ export function normalizeAiSettings(raw: unknown): AiSettings {
   };
 }
 
+export interface AiProviderDraft {
+  name: string;
+  kind: AiProviderKind;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+export type SaveAiProviderResult =
+  | { ok: true; settings: AiSettings; message: string }
+  | { ok: false; error: string };
+
+export function saveAiProviderDraft(
+  settings: AiSettings,
+  draft: AiProviderDraft,
+  editingId = '',
+  createId: () => string = () => {
+    const webCrypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+    return webCrypto?.randomUUID?.() ?? `provider-${Date.now().toString(36)}`;
+  },
+): SaveAiProviderResult {
+  const endpoint = normalizeAiEndpoint(draft.baseUrl);
+  if (!endpoint.ok) return { ok: false, error: endpoint.error };
+  const name = draft.name.trim();
+  if (!name) return { ok: false, error: '请输入接口名称' };
+  const model = draft.model.trim();
+  if (!model) return { ok: false, error: '请输入模型名称' };
+  const provider: AiProvider = {
+    id: editingId || createId(),
+    name,
+    kind: draft.kind,
+    baseUrl: endpoint.url,
+    model,
+    apiKey: draft.apiKey.trim(),
+  };
+  const providers = editingId
+    ? settings.providers.map((item) => (item.id === editingId ? provider : item))
+    : [...settings.providers, provider];
+  if (!editingId && providers.length > MAX_AI_PROVIDERS) {
+    return { ok: false, error: `最多配置 ${MAX_AI_PROVIDERS} 个模型接口` };
+  }
+  return {
+    ok: true,
+    settings: {
+      ...settings,
+      providers,
+      activeProviderId: settings.activeProviderId || provider.id,
+    },
+    message: editingId ? '模型接口已更新' : '模型接口已添加',
+  };
+}
+
+export function removeAiProvider(settings: AiSettings, providerId: string): AiSettings {
+  const providers = settings.providers.filter((item) => item.id !== providerId);
+  return {
+    ...settings,
+    providers,
+    activeProviderId:
+      settings.activeProviderId === providerId
+        ? providers[0]?.id ?? ''
+        : settings.activeProviderId,
+  };
+}
+
 export function activeAiProvider(settings: AiSettings): AiProvider | null {
   return settings.providers.find((provider) => provider.id === settings.activeProviderId)
     ?? settings.providers[0]
@@ -363,6 +427,50 @@ export function responseText(kind: AiProviderKind, data: unknown): string {
   const trimmed = raw.trim();
   if (!trimmed) throw new Error('模型没有返回正文，请检查模型与接口设置');
   return trimmed;
+}
+
+export interface AiHttpResponseLike {
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}
+
+export function parseAiResponseBody(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return { text: raw };
+  }
+}
+
+export function formatAiHttpError(status: number, data?: unknown): string {
+  const hint = status === 401 || status === 403
+    ? '，请检查 API 密钥和模型权限'
+    : status === 429
+      ? '，请稍后重试或检查用量'
+      : '，请检查地址、模型名称和请求限制';
+  let detail = '';
+  if (data && typeof data === 'object') {
+    const row = data as { error?: unknown; message?: unknown };
+    detail = typeof row.error === 'string'
+      ? row.error
+      : typeof row.message === 'string'
+        ? row.message
+        : '';
+  }
+  return `模型接口请求失败（HTTP ${status}）${hint}${detail ? '：' + detail : ''}`;
+}
+
+export async function readAiHttpResponse(response: AiHttpResponseLike): Promise<unknown> {
+  const data = parseAiResponseBody(await response.text());
+  if (!response.ok) throw new Error(formatAiHttpError(response.status, data));
+  return data;
+}
+
+export function buildAiTestRequest(provider: AiProvider): AiChatRequest {
+  return chatMessagesRequest(provider, '你是 API 连通性测试助手。', [
+    { role: 'user', content: '只回复 OK。' },
+  ]);
 }
 
 export interface AiProxyRequest {

@@ -39,7 +39,7 @@ interface LoadedTrack {
 }
 
 async function readSubtitleText(key: string, size: number): Promise<string> {
-  const base64 = await material('read', key, `0,${size}`);
+  const base64 = await material('readTemp', key, `0,${size}`);
   return decodeUtf8(toByteArray(base64));
 }
 
@@ -85,6 +85,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
   const lastSaved = useRef(-1);
   const ended = useRef(false);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const tempKeys = useRef<string[]>([]);
   const syncRef = useRef(onSync);
   syncRef.current = onSync;
 
@@ -157,6 +158,10 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
   useEffect(() => {
     return () => {
       persist(positionRef.current, durationRef.current);
+      for (const key of tempKeys.current) {
+        void material('deleteTemp', key).catch(() => {});
+      }
+      tempKeys.current = [];
     };
     // 仅在卸载时补写最后一次进度
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -191,10 +196,12 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
     setBusy(true);
     setError('');
     setHint('');
+    let pickedKey = '';
     try {
       const key = 'sub-' + source.id + '-' + Date.now().toString(36);
-      const picked = await material('pick', key);
+      const picked = await material('pickTemp', key);
       if (!picked) return;
+      pickedKey = key;
       const meta = JSON.parse(picked) as { filename: string; size: number };
       if (!meta.filename || !Number.isFinite(meta.size) || meta.size <= 0) throw new Error('字幕文件无效');
       if (meta.size > MAX_SUBTITLE_BYTES) {
@@ -203,13 +210,15 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
       }
       const [text, trackUri] = await Promise.all([
         readSubtitleText(key, meta.size),
-        material('path', key),
+        material('tempPath', key),
       ]);
       const cues = parseSubtitles(text);
       if (!cues.length) {
         setError('字幕中没有可识别的 SRT 或 VTT 时间轴');
         return;
       }
+      tempKeys.current.push(key);
+      pickedKey = '';
       resumeSeconds.current = positionRef.current || player.currentTime;
       setTracks((previous) => [...previous, {
         key,
@@ -228,6 +237,7 @@ export function VideoPlayer({ source, project, repo, playlist, colors, onSync, c
     } catch {
       setError('字幕加载失败');
     } finally {
+      if (pickedKey) void material('deleteTemp', pickedKey).catch(() => {});
       setBusy(false);
     }
   }

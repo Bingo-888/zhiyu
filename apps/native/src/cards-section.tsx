@@ -7,8 +7,9 @@ import {
   deckProgress,
   dueCards,
   exportableProjectCards,
-  importedProjectCards,
+  importAnkiToProject,
   sortDecks,
+  validateAnkiImportTarget,
   validateCardText,
   validateDeckTitle,
   type Card,
@@ -237,63 +238,27 @@ export function NativeCardsSection({
 
     if (panelState.kind === 'importAnki') {
       if (!panelState.parsed.length) return setLocalError('请先选择有效的 Anki 文件');
-      const isNew = panelState.destination === 'new';
-      const isByDeck = panelState.destination === 'byDeck';
-      if (isNew) {
-        const checked = validateDeckTitle(panelState.title);
-        if (!checked.ok) return setLocalError(checked.error);
-      }
-      if ((isNew || isByDeck) && !panelState.chapterId) {
-        return setLocalError('请选择牌组所属章节');
-      }
-      if (isByDeck) {
-        setBusy(true);
-        try {
-          let outcome = { imported: 0, duplicates: 0, decksCreated: 0 };
-          await run(async () => {
-            outcome = await repo.importAnkiByDecks(project.id, panelState.chapterId, panelState.parsed);
-          });
-          setStatus(
-            outcome.imported === 0
-              ? `没有新的卡片可导入，已跳过 ${outcome.duplicates} 张重复卡片`
-              : `已导入 ${outcome.imported} 张卡片`
-                  + (outcome.decksCreated ? `（新建 ${outcome.decksCreated} 个牌组）` : '')
-                  + (outcome.duplicates ? `，跳过 ${outcome.duplicates} 张重复卡片` : ''),
-          );
-          setPanelState({ kind: 'none' });
-        } catch (e) {
-          setLocalError(e instanceof Error ? e.message : '导入失败');
-        } finally {
-          setBusy(false);
-        }
-        return;
-      }
-      const existing = isNew ? [] : deckCards(cards, panelState.destination);
-      const mapped = importedProjectCards(panelState.parsed, existing);
-      if (!mapped.cards.length) {
-        setStatus(`没有新的卡片可导入，已跳过 ${mapped.duplicates} 张重复卡片`);
-        setPanelState({ kind: 'none' });
-        return;
-      }
+      const checked = validateAnkiImportTarget({
+        destination: panelState.destination,
+        title: panelState.title,
+        chapterId: panelState.chapterId,
+      });
+      if (!checked.ok) return setLocalError(checked.error);
       setBusy(true);
       try {
-        let importedCount = 0;
+        let status = '';
         await run(async () => {
-          let targetDeckId = panelState.destination;
-          if (isNew) {
-            const created = await repo.saveDeckTask(project.id, {
-              chapter: panelState.chapterId,
-              title: panelState.title.trim(),
-            });
-            targetDeckId = created.deckId;
-          }
-          const res = await repo.importCards(project.id, targetDeckId, mapped.cards);
-          importedCount = res.cards.length;
+          const outcome = await importAnkiToProject(repo, {
+            projectId: project.id,
+            chapterId: panelState.chapterId,
+            destination: panelState.destination,
+            title: panelState.title,
+            parsed: panelState.parsed,
+            existingCards: cards,
+          });
+          status = outcome.status;
         });
-        setStatus(
-          `已导入 ${importedCount} 张卡片`
-            + (mapped.duplicates ? `，跳过 ${mapped.duplicates} 张重复卡片` : ''),
-        );
+        setStatus(status);
         setPanelState({ kind: 'none' });
       } catch (e) {
         setLocalError(e instanceof Error ? e.message : '导入失败');

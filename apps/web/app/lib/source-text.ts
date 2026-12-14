@@ -2,6 +2,7 @@
 
 import {
   normalizeReadRequest,
+  parseJsonObject,
   readSourceText,
   type ReadLocator,
   type ReadRequest,
@@ -12,7 +13,7 @@ import {
   type SubtitleCue,
   type Workspace,
 } from '@zhiyu/storage';
-import { bookSectionRows, textFromPdfItems } from '../../../../reader/text-extract.js';
+import { extractBookSections, extractPdfPages } from '../../../../reader/text-extract.js';
 import { original } from './materials';
 
 type SourceRow = Workspace['sources'][number];
@@ -33,22 +34,10 @@ const ASSET_BASE = '/pdf-assets/';
 const CACHE_LIMIT = 2;
 const documents = new Map<string, Promise<unknown>>();
 
-function parseObject(raw: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 function readableSourceOf(row: SourceRow): ReadableSource | null {
   const kind = row.kind as ReadableKind;
   if (kind !== 'pdf' && kind !== 'book' && kind !== 'video') return null;
-  const meta = parseObject(row.meta_json);
+  const meta = parseJsonObject(row.meta_json);
   return {
     id: row.id,
     title: row.title,
@@ -105,18 +94,7 @@ async function pdfDocument(row: SourceRow): Promise<PdfDocument> {
 }
 
 async function pdfContent(row: SourceRow, start: number, end: number): Promise<ReadSourceContent> {
-  const doc = await pdfDocument(row);
-  const pages: { page: number; text: string }[] = [];
-  for (let page = start; page <= Math.min(end, doc.numPages); page += 1) {
-    try {
-      const pdfPage = await doc.getPage(page);
-      const content = await pdfPage.getTextContent();
-      pages.push({ page, text: textFromPdfItems(content.items) as string });
-    } catch {
-      pages.push({ page, text: '' });
-    }
-  }
-  return { pages };
+  return extractPdfPages(await pdfDocument(row), start, end);
 }
 
 async function bookDocument(row: SourceRow): Promise<Book> {
@@ -130,13 +108,11 @@ async function bookDocument(row: SourceRow): Promise<Book> {
 }
 
 async function bookContent(row: SourceRow, locator: ReadLocator): Promise<ReadSourceContent> {
-  if (locator.kind !== 'chapter' && locator.kind !== 'cfi') throw new Error('电子书资料需按章节或 CFI 读取');
-  const book = await bookDocument(row);
-  return { sections: await bookSectionRows(book, locator) };
+  return extractBookSections(await bookDocument(row), locator);
 }
 
 function videoContent(row: SourceRow): ReadSourceContent {
-  const meta = parseObject(row.meta_json);
+  const meta = parseJsonObject(row.meta_json);
   let cues: SubtitleCue[] = [];
   if (row.subtitles_json) {
     try {

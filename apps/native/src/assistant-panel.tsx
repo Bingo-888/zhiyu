@@ -6,6 +6,7 @@ import {
   createAiOperationExecutor,
   operationLabel,
   outlineGenerationPrompt,
+  parseJsonObject,
   PERMISSION_MODE_LABELS,
   readSourceText,
   resumeAssistantBatch,
@@ -28,18 +29,6 @@ import { SourceExtractor } from './extract-bridge';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 
 type Source = Workspace['sources'][number];
-
-function parseObject(value: string | null): Record<string, unknown> {
-  if (!value) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
 
 function videoCues(source: Source): SubtitleCue[] {
   if (!source.subtitles_json) return [];
@@ -228,7 +217,7 @@ export function AssistantPanel({
         ? (source.kind as ReadableKind)
         : null;
       if (!kind) return { ok: false, code: 'UNSUPPORTED_SOURCE_KIND', error: '不支持的资料类型' };
-      const meta = parseObject(source.meta_json);
+      const meta = parseJsonObject(source.meta_json);
       const request: ReadRequest = {
         sourceId: source.id,
         locator: operation.locator,

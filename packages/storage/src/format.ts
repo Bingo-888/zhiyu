@@ -21,6 +21,18 @@ export const ORPHAN_CATEGORY_LABELS: ReadonlyArray<readonly [keyof StorageOrphan
   ['files', '文件'],
 ];
 
+export function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'string' || !value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export function formatStorageBytes(bytes: number): string {
   const value = Number(bytes);
   if (!Number.isFinite(value) || value <= 0) return '0 B';

@@ -59,7 +59,7 @@ function fixtureState(): AiProjectState {
       },
       {
         id: 's-video',
-        title: '课程.mp4',
+        title: '教程.mp4',
         kind: 'video',
         duration: 60,
         outline: [],
@@ -510,7 +510,7 @@ test('同批读取失败后不再为同一资料创建任务点，无字幕视�
       ...state.sources,
       {
         id: 's-silent',
-        title: '无字幕课程.mp4',
+        title: '无字幕视频.mp4',
         kind: 'video',
         duration: 60,
         outline: [],
@@ -527,7 +527,7 @@ test('同批读取失败后不再为同一资料创建任务点，无字幕视�
           {
             type: 'taskPoint.create',
             chapterId: 'c1',
-            title: '观看课程',
+            title: '观看教程',
             material: { sourceId: 's-silent', locator: { kind: 'time', start: 0, end: 30 } },
           },
         ],

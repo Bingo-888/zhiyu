@@ -1,12 +1,15 @@
 import { intervalLabel, type CardReviewLog, type CardSchedule } from './cards.js';
 import {
+  deckCards,
   isCardReviewed,
   MAX_CARD_TAGS,
   validateCardBasis,
   validateCardText,
+  validateDeckTitle,
   type Card,
   type Deck,
 } from './decks.js';
+import type { ProjectRepository } from './repository.js';
 
 const SEPARATOR = '\u0000';
 
@@ -184,4 +187,82 @@ export function reviewDoneSummary(
     + (deck && taskCompleted ? `「${deck.title}」牌组任务点已完成。` : '')
     + (nextDue ? `下一张卡预计 ${intervalLabel(nextDue.schedule.due)} 后到期。` : '')
   );
+}
+
+export type AnkiImportTargetValidation =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export function validateAnkiImportTarget(input: {
+  destination: string;
+  title: string;
+  chapterId: string;
+}): AnkiImportTargetValidation {
+  if (input.destination === 'new') {
+    const checked = validateDeckTitle(input.title);
+    if (!checked.ok) return { ok: false, error: checked.error };
+  }
+  if ((input.destination === 'new' || input.destination === 'byDeck') && !input.chapterId) {
+    return { ok: false, error: '请选择牌组所属章节' };
+  }
+  return { ok: true };
+}
+
+export interface ImportAnkiOutcome {
+  imported: number;
+  duplicates: number;
+  decksCreated: number;
+  status: string;
+}
+
+export async function importAnkiToProject(
+  repo: Pick<ProjectRepository, 'importAnkiByDecks' | 'saveDeckTask' | 'importCards'>,
+  options: {
+    projectId: string;
+    chapterId: string;
+    destination: string;
+    title: string;
+    parsed: readonly ImportedCardInput[];
+    existingCards: readonly Card[];
+  },
+): Promise<ImportAnkiOutcome> {
+  const { projectId, chapterId, destination, title, parsed, existingCards } = options;
+  if (destination === 'byDeck') {
+    const outcome = await repo.importAnkiByDecks(projectId, chapterId, parsed);
+    return {
+      ...outcome,
+      status: outcome.imported === 0
+        ? `没有新的卡片可导入，已跳过 ${outcome.duplicates} 张重复卡片`
+        : `已导入 ${outcome.imported} 张卡片`
+            + (outcome.decksCreated ? `（新建 ${outcome.decksCreated} 个牌组）` : '')
+            + (outcome.duplicates ? `，跳过 ${outcome.duplicates} 张重复卡片` : ''),
+    };
+  }
+  const isNew = destination === 'new';
+  const existing = isNew ? [] : deckCards(existingCards, destination);
+  const mapped = importedProjectCards(parsed, existing);
+  if (!mapped.cards.length) {
+    return {
+      imported: 0,
+      duplicates: mapped.duplicates,
+      decksCreated: 0,
+      status: `没有新的卡片可导入，已跳过 ${mapped.duplicates} 张重复卡片`,
+    };
+  }
+  let targetDeckId = destination;
+  if (isNew) {
+    const created = await repo.saveDeckTask(projectId, {
+      chapter: chapterId,
+      title: title.trim(),
+    });
+    targetDeckId = created.deckId;
+  }
+  const result = await repo.importCards(projectId, targetDeckId, mapped.cards);
+  return {
+    imported: result.cards.length,
+    duplicates: mapped.duplicates,
+    decksCreated: isNew ? 1 : 0,
+    status: `已导入 ${result.cards.length} 张卡片`
+      + (mapped.duplicates ? `，跳过 ${mapped.duplicates} 张重复卡片` : ''),
+  };
 }

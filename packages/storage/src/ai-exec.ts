@@ -2,27 +2,16 @@
 
 import { materialRange, type AiOperationOutcome, type AiProjectSource, type AiProjectState, type AssistantExecute } from './ai-project.js';
 import { snapshotChapterDeletion, undoRows, type AiUndoStep } from './ai-undo.js';
+import { parseJsonObject } from './format.js';
 import type { ProjectRepository } from './repository.js';
 import type { Project, SqlQueryExecutor } from './types.js';
 import type { Workspace } from './workspace.js';
 
-function parseObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'string' || !value) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 function sourceFromRow(row: Workspace['sources'][number]): AiProjectSource | null {
   const kind = row.kind === 'pdf' || row.kind === 'book' || row.kind === 'video' ? row.kind : null;
   if (!kind) return null;
-  const meta = parseObject(row.meta_json);
-  const position = parseObject(row.position);
+  const meta = parseJsonObject(row.meta_json);
+  const position = parseJsonObject(row.position);
   const titles = Array.isArray(position.titles)
     ? position.titles.filter((title): title is string => typeof title === 'string' && Boolean(title))
     : [];

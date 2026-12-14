@@ -304,7 +304,7 @@ export function storageContract(
     }
   });
 
-  test('存储用量统计、孤儿检测与清理（仅清理已删项目及失主资源，保留现存项目内悬空父级）', async () => {
+  test('存储用量统计、孤儿检测与清理（仅清理已删项目及失主资料，保留现存项目内悬空父级）', async () => {
     const { db, cleanup } = await openTempDb();
     const fileStore = createMemoryFileStore([
       { key: 's-live', size: 1000 },
