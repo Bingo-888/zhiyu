@@ -2,6 +2,14 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+def releaseVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../../../package.json')).version
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def keystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def releaseKeystoreFile = keystorePath ? (new File(keystorePath).isAbsolute() ? file(keystorePath) : rootProject.file("../../../${keystorePath}")) : null
+def hasReleaseSigning = releaseKeystoreFile?.exists() && keystorePassword && releaseKeyAlias && releaseKeyPassword
+
 react {
     def workspaceModules = rootProject.file("../../../node_modules")
     def hermesBinary = System.getProperty("os.name").startsWith("Windows") ? "hermesc.exe" : "hermesc"
@@ -24,8 +32,8 @@ android {
         applicationId "org.zhiyu.study"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.6.0"
+        versionCode 11
+        versionName releaseVersion
     }
 
     signingConfigs {
@@ -35,12 +43,20 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (hasReleaseSigning) {
+                storeFile releaseKeystoreFile
+                storePassword keystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            // A self-contained APK for CI and local smoke testing.
-            signingConfig signingConfigs.debug
+            // Fall back to debug signing for CI and local smoke builds when release secrets are absent.
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
         }
     }
 }
