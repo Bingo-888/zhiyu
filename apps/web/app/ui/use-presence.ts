@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   createPresence,
   presencePolicies,
-  type PresenceController,
   type PresenceOptions,
   type PresencePhase,
   type PresenceRole,
@@ -17,10 +16,13 @@ type MutableOptions = { -readonly [K in keyof PresenceOptions]: PresenceOptions[
  * React binding for the shared presence lifecycle. `open` is the requested
  * state; the returned phase also covers the interruptible exit. Motion/style
  * stay live so switching to reduced motion finishes an in-flight exit at once.
+ *
+ * The controller is created inside the effect (not during render) and disposed
+ * in its cleanup, so React StrictMode's mount → cleanup → mount cycle gets a
+ * fresh controller instead of reusing a disposed one.
  */
 export function usePresence(role: PresenceRole, open: boolean): {
   phase: PresencePhase;
-  controller: PresenceController;
   policy: (typeof presencePolicies)[PresenceRole];
 } {
   const { effective } = useAppearanceSnapshot();
@@ -28,42 +30,46 @@ export function usePresence(role: PresenceRole, open: boolean): {
   motionRef.current = effective.motion;
   const styleRef = useRef(effective.style);
   styleRef.current = effective.style;
+  const openRef = useRef(open);
+  openRef.current = open;
   const [phase, setPhase] = useState<PresencePhase>('closed');
   const optionsRef = useRef<MutableOptions | null>(null);
-  if (!optionsRef.current) {
-    optionsRef.current = {
+  const controllerRef = useRef<ReturnType<typeof createPresence> | null>(null);
+
+  useEffect(() => {
+    const options: MutableOptions = {
       role,
       style: styleRef.current,
       getMotion: () => motionRef.current,
       onStateChange: (state) => setPhase(state.phase),
     };
-  }
-  const controllerRef = useRef<PresenceController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = createPresence(optionsRef.current);
-  }
-  const controller = controllerRef.current;
-  const options = optionsRef.current;
+    const controller = createPresence(options);
+    optionsRef.current = options;
+    controllerRef.current = controller;
+    controller.setMotion(motionRef.current);
+    if (openRef.current) controller.open();
+    else controller.close();
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) controllerRef.current = null;
+      if (optionsRef.current === options) optionsRef.current = null;
+    };
+  }, [role]);
 
   useEffect(() => {
-    options.style = effective.style;
-  }, [options, effective.style]);
+    if (optionsRef.current) optionsRef.current.style = effective.style;
+  }, [effective.style]);
 
   useEffect(() => {
-    controller.setMotion(effective.motion);
-  }, [controller, effective.motion]);
+    controllerRef.current?.setMotion(effective.motion);
+  }, [effective.motion]);
 
   useEffect(() => {
+    const controller = controllerRef.current;
+    if (!controller) return;
     if (open) controller.open();
     else controller.close();
-  }, [controller, open]);
+  }, [open]);
 
-  useEffect(
-    () => () => {
-      controller.dispose();
-    },
-    [controller],
-  );
-
-  return { phase, controller, policy: presencePolicies[role] };
+  return { phase, policy: presencePolicies[role] };
 }

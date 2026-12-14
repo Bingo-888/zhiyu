@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { notices } from '@zhiyu/design';
 import { CheckCircleIcon } from './icons';
 
 export type ToastMessage = { id: number; message: string };
@@ -10,7 +11,7 @@ export type ToastMessage = { id: number; message: string };
  * region never takes focus or intercepts pointer input (CSS pointer-events:
  * none) and is a polite live region for assistive tech.
  */
-export function useToast(durationMs = 4200) {
+export function useToast(durationMs = notices.toastVisibleMs) {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const sequence = useRef(0);

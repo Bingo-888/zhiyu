@@ -101,6 +101,7 @@ export {
   type RepositoryOptions,
 } from './repository.js';
 export { goalText, outlineDeletionMessage, type Workspace, type Metadata } from './workspace.js';
+export { emptyProjectOverview } from './overview.js';
 export {
   bestQuizAttempt,
   changeQuizQuestionType,

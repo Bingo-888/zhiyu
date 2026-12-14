@@ -67,6 +67,11 @@ try {
     assert.equal(await page.locator('.ui-skeleton-card').count(), 3, '加载时有骨架卡片占位');
     assert.equal(await page.getByText('暂无项目', { exact: true }).count(), 0);
     await page.getByText('暂无项目', { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => document.activeElement === document.body),
+      true,
+      '仅访问项目页不应把焦点抢到页面标题',
+    );
     assert.equal(await primaryCount(page), 1, '空列表只有一个实心主按钮');
     const create = page.getByRole('button', { name: '新建项目', exact: true });
     assert.equal(await create.count(), 1, '空列表里的「新建项目」是唯一入口');
@@ -246,6 +251,15 @@ try {
     await page.evaluate(() => {
       const form = document.querySelector('dialog.ui-dialog form');
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(
+      () => document.querySelector('dialog.ui-dialog')?.dataset.phase === 'exiting',
+      null,
+      { timeout: 3000 },
+    );
+    await page.evaluate(() => {
+      const form = document.querySelector('dialog.ui-dialog form');
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await renameDialog.waitFor({ state: 'hidden' });

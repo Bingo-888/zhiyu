@@ -32,6 +32,8 @@ import {
   createPresence,
   dialogPlacement,
   motionTokens,
+  notices,
+  shape,
   space,
   styleTokens,
   typography,
@@ -448,6 +450,7 @@ export function LoadingState({
   theme: 'light' | 'dark';
   colors: ThemeColors;
 }) {
+  const tokens = styleTokens[appearanceStyle];
   return (
     <View style={uiStyles.loading} accessibilityLiveRegion="polite">
       <View style={uiStyles.loadingRow}>
@@ -464,10 +467,18 @@ export function LoadingState({
           importantForAccessibility="no-hide-descendants"
           style={uiStyles.skeletonCard}
         >
-          <View style={[uiStyles.skeletonTitle, { backgroundColor: colors.inset }]} />
-          <View style={[uiStyles.skeletonLine, { backgroundColor: colors.inset }]} />
-          <View style={[uiStyles.skeletonTrack, { backgroundColor: colors.inset }]} />
-          <View style={[uiStyles.skeletonLineShort, { backgroundColor: colors.inset }]} />
+          <View
+            style={[uiStyles.skeletonTitle, { backgroundColor: colors.inset, borderRadius: tokens.radii.inset }]}
+          />
+          <View
+            style={[uiStyles.skeletonLine, { backgroundColor: colors.inset, borderRadius: tokens.radii.inset }]}
+          />
+          <View
+            style={[uiStyles.skeletonTrack, { backgroundColor: colors.inset, borderRadius: tokens.radii.pill }]}
+          />
+          <View
+            style={[uiStyles.skeletonLineShort, { backgroundColor: colors.inset, borderRadius: tokens.radii.inset }]}
+          />
         </SurfaceCard>
       ))}
     </View>
@@ -561,7 +572,7 @@ export function ErrorState({
 export type ToastMessage = { id: number; message: string };
 
 /** Single-instance status message; a new result replaces the current one. */
-export function useToast(durationMs = 4200) {
+export function useToast(durationMs = notices.toastVisibleMs) {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sequence = useRef(0);
@@ -593,16 +604,19 @@ export function Toast({
   toast,
   appearanceStyle,
   motion,
+  theme,
   colors,
   bottom = 24,
 }: {
   toast: ToastMessage | null;
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
+  theme: 'light' | 'dark';
   colors: ThemeColors;
   bottom?: number;
 }) {
   const tokens = styleTokens[appearanceStyle];
+  const elevation = tokens.nativeElevation[theme].raised;
   const pulse = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     if (!toast) return;
@@ -614,7 +628,7 @@ export function Toast({
     const effective = motionTokens(appearanceStyle, motion);
     const curve = effective.curves.decelerate;
     pulse.stopAnimation();
-    pulse.setValue(0.96);
+    pulse.setValue(effective.scales.enter);
     const animation = Animated.timing(pulse, {
       toValue: 1,
       duration: effective.durations.state,
@@ -637,7 +651,11 @@ export function Toast({
             backgroundColor: colors.surface,
             borderColor: colors.accent,
             borderRadius: tokens.radii.pill,
-            shadowColor: colors.ink,
+            shadowColor: elevation.shadowColor,
+            shadowOpacity: elevation.shadowOpacity,
+            shadowRadius: elevation.shadowRadius,
+            shadowOffset: elevation.shadowOffset,
+            elevation: elevation.elevation,
           },
         ]}
       >
@@ -666,40 +684,50 @@ function useNativePresence(
 ): PresencePhase {
   const motionRef = useRef(motion);
   motionRef.current = motion;
+  const styleRef = useRef(appearanceStyle);
+  styleRef.current = appearanceStyle;
+  const openRef = useRef(open);
+  openRef.current = open;
   const [phase, setPhase] = useState<PresencePhase>('closed');
   const optionsRef = useRef<MutablePresenceOptions | null>(null);
-  if (!optionsRef.current) {
-    optionsRef.current = {
+  const controllerRef = useRef<PresenceController | null>(null);
+
+  // Create the controller inside the effect so React StrictMode's
+  // mount → cleanup → mount cycle gets a live controller, not a disposed one.
+  useEffect(() => {
+    const options: MutablePresenceOptions = {
       role,
-      style: appearanceStyle,
+      style: styleRef.current,
       getMotion: () => motionRef.current,
       onStateChange: (state) => setPhase(state.phase),
     };
-  }
-  const controllerRef = useRef<PresenceController | null>(null);
-  if (!controllerRef.current) controllerRef.current = createPresence(optionsRef.current);
-  const controller = controllerRef.current;
-  const options = optionsRef.current;
+    const controller = createPresence(options);
+    optionsRef.current = options;
+    controllerRef.current = controller;
+    controller.setMotion(motionRef.current);
+    if (openRef.current) controller.open();
+    else controller.close();
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) controllerRef.current = null;
+      if (optionsRef.current === options) optionsRef.current = null;
+    };
+  }, [role]);
 
   useEffect(() => {
-    options.style = appearanceStyle;
-  }, [options, appearanceStyle]);
+    if (optionsRef.current) optionsRef.current.style = appearanceStyle;
+  }, [appearanceStyle]);
 
   useEffect(() => {
-    controller.setMotion(motion);
-  }, [controller, motion]);
+    controllerRef.current?.setMotion(motion);
+  }, [motion]);
 
   useEffect(() => {
+    const controller = controllerRef.current;
+    if (!controller) return;
     if (open) controller.open();
     else controller.close();
-  }, [controller, open]);
-
-  useEffect(
-    () => () => {
-      controller.dispose();
-    },
-    [controller],
-  );
+  }, [open]);
 
   return phase;
 }
@@ -757,6 +785,10 @@ export function AppModal({
   const exitCurve = effective.curves.accelerate;
   const reduced = effective.reduced;
   const progress = useRef(new Animated.Value(0)).current;
+  const enterDelayRef = useRef(enterDuration);
+  enterDelayRef.current = enterDuration;
+  const exitDelayRef = useRef(exitDuration);
+  exitDelayRef.current = exitDuration;
 
   const initialFocusLatest = useRef(initialFocusRef);
   initialFocusLatest.current = initialFocusRef;
@@ -765,6 +797,7 @@ export function AppModal({
   const onClosedLatest = useRef(onClosed);
   onClosedLatest.current = onClosed;
   const wasOpenRef = useRef(false);
+  const previousPhaseRef = useRef<PresencePhase>('closed');
 
   useEffect(() => {
     if (!mounted) {
@@ -789,6 +822,8 @@ export function AppModal({
   }, [phase, mounted, reduced, enterDuration, exitDuration, enterCurve, exitCurve, progress]);
 
   useEffect(() => {
+    const previous = previousPhaseRef.current;
+    previousPhaseRef.current = phase;
     if (phase === 'open') {
       wasOpenRef.current = true;
       const target = initialFocusLatest.current?.current;
@@ -802,10 +837,10 @@ export function AppModal({
         } catch {
           // accessibility focus is best-effort across Android and Windows
         }
-      }, 120);
+      }, enterDelayRef.current);
       return () => clearTimeout(timer);
     }
-    if (phase === 'closed' && wasOpenRef.current) {
+    if (phase === 'closed' && previous !== 'closed' && wasOpenRef.current) {
       wasOpenRef.current = false;
       const target = returnFocusLatest.current?.current;
       const timer = setTimeout(() => {
@@ -816,7 +851,7 @@ export function AppModal({
         } catch {
           // keep the dialog usable even if the platform refuses focus changes
         }
-      }, 80);
+      }, exitDelayRef.current);
       onClosedLatest.current?.();
       return () => clearTimeout(timer);
     }
@@ -957,7 +992,7 @@ const uiStyles = StyleSheet.create({
   rowCenter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs },
   center: { alignItems: 'center', justifyContent: 'center' },
   glyphBox: { width: 18, height: 18, position: 'relative' },
-  glyphLine: { position: 'absolute', left: 0, top: 8, width: 18, height: 2, borderRadius: 1 },
+  glyphLine: { position: 'absolute', left: 0, top: 8, width: 18, height: 2, borderRadius: shape.circle },
   glyphForward: { transform: [{ rotate: '45deg' }] },
   glyphBack: { transform: [{ rotate: '-45deg' }] },
 
@@ -994,7 +1029,7 @@ const uiStyles = StyleSheet.create({
     position: 'absolute',
     width: 14,
     height: 14,
-    borderRadius: 7,
+    borderRadius: shape.circle,
     borderWidth: 3,
     top: -3,
   },
@@ -1025,10 +1060,10 @@ const uiStyles = StyleSheet.create({
     fontWeight: '600',
   },
   skeletonCard: { gap: space.sm, minHeight: 176 },
-  skeletonTitle: { width: '58%', height: 24, borderRadius: space.xs },
-  skeletonLine: { width: '82%', height: 14, borderRadius: space.xs },
-  skeletonLineShort: { width: '46%', height: 14, borderRadius: space.xs },
-  skeletonTrack: { width: '100%', height: 10, borderRadius: space.sm },
+  skeletonTitle: { width: '58%', height: 24 },
+  skeletonLine: { width: '82%', height: 14 },
+  skeletonLineShort: { width: '46%', height: 14 },
+  skeletonTrack: { width: '100%', height: 10 },
 
   stateCard: { alignItems: 'center', gap: space.sm, paddingVertical: space.xxl, paddingHorizontal: space.lg },
   stateTitle: {
@@ -1056,10 +1091,6 @@ const uiStyles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: space.md,
     paddingVertical: space.xs,
-    shadowOpacity: 0.18,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
   },
   toastText: {
     fontSize: typography.label.size,
@@ -1077,7 +1108,6 @@ const uiStyles = StyleSheet.create({
   modalCard: {
     borderWidth: 1,
     overflow: 'hidden',
-    elevation: 8,
   },
   modalCardSheet: { alignSelf: 'stretch', borderBottomWidth: 0 },
   modalScroll: { flexGrow: 0 },
@@ -1100,7 +1130,7 @@ const uiStyles = StyleSheet.create({
   sheetHandle: {
     width: 40,
     height: 4,
-    borderRadius: 2,
+    borderRadius: shape.circle,
     alignSelf: 'center',
   },
 });

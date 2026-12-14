@@ -1,12 +1,9 @@
 'use client';
 
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { cx } from './cx';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'text' | 'danger' | 'dangerText';
-
-function cx(...values: Array<string | undefined | false>): string {
-  return values.filter(Boolean).join(' ');
-}
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;

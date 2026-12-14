@@ -278,47 +278,52 @@ export function ProjectsSection({
     );
   } else {
     content = (
-      <>
-        {Boolean(loadError) && (
-          <View
-            accessibilityLiveRegion="polite"
-            style={[
-              projectStyles.inlineError,
-              { borderColor: colors.danger, backgroundColor: colors.dangerSoft, borderRadius: styleTokens[appearanceStyle].radii.inset },
-            ]}
-          >
-            <Text style={[projectStyles.inlineErrorText, { color: colors.ink }]}>{loadError}</Text>
-            <AppButton
-              label="重试"
-              onPress={onRetryLoad}
-              appearanceStyle={appearanceStyle}
-              motion={motion}
-              colors={colors}
-            />
-          </View>
-        )}
-        <View style={projectStyles.grid}>
-          {overviews.map((overview) => (
-            <ProjectCard
-              key={overview.project.id}
-              overview={overview}
-              columns={columns}
-              appearanceStyle={appearanceStyle}
-              motion={motion}
-              theme={theme}
-              colors={colors}
-              onOpen={onOpen}
-              onRename={onRename}
-              onDelete={onDelete}
-            />
-          ))}
-        </View>
-      </>
+      <View style={projectStyles.grid}>
+        {overviews.map((overview) => (
+          <ProjectCard
+            key={overview.project.id}
+            overview={overview}
+            columns={columns}
+            appearanceStyle={appearanceStyle}
+            motion={motion}
+            theme={theme}
+            colors={colors}
+            onOpen={onOpen}
+            onRename={onRename}
+            onDelete={onDelete}
+          />
+        ))}
+      </View>
     );
   }
 
+  const errorBanner =
+    status === 'ready' && Boolean(loadError) ? (
+      <View
+        accessibilityLiveRegion="polite"
+        style={[
+          projectStyles.inlineError,
+          {
+            borderColor: colors.danger,
+            backgroundColor: colors.dangerSoft,
+            borderRadius: styleTokens[appearanceStyle].radii.inset,
+          },
+        ]}
+      >
+        <Text style={[projectStyles.inlineErrorText, { color: colors.ink }]}>{loadError}</Text>
+        <AppButton
+          label="重试"
+          onPress={onRetryLoad}
+          appearanceStyle={appearanceStyle}
+          motion={motion}
+          colors={colors}
+        />
+      </View>
+    ) : null;
+
   return (
     <>
+      {errorBanner}
       {content}
       <AppModal
         visible={dialogOpen}

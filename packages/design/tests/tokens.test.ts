@@ -11,6 +11,7 @@ import {
   layout,
   motionTokens,
   navigationLayout,
+  notices,
   resolveDesignTokens,
   rippleGeometry,
   spacing,
@@ -196,6 +197,7 @@ test('模态形态：只有圆润窄屏是底部表单，其余居中', () => {
   assert.equal(dialogPlacement('md3', 600), 'centered');
   assert.equal(dialogPlacement('winui', 390), 'centered');
   assert.equal(dialogPlacement('winui', 720), 'centered');
+  assert.equal(notices.toastVisibleMs, 4200);
 });
 
 type Pair = readonly [string, string, string];

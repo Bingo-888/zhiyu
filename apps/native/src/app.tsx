@@ -19,6 +19,7 @@ import {
 import { navigationLayout, type NavigationPlatform } from '@zhiyu/design';
 import {
   applyReaderPrefPatch,
+  emptyProjectOverview,
   validateProjectTitle,
   type AiSettings,
   type Project,
@@ -72,7 +73,9 @@ export function App() {
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const dialogReturnFocusRef = useRef<View | null>(null);
+  const dialogOpenRef = useRef(false);
   const createButtonRef = useRef<View | null>(null);
+  const pageHeadingRef = useRef<View>(null);
   const { toast, show: showToast } = useToast();
   const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -271,12 +274,18 @@ export function App() {
 
   function openCreateDialog(trigger: View | null) {
     dialogReturnFocusRef.current = trigger;
+    dialogOpenRef.current = true;
+    busyRef.current = false;
+    setBusy(false);
     setDialog({ kind: 'create', title: '', error: '' });
     setDialogOpen(true);
   }
 
   function openRenameDialog(project: Project, trigger: View | null) {
     dialogReturnFocusRef.current = trigger;
+    dialogOpenRef.current = true;
+    busyRef.current = false;
+    setBusy(false);
     setDialog({ kind: 'rename', project, title: project.title, error: '' });
     setDialogOpen(true);
   }
@@ -286,6 +295,9 @@ export function App() {
     dialogReturnFocusRef.current = trigger;
     try {
       const summary = await repo.getProjectDeletionSummary(project.id);
+      dialogOpenRef.current = true;
+      busyRef.current = false;
+      setBusy(false);
       setDialog({ kind: 'delete', summary, acknowledged: false, error: '' });
       setDialogOpen(true);
     } catch (error) {
@@ -295,12 +307,16 @@ export function App() {
 
   function closeDialog() {
     if (busyRef.current) return;
+    dialogOpenRef.current = false;
     setDialogOpen(false);
   }
 
   function handleDialogClosed() {
+    busyRef.current = false;
+    setBusy(false);
     setDialog({ kind: 'closed' });
     dialogReturnFocusRef.current = null;
+    dialogOpenRef.current = false;
   }
 
   function retryProjects() {
@@ -309,7 +325,7 @@ export function App() {
   }
 
   async function submitDialog() {
-    if (!repo || dialog.kind === 'closed' || busyRef.current) return;
+    if (!repo || dialog.kind === 'closed' || busyRef.current || !dialogOpenRef.current) return;
 
     if (dialog.kind === 'create' || dialog.kind === 'rename') {
       const checked = validateProjectTitle(dialog.title);
@@ -321,21 +337,11 @@ export function App() {
       setDialog({ ...current, error: '' });
       busyRef.current = true;
       setBusy(true);
+      let succeeded = false;
       try {
         if (current.kind === 'create') {
           const saved = await repo.createProject({ title: checked.title });
-          setOverviews((list) => [
-            {
-              project: saved,
-              totalTasks: 0,
-              completedTasks: 0,
-              sourceCount: 0,
-              chapterCount: 0,
-              dueCardCount: 0,
-              recentActivityAt: saved.updatedAt,
-            },
-            ...list,
-          ]);
+          setOverviews((list) => [emptyProjectOverview(saved), ...list]);
           showToast('已创建项目');
         } else {
           const saved = await repo.renameProject(current.project.id, checked.title);
@@ -345,12 +351,16 @@ export function App() {
           showToast('已重命名项目');
         }
         setDialogOpen(false);
+        dialogOpenRef.current = false;
+        succeeded = true;
         void loadProjectOverviews(repo, 'refresh');
       } catch (error) {
         setDialog({ ...current, error: error instanceof Error ? error.message : '保存项目失败' });
       } finally {
-        busyRef.current = false;
-        setBusy(false);
+        if (!succeeded) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
       return;
     }
@@ -364,17 +374,23 @@ export function App() {
       setDialog({ ...current, error: '' });
       busyRef.current = true;
       setBusy(true);
+      let succeeded = false;
       try {
         await repo.deleteProject(current.summary.project.id);
         setOverviews((list) => list.filter((row) => row.project.id !== current.summary.project.id));
+        if (dialogReturnFocusRef.current) dialogReturnFocusRef.current = pageHeadingRef.current;
         setDialogOpen(false);
+        dialogOpenRef.current = false;
+        succeeded = true;
         showToast('已删除项目');
         void loadProjectOverviews(repo, 'refresh');
       } catch (error) {
         setDialog({ ...current, error: error instanceof Error ? error.message : '删除项目失败' });
       } finally {
-        busyRef.current = false;
-        setBusy(false);
+        if (!succeeded) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     }
   }
@@ -434,7 +450,11 @@ export function App() {
               page === '项目' && active && assistantOpen && assistantSidebar && { maxWidth: 1240 },
             ]}>
               <View style={styles.pageHeader}>
-                <Text accessibilityRole="header" style={[styles.title, ink]}>{page}</Text>
+                <View ref={pageHeadingRef} accessible accessibilityRole="header" accessibilityLabel={page}>
+                  <Text accessible={false} importantForAccessibility="no" style={[styles.title, ink]}>
+                    {page}
+                  </Text>
+                </View>
                 {page === '项目' &&
                   !active &&
                   repo &&
@@ -591,6 +611,7 @@ export function App() {
         toast={toast}
         appearanceStyle={style}
         motion={motion}
+        theme={theme}
         colors={colors}
         bottom={isBottom ? 80 : 24}
       />

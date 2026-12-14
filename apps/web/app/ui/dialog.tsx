@@ -54,6 +54,7 @@ export function Dialog({
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const previousPhaseRef = useRef<'closed' | 'open' | 'exiting'>('closed');
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
   const returnFocusRef = useRef(returnFocusTo);
@@ -73,7 +74,10 @@ export function Dialog({
   useEffect(() => {
     const node = dialogRef.current;
     if (!node) return;
+    const previous = previousPhaseRef.current;
+    previousPhaseRef.current = phase;
     if (phase === 'closed') {
+      if (previous === 'closed') return;
       if (node.open) node.close();
       const trigger = triggerRef.current;
       triggerRef.current = null;

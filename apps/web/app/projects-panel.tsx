@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  emptyProjectOverview,
   formatProjectDeletionLines,
   formatRelativeTime,
   MAX_PROJECT_TITLE_LENGTH,
@@ -128,6 +129,7 @@ export function ProjectsPanel() {
   const requestRef = useRef(0);
   const deleteRequestRef = useRef(0);
   const dialogTriggerRef = useRef<HTMLElement | null>(null);
+  const dialogOpenRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const { toast, show: showToast } = useToast();
 
@@ -162,22 +164,32 @@ export function ProjectsPanel() {
 
   const closeDialog = useCallback(() => {
     if (busyRef.current) return;
+    dialogOpenRef.current = false;
     setDialogOpen(false);
   }, []);
 
   const handleDialogClosed = useCallback(() => {
+    busyRef.current = false;
+    setBusy(false);
     setDialog({ kind: 'closed' });
     dialogTriggerRef.current = null;
+    dialogOpenRef.current = false;
   }, []);
 
   function openCreateDialog(trigger: HTMLElement | null) {
     dialogTriggerRef.current = trigger;
+    dialogOpenRef.current = true;
+    busyRef.current = false;
+    setBusy(false);
     setDialog({ kind: 'create', title: '', error: '' });
     setDialogOpen(true);
   }
 
   function openRenameDialog(project: Project, trigger: HTMLElement | null) {
     dialogTriggerRef.current = trigger;
+    dialogOpenRef.current = true;
+    busyRef.current = false;
+    setBusy(false);
     setDialog({ kind: 'rename', project, title: project.title, error: '' });
     setDialogOpen(true);
   }
@@ -191,6 +203,9 @@ export function ProjectsPanel() {
       if (!mountedRef.current || request !== deleteRequestRef.current) return;
       setPageError('');
       setFailedDelete(null);
+      dialogOpenRef.current = true;
+      busyRef.current = false;
+      setBusy(false);
       setDialog({ kind: 'delete', summary, acknowledged: false, error: '' });
       setDialogOpen(true);
     } catch (error) {
@@ -202,7 +217,7 @@ export function ProjectsPanel() {
 
   async function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (dialog.kind === 'closed' || busyRef.current) return;
+    if (dialog.kind === 'closed' || busyRef.current || !dialogOpenRef.current) return;
 
     if (dialog.kind === 'create' || dialog.kind === 'rename') {
       const checked = validateProjectTitle(dialog.title);
@@ -215,24 +230,16 @@ export function ProjectsPanel() {
       setDialog({ ...current, error: '' });
       busyRef.current = true;
       setBusy(true);
+      let succeeded = false;
       try {
         const repo = await getWebRepository();
         if (current.kind === 'create') {
           const saved = await repo.createProject({ title: checked.title });
           if (!mountedRef.current) return;
-          setOverviews((list) => [
-            {
-              project: saved,
-              totalTasks: 0,
-              completedTasks: 0,
-              sourceCount: 0,
-              chapterCount: 0,
-              dueCardCount: 0,
-              recentActivityAt: saved.updatedAt,
-            },
-            ...list,
-          ]);
+          setOverviews((list) => [emptyProjectOverview(saved), ...list]);
           setDialogOpen(false);
+          dialogOpenRef.current = false;
+          succeeded = true;
           showToast('已创建项目');
         } else {
           const saved = await repo.renameProject(current.project.id, checked.title);
@@ -241,6 +248,8 @@ export function ProjectsPanel() {
             list.map((row) => (row.project.id === saved.id ? { ...row, project: saved } : row)),
           );
           setDialogOpen(false);
+          dialogOpenRef.current = false;
+          succeeded = true;
           showToast('已重命名项目');
         }
         void loadOverviews('refresh');
@@ -252,8 +261,10 @@ export function ProjectsPanel() {
         });
         requestAnimationFrame(() => titleInputRef.current?.focus());
       } finally {
-        busyRef.current = false;
-        if (mountedRef.current) setBusy(false);
+        if (!succeeded) {
+          busyRef.current = false;
+          if (mountedRef.current) setBusy(false);
+        }
       }
       return;
     }
@@ -266,12 +277,15 @@ export function ProjectsPanel() {
     setDialog({ ...current, error: '' });
     busyRef.current = true;
     setBusy(true);
+    let succeeded = false;
     try {
       const repo = await getWebRepository();
       await repo.deleteProject(current.summary.project.id);
       if (!mountedRef.current) return;
       setOverviews((list) => list.filter((row) => row.project.id !== current.summary.project.id));
       setDialogOpen(false);
+      dialogOpenRef.current = false;
+      succeeded = true;
       showToast('已删除项目');
       void loadOverviews('refresh');
     } catch (error) {
@@ -281,8 +295,10 @@ export function ProjectsPanel() {
         error: error instanceof Error ? error.message : '删除项目失败',
       });
     } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setBusy(false);
+      if (!succeeded) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   }
 

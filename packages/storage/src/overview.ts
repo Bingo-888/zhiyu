@@ -24,6 +24,18 @@ function bumpLatest(map: Map<string, number>, projectId: string, value: unknown)
 async function collectAggregates(db: SqlDatabase, nowMs: number, projectId?: string): Promise<Aggregates> {
   const filter = projectId === undefined ? '' : ' WHERE project_id = ?';
   const params = projectId === undefined ? [] : [projectId];
+  const latestQueries: ReadonlyArray<readonly [string, string]> = [
+    ['chapters', 'updated_at'],
+    ['sources', 'updated_at'],
+    ['task_points', 'updated_at'],
+    ['decks', 'updated_at'],
+    ['cards', 'updated_at'],
+    ['quizzes', 'updated_at'],
+    ['quiz_submissions', 'submitted_at'],
+    ['conversations', 'updated_at'],
+    ['messages', 'created_at'],
+    ['annotations', 'updated_at'],
+  ];
 
   const [sourceRows, chapterRows, taskRows, cardRows, latestRows] = await Promise.all([
     db.all<CountRow>(`SELECT project_id, COUNT(*) AS total FROM sources${filter} GROUP BY project_id`, params),
@@ -35,18 +47,14 @@ async function collectAggregates(db: SqlDatabase, nowMs: number, projectId?: str
       params,
     ),
     db.all<Record<string, unknown>>(`SELECT * FROM cards${filter}`, params),
-    Promise.all([
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM chapters${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM sources${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM task_points${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM decks${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM cards${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM quizzes${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(submitted_at), 0) AS latest FROM quiz_submissions${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM conversations${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(created_at), 0) AS latest FROM messages${filter} GROUP BY project_id`, params),
-      db.all<LatestRow>(`SELECT project_id, COALESCE(MAX(updated_at), 0) AS latest FROM annotations${filter} GROUP BY project_id`, params),
-    ]),
+    Promise.all(
+      latestQueries.map(([table, column]) =>
+        db.all<LatestRow>(
+          `SELECT project_id, COALESCE(MAX(${column}), 0) AS latest FROM ${table}${filter} GROUP BY project_id`,
+          params,
+        ),
+      ),
+    ),
   ]);
 
   const sources = new Map(sourceRows.map((row) => [String(row.project_id), Number(row.total) || 0]));
@@ -74,6 +82,19 @@ async function collectAggregates(db: SqlDatabase, nowMs: number, projectId?: str
   for (const [id, cards] of cardsByProject) due.set(id, dueCards(cards, nowDate).length);
 
   return { sources, chapters, tasks, dueCards: due, latest };
+}
+
+/** 新建项目成功后可在写入确认后立即插入乐观总览，不新增任何数据。 */
+export function emptyProjectOverview(project: Project): ProjectOverview {
+  return {
+    project,
+    totalTasks: 0,
+    completedTasks: 0,
+    sourceCount: 0,
+    chapterCount: 0,
+    dueCardCount: 0,
+    recentActivityAt: project.updatedAt,
+  };
 }
 
 function overviewFrom(project: Project, aggregates: Aggregates): ProjectOverview {

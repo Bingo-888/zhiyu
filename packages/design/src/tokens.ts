@@ -160,6 +160,9 @@ export const layout = {
   },
 } as const;
 
+/** Non-motion notice timings shared by Web and native (for example Toast visibility). */
+export const notices = { toastVisibleMs: 4200 } as const;
+
 export type Radii = {
   readonly card: number;
   readonly inset: number;

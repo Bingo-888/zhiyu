@@ -1,10 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-
-function cx(...values: Array<string | undefined | false>): string {
-  return values.filter(Boolean).join(' ');
-}
+import { cx } from './cx';
 
 export type BadgeTone = 'neutral' | 'accent' | 'danger' | 'buoy';
 
