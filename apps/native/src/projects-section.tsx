@@ -1,4 +1,4 @@
-import { Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
   formatProjectDeletionLines,
   MAX_PROJECT_TITLE_LENGTH,
@@ -117,8 +117,16 @@ export function ProjectsSection({
         animationType={duration ? 'fade' : 'none'}
         onRequestClose={() => { if (!busy) onDialogChange({ kind: 'closed' }); }}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.surface, styles.modalCard, surface]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <ScrollView
+            style={styles.fill}
+            contentContainerStyle={styles.modalScroll}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={[styles.surface, styles.modalCard, surface]}>
             {dialog.kind !== 'closed' && (
               <>
                 <Text accessibilityRole="header" style={[styles.heading, ink]}>
@@ -133,8 +141,10 @@ export function ProjectsSection({
                       placeholder="例如：线性代数、英语精读"
                       placeholderTextColor={colors.muted}
                       maxLength={MAX_PROJECT_TITLE_LENGTH}
+                      returnKeyType="done"
                       value={dialog.title}
                       onChangeText={(text) => onDialogChange({ ...dialog, title: text, error: '' })}
+                      onSubmitEditing={onSubmitDialog}
                       style={[styles.input, controlRadius, { borderColor: colors.line, color: colors.ink, backgroundColor: colors.canvas }]}
                     />
                   </View>
@@ -213,8 +223,9 @@ export function ProjectsSection({
                 </View>
               </>
             )}
-          </View>
-        </View>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
     </>
   );

@@ -15,8 +15,14 @@ def adb(*args):
 
 
 def dump_tree():
-    adb('shell', 'uiautomator', 'dump', '/sdcard/zhiyu-smoke.xml')
-    return ET.fromstring(adb('exec-out', 'cat', '/sdcard/zhiyu-smoke.xml'))
+    for attempt in range(3):
+        try:
+            adb('shell', 'uiautomator', 'dump', '/sdcard/zhiyu-smoke.xml')
+            return ET.fromstring(adb('exec-out', 'cat', '/sdcard/zhiyu-smoke.xml'))
+        except (subprocess.CalledProcessError, ET.ParseError):
+            if attempt == 2:
+                raise
+            time.sleep(0.3)
 
 
 def find(label, checked=False, control=False, timeout=40, package=APP):
@@ -171,26 +177,18 @@ def check_reader_excerpt():
 
 def type_into(label, text, append=False):
     tap(label)
-    time.sleep(0.2)
+    time.sleep(0.3)
     if append:
         adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
     adb('shell', 'input', 'text', text)
-    # 不在这里收输入法：BACK 若赶在输入法窗口挂载前发出会把对话框一起关掉。
-    # 输入后的按钮点击由 dialog_action 以结果为准重试，必要时才收键盘。
 
 
-def ime_shown():
-    out = adb('shell', 'dumpsys', 'input_method')
-    return bool(re.search(r'(inputshown|inputviewshown|showinputmethod)=true', out, re.I))
-
-
-def tap_stable(label):
-    # 输入法弹出/收起时对话框整体位移：等连续两次 dump 的按钮 bounds 一致再点，
-    # 避免在位移途中按旧坐标点到对话框外（RN 模态框点外部会直接关闭）。
-    bounds = find(label, control=True, timeout=8)['bounds']
-    for _ in range(10):
-        time.sleep(0.4)
-        current = find(label, control=True, timeout=3)['bounds']
+def tap_stable(label, timeout=5):
+    # 输入法弹出或界面布局调整时对话框可能位移：等连续两次 dump 的按钮 bounds 一致再点。
+    bounds = find(label, control=True, timeout=timeout)['bounds']
+    for _ in range(6):
+        time.sleep(0.25)
+        current = find(label, control=True, timeout=2)['bounds']
         if current == bounds:
             break
         bounds = current
@@ -198,31 +196,32 @@ def tap_stable(label):
 
 
 def dialog_action(action, expected, attempts=3):
-    # 先收键盘再等布局稳定后点按钮；收键盘若误关对话框（输入法本就未弹出时 BACK 会关弹窗），
-    # 由外层 create_project/rename_project 整段重试重开并重填。
-    time.sleep(0.8)
-    for attempt in range(attempts):
-        if ime_shown():
-            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-            time.sleep(0.8)
-            find('项目名称', timeout=4)
+    # 不向 Modal 发送 KEYCODE_BACK（在 Android 16 上输入法未消费返回键时会直接关闭弹窗）。
+    # 优先等布局稳定后点击操作按钮；若按钮被输入法遮挡或点击未触发，则通过回车提交。
+    time.sleep(0.5)
+    for _ in range(attempts):
+        tapped = False
         try:
-            tap_stable(action)
+            tap_stable(action, timeout=4)
+            tapped = True
         except AssertionError:
-            # 输入法打开时个别系统版本的 dump 不含被遮挡窗口：先收键盘再重新定位按钮。
-            if ime_shown():
-                adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-                time.sleep(0.8)
-                find('项目名称', timeout=4)
-                continue
-            raise
+            pass
+        if not tapped:
+            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
         try:
             # 成功 = 结果出现且对话框已关闭（否则 find 会把输入框里的文本误判为结果）。
             find(expected, timeout=6)
             wait_gone('项目名称', timeout=6)
             return
         except AssertionError:
-            continue
+            if tapped:
+                adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+                try:
+                    find(expected, timeout=6)
+                    wait_gone('项目名称', timeout=6)
+                    return
+                except AssertionError:
+                    pass
     find(expected)
 
 
@@ -231,7 +230,10 @@ def close_dialog_if_open():
         find('项目名称', timeout=2)
     except AssertionError:
         return
-    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    try:
+        tap('取消')
+    except AssertionError:
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(0.5)
 
 

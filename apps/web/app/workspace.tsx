@@ -212,6 +212,9 @@ export function Center({ project, back }: { project: Project; back: () => void }
     }
   }
   useEffect(() => {
+    setPermissionMode(project.permissionMode);
+  }, [project.id, project.permissionMode]);
+  useEffect(() => {
     void run();
   }, [id]);
   const [reading, open] = useState<Source>();
@@ -364,6 +367,40 @@ export function Center({ project, back }: { project: Project; back: () => void }
           {error}
         </p>
       )}
+      <dialog ref={settingsDialog} className="surface project-settings-dialog" aria-labelledby="project-settings-title">
+        <h2 id="project-settings-title">项目设置</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = String(new FormData(e.currentTarget).get('name'));
+            void run(async (r) => rename((await r.renameProject(id, value)).title));
+          }}
+        >
+          <input aria-label="项目名称" name="name" defaultValue={name} />
+          <button>保存名称</button>
+        </form>
+        {data && (
+          <p>
+            {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
+          </p>
+        )}
+        <fieldset disabled={savingPermission}>
+          <legend>AI 权限模式</legend>
+          {PERMISSION_MODES.map((mode) => (
+            <div key={mode}>
+              <label>
+                <input type="radio" name="permission-mode" checked={permissionMode === mode}
+                  aria-describedby={`permission-${mode}-help`} onChange={() => void changePermission(mode)} />
+                {PERMISSION_MODE_LABELS[mode]}
+              </label>
+              <p id={`permission-${mode}-help`} className="muted smaller">{PERMISSION_MODE_HELP[mode]}</p>
+            </div>
+          ))}
+        </fieldset>
+        {permissionSaved && <p role="status">AI 权限模式已保存</p>}
+        {error && <p role="alert" className="danger-text">{error}</p>}
+        <button type="button" disabled={savingPermission} onClick={() => settingsDialog.current?.close()}>完成</button>
+      </dialog>
       {data && (
         <div className={assistantVisible ? 'assistant-layout' : undefined}>
           <div className="assistant-main">
@@ -419,38 +456,6 @@ export function Center({ project, back }: { project: Project; back: () => void }
               ))}
             </article>
           )}
-          <dialog ref={settingsDialog} className="surface project-settings-dialog" aria-labelledby="project-settings-title">
-              <h2 id="project-settings-title">项目设置</h2>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const value = String(new FormData(e.currentTarget).get('name'));
-                  void run(async (r) => rename((await r.renameProject(id, value)).title));
-                }}
-              >
-                <input aria-label="项目名称" name="name" defaultValue={name} />
-                <button>保存名称</button>
-              </form>
-              <p>
-                {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
-              </p>
-              <fieldset disabled={savingPermission}>
-                <legend>AI 权限模式</legend>
-                {PERMISSION_MODES.map((mode) => (
-                  <div key={mode}>
-                    <label>
-                      <input type="radio" name="permission-mode" checked={permissionMode === mode}
-                        aria-describedby={`permission-${mode}-help`} onChange={() => void changePermission(mode)} />
-                      {PERMISSION_MODE_LABELS[mode]}
-                    </label>
-                    <p id={`permission-${mode}-help`} className="muted smaller">{PERMISSION_MODE_HELP[mode]}</p>
-                  </div>
-                ))}
-              </fieldset>
-              {permissionSaved && <p role="status">AI 权限模式已保存</p>}
-              {error && <p role="alert" className="danger-text">{error}</p>}
-              <button type="button" disabled={savingPermission} onClick={() => settingsDialog.current?.close()}>完成</button>
-          </dialog>
           {['更多', '资料', '卡片', '测验'].includes(tab) && (
             <div className="bar">
               {['资料', '卡片', '测验'].map((t) => (
