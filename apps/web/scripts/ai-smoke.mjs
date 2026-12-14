@@ -161,12 +161,13 @@ async function main() {
     await page.getByRole('button', { name: '测试 接口「Mock 模型」', exact: true }).click();
     await page.getByText(/连接成功/, { exact: false }).waitFor();
 
-    await page.getByRole('radio', { name: '浏览器直连', exact: true }).check();
+    // 受控单选的选中态由异步保存驱动：点选后以切换成功文案为准，不强断言瞬时状态。
+    await page.getByRole('radio', { name: '浏览器直连', exact: true }).click();
     await page.getByText('已切换为浏览器直连模式', { exact: true }).waitFor();
     mock.push('OK');
     await page.getByRole('button', { name: '测试 接口「Mock 模型」', exact: true }).click();
     await page.getByText(/连接成功/, { exact: false }).waitFor();
-    await page.getByRole('radio', { name: '同源代理', exact: true }).check();
+    await page.getByRole('radio', { name: '同源代理', exact: true }).click();
     await page.getByText('已切换为同源代理模式', { exact: true }).waitFor();
 
     const ssrf = await page.evaluate(async () => {

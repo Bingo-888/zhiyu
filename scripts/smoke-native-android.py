@@ -21,8 +21,14 @@ def dump_tree():
 
 def find(label, checked=False, control=False, timeout=40, package=APP):
     deadline = time.monotonic() + timeout
+    seen = []
     while time.monotonic() < deadline:
         xml = dump_tree()
+        seen = [
+            value for node in xml.iter('node')
+            for value in (node.attrib.get('text'), node.attrib.get('content-desc'))
+            if value and node.attrib.get('package') == package
+        ]
         for node in xml.iter('node'):
             attrs = node.attrib
             if (package and attrs.get('package') != package) or label not in (attrs.get('text'), attrs.get('content-desc')):
@@ -31,7 +37,7 @@ def find(label, checked=False, control=False, timeout=40, package=APP):
                 continue
             return attrs
         time.sleep(0.3)
-    raise AssertionError(f'找不到控件 {label}（要求选中：{checked}）')
+    raise AssertionError(f'找不到控件 {label}（要求选中：{checked}）；当前界面文本：{seen[:25]}')
 
 
 def find_with_scroll(label, max_swipes=5):
@@ -173,6 +179,53 @@ def type_into(label, text, append=False):
         adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
 
+def dialog_action(action, expected, attempts=3):
+    # 输入法弹出/收起会让对话框整体位移，期间点击可能落在对话框外把它关掉：
+    # 点后以结果出现为准，失败就重新定位按钮再点（不重开对话框，输入内容还在）。
+    for _ in range(attempts):
+        tap(action)
+        try:
+            find(expected, timeout=6)
+            return
+        except AssertionError:
+            continue
+    find(expected)
+
+
+def close_dialog_if_open():
+    try:
+        find('项目名称', timeout=2)
+    except AssertionError:
+        return
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(0.5)
+
+
+def create_project(name):
+    # 整段流程可重入：对话框被误关时重新打开并重填，最多尝试三次。
+    for _ in range(3):
+        tap_expect('新建项目', '项目名称')
+        type_into('项目名称', name)
+        try:
+            dialog_action('创建', name)
+            return
+        except AssertionError:
+            close_dialog_if_open()
+    find(name)
+
+
+def rename_project(old, new):
+    for _ in range(3):
+        tap_expect(f'重命名 {old}', '项目名称')
+        type_into('项目名称', new[len(old):], append=True)
+        try:
+            dialog_action('保存', new)
+            return
+        except AssertionError:
+            close_dialog_if_open()
+    find(new)
+
+
 def start(expected='暂无项目'):
     adb('shell', 'am', 'start', '-W', '-n', f'{APP}/.MainActivity')
     find(expected)
@@ -183,20 +236,9 @@ try:
     start('暂无项目')
 
     # 1. 新建项目与改名
-    tap_expect('新建项目', '项目名称')
-    type_into('项目名称', 'ProjectA')
-    tap('创建')
-    find('ProjectA')
-
-    tap_expect('新建项目', '项目名称')
-    type_into('项目名称', 'ProjectB')
-    tap('创建')
-    find('ProjectB')
-
-    tap_expect('重命名 ProjectA', '项目名称')
-    type_into('项目名称', '-v2', append=True)
-    tap('保存')
-    find('ProjectA-v2')
+    create_project('ProjectA')
+    create_project('ProjectB')
+    rename_project('ProjectA', 'ProjectA-v2')
     wait_gone('ProjectA')
 
     # 2. 强杀重启校验本地 Turso JSI 持久化
