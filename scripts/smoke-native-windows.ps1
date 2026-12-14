@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string] $Executable)
+﻿param([Parameter(Mandatory)][string] $Executable)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -267,7 +267,15 @@ try {
     if ($null -ne $mainUiWin -and $readerWin.Current.NativeWindowHandle -eq $mainUiWin.Current.NativeWindowHandle) {
         throw '阅读器未在独立窗口打开'
     }
-    Write-Host '[smoke] reader window found, waiting for next button'
+    Write-Host '[smoke] reader window found, waiting for document load'
+    # 等到阅读器完成 PDF 加载并启用工具栏按钮（此时 engine.stepPage 已就绪，避免过早点击变成空操作）。
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+        [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '用 AI 学习本页'),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::IsEnabledProperty, $true)
+        )
+    )) 30
     $nextBtn = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '下一页')

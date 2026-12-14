@@ -46,13 +46,28 @@ def find(label, checked=False, control=False, timeout=40, package=APP):
     raise AssertionError(f'找不到控件 {label}（要求选中：{checked}）；当前界面文本：{seen[:25]}')
 
 
-def find_with_scroll(label, max_swipes=5):
+def find_with_scroll(label, max_swipes=20):
+    seen = []
+    last_seen = None
+    unchanged = 0
     for _ in range(max_swipes + 1):
         xml = dump_tree()
+        seen = [
+            value for node in xml.iter('node')
+            for value in (node.attrib.get('text'), node.attrib.get('content-desc'))
+            if value and node.attrib.get('package') == APP
+        ]
         for node in xml.iter('node'):
             attrs = node.attrib
             if attrs.get('package') == APP and label in (attrs.get('text'), attrs.get('content-desc')):
                 return attrs
+        if seen == last_seen:
+            unchanged += 1
+            if unchanged >= 2:
+                break
+        else:
+            unchanged = 0
+            last_seen = seen
         scrolling = next((n.attrib for n in xml.iter('node') if n.get('package') == APP and n.get('scrollable') == 'true'), None)
         if not scrolling:
             break
@@ -60,7 +75,7 @@ def find_with_scroll(label, max_swipes=5):
         x = str((x1 + x2) // 2)
         adb('shell', 'input', 'swipe', x, str(y1 + (y2-y1)*4//5), x, str(y1 + (y2-y1)//5), '350')
         time.sleep(0.4)
-    raise AssertionError(f'滚动后仍找不到控件 {label}')
+    raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
 
 
 def wait_gone(label, timeout=20):
