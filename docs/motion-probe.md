@@ -1,0 +1,51 @@
+# 0.6.1 跨端动效探针（#59 底座）
+
+本文件记录 #59 先于后续界面切片完成的跨端动效能力探针、已验证手段、允许的降级与复验方式。共享层依据见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md)，当前界面 as-built 见 [docs/ui.md](./ui.md)。
+
+## 探针范围
+
+| 能力 | Web | Android 模拟器 | Windows 构建 |
+| --- | --- | --- | --- |
+| 可中断浮层进出场与清理 | 共享 `createPresence` 状态机 + Web CSS 令牌；`foundation-smoke` 校验减弱态零过渡/零动画；后续弹窗切片复用 | 共享 `createPresence` 纯逻辑单测；React Native `Modal` + `Animated`；后续弹窗切片接入 | 同 Android 共享逻辑；React Native Windows 构建验证 |
+| 原生 `Animated` 的 opacity / transform | 不适用（Web 用 CSS/WAAPI） | `apps/native/src/feedback.tsx` 的 `Animated.timing` transform scale（`useNativeDriver: true`，Easing 由共享 `curves` 派生）；`App` 已移除整页 opacity 淡入 | 同 Android，`FeedbackPressable` 在 Windows 紧凑风格生效；窗口骨架按 48/248 断点 |
+| 目录重排测量 | 后续 #62 使用 DOM 测量 + 轻量 FLIP；不稳定时即时归位 + 高亮 + 保留焦点 | React Native `onLayout`/`measure` 方案；无法稳定测量时即时归位 + 短暂高亮 + 保留焦点 | 同 Android |
+| 触摸 / 键盘按压反馈 | 圆润：全局委托 Material 涟漪（指针坐标/键盘控件中心）；紧凑：CSS `:active` 按压缩放 + 3px 选中强调条；`foundation-smoke` 校验对比与几何 | 圆润：原生有界 `android_ripple`；紧凑：`Animated` scale（按钮 0.985、图标 0.95）；`accessibilityState` 保留选中 | 紧凑：`Animated` scale + 强调条/选中胶囊；圆润保留选中胶囊与按压缩放降级，不伪造原生涟漪 |
+| 模态焦点隔离 | 后续 #60/#66/#67 的对话框接入 `presencePolicies.modal`（trapsFocus/hidesBackground/restoresFocus）；共享层已测三角色策略、焦点归还目标 | RN `Modal` 自身隔离背景；后续切片接入焦点归还策略与返回键优先关闭 | 同 Android；共享 `focusReturnTarget` 已测模态/非模态/Toast |
+| 减弱动效降级 | 根节点 `data-motion=reduced`：所有动画/过渡 `none`、共享时长/位移 0、缩放 1、错峰 0；切到减弱立即 finish/cancel 在途动画并移除涟漪；`foundation-smoke` 校验无动画、无涟漪、选中仍清晰 | 共享 `resolveAppearance` 真值表 + `motionTokens(style,'reduced')` 全零；`FeedbackPressable` 停止 Animated 并复位 scale；`App` 移除整页淡入 | 同 Android；系统 `AnimationsEnabled` 由 RNW `AccessibilityInfo.reduceMotionChanged` 驱动，`auto` 实时跟随 |
+| 首屏无闪烁 | 根布局 `<head>` 内联令牌样式 + `appearanceBootstrapScript()`；`foundation-smoke` 在阻断 Next.js 客户端脚本时验证已应用有效主题/动效与深色画布 | 原生启动背景已改为新画布色（Android `startupBackground` / Windows `startupBackground`）；JS 首次渲染前读取 v1→v2 迁移并写回 | 同 Android |
+
+## 本轮实际验证
+
+- **Web**：`node apps/web/scripts/foundation-smoke.mjs`（在 `pnpm build:web` 后的生产服务上）覆盖：默认跟随系统、真值表与显式 `standard` 持久化、旧 `standard → auto` / 旧 `reduced` 保留迁移、首屏无 JS 客户端脚本时的根状态与深色画布、系统明暗/减弱实时变化、跨标签页同步、存储失败仍在本会话生效并显示提示、圆润指针/键盘中心涟漪及清理、紧凑无涟漪/3px 强调条/0.985 与 0.95 缩放令牌、减弱零过渡与选中形状保留、390/600/1008/1440 × 浅深 × 标准/减弱 × 圆润/紧凑 的外壳无横向溢出和 ≥44×44 命中区、200% 字号令牌放大。
+- **共享层**：`node --test packages/design/tests/*.test.ts packages/appearance/tests/*.test.ts` 覆盖令牌完整性、实际前景/背景对比度与控件边界非文本对比度、导航骨架、控件反馈与涟漪几何、列表错峰、presence 生命周期/中断/清理与角色焦点策略、外观解析与 bootstrap 迁移。
+- **Android 模拟器**：本机存在 AVD `Medium_Phone_API_37.0`，SDK/emulator 在 `%LOCALAPPDATA%\Android\Sdk`。本轮实际尝试 `pnpm build:android`：首次被 AGP 的「项目路径包含非 ASCII 字符」检查拒绝；经 ASCII junction 与 `android.overridePathCheck=true` 重试后，仍卡在 `react-native-video` 原生 prefab CMake 步骤（该步骤把中文路径写成了乱码），属于本机工作区路径限制，不是 TypeScript/JS 改动失败。因此本轮未能在该机产出新 APK 或启动模拟器；共享层已用纯 TS 测试验证 `Animated` 参数来源、减弱全零、导航骨架与 presence 生命周期。CI 的 `pnpm build:android` + `scripts/smoke-native-android.py` 在 ASCII 路径 ubuntu runner 上复验；设备侧待复验项：原生有界涟漪、`Animated` scale（`useNativeDriver`）、48dp 命中区、返回键关闭覆盖层、Animated 停止后复位、读屏可访问名称。
+- **Windows 构建**：本机 `pnpm build:windows` 成功（Release x64，MSBuild 0 警告 0 错误）；`scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe` 在新建项目 → 外观选择「圆润/深色/减弱动效」并重启校验 → 导入 PDF → 打开独立阅读窗口 → 实时同步与摘录对话全流程通过。该实机冒烟同时确认后端 JS bundle 可加载、新外观标签与三档动效可持久化、独立阅读窗口可同步有效外观。窄窗 48px 图标轨 / ≥1008 248px 侧栏的像素与命中区由共享 `navigationLayout` 单测覆盖；`Animated` transform 按压反馈的动画帧与焦点归还由组件实现/共享 presence 测试覆盖，后续界面切片继续在同一入口复验。
+
+## 允许的降级
+
+1. Android 圆润涟漪只实现原生有界涟漪；不伪造任意原点。Web 圆润涟漪支持真实指针与键盘中心。Windows 原生无 Material 涟漪 API，使用选中胶囊 + 低位移按压缩放，不伪造涟漪。
+2. 目录重排若原生测量不稳定：即时归位 + 短暂高亮 + 焦点保持在操作按钮；不得整页淡入或阻塞内容可用。
+3. 原生键盘激活没有通用涟漪 API：以焦点环、选中形状/强调条与 `accessibilityState` 表达反馈。
+4. 任何减弱动效降级都不得隐藏状态：成功/失败/选中仍有文字、图标或形状线索。
+
+## 复验命令
+
+```bash
+pnpm test
+pnpm typecheck
+pnpm build:web
+# 另起终端：pnpm --filter @zhiyu/web start
+node apps/web/scripts/foundation-smoke.mjs
+# 原生（需对应 SDK/工具链与模拟器/Windows 桌面）
+pnpm build:android
+pnpm build:windows
+```
+
+## 当前实现位置
+
+- `packages/design/src/tokens.ts`：颜色、字体、间距、圆角、抬升、动效、导航骨架、控件反馈/涟漪几何、对比度函数。
+- `packages/design/src/presence.ts`：`createPresence`、`presencePolicies`、`focusReturnTarget`。
+- `packages/design/src/css.ts`：`designTokenCss()` Web CSS 变量。
+- `packages/appearance/src/index.ts`：三档动效、真值表、v1→v2 迁移、序列化、`appearanceBootstrapScript()`。
+- `apps/web/app/layout.tsx`、`apps/web/app/lib/appearance-store.ts`、`apps/web/app/ui/feedback.ts`、`apps/web/app/navigation.tsx`、`apps/web/app/shell.css`。
+- `apps/native/src/theme.ts`、`apps/native/src/feedback.tsx`、`apps/native/src/navigation.tsx`、`apps/native/src/app.tsx`。

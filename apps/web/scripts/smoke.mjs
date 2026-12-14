@@ -102,9 +102,9 @@ try {
   });
   assert.equal(orphanExists, false);
 
-  await page.getByRole('radio', { name: 'MD3', exact: true }).check();
-  await page.getByRole('radio', { name: '浅色', exact: true }).check();
-  await page.getByRole('radio', { name: '减弱动效', exact: true }).check();
+  await page.getByRole('group', { name: '界面风格', exact: true }).getByRole('radio', { name: '圆润', exact: true }).check();
+  await page.getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: '浅色', exact: true }).check();
+  await page.getByRole('group', { name: '动效', exact: true }).getByRole('radio', { name: '减弱动效', exact: true }).check();
   const appearance = (p) => p.locator('html').evaluate((root) => ({
     style: root.dataset.style,
     colorScheme: getComputedStyle(root).colorScheme,
@@ -119,19 +119,19 @@ try {
   assert.deepEqual(await appearance(page), { style: 'md3', colorScheme: 'light', motion: 'reduced' });
   await page.unrouteAll();
   await page.reload();
-  for (const name of ['MD3', '浅色', '减弱动效']) {
+  for (const name of ['圆润', '浅色', '减弱动效']) {
     await page.locator('input:enabled:checked').and(page.getByRole('radio', { name, exact: true })).waitFor();
   }
-  await page.getByRole('radio', { name: '跟随系统', exact: true }).check();
+  await page.getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: '跟随系统', exact: true }).check();
   assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
   assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'light');
 
   // 双主题 × 浅/深 × 宽窄断点视觉审计：风格与色彩方案随选项即时生效且无横向溢出。
-  for (const [styleName, styleValue] of [['MD3', 'md3'], ['WinUI', 'winui']]) {
-    await page.getByRole('radio', { name: styleName, exact: true }).check();
+  for (const [styleName, styleValue] of [['圆润', 'md3'], ['紧凑', 'winui']]) {
+    await page.getByRole('group', { name: '界面风格', exact: true }).getByRole('radio', { name: styleName, exact: true }).check();
     for (const [modeName, scheme] of [['浅色', 'light'], ['深色', 'dark']]) {
-      await page.getByRole('radio', { name: modeName, exact: true }).check();
+      await page.getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: modeName, exact: true }).check();
       for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
         const state = await appearance(page);

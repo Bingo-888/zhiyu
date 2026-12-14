@@ -3,7 +3,11 @@ import { Modal, Pressable, Text, View } from 'react-native';
 import {
   appearanceKeys,
   appearanceOptions,
+  effectiveMotionLabels,
+  effectiveThemeLabels,
   type Appearance,
+  type EffectiveMotion,
+  type EffectiveTheme,
 } from '@zhiyu/appearance';
 import {
   type AiSettings,
@@ -47,6 +51,8 @@ interface SettingsSectionProps {
   aiSettings: AiSettings | null;
   readerPreferences: ReaderPreferencesStore | null;
   reducedMotion: boolean;
+  effectiveTheme: EffectiveTheme;
+  effectiveMotion: EffectiveMotion;
   storageSummary: StorageSummary | null;
   storageMessage: string;
   storageError: string;
@@ -71,6 +77,8 @@ export function SettingsSection({
   aiSettings,
   readerPreferences,
   reducedMotion,
+  effectiveTheme,
+  effectiveMotion,
   storageSummary,
   storageMessage,
   storageError,
@@ -122,7 +130,7 @@ export function SettingsSection({
             disabled={!canDec}
             onPress={onDec}
             onAccessibilityTap={onDec}
-            style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+            style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
           >
             <Text style={[styles.controlText, ink]}>−</Text>
           </Pressable>
@@ -132,7 +140,7 @@ export function SettingsSection({
             disabled={!canInc}
             onPress={onInc}
             onAccessibilityTap={onInc}
-            style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+            style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
           >
             <Text style={[styles.controlText, ink]}>＋</Text>
           </Pressable>
@@ -163,7 +171,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -172,6 +180,16 @@ export function SettingsSection({
                 );
               })}
             </View>
+            {key === 'theme' && (
+              <Text accessibilityLiveRegion="polite" style={muted}>
+                当前生效：{effectiveThemeLabels[effectiveTheme]}
+              </Text>
+            )}
+            {key === 'motion' && (
+              <Text accessibilityLiveRegion="polite" style={muted}>
+                当前生效：{effectiveMotionLabels[effectiveMotion]}
+              </Text>
+            )}
           </View>
         ))}
         {saveError && <Text accessibilityLiveRegion="polite" style={muted}>外观设置无法保存，将在本次使用期间生效。</Text>}
@@ -186,14 +204,14 @@ export function SettingsSection({
               accessibilityLabel="恢复默认偏好"
               onPress={() => setConfirmReset(true)}
               onAccessibilityTap={() => setConfirmReset(true)}
-              style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+              style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
             >
               <Text style={[styles.controlText, ink]}>恢复默认偏好</Text>
             </Pressable>
           </View>
 
           {confirmReset && (
-            <View style={[styles.residueBox, controlRadius, { borderColor: colors.line, backgroundColor: colors.surface }]}>
+            <View style={[styles.residueBox, controlRadius, { borderColor: colors.controlBorder, backgroundColor: colors.surface }]}>
               <Text style={ink}>确定恢复全局与 PDF 默认阅读偏好吗？单文件独立设置不受影响。</Text>
               <View style={styles.choices}>
                 <Pressable
@@ -201,7 +219,7 @@ export function SettingsSection({
                   accessibilityLabel="取消恢复偏好"
                   onPress={() => setConfirmReset(false)}
                   onAccessibilityTap={() => setConfirmReset(false)}
-                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
                 >
                   <Text style={[styles.controlText, ink]}>取消</Text>
                 </Pressable>
@@ -229,7 +247,7 @@ export function SettingsSection({
             style={[
               styles.surface,
               controlRadius,
-              { backgroundColor: previewPalette.paper, borderColor: colors.line, padding: 14 },
+              { backgroundColor: previewPalette.paper, borderColor: colors.controlBorder, padding: 14 },
             ]}
           >
             <Text
@@ -262,7 +280,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -282,7 +300,7 @@ export function SettingsSection({
                 disabled={prefs.fontSize <= READER_FONT_SIZE.min}
                 onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize - 1 } })}
                 onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize - 1 } })}
-                style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
               >
                 <Text style={[styles.controlText, ink]}>A−</Text>
               </Pressable>
@@ -292,7 +310,7 @@ export function SettingsSection({
                 disabled={prefs.fontSize >= READER_FONT_SIZE.max}
                 onPress={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize + 1 } })}
                 onAccessibilityTap={() => onUpdateReaderPreferences({ scope: 'global', preferences: { fontSize: prefs.fontSize + 1 } })}
-                style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
               >
                 <Text style={[styles.controlText, ink]}>A＋</Text>
               </Pressable>
@@ -377,7 +395,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -406,7 +424,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -434,7 +452,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -462,7 +480,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -495,7 +513,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -517,7 +535,7 @@ export function SettingsSection({
                       styles.control,
                       styles.option,
                       controlRadius,
-                      { borderColor: checked ? colors.accent : colors.line },
+                      { borderColor: checked ? colors.accent : colors.controlBorder },
                       checked && { backgroundColor: colors.selected },
                     ]}
                   >
@@ -550,14 +568,14 @@ export function SettingsSection({
               accessibilityLabel="刷新统计"
               onPress={onRefreshStorage}
               onAccessibilityTap={onRefreshStorage}
-              style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+              style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
             >
               <Text style={[styles.controlText, ink]}>刷新统计</Text>
             </Pressable>
           </View>
 
           {Boolean(storageMessage) && (
-            <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.line }]}>
+            <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.controlBorder }]}>
               <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{storageMessage}</Text>
             </View>
           )}
@@ -632,7 +650,7 @@ export function SettingsSection({
                 disabled={busy}
                 onPress={() => onSetCleanupDialogOpen(false)}
                 onAccessibilityTap={() => onSetCleanupDialogOpen(false)}
-                style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
               >
                 <Text style={[styles.controlText, ink]}>取消</Text>
               </Pressable>

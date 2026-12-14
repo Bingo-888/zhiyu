@@ -4,6 +4,7 @@ import { WebView } from 'react-native-webview';
 import { normalizeReaderStore, type ProjectRepository, type ReaderPreferencesStore, type VideoPlaylistItem, type Workspace } from '@zhiyu/storage';
 import NativeZhiyuReader from '../specs/NativeZhiyuReader';
 import { buildReaderHashPayload, createReaderMessageHandler, type NativeReaderAppearance } from './reader-bridge';
+import { nativeColors } from './theme';
 
 type Source = Workspace['sources'][number];
 
@@ -180,7 +181,7 @@ export function Reader({
   };
 
   const content = (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: appearance.theme === 'dark' ? '#18181b' : '#ffffff' }]}>
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: nativeColors(appearance.style, appearance.theme).canvas }]}>
       {error ? (
         <Pressable accessibilityRole="button" onPress={exit}>
           <Text>{error}，返回项目</Text>

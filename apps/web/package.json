@@ -12,6 +12,7 @@
   "dependencies": {
     "@tursodatabase/database-wasm": "0.8.4",
     "@zhiyu/appearance": "workspace:*",
+    "@zhiyu/design": "workspace:*",
     "@zhiyu/storage": "workspace:*",
     "fflate": "^0.8.2",
     "next": "16.5.1",

@@ -316,7 +316,7 @@ try:
     # 4. 设置页：外观持久化与本地存储统计
     tap_expect('设置', '外观')
     find('外观')
-    for option in ('WinUI', '深色', '减弱动效'):
+    for option in ('紧凑', '深色', '减弱动效'):
         tap(option)
         find(option, checked=True)
 
@@ -329,7 +329,7 @@ try:
     start('ProjectA-v2')
     tap_expect('设置', '外观')
     find('外观')
-    for option in ('WinUI', '深色', '减弱动效'):
+    for option in ('紧凑', '深色', '减弱动效'):
         find(option, checked=True)
     if '--reader-excerpt' in sys.argv[2:]:
         check_reader_excerpt()

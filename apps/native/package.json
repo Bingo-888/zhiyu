@@ -13,6 +13,7 @@
   "dependencies": {
     "@tursodatabase/sync-react-native": "0.8.4",
     "@zhiyu/appearance": "workspace:*",
+    "@zhiyu/design": "workspace:*",
     "@zhiyu/storage": "workspace:*",
     "base64-js": "1.5.1",
     "fflate": "0.8.4",

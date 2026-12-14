@@ -77,7 +77,7 @@ export function AiSettingsSection({
         disabled={disabled || busy}
         onPress={onPress}
         style={[styles.control, styles.option, controlRadius, {
-          borderColor: danger ? colors.danger : colors.line,
+          borderColor: danger ? colors.danger : colors.controlBorder,
           opacity: disabled || busy ? 0.5 : 1,
         }]}
       >
@@ -102,7 +102,7 @@ export function AiSettingsSection({
         autoCapitalize="none"
         autoCorrect={false}
         maxLength={maxLength || undefined}
-        style={[styles.input, controlRadius, ink, { borderColor: colors.line, backgroundColor: colors.surface }]}
+        style={[styles.input, controlRadius, ink, { borderColor: colors.controlBorder, backgroundColor: colors.surface }]}
         value={text}
         onChangeText={change}
       />
@@ -190,7 +190,7 @@ export function AiSettingsSection({
       </Text>
 
       {Boolean(message) && (
-        <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.line }]}>
+        <View style={[styles.banner, controlRadius, { backgroundColor: colors.selected, borderColor: colors.controlBorder }]}>
           <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{message}</Text>
         </View>
       )}
@@ -210,7 +210,7 @@ export function AiSettingsSection({
             <View
               key={provider.id}
               accessibilityLabel={`模型接口「${provider.name}」`}
-              style={[styles.residueBox, controlRadius, { borderColor: colors.line, backgroundColor: colors.surface }]}
+              style={[styles.residueBox, controlRadius, { borderColor: colors.controlBorder, backgroundColor: colors.surface }]}
             >
               <Text style={[ink, { fontWeight: '600' }]}>
                 {provider.name}{active ? '（当前）' : ''}
@@ -283,7 +283,7 @@ export function AiSettingsSection({
                   styles.control,
                   styles.option,
                   controlRadius,
-                  { borderColor: checked ? colors.accent : colors.line },
+                  { borderColor: checked ? colors.accent : colors.controlBorder },
                   checked && { backgroundColor: colors.selected },
                 ]}
               >

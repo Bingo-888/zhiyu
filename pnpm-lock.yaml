@@ -76,6 +76,9 @@ importers:
       '@zhiyu/appearance':
         specifier: workspace:*
         version: link:../../packages/appearance
+      '@zhiyu/design':
+        specifier: workspace:*
+        version: link:../../packages/design
       '@zhiyu/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -140,6 +143,9 @@ importers:
       '@zhiyu/appearance':
         specifier: workspace:*
         version: link:../../packages/appearance
+      '@zhiyu/design':
+        specifier: workspace:*
+        version: link:../../packages/design
       '@zhiyu/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -173,6 +179,8 @@ importers:
         version: 5.9.3
 
   packages/appearance: {}
+
+  packages/design: {}
 
   packages/storage:
     dependencies:

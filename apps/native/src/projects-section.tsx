@@ -92,7 +92,7 @@ export function ProjectsSection({
                   accessibilityLabel={`重命名 ${project.title}`}
                   onPress={() => onRename(project)}
                   onAccessibilityTap={() => onRename(project)}
-                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                  style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
                 >
                   <Text style={[styles.controlText, ink]}>重命名</Text>
                 </Pressable>
@@ -145,7 +145,7 @@ export function ProjectsSection({
                       value={dialog.title}
                       onChangeText={(text) => onDialogChange({ ...dialog, title: text, error: '' })}
                       onSubmitEditing={onSubmitDialog}
-                      style={[styles.input, controlRadius, { borderColor: colors.line, color: colors.ink, backgroundColor: colors.canvas }]}
+                      style={[styles.input, controlRadius, { borderColor: colors.controlBorder, color: colors.ink, backgroundColor: colors.canvas }]}
                     />
                   </View>
                 ) : (
@@ -168,8 +168,8 @@ export function ProjectsSection({
                       onAccessibilityTap={() => onDialogChange({ ...dialog, acknowledged: !dialog.acknowledged, error: '' })}
                       style={[styles.control, styles.checkRow]}
                     >
-                      <View style={[styles.checkboxBox, { borderColor: dialog.acknowledged ? colors.accent : colors.line, backgroundColor: dialog.acknowledged ? colors.accent : 'transparent' }]}>
-                        {dialog.acknowledged && <Text style={{ color: theme === 'dark' ? '#101510' : '#ffffff', fontSize: 12, fontWeight: '700' }}>✓</Text>}
+                      <View style={[styles.checkboxBox, { borderColor: dialog.acknowledged ? colors.accent : colors.controlBorder, backgroundColor: dialog.acknowledged ? colors.accent : 'transparent' }]}>
+                        {dialog.acknowledged && <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: '700' }}>✓</Text>}
                       </View>
                       <Text style={ink}>我已知晓，删除后无法恢复</Text>
                     </Pressable>
@@ -185,7 +185,7 @@ export function ProjectsSection({
                     disabled={busy}
                     onPress={() => onDialogChange({ kind: 'closed' })}
                     onAccessibilityTap={() => onDialogChange({ kind: 'closed' })}
-                    style={[styles.control, styles.option, controlRadius, { borderColor: colors.line }]}
+                    style={[styles.control, styles.option, controlRadius, { borderColor: colors.controlBorder }]}
                   >
                     <Text style={[styles.controlText, ink]}>取消</Text>
                   </Pressable>
@@ -215,7 +215,7 @@ export function ProjectsSection({
                       onAccessibilityTap={onSubmitDialog}
                       style={[styles.control, controlRadius, { backgroundColor: colors.accent }]}
                     >
-                      <Text style={[styles.controlText, { color: theme === 'dark' ? '#101510' : '#ffffff', fontWeight: '600' }]}>
+                      <Text style={[styles.controlText, { color: colors.onAccent, fontWeight: '600' }]}>
                         {dialog.kind === 'create' ? '创建' : '保存'}
                       </Text>
                     </Pressable>

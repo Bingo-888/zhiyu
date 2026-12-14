@@ -85,7 +85,7 @@ export function AssistantPanel({
   const muted = { color: colors.muted };
   const panelStyle = {
     backgroundColor: colors.surface,
-    borderColor: colors.line,
+    borderColor: colors.controlBorder,
     borderWidth: 1,
     padding: 12,
     borderRadius: 12,
@@ -101,7 +101,7 @@ export function AssistantPanel({
         onAccessibilityTap={disabled ? undefined : onPress}
         disabled={disabled}
         onPress={onPress}
-        style={[styles.control, styles.option, { borderRadius: 10, borderColor: danger ? colors.danger : colors.line, opacity: disabled ? 0.5 : 1 }]}
+        style={[styles.control, styles.option, { borderRadius: 10, borderColor: danger ? colors.danger : colors.controlBorder, opacity: disabled ? 0.5 : 1 }]}
       >
         <Text style={[styles.controlText, { color: danger ? colors.danger : colors.accent }]}>{text}</Text>
       </Pressable>
@@ -510,7 +510,7 @@ export function AssistantPanel({
         placeholderTextColor={colors.muted}
         value={renameTitle}
         onChangeText={setRenameTitle}
-        style={[styles.input, { borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }, ink]}
+        style={[styles.input, { borderRadius: 10, borderColor: colors.controlBorder, backgroundColor: colors.surface }, ink]}
       />
       <View style={rowStyle}>
         {btn('保存', () => void renameConversation(), '保存对话名称')}
@@ -553,9 +553,9 @@ export function AssistantPanel({
             onAccessibilityTap={() => setOutlineIds((current) => checked
               ? current.filter((id) => id !== source.id)
               : [...current, source.id])}
-            style={[styles.checkRow, styles.control, { borderRadius: 10, borderWidth: 1, borderColor: checked ? colors.accent : colors.line }]}
+            style={[styles.checkRow, styles.control, { borderRadius: 10, borderWidth: 1, borderColor: checked ? colors.accent : colors.controlBorder }]}
           >
-            <View style={[styles.checkboxBox, { borderColor: colors.line, backgroundColor: checked ? colors.accent : colors.surface }]}>
+            <View style={[styles.checkboxBox, { borderColor: colors.controlBorder, backgroundColor: checked ? colors.accent : colors.surface }]}>
               {checked && <Text style={{ color: colors.surface, fontSize: 14 }}>✓</Text>}
             </View>
             <Text style={ink}>{source.title}</Text>
@@ -570,7 +570,7 @@ export function AssistantPanel({
         value={instruction}
         onChangeText={setInstruction}
         multiline
-        style={[styles.input, { minHeight: 72, textAlignVertical: 'top', borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }, ink]}
+        style={[styles.input, { minHeight: 72, textAlignVertical: 'top', borderRadius: 10, borderColor: colors.controlBorder, backgroundColor: colors.surface }, ink]}
       />
       <View style={rowStyle}>
         {btn(workspace && workspace.chapters.length > 0 ? '重新生成目录' : '生成目录', () => void generateOutline(), '生成学习目录', busy)}
@@ -596,7 +596,7 @@ export function AssistantPanel({
       </Text>
 
       {Boolean(notice) && (
-        <View style={[styles.banner, { borderRadius: 10, backgroundColor: colors.selected, borderColor: colors.line }]}>
+        <View style={[styles.banner, { borderRadius: 10, backgroundColor: colors.selected, borderColor: colors.controlBorder }]}>
           <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{notice}</Text>
         </View>
       )}
@@ -638,7 +638,7 @@ export function AssistantPanel({
               }}
               style={[styles.control, styles.option, {
                 borderRadius: 10,
-                borderColor: item.id === conversationId ? colors.accent : colors.line,
+                borderColor: item.id === conversationId ? colors.accent : colors.controlBorder,
                 backgroundColor: item.id === conversationId ? colors.selected : colors.surface,
               }]}
             >
@@ -677,7 +677,7 @@ export function AssistantPanel({
         value={input}
         onChangeText={(value) => updateInput(() => value)}
         multiline
-        style={[styles.input, { minHeight: 60, textAlignVertical: 'top', borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }, ink]}
+        style={[styles.input, { minHeight: 60, textAlignVertical: 'top', borderRadius: 10, borderColor: colors.controlBorder, backgroundColor: colors.surface }, ink]}
       />
       <View style={rowStyle}>
         {btn(busy ? '正在处理…' : '发送', () => void submit(), '发送', !canSend || !input.trim())}
@@ -710,7 +710,7 @@ export function AssistantPanel({
         width: 340,
         height: Math.max(420, Math.min(height - 160, 900)),
         borderWidth: 1,
-        borderColor: colors.line,
+        borderColor: colors.controlBorder,
         borderRadius: 12,
         backgroundColor: colors.surface,
         overflow: 'hidden',

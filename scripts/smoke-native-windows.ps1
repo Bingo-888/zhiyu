@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string] $Executable)
+param([Parameter(Mandatory)][string] $Executable)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -154,7 +154,7 @@ $previousSmoke = $env:ZHIYU_STORAGE_SMOKE
 $id = [guid]::NewGuid().ToString("N")
 $parent = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Zhiyu\smoke'))
 $root = Join-Path $parent $id
-$options = @('MD3', '深色', '减弱动效')
+$options = @('圆润', '深色', '减弱动效')
 $radio = [System.Windows.Automation.ControlType]::RadioButton
 $app = $null
 $null = New-Item -ItemType Directory -Path $root

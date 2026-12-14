@@ -1,97 +1,125 @@
 import { StyleSheet } from 'react-native';
+import {
+  colors as designColors,
+  layout,
+  motionTokens,
+  resolveDesignTokens,
+  space,
+  styleTokens,
+  typography,
+  type ColorScheme,
+  type ColorTokens,
+  type DesignMotion,
+  type DesignStyle,
+  type EffectiveMotion,
+  type ResolvedDesign,
+  type StyleTokens,
+} from '@zhiyu/design';
 
+/** Legacy-compatible palette shape consumed by existing native components. */
+export type NativePalette = ColorTokens & {
+  /** Old alias for inkSecondary. */
+  muted: string;
+  /** Old alias for accentSoft. */
+  selected: string;
+  /** Old alias for dangerSoft. */
+  dangerBg: string;
+  focus: string;
+};
+
+function nativePalette(scheme: ColorScheme): NativePalette {
+  const palette = designColors[scheme];
+  return {
+    ...palette,
+    muted: palette.inkSecondary,
+    selected: palette.accentSoft,
+    dangerBg: palette.dangerSoft,
+    focus: palette.accent,
+  };
+}
+
+const light = nativePalette('light');
+const dark = nativePalette('dark');
+
+/**
+ * The style key (`md3` / `winui`) still exists for compatibility; the 「屿线」
+ * palette is shared by both visual styles and only shape/density/motion differ.
+ */
 export const palettes = {
-  md3: {
-    light: {
-      canvas: '#f5fbf5',
-      nav: '#e9f1e8',
-      surface: '#ffffff',
-      ink: '#1b271e',
-      muted: '#47584b',
-      line: '#d6e2d7',
-      selected: '#c8ead0',
-      accent: '#285e39',
-      danger: '#ba1a1a',
-      dangerBg: '#ffdad6',
-    },
-    dark: {
-      canvas: '#101510',
-      nav: '#1e2920',
-      surface: '#1c231d',
-      ink: '#e0eadf',
-      muted: '#b7cbbb',
-      line: '#405044',
-      selected: '#284a32',
-      accent: '#9ad5aa',
-      danger: '#ffb4ab',
-      dangerBg: '#690005',
-    },
-  },
-  winui: {
-    light: {
-      canvas: '#f3f3f3',
-      nav: '#ededed',
-      surface: '#ffffff',
-      ink: '#202020',
-      muted: '#575757',
-      line: '#dddddd',
-      selected: '#e3effb',
-      accent: '#005fb8',
-      danger: '#c42b1c',
-      dangerBg: '#fde7e9',
-    },
-    dark: {
-      canvas: '#202020',
-      nav: '#292929',
-      surface: '#2d2d2d',
-      ink: '#fafafa',
-      muted: '#c9c9c9',
-      line: '#494949',
-      selected: '#203e4c',
-      accent: '#60cdff',
-      danger: '#ff8f85',
-      dangerBg: '#4a1e1c',
-    },
-  },
+  md3: { light, dark },
+  winui: { light, dark },
 } as const;
 
-export type ThemeColors = (typeof palettes)['md3']['light'] | (typeof palettes)['md3']['dark'] | (typeof palettes)['winui']['light'] | (typeof palettes)['winui']['dark'];
+export type ThemeColors = NativePalette;
+
+export function nativeColors(style: DesignStyle, scheme: ColorScheme): ThemeColors {
+  return palettes[style][scheme];
+}
+
+export function nativeDesign(style: DesignStyle, scheme: ColorScheme, motion: DesignMotion): ResolvedDesign {
+  return resolveDesignTokens(style, scheme, motion);
+}
+
+export function nativeMotion(style: DesignStyle, motion: DesignMotion): EffectiveMotion {
+  return motionTokens(style, motion);
+}
+
+export function styleShape(style: DesignStyle): StyleTokens {
+  return styleTokens[style];
+}
 
 export const nativeStyles = StyleSheet.create({
   fill: { flex: 1 },
   horizontal: { flexDirection: 'row' },
-  navigation: { padding: 12, gap: 4 },
-  rail: { width: 184, borderRightWidth: StyleSheet.hairlineWidth },
+  navigation: { padding: space.sm, gap: space.xxs },
+  rail: { width: layout.navigation.android.railWidth, borderRightWidth: StyleSheet.hairlineWidth },
   bar: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth },
   barItem: { flex: 1, alignItems: 'center' },
-  brand: { fontSize: 18, fontWeight: '600', margin: 12, marginBottom: 24 },
-  page: { padding: 20 },
-  widePage: { padding: 44 },
-  content: { width: '100%', maxWidth: 800, alignSelf: 'center', gap: 24 },
-  assistantLayout: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
+  brand: {
+    fontSize: typography.cardTitle.size,
+    lineHeight: typography.cardTitle.lineHeight,
+    fontWeight: '600',
+    margin: space.sm,
+    marginBottom: space.lg,
+  },
+  page: { padding: space.lg },
+  widePage: { padding: space.xxl },
+  content: { width: '100%', maxWidth: layout.contentMaxWidth, alignSelf: 'center', gap: space.xl },
+  assistantLayout: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   assistantMain: { flex: 1, minWidth: 0 },
-  pageHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 },
-  title: { fontSize: 32, fontWeight: '600' },
-  heading: { fontSize: 20, fontWeight: '600' },
-  surface: { borderWidth: StyleSheet.hairlineWidth, padding: 20 },
-  empty: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  hint: { fontSize: 13, textAlign: 'center' },
-  banner: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 14, paddingVertical: 10 },
-  list: { gap: 16 },
-  projectCard: { gap: 16 },
-  projectInfo: { gap: 6 },
-  settings: { gap: 24 },
-  field: { gap: 8 },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  control: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 },
-  controlText: { fontSize: 15 },
+  pageHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.sm },
+  title: {
+    fontSize: typography.pageTitle.size,
+    lineHeight: typography.pageTitle.lineHeight,
+    fontWeight: '600',
+  },
+  heading: {
+    fontSize: typography.section.size,
+    lineHeight: typography.section.lineHeight,
+    fontWeight: '600',
+  },
+  surface: { borderWidth: StyleSheet.hairlineWidth, padding: space.lg },
+  empty: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: space.xs },
+  hint: { fontSize: typography.label.size, lineHeight: typography.label.lineHeight, textAlign: 'center' },
+  banner: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.sm, paddingVertical: space.xs },
+  list: { gap: space.md },
+  projectCard: { gap: space.md },
+  projectInfo: { gap: space.xxs },
+  settings: { gap: space.lg },
+  field: { gap: space.xs },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  control: { minHeight: layout.navigation.androidMinTarget, justifyContent: 'center', paddingHorizontal: space.sm },
+  controlText: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+  },
   option: { borderWidth: 1 },
-  residueBox: { borderWidth: 1, padding: 16, gap: 8 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', padding: 20 },
+  residueBox: { borderWidth: 1, padding: space.md, gap: space.xs },
+  modalBackdrop: { flex: 1, backgroundColor: designColors.dark.scrim, padding: space.lg },
   modalScroll: { flexGrow: 1, justifyContent: 'center' },
-  modalCard: { width: '100%', maxWidth: 460, alignSelf: 'center', gap: 16 },
-  input: { minHeight: 44, borderWidth: 1, paddingHorizontal: 12, fontSize: 15 },
-  checkRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', paddingHorizontal: 0, gap: 10 },
+  modalCard: { width: '100%', maxWidth: 460, alignSelf: 'center', gap: space.md },
+  input: { minHeight: layout.navigation.androidMinTarget, borderWidth: 1, paddingHorizontal: space.sm, fontSize: typography.body.size },
+  checkRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', paddingHorizontal: 0, gap: space.xs },
   checkboxBox: { width: 20, height: 20, borderRadius: 4, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.xs },
 });

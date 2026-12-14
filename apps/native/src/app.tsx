@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   AccessibilityInfo,
-  Animated,
   Platform,
-  Pressable,
   ScrollView,
   StatusBar,
   Text,
@@ -11,11 +9,14 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import {
-  appearanceValue,
   defaultAppearance,
   readAppearance,
+  resolveAppearance,
+  serializeAppearance,
+  withAppearanceValue,
   type Appearance,
 } from '@zhiyu/appearance';
+import type { NavigationPlatform } from '@zhiyu/design';
 import {
   applyReaderPrefPatch,
   validateProjectTitle,
@@ -35,7 +36,10 @@ import { ProjectsSection, type ProjectDialogState } from './projects-section';
 import { SettingsSection } from './settings-section';
 import { getNativeStorage } from './storage';
 import { useSystemTheme } from './system-theme';
-import { nativeStyles as styles, palettes } from './theme';
+import { FeedbackPressable } from './feedback';
+import { NativeBrand, nativeNavigationLayout, NativeNavigation } from './navigation';
+import { nativeDesign, nativeStyles as styles, palettes } from './theme';
+import type { NativeReaderAppearance } from './reader-bridge';
 
 const defaults = defaultAppearance(Platform.OS === 'android' ? 'md3' : 'winui');
 const pages = ['项目', '设置'] as const;
@@ -65,15 +69,35 @@ export function App() {
   const [assistantDrafts, setAssistantDrafts] = useState<Record<string, string>>({});
   const [refreshToken, setRefreshToken] = useState(0);
 
-  const opacity = useRef(new Animated.Value(1)).current;
   const systemTheme = useSystemTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 600;
   const assistantSidebar = width >= 900;
-  const theme = appearance.theme === 'system' ? systemTheme : appearance.theme;
-  const colors = palettes[appearance.style][theme];
-  const md3 = appearance.style === 'md3';
-  const duration = appearance.motion === 'reduced' || systemReduced ? 0 : 140;
+  const platform: NavigationPlatform = Platform.OS === 'android' ? 'android' : Platform.OS === 'windows' ? 'windows' : 'web';
+  const navLayout = nativeNavigationLayout(platform, width);
+  const resolved = resolveAppearance(appearance, { colorScheme: systemTheme, reducedMotion: systemReduced });
+  const style = resolved.style;
+  const theme = resolved.theme;
+  const motion = resolved.motion;
+  const reducedMotion = resolved.reducedMotion;
+  const colors = palettes[style][theme];
+  const tokens = nativeDesign(style, theme, motion);
+  const duration = tokens.motion.durations.state;
+  const readerAppearance = useMemo<NativeReaderAppearance>(
+    () => ({ style, theme, reducedMotion }),
+    [style, theme, reducedMotion],
+  );
+
+  useEffect(() => {
+    try {
+      const raw = NativeAppearance.getAppearance();
+      const parsed = readAppearance(raw, defaults);
+      const serialized = serializeAppearance(parsed);
+      if (raw && raw !== serialized) NativeAppearance.setAppearance(serialized);
+    } catch {
+      // keep the in-memory defaults when the native preference store is unavailable
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -86,10 +110,6 @@ export function App() {
       subscription.remove();
     };
   }, []);
-
-  useEffect(() => {
-    if (!duration) opacity.setValue(1);
-  }, [duration, opacity]);
 
   const refreshData = useCallback(async (targetRepo: ProjectRepository) => {
     const [nextProjects, nextSummary, nextPrefs, nextAi] = await Promise.all([
@@ -167,26 +187,28 @@ export function App() {
         })
         .catch(() => {});
     }
-    if (duration) {
-      opacity.setValue(0.65);
-      Animated.timing(opacity, { toValue: 1, duration, useNativeDriver: true }).start();
-    }
   }
 
   function update(key: keyof Appearance, value: string) {
-    if (!appearanceValue(key, value)) return;
-    const next: Appearance = { ...appearance, [key]: value };
+    const next = withAppearanceValue(appearance, key, value);
+    if (next === appearance) return;
     setAppearance(next);
-    setSaveError(!NativeAppearance.setAppearance(JSON.stringify(next)));
-    if (Platform.OS === 'windows' && NativeZhiyuReader && reader) {
-      const nextTheme = next.theme === 'system' ? systemTheme : next.theme;
-      const nextReduced = next.motion === 'reduced' || systemReduced;
-      NativeZhiyuReader.postMessage(JSON.stringify({
-        type: 'appearance',
-        appearance: { style: next.style, theme: nextTheme, reducedMotion: nextReduced },
-      }));
+    try {
+      setSaveError(!NativeAppearance.setAppearance(serializeAppearance(next)));
+    } catch {
+      setSaveError(true);
     }
   }
+
+  // Effective appearance is pushed to an already-open independent Windows reader
+  // window; Android gets the same values through Reader's live appearance prop.
+  useEffect(() => {
+    if (Platform.OS !== 'windows' || !NativeZhiyuReader || !reader) return;
+    NativeZhiyuReader.postMessage(JSON.stringify({
+      type: 'appearance',
+      appearance: readerAppearance,
+    }));
+  }, [reader, readerAppearance]);
 
   async function updateReaderPreferences(patch: ReaderPrefPatch) {
     if (!repo) return;
@@ -282,57 +304,61 @@ export function App() {
     }
   }
 
-  const surface = { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: md3 ? 24 : 8 };
-  const controlRadius = { borderRadius: md3 ? 24 : 6 };
+  const surface = { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: tokens.radii.card, padding: tokens.density.cardPadding };
+  const controlRadius = { borderRadius: tokens.radii.control };
   const ink = { color: colors.ink };
-
-  const navigation = (
-    <View style={[
-      styles.navigation,
-      wide ? styles.rail : styles.bar,
-      { backgroundColor: colors.nav, borderColor: colors.line },
-    ]}>
-      {wide && <Text style={[styles.brand, ink]}>知屿</Text>}
-      {pages.map((name) => (
-        <Pressable
-          key={name}
-          accessibilityRole="tab"
-          accessibilityLabel={name}
-          accessibilityState={{ selected: name === page }}
-          onPress={() => navigate(name)}
-          onAccessibilityTap={() => navigate(name)}
-          style={[styles.control, controlRadius, !wide && styles.barItem, name === page && { backgroundColor: colors.selected }]}
-        >
-          <Text style={[styles.controlText, name === page ? { color: colors.accent, fontWeight: '600' } : ink]}>{name}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
+  const activeReader = reader && isValidElement(reader)
+    ? cloneElement(reader as ReactElement<{ appearance?: NativeReaderAppearance }>, { appearance: readerAppearance })
+    : reader;
+  const isBottom = navLayout.skeleton === 'bottom';
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.canvas }]}>
-      {Platform.OS === 'android' && <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} />}
+      {Platform.OS === 'android' && <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.canvas} />}
       <Insets>
-        <View style={[styles.fill, wide && styles.horizontal]}>
-          {wide && navigation}
+        <View style={[styles.fill, { flexDirection: 'column' }]}>
+          {isBottom && (
+            <NativeBrand
+              appearanceStyle={style}
+              motion={motion}
+              colors={colors}
+              variant="bar"
+              onPress={() => navigate('项目')}
+            />
+          )}
+          <View style={[styles.fill, !isBottom && styles.horizontal]}>
+            {!isBottom && (
+              <NativeNavigation
+                page={page}
+                onNavigate={navigate}
+                appearanceStyle={style}
+                motion={motion}
+                colors={colors}
+                width={width}
+                platform={platform}
+              />
+            )}
           <ScrollView style={styles.fill} contentContainerStyle={[styles.page, wide && styles.widePage]}>
-            <Animated.View style={[
+            <View style={[
               styles.content,
-              { opacity },
               page === '项目' && active && assistantOpen && assistantSidebar && { maxWidth: 1240 },
             ]}>
               <View style={styles.pageHeader}>
                 <Text accessibilityRole="header" style={[styles.title, ink]}>{page}</Text>
                 {page === '项目' && !active && repo && (
-                  <Pressable
+                  <FeedbackPressable
+                    feedbackStyle={style}
+                    motion={motion}
+                    rippleColor={colors.ripple}
                     accessibilityRole="button"
                     accessibilityLabel="新建项目"
                     onPress={openCreateDialog}
                     onAccessibilityTap={openCreateDialog}
                     style={[styles.control, controlRadius, { backgroundColor: colors.accent }]}
+                    contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
                   >
-                    <Text style={[styles.controlText, { color: theme === 'dark' ? '#101510' : '#ffffff', fontWeight: '600' }]}>新建项目</Text>
-                  </Pressable>
+                    <Text style={[styles.controlText, { color: colors.onAccent, fontWeight: '600' }]}>新建项目</Text>
+                  </FeedbackPressable>
                 )}
               </View>
 
@@ -355,11 +381,7 @@ export function App() {
                         project={active}
                         repo={repo}
                         colors={colors}
-                        appearance={{
-                          style: appearance.style,
-                          theme,
-                          reducedMotion: appearance.motion === 'reduced' || systemReduced,
-                        }}
+                        appearance={readerAppearance}
                         readerPreferences={readerPreferences}
                         onPreferencesSynced={setReaderPreferences}
                         showReader={showReader}
@@ -412,7 +434,9 @@ export function App() {
                   repo={repo}
                   aiSettings={aiSettings}
                   readerPreferences={readerPreferences}
-                  reducedMotion={appearance.motion === 'reduced' || systemReduced}
+                  reducedMotion={reducedMotion}
+                  effectiveTheme={theme}
+                  effectiveMotion={motion}
                   storageSummary={storageSummary}
                   storageMessage={storageMessage}
                   storageError={storageError}
@@ -432,12 +456,23 @@ export function App() {
                   onConfirmCleanup={() => void handleCleanupOrphans()}
                 />
               )}
-            </Animated.View>
+            </View>
           </ScrollView>
-          {!wide && navigation}
+            {isBottom && (
+              <NativeNavigation
+                page={page}
+                onNavigate={navigate}
+                appearanceStyle={style}
+                motion={motion}
+                colors={colors}
+                width={width}
+                platform={platform}
+              />
+            )}
+          </View>
         </View>
       </Insets>
-      {reader}
+      {activeReader}
       {page === '项目' && active && repo && assistantOpen && !assistantSidebar && (
          <AssistantPanel
            key={active.id}

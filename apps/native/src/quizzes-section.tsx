@@ -33,7 +33,7 @@ const row = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const;
 const stack = { gap: 12 };
 
 function panel(colors: ThemeColors) {
-  return { padding: 12, gap: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface };
+  return { padding: 12, gap: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.controlBorder, backgroundColor: colors.surface };
 }
 
 function heading(colors: ThemeColors) {
@@ -63,7 +63,7 @@ function QuizButton({ children, colors, onPress, label, disabled = false, active
         padding: 11,
         minHeight: 44,
         borderRadius: 10,
-        borderColor: danger ? colors.danger : active ? colors.accent : colors.line,
+        borderColor: danger ? colors.danger : active ? colors.accent : colors.controlBorder,
         borderWidth: 1,
         backgroundColor: active ? colors.selected : colors.surface,
         opacity: disabled ? 0.5 : 1,
