@@ -27,6 +27,9 @@ importers:
       '@capacitor/share':
         specifier: ^6.0.3
         version: 6.0.4(@capacitor/core@6.2.4)
+      '@zhiyu/design':
+        specifier: workspace:*
+        version: link:packages/design
       '@zip.js/zip.js':
         specifier: ^2.8.0
         version: 2.25.1
