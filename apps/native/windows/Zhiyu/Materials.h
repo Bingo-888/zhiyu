@@ -135,15 +135,20 @@ inline winrt::fire_and_forget perform(
       std::filesystem::copy_file(staged, source, std::filesystem::copy_options::overwrite_existing);
       meta.Insert(L"filename", JsonValue::CreateStringValue(winrt::to_hstring(filename)));
       meta.Insert(L"size", JsonValue::CreateNumberValue(static_cast<double>(std::filesystem::file_size(source))));
-    } else if (op == "saveAnki") {
+    } else if (op == "saveAnki" || op == "saveFile") {
       auto dialog = winrt::create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);
       const auto suggested = winrt::to_hstring(argument.empty() ? "zhiyu-export.apkg" : argument);
-      const bool isApkg = argument.size() >= 5 && argument.compare(argument.size() - 5, 5, ".apkg") == 0;
+      const bool isApkg = op == "saveAnki"
+          && argument.size() >= 5
+          && argument.compare(argument.size() - 5, 5, ".apkg") == 0;
+      const bool isAnkiText = op == "saveAnki" && !isApkg;
       COMDLG_FILTERSPEC filter = isApkg
           ? COMDLG_FILTERSPEC{L"Anki 牌组包 (*.apkg)", L"*.apkg"}
-          : COMDLG_FILTERSPEC{L"Anki 制表符文本 (*.tsv)", L"*.tsv"};
+          : isAnkiText
+              ? COMDLG_FILTERSPEC{L"Anki 制表符文本 (*.tsv)", L"*.tsv"}
+              : COMDLG_FILTERSPEC{L"文本文件 (*.txt)", L"*.txt"};
       winrt::check_hresult(dialog->SetFileTypes(1, &filter));
-      winrt::check_hresult(dialog->SetDefaultExtension(isApkg ? L"apkg" : L"tsv"));
+      winrt::check_hresult(dialog->SetDefaultExtension(isApkg ? L"apkg" : isAnkiText ? L"tsv" : L"txt"));
       winrt::check_hresult(dialog->SetFileName(suggested.c_str()));
       const auto status = dialog->Show(owner);
       if (status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {

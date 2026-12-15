@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   appearanceBootstrapScript,
+  appearanceEffectiveOutcome,
+  appearanceMotionSummary,
   appearanceOptions,
   appearanceStorageKey,
+  appearanceThemeSummary,
   appearanceValue,
   appearanceVersion,
   defaultAppearance,
@@ -56,6 +59,21 @@ test('有效主题：显式覆盖与跟随系统', () => {
   assert.equal(resolveTheme('system', 'light'), 'light');
   assert.equal(resolveTheme('light', 'dark'), 'light');
   assert.equal(resolveTheme('dark', 'light'), 'dark');
+});
+
+test('外观选择摘要明确区分当前选择与真实生效结果', () => {
+  assert.equal(appearanceThemeSummary('system', 'dark'), '跟随系统 · 当前深色');
+  assert.equal(appearanceThemeSummary('light', 'light'), '浅色');
+  assert.equal(appearanceThemeSummary('dark', 'dark'), '深色');
+  assert.equal(appearanceMotionSummary('auto', 'reduced'), '跟随系统 · 当前减弱动效');
+  assert.equal(appearanceMotionSummary('auto', 'standard'), '跟随系统 · 当前标准动效');
+  assert.equal(appearanceMotionSummary('standard', 'standard'), '标准动效');
+  assert.equal(appearanceMotionSummary('reduced', 'reduced'), '减弱动效');
+  const effective = resolveAppearance(
+    { style: 'md3', theme: 'system', motion: 'auto' },
+    { colorScheme: 'dark', reducedMotion: true },
+  );
+  assert.equal(appearanceEffectiveOutcome(effective), '圆润 · 深色 · 减弱动效');
 });
 
 test('resolveAppearance 输出风格、有效主题、有效动效与原始选择', () => {

@@ -20,6 +20,7 @@
     "dev": "vite --host 127.0.0.1",
     "test": "pnpm --filter @zhiyu/design build && pnpm --filter @zhiyu/appearance build && pnpm --filter @zhiyu/storage build && node --test tests/*.test.js packages/storage/tests/*.test.ts packages/design/tests/*.test.ts packages/appearance/tests/*.test.ts apps/native/tests/*.test.ts apps/web/tests/*.test.ts",
     "test:web:foundation": "node apps/web/scripts/foundation-smoke.mjs",
+    "test:web:settings": "node apps/web/scripts/settings-smoke.mjs",
     "test:web:projects": "node apps/web/scripts/projects-smoke.mjs",
     "test:web:workspace": "node apps/web/scripts/workspace-smoke.mjs",
     "test:web:outline": "node apps/web/scripts/outline-smoke.mjs",

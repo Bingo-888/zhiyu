@@ -221,3 +221,37 @@ export function AssistantIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+/** 外观：调色板与三枚色点。 */
+export function PaletteIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.2a2.1 2.1 0 0 0 1.5-3.6 1.3 1.3 0 0 1 .9-2.2H18a2.5 2.5 0 0 0 2.5-2.5A8.6 8.6 0 0 0 12 3.5Z" />
+      <circle cx="7.8" cy="10.2" r="1" fill="currentColor" stroke="none" />
+      <circle cx="11.3" cy="7.3" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15.2" cy="8.7" r="1" fill="currentColor" stroke="none" />
+    </IconBase>
+  );
+}
+
+/** 本地存储：叠放的存储层与容量线。 */
+export function StorageIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <ellipse cx="12" cy="6.5" rx="7.5" ry="3" />
+      <path d="M4.5 6.5v5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-5" />
+      <path d="M4.5 11.5v5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-5" />
+    </IconBase>
+  );
+}
+
+/** 关于与许可：信息圆环。 */
+export function InfoIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 10.8v5.1" />
+      <path d="M12 7.8h.01" />
+    </IconBase>
+  );
+}

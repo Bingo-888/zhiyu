@@ -602,7 +602,7 @@ export function AssistantPanel({
       if (alive.current) setSettings(currentSettings);
       const activeProvider = activeAiProvider(currentSettings);
       if (!activeProvider) {
-        failure = '尚未配置可用的 AI 模型接口，请先到「设置 → AI 模型」添加并设为当前。';
+        failure = '尚未配置可用的模型接口，请先到「设置 → 模型接口」添加并设为当前。';
         failed = true;
         setError(failure);
         return { started, clean, failed, error: failure };
@@ -1623,7 +1623,7 @@ export function AssistantPanel({
             >
               <Text style={ink}>模型未配置</Text>
               <Text style={muted}>
-                请先到「设置 → AI 模型」添加并设为当前接口。输入内容会保留。
+                请先到「设置 → 模型接口」添加并设为当前接口。输入内容会保留。
               </Text>
             </View>
           )}

@@ -156,13 +156,20 @@ async function main() {
 
     // 1. 设置页：多厂商入口、连通性测试、代理/直连切换与代理 SSRF 拒绝
     await page.getByRole('link', { name: '设置', exact: true }).click();
-    await heading('AI 模型').waitFor();
-    await page.getByLabel('接口名称').fill('Mock 模型');
-    await page.getByLabel('厂商类型').selectOption('openai');
-    await page.getByLabel('基础地址').fill(`${mockUrl}/v1`);
-    await page.getByLabel('模型名称').fill('mock-model');
-    await page.getByLabel('API 密钥').fill('test-key');
+    await page.getByRole('navigation', { name: '设置分类' })
+      .getByRole('button', { name: '模型接口', exact: true }).click();
+    await page.waitForURL(/\/settings\/models$/);
+    await heading('模型接口').waitFor();
     await button('添加接口').click();
+    const addProviderDialog = page.getByRole('dialog', { name: '添加模型接口' });
+    await addProviderDialog.waitFor();
+    await addProviderDialog.getByLabel('接口名称').fill('Mock 模型');
+    await addProviderDialog.getByLabel('厂商类型').selectOption('openai');
+    await addProviderDialog.getByLabel('基础地址').fill(`${mockUrl}/v1`);
+    await addProviderDialog.getByLabel('模型名称').fill('mock-model');
+    await addProviderDialog.getByLabel('API 密钥').fill('test-key');
+    await addProviderDialog.getByRole('button', { name: '添加接口', exact: true }).click();
+    await addProviderDialog.waitFor({ state: 'hidden' });
     await page.getByText('模型接口已添加', { exact: true }).waitFor();
 
     mock.push('OK');
@@ -190,8 +197,8 @@ async function main() {
     assert.equal(ssrf.body.code, 'INSECURE_TARGET');
 
     await page.reload();
-    await heading('AI 模型').waitFor();
-    await page.getByText('Mock 模型', { exact: false }).waitFor();
+    await heading('模型接口').waitFor();
+    await page.getByRole('listitem', { name: '模型接口「Mock 模型」' }).waitFor();
     await page.getByRole('link', { name: '项目', exact: true }).click();
 
     // 2. 项目与资料：普通 PDF、超长 PDF、电子书

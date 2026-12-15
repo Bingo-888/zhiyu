@@ -130,13 +130,27 @@ function Assert-HitTarget($Control) {
     }
 }
 
+function Select-SettingsCategory($Process, $Name) {
+    $window = Get-MainWindow $Process
+    $backCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, '返回设置分类'),
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button))
+    $back = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $backCondition)
+    if ($null -ne $back) {
+        Invoke-Control $back
+    }
+    Invoke-Control (Wait-Control $Process $Name ([System.Windows.Automation.ControlType]::Button))
+}
+
 function Open-Settings($Process, $ExpectedProject) {
     $null = Wait-Control $Process '新建项目' ([System.Windows.Automation.ControlType]::Button)
     $null = Wait-Control $Process $ExpectedProject
     Invoke-Control (Wait-Control $Process '设置' ([System.Windows.Automation.ControlType]::TabItem))
-    $null = Wait-Control $Process '外观'
-    $null = Wait-Control $Process '阅读偏好'
-    $null = Wait-Control $Process '本地存储'
+    Select-SettingsCategory $Process '外观'
+    $null = Wait-Control $Process '当前生效结果'
 }
 
 function Set-ProjectName($Process, $Title, $Action) {
@@ -217,17 +231,20 @@ try {
     Assert-HitTarget (Wait-Control $app '重命名 线性代数')
     Assert-HitTarget (Wait-Control $app '删除 线性代数')
     Open-Settings $app '线性代数'
+    Select-SettingsCategory $app '本地存储'
     Invoke-Control (Wait-Control $app '清理残留')
     Invoke-Control (Wait-Control $app '清理')
     $null = Wait-Control $app '已清理 2 项残留数据'
     if ((Test-Path "$root\sources\orphan") -or (Test-Path "$root\covers\orphan")) {
         throw '资料或封面残留未删除'
     }
+    Select-SettingsCategory $app '外观'
     foreach ($name in $options) {
         Invoke-Control (Wait-Control $app $name $radio)
         Start-Sleep -Milliseconds 300
         Assert-Checked (Wait-Control $app $name $radio)
     }
+    Select-SettingsCategory $app '阅读偏好'
     Invoke-Control (Wait-Control $app '黑体' $radio)
     Start-Sleep -Milliseconds 300
     Assert-Checked (Wait-Control $app '黑体' $radio)
@@ -377,6 +394,7 @@ try {
     Invoke-Control (Wait-Control $app '确认删除')
     Open-Settings $app '暂无项目'
     foreach ($name in $options) { Assert-Checked (Wait-Control $app $name $radio) }
+    Select-SettingsCategory $app '阅读偏好'
     Assert-Checked (Wait-Control $app '黑体' $radio)
 } catch {
     Write-Host "[smoke-error] $($_.Exception.Message)"

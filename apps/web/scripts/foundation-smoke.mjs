@@ -24,8 +24,8 @@ const readRoot = (page) => page.evaluate(() => {
   };
 });
 const openSettings = async (page) => {
-  await page.goto(`${origin}/settings`);
-  await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+  await page.goto(`${origin}/settings/appearance`);
+  await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
   await group(page, '动效').getByRole('radio', { name: '跟随系统', exact: true }).waitFor({ state: 'visible' });
   await page.locator('input:enabled:checked').first().waitFor();
 };

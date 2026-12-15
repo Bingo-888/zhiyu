@@ -35,6 +35,7 @@ import {
 } from '@zhiyu/storage';
 import NativeAppearance from '../specs/NativeZhiyuAppearance';
 import NativeZhiyuReader from '../specs/NativeZhiyuReader';
+import nativePackage from '../package.json';
 import { Insets } from './insets';
 import { AssistantPanel } from './assistant-panel';
 import { Center } from './workspace';
@@ -78,6 +79,7 @@ export function App() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const auxRequestRef = useRef(0);
   const dialogReturnFocusRef = useRef<View | null>(null);
   const dialogOpenRef = useRef(false);
   const createButtonRef = useRef<View | null>(null);
@@ -141,11 +143,13 @@ export function App() {
   }, []);
 
   const refreshAux = useCallback(async (targetRepo: ProjectRepository) => {
+    const request = ++auxRequestRef.current;
     const [nextSummary, nextPrefs, nextAi] = await Promise.all([
       targetRepo.getStorageSummary(),
       targetRepo.getReaderPreferences(),
       targetRepo.getAiSettings(),
     ]);
+    if (!mountedRef.current || request !== auxRequestRef.current) return;
     setStorageSummary(nextSummary);
     setReaderPreferences(nextPrefs);
     setAiSettings(nextAi);
@@ -278,14 +282,10 @@ export function App() {
   }, [reader, readerAppearance]);
 
   async function updateReaderPreferences(patch: ReaderPrefPatch) {
-    if (!repo) return;
-    try {
-      const saved = await applyReaderPrefPatch(repo, patch);
-      setReaderPreferences(saved);
-      setStorageError('');
-    } catch (error) {
-      setStorageError(error instanceof Error ? error.message : '保存阅读偏好失败');
-    }
+    if (!repo) throw new Error('本地存储尚未就绪');
+    const saved = await applyReaderPrefPatch(repo, patch);
+    if (mountedRef.current) setReaderPreferences(saved);
+    return saved;
   }
 
   function openCreateDialog(trigger: View | null) {
@@ -411,16 +411,27 @@ export function App() {
     }
   }
 
-  async function handleCleanupOrphans() {
-    if (!repo || busy) return;
+  async function handleCleanupOrphans(): Promise<{ ok: boolean; error?: string }> {
+    if (!repo) return { ok: false, error: '本地存储尚未就绪' };
+    if (busy) return { ok: false, error: '正在处理其他操作' };
     setBusy(true);
+    setStorageError('');
+    setStorageMessage('');
     try {
       const result = await repo.cleanupOrphans();
-      await Promise.all([refreshAux(repo), loadProjectOverviews(repo, 'refresh')]);
       setCleanupDialogOpen(false);
       setStorageMessage(`已清理 ${result.orphans.total} 项残留数据`);
+      try {
+        await refreshAux(repo);
+      } catch (error) {
+        setStorageError(error instanceof Error ? error.message : '清理后刷新统计失败');
+      }
+      void loadProjectOverviews(repo, 'refresh');
+      return { ok: true };
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : '清理残留数据失败');
+      const message = error instanceof Error ? error.message : '清理残留数据失败';
+      setStorageError(message);
+      return { ok: false, error: message };
     } finally {
       setBusy(false);
     }
@@ -581,9 +592,11 @@ export function App() {
                   appearance={appearance}
                   saveError={saveError}
                   repo={repo}
+                  windowWidth={width}
+                  windowHeight={height}
+                  version={nativePackage.version}
                   aiSettings={aiSettings}
                   readerPreferences={readerPreferences}
-                  reducedMotion={reducedMotion}
                   effectiveTheme={theme}
                   effectiveMotion={motion}
                   storageSummary={storageSummary}
@@ -591,18 +604,20 @@ export function App() {
                   storageError={storageError}
                   cleanupDialogOpen={cleanupDialogOpen}
                   busy={busy}
-                  duration={duration}
                   colors={colors}
                   surface={surface}
                   controlRadius={controlRadius}
                   onUpdateAppearance={update}
-                  onUpdateReaderPreferences={(patch) => void updateReaderPreferences(patch)}
+                  onUpdateReaderPreferences={updateReaderPreferences}
+                  onReaderPreferencesLoaded={setReaderPreferences}
                   onAiSettingsSaved={setAiSettings}
-                  onRefreshStorage={() => {
-                    if (repo) void refreshAux(repo);
+                  onRefreshStorage={async () => {
+                    if (repo) await refreshAux(repo);
                   }}
                   onSetCleanupDialogOpen={setCleanupDialogOpen}
-                  onConfirmCleanup={() => void handleCleanupOrphans()}
+                  onConfirmCleanup={handleCleanupOrphans}
+                  readScrollY={() => workspaceScrollY.current}
+                  restoreScrollY={restoreWorkspaceScroll}
                 />
               )}
             </View>

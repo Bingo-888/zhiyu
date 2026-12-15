@@ -1,4 +1,4 @@
-import { fromByteArray, toByteArray } from 'base64-js';
+import { toByteArray } from 'base64-js';
 import { strFromU8, strToU8 } from 'fflate';
 import {
   exportApkgToDb,
@@ -11,6 +11,7 @@ import {
   type GenericFlashcard,
   type SqlDatabase,
 } from '@zhiyu/storage';
+import { writeNativeTempBytes } from './native-files';
 import { material } from './storage';
 
 const CHUNK_BYTES = 2 * 1024 * 1024;
@@ -33,20 +34,6 @@ async function readTempBytes(tempId: string, size: number): Promise<Uint8Array> 
   return out;
 }
 
-async function writeTempBytes(tempId: string, bytes: Uint8Array): Promise<void> {
-  if (bytes.length === 0) {
-    await material('writeTemp', tempId, '');
-    return;
-  }
-  let offset = 0;
-  while (offset < bytes.length) {
-    const slice = bytes.subarray(offset, Math.min(bytes.length, offset + CHUNK_BYTES));
-    const b64 = fromByteArray(slice);
-    await material('writeTemp', tempId, offset === 0 ? b64 : `append:${b64}`);
-    offset += slice.length;
-  }
-}
-
 export { ankiExportFilename } from '@zhiyu/storage';
 
 export async function pickAndReadNativeAnki(
@@ -61,7 +48,7 @@ export async function pickAndReadNativeAnki(
     const bytes = await readTempBytes(fileTempId, Number(size));
     if (/\.apkg$/i.test(filename)) {
       const collection = unpackApkg(bytes);
-      await writeTempBytes(dbTempId, collection);
+    await writeNativeTempBytes(dbTempId, collection);
       const db = await openTempDb(dbTempId);
       try {
         const cards = await importApkgFromDb(db, new Date());
@@ -102,9 +89,9 @@ export async function exportNativeAnki(
       }
       const size = Number(await material('tempSize', dbTempId, '')) || 0;
       const dbBytes = await readTempBytes(dbTempId, size);
-      await writeTempBytes(outTempId, packApkg(dbBytes));
+    await writeNativeTempBytes(outTempId, packApkg(dbBytes));
     } else {
-      await writeTempBytes(outTempId, strToU8(writeAnkiText(cards)));
+    await writeNativeTempBytes(outTempId, strToU8(writeAnkiText(cards)));
     }
     const saved = await material('saveAnki', outTempId, filename);
     return saved === 'saved';

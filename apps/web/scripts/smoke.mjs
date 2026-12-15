@@ -64,7 +64,11 @@ try {
 
   // 5. 设置页：外观回归 + 本地存储汇总与孤儿清理
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('navigation', { name: '设置分类' }).waitFor();
   await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
+  await page.getByRole('navigation', { name: '设置分类' })
+    .getByRole('button', { name: '本地存储', exact: true }).click();
+  await page.waitForURL(/\/settings\/storage$/);
   await page.getByRole('heading', { name: '本地存储', exact: true }).waitFor();
   await page.getByText('1 个项目 · 0 个章节 · 0 个任务点', { exact: true }).waitFor();
   await page.getByText('没有发现已删除项目遗留的数据。', { exact: true }).waitFor();
@@ -103,6 +107,9 @@ try {
   });
   assert.equal(orphanExists, false);
 
+  await page.getByRole('navigation', { name: '设置分类' })
+    .getByRole('button', { name: '外观', exact: true }).click();
+  await page.waitForURL(/\/settings\/appearance$/);
   await page.getByRole('group', { name: '界面风格', exact: true }).getByRole('radio', { name: '圆润', exact: true }).check();
   await page.getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: '浅色', exact: true }).check();
   await page.getByRole('group', { name: '动效', exact: true }).getByRole('radio', { name: '减弱动效', exact: true }).check();
@@ -120,6 +127,7 @@ try {
   assert.deepEqual(await appearance(page), { style: 'md3', colorScheme: 'light', motion: 'reduced' });
   await page.unrouteAll();
   await page.reload();
+  await page.locator('.settings-center[data-has-category="true"]').waitFor();
   for (const name of ['圆润', '浅色', '减弱动效']) {
     await page.locator('input:enabled:checked').and(page.getByRole('radio', { name, exact: true })).waitFor();
   }

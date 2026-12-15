@@ -126,6 +126,35 @@ export const effectiveThemeLabels: Record<EffectiveTheme, string> = {
   dark: '深色',
 };
 
+/** 当前选择的主题与真实生效主题。 */
+export function appearanceThemeSummary(
+  preference: Appearance['theme'],
+  effectiveTheme: EffectiveTheme,
+): string {
+  return preference === 'system'
+    ? `跟随系统 · 当前${effectiveThemeLabels[effectiveTheme]}`
+    : effectiveThemeLabels[preference];
+}
+
+/** 当前选择的动效策略与经过系统/显式选择解析后的真实结果。 */
+export function appearanceMotionSummary(
+  preference: Appearance['motion'],
+  effectiveMotion: EffectiveMotion,
+): string {
+  return preference === 'auto'
+    ? `跟随系统 · 当前${effectiveMotionLabels[effectiveMotion]}`
+    : effectiveMotionLabels[preference];
+}
+
+/** 整个应用此刻实际呈现的风格、明暗与动效。 */
+export function appearanceEffectiveOutcome(effective: EffectiveAppearance): string {
+  return [
+    appearanceOptions.style.values[effective.style],
+    effectiveThemeLabels[effective.theme],
+    effectiveMotionLabels[effective.motion],
+  ].join(' · ');
+}
+
 export type BootstrapOptions = {
   readonly defaults?: Appearance;
   readonly storageKey?: string;

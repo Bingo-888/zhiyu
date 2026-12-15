@@ -49,7 +49,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
   init {
     context.addActivityEventListener(object : com.facebook.react.bridge.BaseActivityEventListener() {
       override fun onActivityResult(activity: android.app.Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        if (requestCode !in 4501..4503) return
+        if (requestCode !in 4501..4504) return
         val pending = selection ?: return
         if (pending.requestCode != requestCode) return
         selection = null
@@ -112,7 +112,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
         worker.execute {
           try {
             val resolver = context.contentResolver
-            if (requestCode == 4503) {
+            if (requestCode == 4503 || requestCode == 4504) {
               requireNotNull(resolver.openOutputStream(uri)).use { output ->
                 file.inputStream().use { input -> input.copyTo(output) }
               }
@@ -144,7 +144,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
     val source = File(File(filesRoot(), SOURCES_DIR).apply { mkdirs() }, id)
     val cover = File(File(filesRoot(), COVERS_DIR).apply { mkdirs() }, id)
     val temp = File(ankiTempDir(), id)
-    if (op == "pick" || op == "pickAnki" || op == "pickTemp" || op == "saveAnki") {
+    if (op == "pick" || op == "pickAnki" || op == "pickTemp" || op == "saveAnki" || op == "saveFile") {
       reactApplicationContext.runOnUiQueueThread {
         if (selection != null) {
           promise.reject("BUSY", "正在处理文件选择")
@@ -154,6 +154,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
           val reqCode = when (op) {
             "pickAnki", "pickTemp" -> 4502
             "saveAnki" -> 4503
+            "saveFile" -> 4504
             else -> 4501
           }
           val multiple = op == "pick" && argument == "multiple"
@@ -164,12 +165,21 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
             multiple,
             if (multiple) id else "",
           )
-          val intent = if (op == "saveAnki") {
-            val isApkg = argument.endsWith(".apkg", ignoreCase = true)
+          val intent = if (op == "saveAnki" || op == "saveFile") {
+            val isApkg = op == "saveAnki" && argument.endsWith(".apkg", ignoreCase = true)
             android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
               .addCategory(android.content.Intent.CATEGORY_OPENABLE)
-              .setType(if (isApkg) "application/zip" else "text/tab-separated-values")
-              .putExtra(android.content.Intent.EXTRA_TITLE, argument.ifEmpty { "zhiyu-export.apkg" })
+              .setType(
+                when {
+                  op == "saveFile" -> "text/plain"
+                  isApkg -> "application/zip"
+                  else -> "text/tab-separated-values"
+                }
+              )
+              .putExtra(
+                android.content.Intent.EXTRA_TITLE,
+                argument.ifEmpty { if (op == "saveFile") "zhiyu-export.txt" else "zhiyu-export.apkg" }
+              )
           } else {
             android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
               .addCategory(android.content.Intent.CATEGORY_OPENABLE)

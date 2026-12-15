@@ -6,6 +6,7 @@ import { Navigation } from './navigation';
 import { AppProviders } from './providers';
 import './shell.css';
 import './workspace.css';
+import './settings/settings.css';
 
 export const metadata: Metadata = { title: { default: '知屿', template: '%s · 知屿' } };
 

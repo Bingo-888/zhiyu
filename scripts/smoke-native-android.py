@@ -365,19 +365,22 @@ try:
     # 4. 设置页：外观持久化与本地存储统计
     tap_expect('设置', '外观')
     find('外观')
+    tap('外观')
+    find('界面风格')
     for option in ('紧凑', '深色', '减弱动效'):
         tap(option)
         find(option, checked=True)
 
-    find_with_scroll('本地存储')
-    find_with_scroll('资料与封面：0 份资料 · 0 张封面 · 0 B')
-    find_with_scroll('学习记录：1 个项目 · 0 个章节 · 0 个任务点')
+    tap('返回设置分类')
+    tap('本地存储')
+    find_with_scroll('空间分解')
+    find_with_scroll('1 个项目 · 0 个章节 · 0 个任务点')
     find_with_scroll('没有发现已删除项目遗留的数据。')
 
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     tap_expect('设置', '外观')
-    find('外观')
+    tap('外观')
     for option in ('紧凑', '深色', '减弱动效'):
         find(option, checked=True)
     # 紧凑风格下同一表单改为居中对话框（输入框回到屏幕中部上方）。

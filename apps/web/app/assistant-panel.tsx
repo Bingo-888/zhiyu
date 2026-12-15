@@ -531,7 +531,7 @@ export function AssistantPanel({
       const settings = await repository.getAiSettings();
       const provider = rememberSettings(settings);
       if (!provider) {
-        failure = '尚未配置模型接口，请先到「设置 → AI 模型」添加并设为当前接口。';
+        failure = '尚未配置模型接口，请先到「设置 → 模型接口」添加并设为当前接口。';
         failed = true;
         setError(failure);
         return { started, clean, failed, error: failure };
@@ -1029,7 +1029,7 @@ export function AssistantPanel({
                       <p className="assistant-error-title">模型未配置</p>
                       <p>
                         尚未配置模型接口，请先到
-                        <Link href="/settings">「设置 → AI 模型」</Link>
+                        <Link href="/settings/models">「设置 → 模型接口」</Link>
                         添加并设为当前接口。输入内容会保留。
                       </p>
                     </div>

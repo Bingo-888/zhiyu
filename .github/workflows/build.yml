@@ -36,6 +36,7 @@ jobs:
           curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ -o /dev/null
           node apps/web/scripts/smoke.mjs
           node apps/web/scripts/foundation-smoke.mjs
+          node apps/web/scripts/settings-smoke.mjs
           node apps/web/scripts/projects-smoke.mjs
           node apps/web/scripts/workspace-smoke.mjs
           node apps/web/scripts/outline-smoke.mjs
