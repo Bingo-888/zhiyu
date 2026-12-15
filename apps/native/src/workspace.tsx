@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -79,6 +79,7 @@ export function Center({
   back,
   showReader,
   assistantOpen,
+  assistantReturnRef,
   onToggleAssistant,
   onAssistantExcerpt,
   onProjectChanged,
@@ -98,6 +99,7 @@ export function Center({
   back: () => void;
   showReader: (reader?: React.ReactElement) => void;
   assistantOpen: boolean;
+  assistantReturnRef: RefObject<View | null>;
   onToggleAssistant: () => void;
   onAssistantExcerpt: (projectId: string, draft: string) => void;
   onProjectChanged: (project: Project) => void;
@@ -762,9 +764,11 @@ export function Center({
         </View>
         <View style={row}>
           <AppButton
+            ref={assistantReturnRef}
             label="AI 助手"
             variant="text"
             accessibilityLabel="AI 助手"
+            expanded={assistantOpen}
             onPress={onToggleAssistant}
             appearanceStyle={appearanceStyle}
             motion={motion}

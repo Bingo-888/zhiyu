@@ -266,12 +266,21 @@ try {
   await page.getByRole('checkbox', { name: /^第 1 题A：/ }).check();
   await button('提交答案').click();
   await page.getByRole('alert').getByText('还有 2 道题未作答', { exact: true }).waitFor();
+  const focusedInvalidQuestion = await page
+    .waitForFunction(
+      () =>
+        document.activeElement?.getAttribute('data-invalid') === 'true' &&
+        document.activeElement?.classList.contains('quiz-question-card'),
+      null,
+      { timeout: 5000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
   assert.equal(await page.locator('.quiz-question-card[data-invalid=true]').count(), 2);
   assert.equal(
-    await page.evaluate(() =>
-      document.activeElement?.getAttribute('data-invalid') === 'true' &&
-      document.activeElement?.classList.contains('quiz-question-card'),
-    ),
+    focusedInvalidQuestion,
     true,
     '提交漏题后应聚焦第一道未作答题',
   );
@@ -475,8 +484,22 @@ try {
   await button('提交答案').click();
   await page.getByText('还有 3 道题未作答', { exact: true }).waitFor();
   assert.equal(await page.locator('.quiz-question-card[data-invalid=true]').count(), 3);
-  await page.waitForFunction(
-    () => document.activeElement?.classList.contains('quiz-question-card') === true,
+  const reducedFocusedInvalidQuestion = await page
+    .waitForFunction(
+      () =>
+        document.activeElement?.getAttribute('data-invalid') === 'true' &&
+        document.activeElement?.classList.contains('quiz-question-card'),
+      null,
+      { timeout: 5000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  assert.equal(
+    reducedFocusedInvalidQuestion,
+    true,
+    '减弱动效下提交漏题后应聚焦第一道未作答题',
   );
   assert.equal(
     await page.locator('.quiz-question-card[data-invalid=true]').first().evaluate((node) => ({

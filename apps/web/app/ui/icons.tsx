@@ -211,3 +211,13 @@ export function HomeIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+/** AI 助手：对话气泡内的协作星点。 */
+export function AssistantIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6A2.5 2.5 0 0 1 16.5 15H11l-4.2 3.2c-.5.4-1.3 0-1.3-.7V15A2.5 2.5 0 0 1 5 12.5v-6Z" />
+      <path d="m13 7.4.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5Z" />
+    </IconBase>
+  );
+}

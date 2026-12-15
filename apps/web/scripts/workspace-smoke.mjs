@@ -186,12 +186,39 @@ try {
   const activityText = await page.locator('.home-activity').innerText();
   assert.ok(activityText.includes('资料') && activityText.includes('刚刚'), '最近活动说明类型与中文时间');
 
-  await button('AI 助手').click();
-  const composer = page.getByLabel('给 AI 助手发消息');
-  await composer.fill('尚未发送的项目草稿');
-  await tab('更多').click();
-  assert.equal(await composer.inputValue(), '尚未发送的项目草稿', '切换页签保留 AI 草稿');
+  const assistantToggle = button('AI 助手');
+  await assistantToggle.click();
+  const assistantPanel = page.getByRole('dialog', { name: 'AI 助手面板' });
+  await assistantPanel.waitFor();
+  assert.equal(await assistantToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await assistantToggle.getAttribute('aria-controls'), 'project-assistant');
+  await page.getByLabel('给 AI 助手发消息').fill('尚未发送的项目草稿');
   await button('关闭 AI 助手').click();
+  await assistantPanel.waitFor({ state: 'hidden' });
+  assert.equal(await assistantToggle.getAttribute('aria-expanded'), 'false');
+  await tab('更多').click();
+  await assistantToggle.click();
+  await assistantPanel.waitFor();
+  assert.equal(
+    await page.getByLabel('给 AI 助手发消息').inputValue(),
+    '尚未发送的项目草稿',
+    '切页签与重开保留 AI 草稿',
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForFunction(
+    () => document.getElementById('project-assistant')?.dataset.surface === 'docked',
+  );
+  assert.equal(await assistantPanel.getAttribute('aria-modal'), null, '停靠栏不能伪装成模态');
+  await tab('首页').click();
+  assert.equal(
+    await page.getByLabel('给 AI 助手发消息').inputValue(),
+    '尚未发送的项目草稿',
+    '停靠时切换页签保留 AI 草稿',
+  );
+  await tab('更多').click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button('关闭 AI 助手').click();
+  await assistantPanel.waitFor({ state: 'hidden' });
   const populatedMore = await page.locator('.project-more').innerText();
   for (const expected of ['1 份', '0 张到期', '1 个待完成']) {
     assert.ok(populatedMore.includes(expected), `更多摘要缺少「${expected}」`);

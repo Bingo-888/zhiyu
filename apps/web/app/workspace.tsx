@@ -34,6 +34,8 @@ import { ReviewSection } from './review-section';
 import { SourceReaderHost } from './source-reader-host';
 import { SourcesPanel } from './sources-panel';
 import { getWebRepository } from './lib/storage';
+import { useAppearanceSnapshot } from './lib/appearance-store';
+import { useWebAssistantLayout } from './lib/assistant-layout';
 import { generate } from './lib/materials';
 import {
   parseProjectPath,
@@ -42,6 +44,20 @@ import {
   type ProjectRoute,
   type ProjectTab,
 } from './lib/project-route';
+import {
+  parseStoredReturnEdge,
+  pendingReturnStorageKey,
+  pendingReturnTargetForPath,
+  projectReturnEdgePrefix,
+  resolveBackNavigation,
+  resolvePopReturnSnapshot,
+  returnEdgeStorageKey,
+  serializePendingReturn,
+  serializeStoredReturnEdge,
+  type PendingBackTarget,
+  type ReturnSnapshot,
+  type StoredReturnEdge,
+} from './lib/workspace-return';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { TextField } from './ui/field';
@@ -61,6 +77,105 @@ const PERMISSION_MODE_HELP: Record<PermissionMode, string> = {
   review: '由模型独立审核，未通过时不执行。',
   trust: '通过校验的操作直接执行，不再确认或审核。',
 };
+
+function routePathFor(route: ProjectRoute): string {
+  return projectPath(
+    route.projectId,
+    route.destination,
+    route.destination === 'quiz' || route.destination === 'review'
+      ? route.targetId
+      : undefined,
+  );
+}
+
+function readStoredReturnEdge(projectId: string, path: string): StoredReturnEdge | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return parseStoredReturnEdge(
+      window.sessionStorage.getItem(returnEdgeStorageKey(projectId, path)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredReturnEdge(edge: StoredReturnEdge) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      returnEdgeStorageKey(edge.projectId, edge.path),
+      serializeStoredReturnEdge(edge),
+    );
+  } catch {
+    // Storage can be unavailable in private mode; history.state still covers
+    // same-document navigation in that case.
+  }
+}
+
+function removeStoredReturnEdge(projectId: string, path: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(returnEdgeStorageKey(projectId, path));
+  } catch {
+    // ignore unavailable sessionStorage
+  }
+}
+
+function clearProjectReturnEdges(projectId: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    const prefix = projectReturnEdgePrefix(projectId);
+    const keys: string[] = [];
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) window.sessionStorage.removeItem(key);
+  } catch {
+    // ignore unavailable sessionStorage
+  }
+}
+
+function readStoredPendingReturn(
+  projectId: string,
+  currentPath: string,
+): PendingBackTarget | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return pendingReturnTargetForPath(
+      window.sessionStorage.getItem(pendingReturnStorageKey(projectId)),
+      { projectId, currentPath },
+    );
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredPendingReturn(pending: PendingBackTarget) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      pendingReturnStorageKey(pending.projectId),
+      serializePendingReturn({ ...pending, createdAt: Date.now() }),
+    );
+  } catch {
+    // history.state/edge fallback still works when storage is unavailable.
+  }
+}
+
+function removeStoredPendingReturn(projectId: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(pendingReturnStorageKey(projectId));
+  } catch {
+    // ignore unavailable sessionStorage
+  }
+}
+
+function clearProjectReturnState(projectId: string) {
+  clearProjectReturnEdges(projectId);
+  removeStoredPendingReturn(projectId);
+}
 
 export function Center({
   project,
@@ -124,6 +239,14 @@ export function Center({
   );
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState('');
+  const assistantTriggerRef = useRef<HTMLButtonElement>(null);
+  const assistantGuardRef = useRef(false);
+  const assistantSuppressPopRef = useRef(false);
+  const pendingBackRef = useRef<PendingBackTarget | null>(null);
+  const pendingClearTimerRef = useRef<number | null>(null);
+  const { effective: effectiveAppearance } = useAppearanceSnapshot();
+  const assistantLayout = useWebAssistantLayout(effectiveAppearance.style);
+  const assistantSurface = assistantLayout.surface;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMode, setSettingsMode] = useState<'settings' | 'delete'>('settings');
   const [settingsName, setSettingsName] = useState(project.title);
@@ -165,6 +288,34 @@ export function Center({
                   : '更多';
   const reviewDeckId = route.destination === 'review' ? route.targetId : undefined;
   const quizId = route.destination === 'quiz' ? route.targetId ?? '' : '';
+
+  // Pending restore records are removed shortly after a stable restore. If
+  // Next remounts this shell during its own popstate navigation, cancelling
+  // the old instance's timer keeps the record available for the new instance.
+  useEffect(() => {
+    return () => {
+      if (pendingClearTimerRef.current !== null) {
+        window.clearTimeout(pendingClearTimerRef.current);
+        pendingClearTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  function cancelPendingReturnClear() {
+    if (pendingClearTimerRef.current === null) return;
+    window.clearTimeout(pendingClearTimerRef.current);
+    pendingClearTimerRef.current = null;
+  }
+
+  function schedulePendingReturnClear() {
+    cancelPendingReturnClear();
+    const timer = window.setTimeout(() => {
+      if (pendingClearTimerRef.current !== timer) return;
+      pendingClearTimerRef.current = null;
+      removeStoredPendingReturn(id);
+    }, 2000);
+    pendingClearTimerRef.current = timer;
+  }
 
   const refreshWorkspace = useCallback(async (): Promise<Workspace> => {
     const repo = await getWebRepository();
@@ -238,21 +389,23 @@ export function Center({
     return text ? { text, tag: focused.tagName } : {};
   }
 
-  function rememberPosition() {
+  function rememberPosition(): ReturnSnapshot {
     const focus = focusSnapshot();
+    const snapshot: ReturnSnapshot = {
+      scrollY: window.scrollY,
+      ...(focus.selector ? { focusSelector: focus.selector } : {}),
+      ...(focus.text ? { focusText: focus.text } : {}),
+      ...(focus.tag ? { focusTag: focus.tag } : {}),
+    };
     window.history.replaceState(
       {
         ...(window.history.state ?? {}),
-        __zhiyuReturn: {
-          scrollY: window.scrollY,
-          focusSelector: focus.selector,
-          focusText: focus.text,
-          focusTag: focus.tag,
-        },
+        __zhiyuReturn: snapshot,
       },
       '',
       window.location.href,
     );
+    return snapshot;
   }
 
   function nextTransition(next: ProjectRoute): 'tab' | 'forward' | 'back' {
@@ -267,23 +420,42 @@ export function Center({
     targetId?: string,
     options: { replace?: boolean } = {},
   ) {
+    if (destination === 'review' || destination === 'quiz') {
+      setAssistantOpen(false);
+    }
     const path = projectPath(
       id,
       destination,
       destination === 'quiz' || destination === 'review' ? targetId : undefined,
     );
     if (path === window.location.pathname) return;
-    rememberPosition();
+    cancelPendingReturnClear();
+    removeStoredPendingReturn(id);
     const previousPath = window.location.pathname;
     const parsed = parseProjectPath(path);
     if (!parsed) return;
+    const returnSnapshot = rememberPosition();
+    const nextState = { ...(window.history.state ?? {}) } as Record<string, unknown>;
+    delete nextState.__zhiyuReturn;
     const state = {
-      ...(window.history.state ?? {}),
+      ...nextState,
       __zhiyuWorkspace: true,
       __zhiyuFrom: previousPath,
     };
-    if (options.replace) window.history.replaceState(state, '', path);
-    else window.history.pushState(state, '', path);
+    if (options.replace) {
+      window.history.replaceState(state, '', path);
+      removeStoredReturnEdge(id, previousPath);
+      removeStoredReturnEdge(id, path);
+    } else {
+      window.history.pushState(state, '', path);
+      writeStoredReturnEdge({
+        projectId: id,
+        path,
+        fromPath: previousPath,
+        parentPath: parsed.parentPath,
+        snapshot: returnSnapshot,
+      });
+    }
     routeRef.current = parsed;
     setRoute(parsed);
     setTransition(nextTransition(parsed));
@@ -305,17 +477,47 @@ export function Center({
   }
 
   function goBack() {
-    const state = window.history.state as { __zhiyuWorkspace?: boolean; __zhiyuFrom?: string } | null;
-    if (route.depth === 1) {
+    const current = routeRef.current;
+    const currentPath = routePathFor(current);
+    if (current.depth === 1) {
+      pendingBackRef.current = null;
+      cancelPendingReturnClear();
+      clearProjectReturnState(id);
       back();
       return;
     }
-    if (route.parentPath) {
-      if (state?.__zhiyuWorkspace && state.__zhiyuFrom === route.parentPath) {
+    if (current.parentPath) {
+      const decision = resolveBackNavigation({
+        projectId: id,
+        currentPath,
+        parentPath: current.parentPath,
+        historyState: window.history.state,
+        edge: readStoredReturnEdge(id, currentPath),
+      });
+      if (decision.mode === 'pop') {
+        const pending = decision.snapshot
+          ? {
+              projectId: id,
+              fromPath: currentPath,
+              toPath: current.parentPath,
+              snapshot: decision.snapshot,
+            }
+          : null;
+        pendingBackRef.current = pending;
+        cancelPendingReturnClear();
+        if (pending) {
+          // Persist before history.back(): Next's popstate navigation can
+          // remount this shell before the old instance's restore commits.
+          writeStoredPendingReturn(pending);
+        } else {
+          removeStoredPendingReturn(id);
+        }
         window.history.back();
         return;
       }
-      const parent = parseProjectPath(route.parentPath);
+      pendingBackRef.current = null;
+      removeStoredPendingReturn(id);
+      const parent = parseProjectPath(current.parentPath);
       if (parent) {
         navigateTo(
           parent.destination,
@@ -327,6 +529,9 @@ export function Center({
         return;
       }
     }
+    pendingBackRef.current = null;
+    cancelPendingReturnClear();
+    clearProjectReturnState(id);
     back();
   }
 
@@ -334,16 +539,27 @@ export function Center({
     const previous = window.history.scrollRestoration;
     window.history.scrollRestoration = 'manual';
     const handlePopState = (event: PopStateEvent) => {
+      if (assistantSuppressPopRef.current) {
+        assistantSuppressPopRef.current = false;
+        return;
+      }
+      if (
+        assistantGuardRef.current &&
+        !(event.state as { __zhiyuAssistantGuard?: boolean } | null)?.__zhiyuAssistantGuard
+      ) {
+        assistantGuardRef.current = false;
+        setAssistantOpen(false);
+        setAnnouncement('已关闭 AI 助手');
+        return;
+      }
       const parsed = parseProjectPath(window.location.pathname);
-      if (!parsed || parsed.projectId !== id) return;
-      const saved = event.state?.__zhiyuReturn as
-        | {
-            scrollY?: number;
-            focusSelector?: string;
-            focusText?: string;
-            focusTag?: string;
-          }
-        | undefined;
+      if (!parsed || parsed.projectId !== id) {
+        pendingBackRef.current = null;
+        cancelPendingReturnClear();
+        clearProjectReturnState(id);
+        return;
+      }
+      const leavingPath = routePathFor(routeRef.current);
       const parsedKey = projectPath(
         id,
         parsed.destination,
@@ -351,6 +567,26 @@ export function Center({
           ? parsed.targetId
           : undefined,
       );
+      const pending = pendingBackRef.current ?? readStoredPendingReturn(id, parsedKey);
+      pendingBackRef.current = null;
+      const saved = resolvePopReturnSnapshot({
+        projectId: id,
+        leavingPath,
+        destinationPath: parsedKey,
+        eventState: event.state,
+        edge: readStoredReturnEdge(id, leavingPath),
+        pending,
+      });
+      if (saved && leavingPath !== parsedKey) {
+        writeStoredPendingReturn({
+          projectId: id,
+          fromPath: leavingPath,
+          toPath: parsedKey,
+          snapshot: saved,
+        });
+      } else if (!saved) {
+        removeStoredPendingReturn(id);
+      }
       setTransition(nextTransition(parsed));
       routeRef.current = parsed;
       setRoute(parsed);
@@ -358,7 +594,7 @@ export function Center({
         saved
           ? {
               routeKey: parsedKey,
-              scrollY: Number(saved.scrollY) || 0,
+              scrollY: saved.scrollY,
               focusSelector: saved.focusSelector,
               focusText: saved.focusText,
               focusTag: saved.focusTag,
@@ -374,6 +610,50 @@ export function Center({
       window.history.scrollRestoration = previous;
     };
   }, [id]);
+
+  // Consume a persisted back target on mount and after route updates. This
+  // covers Next.js remounting the project shell while handling popstate; the
+  // record survives in sessionStorage until the restore has been stable.
+  useEffect(() => {
+    if (!data) return;
+    const current = routeRef.current;
+    const currentPath = routePathFor(current);
+    if (window.location.pathname !== currentPath) return;
+    const pending = readStoredPendingReturn(id, currentPath);
+    if (!pending) return;
+    setRestore((existing) =>
+      existing?.routeKey === currentPath
+        ? existing
+        : {
+            routeKey: currentPath,
+            scrollY: pending.snapshot.scrollY,
+            focusSelector: pending.snapshot.focusSelector,
+            focusText: pending.snapshot.focusText,
+            focusTag: pending.snapshot.focusTag,
+            pop: true,
+          },
+    );
+    setAnnouncement(`已返回${destinationLabel(current.destination)}`);
+  }, [data, id, routeKey]);
+
+  // Modal / fullscreen assistants add one same-URL guard entry so browser and
+  // hardware back close the panel before leaving the project. The docked
+  // non-modal assistant leaves page history untouched.
+  useEffect(() => {
+    const needsGuard = assistantOpen && assistantSurface !== 'docked';
+    if (needsGuard && !assistantGuardRef.current) {
+      window.history.pushState(
+        { ...(window.history.state ?? {}), __zhiyuAssistantGuard: true },
+        '',
+        window.location.href,
+      );
+      assistantGuardRef.current = true;
+    } else if (!needsGuard && assistantGuardRef.current) {
+      assistantGuardRef.current = false;
+      assistantSuppressPopRef.current = true;
+      window.history.back();
+    }
+  }, [assistantOpen, assistantSurface]);
 
   useEffect(() => {
     if (!restore || restore.routeKey !== routeKey) return;
@@ -445,6 +725,9 @@ export function Center({
           setAnnouncement('原来的入口已不存在，已落到当前页面标题');
         }
       }
+      // Keep the record briefly so a Next router remount triggered by the same
+      // popstate can re-consume it; unmount cleanup cancels this timer.
+      schedulePendingReturnClear();
       setRestore(null);
     }
 
@@ -576,6 +859,9 @@ export function Center({
     try {
       const repo = await getWebRepository();
       await repo.deleteProject(id);
+      cancelPendingReturnClear();
+      clearProjectReturnState(id);
+      pendingBackRef.current = null;
       deleteNavigationRef.current = true;
       setSettingsOpen(false);
     } catch (cause) {
@@ -622,6 +908,9 @@ export function Center({
         const repo = await getWebRepository();
         const existing = await repo.getProject(id);
         if (!existing) {
+          cancelPendingReturnClear();
+          clearProjectReturnState(id);
+          pendingBackRef.current = null;
           back();
           return;
         }
@@ -693,7 +982,6 @@ export function Center({
     return () => cancelAnimationFrame(frame);
   }, [missingTarget, routeKey]);
   const currentQuiz = data?.quizzes.find((q) => q.id === quizId);
-  const assistantVisible = assistantOpen;
   const home = data ? buildProjectHome(data, Date.now()) : undefined;
   function openQuiz(id: string) {
     navigateTo('quiz', id);
@@ -857,7 +1145,11 @@ export function Center({
   }
 
   return (
-    <section className="workspace">
+    <section
+      className="workspace"
+      data-assistant-surface={assistantOpen ? assistantSurface : undefined}
+    >
+      <div className="workspace-primary">
       <header className="workspace-header">
         <div className="workspace-identity">
           <Button
@@ -878,9 +1170,10 @@ export function Center({
         </div>
         <div className="workspace-header-actions">
           <Button
+            ref={assistantTriggerRef}
             variant="text"
             aria-label="AI 助手"
-            aria-pressed={assistantOpen}
+            aria-expanded={assistantOpen}
             aria-controls="project-assistant"
             onClick={() => setAssistantOpen((open) => !open)}
           >
@@ -1118,16 +1411,14 @@ export function Center({
       )}
 
       {data && (
-        <div className={assistantVisible ? 'assistant-layout' : undefined}>
-          <div className="assistant-main">
-            <div
-              id="workspace-panel"
-              role="tabpanel"
-              aria-labelledby={`workspace-tab-${route.tab}`}
-              className="workspace-route-panel"
-              data-transition={transition}
-              key={routeKey}
-            >
+        <div
+          id="workspace-panel"
+          role="tabpanel"
+          aria-labelledby={`workspace-tab-${route.tab}`}
+          className="workspace-route-panel"
+          data-transition={transition}
+          key={routeKey}
+        >
               {route.destination === 'home' && home && (
                 <ProjectHomeView
                   workspace={data}
@@ -1194,19 +1485,22 @@ export function Center({
               onStartIntentHandled={() => setOutlineIntent(null)}
             />
           )}
-          </div>
-          </div>
-          {assistantVisible && (
-            <AssistantPanel
-              project={{ ...currentProject, permissionMode }}
-              workspace={data}
-              draft={assistantDraft}
-              onDraftChange={setAssistantDraft}
-              onClose={() => setAssistantOpen(false)}
-              onChanged={() => void run()}
-            />
-          )}
         </div>
+      )}
+      </div>
+      {data && (
+        <AssistantPanel
+          key={currentProject.id}
+          open={assistantOpen}
+          surface={assistantSurface}
+          returnFocusRef={assistantTriggerRef}
+          project={{ ...currentProject, permissionMode }}
+          workspace={data}
+          draft={assistantDraft}
+          onDraftChange={setAssistantDraft}
+          onClose={() => setAssistantOpen(false)}
+          onChanged={() => void run()}
+        />
       )}
       {readerLaunch && (
         <SourceReaderHost

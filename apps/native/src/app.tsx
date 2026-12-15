@@ -16,7 +16,11 @@ import {
   withAppearanceValue,
   type Appearance,
 } from '@zhiyu/appearance';
-import { navigationLayout, type NavigationPlatform } from '@zhiyu/design';
+import {
+  assistantLayout,
+  navigationLayout,
+  type NavigationPlatform,
+} from '@zhiyu/design';
 import {
   applyReaderPrefPatch,
   emptyProjectOverview,
@@ -82,6 +86,7 @@ export function App() {
   const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDrafts, setAssistantDrafts] = useState<Record<string, string>>({});
+  const assistantReturnRef = useRef<View>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const restoreWorkspaceScroll = useCallback((offset: number) => {
     requestAnimationFrame(() => {
@@ -95,7 +100,6 @@ export function App() {
   const systemTheme = useSystemTheme();
   const { width, height } = useWindowDimensions();
   const wide = width >= 600;
-  const assistantSidebar = width >= 900;
   const platform: NavigationPlatform = Platform.OS === 'android' ? 'android' : Platform.OS === 'windows' ? 'windows' : 'web';
   const navLayout = navigationLayout(platform, width);
   const resolved = resolveAppearance(appearance, { colorScheme: systemTheme, reducedMotion: systemReduced });
@@ -103,6 +107,8 @@ export function App() {
   const theme = resolved.theme;
   const motion = resolved.motion;
   const reducedMotion = resolved.reducedMotion;
+  const assistantViewport = assistantLayout(platform, width, style, navLayout.width);
+  const assistantDocked = assistantViewport.surface === 'docked';
   const colors = palettes[style][theme];
   const tokens = nativeDesign(style, theme, motion);
   const duration = tokens.motion.durations.state;
@@ -454,18 +460,32 @@ export function App() {
                 platform={platform}
               />
             )}
-          <ScrollView
-            ref={workspaceScrollRef}
-            style={styles.fill}
-            contentContainerStyle={[styles.page, wide && styles.widePage]}
-            scrollEventThrottle={16}
-            onScroll={(event) => {
-              workspaceScrollY.current = event.nativeEvent.contentOffset.y;
-            }}
-          >
+          <View style={styles.fill}>
+            <View
+              style={[
+                styles.fill,
+                assistantDocked && { flexDirection: 'row', alignItems: 'stretch' },
+              ]}
+            >
+              <View style={styles.assistantMain}>
+                <ScrollView
+                  ref={workspaceScrollRef}
+                  style={styles.fill}
+                  contentContainerStyle={[
+                    styles.page,
+                    wide && styles.widePage,
+                    assistantDocked && {
+                      paddingHorizontal: assistantViewport.pageInset,
+                      paddingVertical: tokens.space.xl,
+                    },
+                  ]}
+                  scrollEventThrottle={16}
+                  onScroll={(event) => {
+                    workspaceScrollY.current = event.nativeEvent.contentOffset.y;
+                  }}
+                >
             <View style={[
               styles.content,
-              page === '项目' && active && assistantOpen && assistantSidebar && { maxWidth: 1240 },
             ]}>
               {!(page === '项目' && active) && (
                 <View style={styles.pageHeader}>
@@ -497,55 +517,39 @@ export function App() {
 
               {page === '项目' ? (
                 active && repo ? (
-                  <View style={assistantOpen && assistantSidebar ? styles.assistantLayout : undefined}>
-                    <View style={styles.assistantMain}>
-                       <Center
-                         key={active.id}
-                        project={active}
-                        repo={repo}
-                        colors={colors}
-                        appearance={readerAppearance}
-                        readerPreferences={readerPreferences}
-                        onPreferencesSynced={setReaderPreferences}
-                        showReader={showReader}
-                        back={() => {
-                          setAssistantOpen(false);
-                          open(undefined);
-                          void loadProjectOverviews(repo, 'refresh');
-                        }}
-                        assistantOpen={assistantOpen}
-                         onToggleAssistant={() => setAssistantOpen((current) => !current)}
-                         onAssistantExcerpt={(projectId, draft) => void openAssistantExcerpt(projectId, draft)}
-                        onNotify={showToast}
-                        windowWidth={width}
-                        windowHeight={height}
-                        readWorkspaceScroll={() => workspaceScrollY.current}
-                        restoreWorkspaceScroll={restoreWorkspaceScroll}
-                        onProjectChanged={(saved) => {
-                          open((current) => current?.id === saved.id ? saved : current);
-                          setOverviews((current) =>
-                            current.map((row) =>
-                              row.project.id === saved.id ? { ...row, project: saved } : row,
-                            ),
-                          );
-                        }}
-                        refreshToken={refreshToken}
-                      />
-                    </View>
-                    {assistantOpen && assistantSidebar && (
-                       <AssistantPanel
-                         key={active.id}
-                        project={active}
-                        repo={repo}
-                        colors={colors}
-                         variant="sidebar"
-                         input={assistantDrafts[active.id] ?? ''}
-                         updateInput={(update) => changeAssistantInput(active.id, update)}
-                        close={() => setAssistantOpen(false)}
-                        onChanged={() => setRefreshToken((current) => current + 1)}
-                      />
-                    )}
-                  </View>
+                  <Center
+                    key={active.id}
+                    project={active}
+                    repo={repo}
+                    colors={colors}
+                    appearance={readerAppearance}
+                    readerPreferences={readerPreferences}
+                    onPreferencesSynced={setReaderPreferences}
+                    showReader={showReader}
+                    back={() => {
+                      setAssistantOpen(false);
+                      open(undefined);
+                      void loadProjectOverviews(repo, 'refresh');
+                    }}
+                    assistantOpen={assistantOpen}
+                    assistantReturnRef={assistantReturnRef}
+                    onToggleAssistant={() => setAssistantOpen((current) => !current)}
+                    onAssistantExcerpt={(projectId, draft) => void openAssistantExcerpt(projectId, draft)}
+                    onNotify={showToast}
+                    windowWidth={width}
+                    windowHeight={height}
+                    readWorkspaceScroll={() => workspaceScrollY.current}
+                    restoreWorkspaceScroll={restoreWorkspaceScroll}
+                    onProjectChanged={(saved) => {
+                      open((current) => current?.id === saved.id ? saved : current);
+                      setOverviews((current) =>
+                        current.map((row) =>
+                          row.project.id === saved.id ? { ...row, project: saved } : row,
+                        ),
+                      );
+                    }}
+                    refreshToken={refreshToken}
+                  />
                 ) : <ProjectsSection
                   repo={repo}
                   unavailableReason={storageUnavailableReason}
@@ -603,6 +607,28 @@ export function App() {
               )}
             </View>
           </ScrollView>
+              </View>
+              {assistantDocked && active && repo && (
+                <AssistantPanel
+                  key={`docked-${active.id}`}
+                  open={assistantOpen}
+                  surface="docked"
+                  project={active}
+                  repo={repo}
+                  colors={colors}
+                  appearanceStyle={style}
+                  motion={motion}
+                  theme={theme}
+                  windowWidth={width}
+                  windowHeight={height}
+                  returnFocusRef={assistantReturnRef}
+                  input={assistantDrafts[active.id] ?? ''}
+                  updateInput={(update) => changeAssistantInput(active.id, update)}
+                  close={() => setAssistantOpen(false)}
+                  onChanged={() => setRefreshToken((current) => current + 1)}
+                />
+              )}
+            </View>
             {isBottom && (
               <NativeNavigation
                 page={page}
@@ -616,17 +642,25 @@ export function App() {
             )}
           </View>
         </View>
+        </View>
       </Insets>
       {activeReader}
-      {page === '项目' && active && repo && assistantOpen && !assistantSidebar && (
-         <AssistantPanel
-           key={active.id}
+      {page === '项目' && active && repo && !assistantDocked && (
+        <AssistantPanel
+          key={`modal-${active.id}-${assistantViewport.surface}`}
+          open={assistantOpen}
+          surface={assistantViewport.surface}
           project={active}
           repo={repo}
           colors={colors}
-           variant="modal"
-           input={assistantDrafts[active.id] ?? ''}
-           updateInput={(update) => changeAssistantInput(active.id, update)}
+          appearanceStyle={style}
+          motion={motion}
+          theme={theme}
+          windowWidth={width}
+          windowHeight={height}
+          returnFocusRef={assistantReturnRef}
+          input={assistantDrafts[active.id] ?? ''}
+          updateInput={(update) => changeAssistantInput(active.id, update)}
           close={() => setAssistantOpen(false)}
           onChanged={() => setRefreshToken((current) => current + 1)}
         />

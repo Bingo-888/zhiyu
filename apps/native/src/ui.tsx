@@ -70,6 +70,7 @@ export type AppButtonProps = {
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
+  expanded?: boolean;
 };
 
 function buttonColors(variant: AppButtonVariant, colors: ThemeColors) {
@@ -106,6 +107,7 @@ export const AppButton = forwardRef<View, AppButtonProps>(function AppButton(
     icon,
     style,
     textStyle,
+    expanded,
   },
   ref,
 ) {
@@ -122,7 +124,11 @@ export const AppButton = forwardRef<View, AppButtonProps>(function AppButton(
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: inactive, busy }}
+      accessibilityState={{
+        disabled: inactive,
+        busy,
+        ...(expanded === undefined ? {} : { expanded }),
+      }}
       disabled={inactive}
       onPress={inactive ? undefined : onPress}
       onAccessibilityTap={inactive ? undefined : onPress}
@@ -676,7 +682,7 @@ export function Toast({
 
 type MutablePresenceOptions = { -readonly [K in keyof PresenceOptions]: PresenceOptions[K] };
 
-function useNativePresence(
+export function useNativePresence(
   role: PresenceRole,
   appearanceStyle: DesignStyle,
   motion: DesignMotion,
@@ -707,6 +713,7 @@ function useNativePresence(
     controller.setMotion(motionRef.current);
     if (openRef.current) controller.open();
     else controller.close();
+    setPhase(controller.getPhase());
     return () => {
       controller.dispose();
       if (controllerRef.current === controller) controllerRef.current = null;

@@ -244,6 +244,19 @@ export type StyleFeedbackTokens = {
   readonly pressScaleIcon: number;
 };
 
+export type AssistantLayoutTokens = {
+  /** Docked project assistant column width. */
+  readonly width: number;
+  /** Main content readable width that must remain after docking. */
+  readonly minMainWidth: number;
+  /** Below this viewport width the modal assistant fills the viewport. */
+  readonly fullscreenBreakpoint: number;
+  /** Gap between the main content column and the docked assistant. */
+  readonly gap: number;
+  /** Horizontal page inset while the docked assistant is present. */
+  readonly pageInset: number;
+};
+
 export type StyleTokens = {
   readonly id: DesignStyle;
   readonly label: '圆润' | '紧凑';
@@ -258,6 +271,7 @@ export type StyleTokens = {
   readonly feedback: StyleFeedbackTokens;
   readonly elevation: Record<ColorScheme, ElevationTokens>;
   readonly nativeElevation: Record<ColorScheme, NativeElevationTokens>;
+  readonly assistant: AssistantLayoutTokens;
   readonly motion: MotionTokens;
 };
 
@@ -333,6 +347,13 @@ export const styleTokens: Record<DesignStyle, StyleTokens> = {
         overlay: { shadowColor: '#000000', shadowOpacity: 0.5, shadowRadius: 32, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
       },
     },
+    assistant: {
+      width: 420,
+      minMainWidth: 700,
+      fullscreenBreakpoint: 720,
+      gap: 24,
+      pageInset: 20,
+    },
     motion: md3Motion,
   },
   winui: {
@@ -365,6 +386,13 @@ export const styleTokens: Record<DesignStyle, StyleTokens> = {
         raised: { shadowColor: '#000000', shadowOpacity: 0.34, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
         overlay: { shadowColor: '#000000', shadowOpacity: 0.5, shadowRadius: 24, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
       },
+    },
+    assistant: {
+      width: 420,
+      minMainWidth: 700,
+      fullscreenBreakpoint: 720,
+      gap: 20,
+      pageInset: 16,
     },
     motion: winuiMotion,
   },
@@ -498,6 +526,74 @@ export function navigationLayout(platform: NavigationPlatform, width: number): N
     return { skeleton: 'rail', width: nav.web.railWidth, expanded: false };
   }
   return { skeleton: 'expandedSidebar', width: nav.web.expandedWidth, expanded: true };
+}
+
+export type AssistantSurface = 'docked' | 'modal' | 'fullscreen';
+
+export type AssistantLayout = {
+  readonly surface: AssistantSurface;
+  readonly panelWidth: number;
+  readonly gap: number;
+  readonly pageInset: number;
+  /** Width available after platform navigation (before page insets). */
+  readonly availableWidth: number;
+  /** Readable main content width when docked; zero for modal/fullscreen. */
+  readonly mainWidth: number;
+  /** Available width needed to dock at the configured readable main width. */
+  readonly requiredWidth: number;
+};
+
+/**
+ * Decides the project assistant surface from the real viewport, navigation
+ * width and style density. Web passes the measured navigation width so a
+ * platform rail/sidebar change can push the assistant back into modal mode;
+ * native passes its live window width and uses the same shared thresholds.
+ */
+export function assistantLayout(
+  platform: NavigationPlatform,
+  viewportWidth: number,
+  style: DesignStyle,
+  measuredNavigationWidth?: number,
+): AssistantLayout {
+  const tokens = styleTokens[style].assistant;
+  const width = Math.max(0, Number.isFinite(viewportWidth) ? viewportWidth : 0);
+  const navigationWidth = Math.max(
+    0,
+    measuredNavigationWidth ?? navigationLayout(platform, width).width,
+  );
+  const availableWidth = Math.max(0, width - navigationWidth);
+  const requiredWidth = tokens.width + tokens.gap + tokens.pageInset * 2 + tokens.minMainWidth;
+  if (width < tokens.fullscreenBreakpoint) {
+    return {
+      surface: 'fullscreen',
+      panelWidth: width,
+      gap: 0,
+      pageInset: 0,
+      availableWidth,
+      mainWidth: 0,
+      requiredWidth,
+    };
+  }
+  if (availableWidth >= requiredWidth) {
+    return {
+      surface: 'docked',
+      panelWidth: tokens.width,
+      gap: tokens.gap,
+      pageInset: tokens.pageInset,
+      availableWidth,
+      mainWidth: availableWidth - tokens.width - tokens.gap - tokens.pageInset * 2,
+      requiredWidth,
+    };
+  }
+  return {
+    surface: 'modal',
+    panelWidth: Math.min(tokens.width, width),
+    gap: 0,
+    pageInset: tokens.pageInset,
+    availableWidth,
+    mainWidth: 0,
+    requiredWidth,
+  };
 }
 
 export type DialogPlacement = 'sheet' | 'centered';

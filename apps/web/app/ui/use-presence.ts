@@ -49,6 +49,9 @@ export function usePresence(role: PresenceRole, open: boolean): {
     controller.setMotion(motionRef.current);
     if (openRef.current) controller.open();
     else controller.close();
+    // Keep React state aligned when a role change replaces the controller while
+    // the previous one was exiting (the new closed controller emits nothing).
+    setPhase(controller.getPhase());
     return () => {
       controller.dispose();
       if (controllerRef.current === controller) controllerRef.current = null;

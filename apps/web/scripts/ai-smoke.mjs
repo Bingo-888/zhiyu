@@ -131,7 +131,7 @@ async function main() {
   const mockUrl = await mock.start();
   const browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL ?? 'msedge' });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on('pageerror', (error) => console.error('pageerror:', error));
@@ -139,9 +139,16 @@ async function main() {
     const tab = (name) => page.getByRole('tab', { name, exact: true });
     const heading = (name) => page.getByRole('heading', { name, exact: true });
     const assistantVisible = () => heading('AI 助手').isVisible().catch(() => false);
+    const assistantPanel = page.locator('#project-assistant');
     async function openAssistant() {
       if (!(await assistantVisible())) await button('AI 助手').click();
       await heading('AI 助手').waitFor();
+    }
+    async function closeAssistantIfOpen() {
+      const open = await assistantPanel.evaluate((node) => node.open).catch(() => false);
+      if (!open) return;
+      await button('关闭 AI 助手').click();
+      await page.waitForFunction(() => !document.getElementById('project-assistant')?.open);
     }
 
     await page.goto(origin);
@@ -257,9 +264,13 @@ async function main() {
       });
     });
     mock.push(JSON.stringify({ reply: '目录已生成', operations: [] }));
-    await page.getByRole('checkbox', { name: '长讲义.pdf', exact: true }).uncheck();
-    await page.getByRole('checkbox', { name: '读本.epub', exact: true }).uncheck();
     await button('按资料生成目录').click();
+    const outlineDialog = page.getByRole('dialog', { name: '按资料生成目录' });
+    await outlineDialog.waitFor();
+    await outlineDialog.getByRole('checkbox', { name: '长讲义.pdf', exact: true }).uncheck();
+    await outlineDialog.getByRole('checkbox', { name: '读本.epub', exact: true }).uncheck();
+    await outlineDialog.getByRole('button', { name: '生成目录', exact: true }).click();
+    await outlineDialog.waitFor({ state: 'hidden' });
     await page.getByText('目录已生成', { exact: true }).first().waitFor();
     assert.ok(
       mock.requests.some((request) => allUserText(request).includes('创建章节成功')),
@@ -309,8 +320,11 @@ async function main() {
 
     // 5. 对话改名与删除、刷新后持久化
     await button('重命名对话').click();
-    await page.getByLabel('对话名称').fill('讲义目录');
-    await button('保存').click();
+    const renameDialog = page.getByRole('dialog', { name: '重命名对话' });
+    await renameDialog.waitFor();
+    await renameDialog.getByLabel('对话名称').fill('讲义目录');
+    await renameDialog.getByRole('button', { name: '保存', exact: true }).click();
+    await renameDialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => {
       const select = document.querySelector('select[aria-label="当前对话"]');
       return select?.selectedOptions?.[0]?.textContent === '讲义目录';
@@ -319,8 +333,11 @@ async function main() {
     await heading('线性代数').waitFor();
     await openAssistant();
     await page.getByText('长讲义已读完', { exact: true }).waitFor();
-    page.once('dialog', (dialog) => dialog.accept());
     await button('删除对话').click();
+    const deleteDialog = page.getByRole('dialog', { name: '删除对话' });
+    await deleteDialog.waitFor();
+    await deleteDialog.getByRole('button', { name: '确认删除对话', exact: true }).click();
+    await deleteDialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => {
       const options = [...document.querySelectorAll('select[aria-label="当前对话"] option')];
       return !options.some((option) => option.textContent === '讲义目录');
@@ -588,7 +605,8 @@ async function main() {
     await heading('项目测验').waitFor();
 
     // 阅读器将原文置入所属项目的草稿，用户发送之前不发起模型请求。
-    await button('关闭 AI 助手').click();
+    // 专注作答会按设计关闭项目助手，因此只在它仍打开时才显式关闭。
+    await closeAssistantIfOpen();
     await tab('更多').click();
     await button('查看资料').click();
     const material = (name) =>

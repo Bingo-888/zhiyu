@@ -104,6 +104,7 @@ export function ProjectPage({
 
   return (
     <Center
+      key={state.project.id}
       project={state.project}
       initialRoute={initialRoute}
       back={returnToProjects}

@@ -6,7 +6,7 @@
 
 | 能力 | Web | Android 模拟器 | Windows 构建 |
 | --- | --- | --- | --- |
-| 可中断浮层进出场与清理 | 共享 `createPresence` 状态机 + Web CSS 令牌；`foundation-smoke` 校验减弱态零过渡/零动画；#60 `Dialog`（`apps/web/app/ui/dialog.tsx`）用原生 `<dialog>` + CSS 进出场接入，`projects-smoke` 校验退场中间态、减弱零动画与底部表单/居中形态 | 共享 `createPresence` 纯逻辑单测；#60 `AppModal`（`apps/native/src/ui.tsx`）用 React Native `Modal` + `Animated` 接入共享 presence 与 `dialogPlacement`；Windows 实机构建与冒烟验证居中弹窗几何/命中区 | 同 Android 共享逻辑；Windows 实机冒烟通过（居中表单、数字摘要、命中区、增改删与级联清单） |
+| 可中断浮层进出场与清理 | 共享 `createPresence` 状态机 + Web CSS 令牌；`foundation-smoke` 校验减弱态零过渡/零动画；#60 `Dialog`（`apps/web/app/ui/dialog.tsx`）用原生 `<dialog>` + CSS 进出场接入；#66 AI 工作栏（`apps/web/app/assistant-panel.tsx`）以 `<dialog>` 非模态 `show()` / 模态 `showModal()` + 共享 `usePresence` 做右滑进场、退场中断与 epoch 保护，`assistant-smoke` 覆盖停靠/抽屉/全屏与返回键守卫 | 共享 `createPresence` 纯逻辑单测；#60 `AppModal` 与 #66 `AssistantPanel`（`apps/native/src/assistant-panel.tsx`）用 React Native `Modal` + `Animated` 接入共享 presence；`assistantLayout` 决定停靠/抽屉/全屏 | 同 Android 共享逻辑；Windows 实机冒烟通过（居中表单、数字摘要、命中区、增改删与级联清单） |
 | 原生 `Animated` 的 opacity / transform | 不适用（Web 用 CSS/WAAPI） | `apps/native/src/feedback.tsx` 的 `Animated.timing` transform scale（`useNativeDriver: true`，Easing 由共享 `curves` 派生）；`App` 已移除整页 opacity 淡入 | 同 Android，`FeedbackPressable` 在 Windows 紧凑风格生效；窗口骨架按 48/248 断点 |
 | 目录重排测量 | 后续 #62 使用 DOM 测量 + 轻量 FLIP；不稳定时即时归位 + 高亮 + 保留焦点 | React Native `onLayout`/`measure` 方案；无法稳定测量时即时归位 + 短暂高亮 + 保留焦点 | 同 Android |
 | 触摸 / 键盘按压反馈 | 圆润：全局委托 Material 涟漪（指针坐标/键盘控件中心）；紧凑：CSS `:active` 按压缩放 + 3px 选中强调条；`foundation-smoke` 校验对比与几何 | 圆润：原生有界 `android_ripple`；紧凑：`Animated` scale（按钮 0.985、图标 0.95）；`accessibilityState` 保留选中 | 紧凑：`Animated` scale + 强调条/选中胶囊；圆润保留选中胶囊与按压缩放降级，不伪造原生涟漪 |
@@ -49,4 +49,5 @@ pnpm build:windows
 - `packages/design/src/css.ts`：`designTokenCss()` Web CSS 变量。
 - `packages/appearance/src/index.ts`：三档动效、真值表、v1→v2 迁移、序列化、`appearanceBootstrapScript()`。
 - `apps/web/app/layout.tsx`、`apps/web/app/lib/appearance-store.ts`、`apps/web/app/ui/feedback.ts`、`apps/web/app/navigation.tsx`、`apps/web/app/shell.css`。
-- `apps/native/src/theme.ts`、`apps/native/src/feedback.tsx`、`apps/native/src/navigation.tsx`、`apps/native/src/app.tsx`。
+- `apps/web/app/lib/assistant-layout.ts`、`apps/web/app/assistant-panel.tsx`、`apps/web/app/workspace.tsx`、`apps/web/app/workspace.css`。
+- `apps/native/src/theme.ts`、`apps/native/src/feedback.tsx`、`apps/native/src/navigation.tsx`、`apps/native/src/app.tsx`、`apps/native/src/assistant-panel.tsx`、`apps/native/src/ui.tsx`、`apps/native/src/sheet-safe-area*.tsx`。

@@ -350,7 +350,8 @@ try {
     if ($draft -notmatch 'smoke-book\.pdf' -or $draft -notmatch '第 2 页' -or $draft -notmatch 'Vector Space Page 2') {
         throw "AI 草稿没有包含第二页摘录：$draft"
     }
-    $null = Wait-Control $app '尚未配置模型接口，请到「设置 → AI 模型」添加。'
+    $null = Wait-Control $app '逐次确认'
+    $null = Wait-Control $app '模型未配置'
     Invoke-Control (Wait-Control $app '关闭 AI 助手' ([System.Windows.Automation.ControlType]::Button))
     $null = Wait-Control $app '已完成 1 / 1' $null 90
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
