@@ -135,6 +135,7 @@ export {
   changeQuizQuestionType,
   createQuizQuestionDraft,
   MAX_QUIZ_OPTIONS,
+  normalizeQuizQuestion,
   QUIZ_BOOLEAN_OPTIONS,
   quizQuestionOptions,
   quizTaskSummary,
@@ -146,6 +147,16 @@ export {
   type QuizQuestionInput,
   type QuizQuestionType,
 } from './quizzes.js';
+export {
+  buildProjectQuizzes,
+  quizResultSummary,
+  quizScorePercent,
+  type ProjectQuizAttemptView,
+  type ProjectQuizPrimaryAction,
+  type ProjectQuizView,
+  type ProjectQuizzesModel,
+  type QuizResultSummary,
+} from './quizzes-page.js';
 export {
   applyFsrsReview,
   createGenericCard,

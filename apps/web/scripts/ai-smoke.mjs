@@ -567,6 +567,7 @@ async function main() {
     await heading('项目测验').waitFor();
     await page.getByText('AI 特征值测验', { exact: true }).waitFor();
     // 生成的题目可在界面内编辑：修改题干并保存。
+    await page.getByText('管理题目（3）', { exact: true }).click();
     await page.getByRole('button', { name: '编辑第 1 题', exact: true }).click();
     const quizEditor = page.getByRole('dialog', { name: '编辑题目' });
     await quizEditor.getByLabel('题干').fill('λ 是什么？（已核对）');
@@ -574,12 +575,15 @@ async function main() {
     await quizEditor.waitFor({ state: 'hidden' });
     await page.getByText('λ 是什么？（已核对）', { exact: true }).waitFor();
     await button('开始作答').click();
-    await page.getByLabel('特征值', { exact: true }).check();
-    await page.getByLabel('互换两行变号', { exact: true }).check();
-    await page.getByLabel('转置后不变', { exact: true }).check();
-    await page.getByLabel('错误', { exact: true }).check();
+    await page.getByRole('radio', { name: /：特征值$/ }).check();
+    await page.getByRole('checkbox', { name: /：互换两行变号$/ }).check();
+    await page.getByRole('checkbox', { name: /：转置后不变$/ }).check();
+    await page.getByRole('radio', { name: /：错误$/ }).check();
     await button('提交答案').click();
-    await heading('总分：3 / 3').waitFor();
+    await page
+      .locator('.quiz-result-score')
+      .getByText('3 / 3', { exact: false })
+      .waitFor();
     await button('返回测验').click();
     await heading('项目测验').waitFor();
 

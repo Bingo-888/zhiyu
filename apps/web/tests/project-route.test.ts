@@ -51,3 +51,13 @@ test('复习地址只用于客户端专注态，刷新或直接访问回到当�
   assert.equal(restored.depth, 2);
   assert.equal(restored.parentPath, projectPath('项目甲', 'more'));
 });
+
+test('刷新测验作答地址仍保留当前项目与测验上下文，不恢复页内答案状态', () => {
+  const route = parseProjectPath(projectPath('项目甲', 'quiz', '测验乙'));
+  assert.ok(route);
+  const restored = restoreProjectRoute(route);
+  assert.equal(restored.destination, 'quiz');
+  assert.equal(restored.projectId, '项目甲');
+  assert.equal(restored.targetId, '测验乙');
+  assert.equal(restored.parentPath, projectPath('项目甲', 'quizzes'));
+});

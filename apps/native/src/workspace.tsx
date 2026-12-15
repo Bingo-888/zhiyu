@@ -4,6 +4,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -646,6 +647,72 @@ export function Center({
       </View>
     );
   }
+  if (data && route.destination === 'quiz') {
+    return (
+      <Modal
+        visible
+        animationType="none"
+        onRequestClose={navigateHierarchy}
+      >
+        <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+        {activeQuiz ? (
+          <NativeQuizSession
+            key={activeQuiz.id}
+            quiz={activeQuiz}
+            projectId={id}
+            data={data}
+            colors={colors}
+            repo={repo}
+            refresh={run}
+            appearanceStyle={appearanceStyle}
+            motion={motion}
+            theme={theme}
+            windowWidth={windowWidth}
+            windowHeight={windowHeight}
+            onClose={navigateHierarchy}
+            onGoCreateDeck={() => openOutlineIntent('deck')}
+          />
+        ) : (
+          <View style={{ flex: 1, justifyContent: 'center', padding: space.lg, gap: space.md }}>
+            <SurfaceCard
+              appearanceStyle={appearanceStyle}
+              theme={theme}
+              colors={colors}
+              style={{ padding: tokens.density.pageGap, gap: space.md }}
+            >
+              <Text
+                accessibilityRole="header"
+                accessibilityLiveRegion="assertive"
+                style={{
+                  color: colors.ink,
+                  fontSize: typography.section.size,
+                  lineHeight: typography.section.lineHeight,
+                  fontWeight: '600',
+                }}
+              >
+                找不到这个测验
+              </Text>
+              <Text style={{ color: colors.inkSecondary }}>
+                测验可能已被删除。请返回测验列表重新选择，或从目录创建新的测验任务点。
+              </Text>
+              <AppButton
+                label="返回测验列表"
+                variant="primary"
+                onPress={navigateHierarchy}
+                appearanceStyle={appearanceStyle}
+                motion={motion}
+                colors={colors}
+              />
+            </SurfaceCard>
+          </View>
+        )}
+          <Text accessibilityLiveRegion="polite" style={{ opacity: 0, height: 1 }}>
+            {liveMessage}
+          </Text>
+        </View>
+      </Modal>
+    );
+  }
   return (
     <View style={{ gap: tokens.density.pageGap }}>
       <View
@@ -884,50 +951,22 @@ export function Center({
               colors={colors}
               repo={repo}
               refresh={run}
+              appearanceStyle={appearanceStyle}
+              motion={motion}
+              theme={theme}
+              windowWidth={windowWidth}
+              windowHeight={windowHeight}
               onGoOutline={() => {
                 if (data.chapters.length > 0) openOutlineIntent('quiz');
                 else openOutlineIntent('chapter');
               }}
+              onGoCreateDeck={() => openOutlineIntent('deck')}
               onStart={(quizId) => navigateTo('quiz', quizId)}
               onNavigateTrigger={rememberNavigationTrigger}
               restoreFocusKey={restoreFocusKey}
               onFocusUnavailable={navigationTargetMissing}
             />
           )}
-          {route.destination === 'quiz' && !activeQuiz ? (
-            <SurfaceCard appearanceStyle={appearanceStyle} theme={theme} colors={colors}>
-              <View style={panel}>
-                <Text
-                  accessibilityRole="header"
-                  accessibilityLiveRegion="assertive"
-                  style={ink}
-                >
-                  找不到这个测验
-                </Text>
-                <Text style={{ color: colors.inkSecondary }}>
-                  测验可能已被删除。请返回测验列表重新选择，或从目录创建新的测验任务点。
-                </Text>
-                <AppButton
-                  label="返回测验列表"
-                  onPress={() => navigateTo('quizzes')}
-                  appearanceStyle={appearanceStyle}
-                  motion={motion}
-                  colors={colors}
-                />
-              </View>
-            </SurfaceCard>
-          ) : route.destination === 'quiz' && activeQuiz ? (
-            <NativeQuizSession
-              key={activeQuiz.id}
-              quiz={activeQuiz}
-              projectId={id}
-              data={data}
-              colors={colors}
-              repo={repo}
-              refresh={run}
-              onClose={() => navigateTo('quizzes')}
-            />
-          ) : null}
           {route.destination === 'sources' && (
             <NativeSourcesSection
               projectId={id}

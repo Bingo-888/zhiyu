@@ -291,8 +291,8 @@ try {
 
   await page.goto(`${origin}/project/${projectId}/quizzes/not-a-quiz`);
   await heading('找不到这个测验').waitFor();
-  assert.ok((await page.locator('.workspace-missing').innerText()).includes('测验可能已被删除'));
-  assert.equal(await button('返回上一级').count(), 1, '深层页面页头明确返回上一级');
+  assert.ok((await page.locator('.quiz-focus-empty-body').innerText()).includes('测验可能已被删除'));
+  assert.equal(await page.locator('.workspace-tabs, .workspace-header').count(), 0);
   await button('返回测验列表').click();
   await page.waitForURL(new RegExp(`/project/${projectId}/quizzes$`));
   await page.goto(`${origin}/project/missing-project`);

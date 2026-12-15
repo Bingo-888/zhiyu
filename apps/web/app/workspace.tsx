@@ -86,6 +86,8 @@ export function Center({
   } | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const firstRoute = useRef(true);
+  const restoreRef = useRef(restore);
+  restoreRef.current = restore;
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
   const [readerLaunch, setReaderLaunch] = useState<{ source: Source; attempt: number }>();
@@ -374,39 +376,101 @@ export function Center({
   }, [id]);
 
   useEffect(() => {
+    if (!restore || restore.routeKey !== routeKey) return;
+    const snapshot = restore;
+    const requestedFocus = Boolean(snapshot.focusSelector || snapshot.focusText);
+    let cancelled = false;
     let frame = 0;
-    if (restore && restore.routeKey === routeKey) {
-      frame = requestAnimationFrame(() => {
-        window.scrollTo(0, restore.scrollY);
-        let target = restore.focusSelector
-          ? document.querySelector<HTMLElement>(restore.focusSelector)
-          : null;
-        if (!target && restore.focusText) {
-          target =
-            Array.from(document.querySelectorAll<HTMLElement>(restore.focusTag || 'button,a'))
-              .find(
-                (element) =>
-                  element.textContent?.replace(/\s+/g, ' ').trim() === restore.focusText,
-              ) ?? null;
+    let attempts = 0;
+
+    function findTarget() {
+      let target = snapshot.focusSelector
+        ? Array.from(
+            document.querySelectorAll<HTMLElement>(snapshot.focusSelector),
+          ).find((element) => element.getClientRects().length > 0) ?? null
+        : null;
+      if (!target && snapshot.focusText) {
+        target =
+          Array.from(
+            document.querySelectorAll<HTMLElement>(snapshot.focusTag || 'button,a'),
+          ).find((element) => {
+            if (!element.getClientRects().length) return false;
+            return (
+              element.textContent?.replace(/\s+/g, ' ').trim() === snapshot.focusText
+            );
+          }) ?? null;
+      }
+      return target;
+    }
+
+    function applyRestore() {
+      if (cancelled) return;
+      const target = findTarget();
+      const maxScroll = Math.max(
+        0,
+        document.documentElement.scrollHeight - window.innerHeight,
+      );
+      const canReachSavedScroll =
+        snapshot.scrollY <= 0 || maxScroll + 1 >= snapshot.scrollY;
+      // Wait for the target route to commit and lay out before treating a
+      // missing trigger or a temporarily short page as a final fallback.
+      if ((requestedFocus && !target) || !canReachSavedScroll) {
+        if (attempts < 12) {
+          attempts += 1;
+          frame = requestAnimationFrame(applyRestore);
+          return;
         }
-        if (target) target.focus({ preventScroll: true });
-        else if (restore.pop) {
-          const heading =
-            document.getElementById('workspace-route-heading') ??
-            document.getElementById('workspace-page-title');
-          heading?.focus();
+      }
+
+      const desiredScroll = Math.min(snapshot.scrollY, maxScroll);
+      window.scrollTo(0, desiredScroll);
+      if (Math.abs(window.scrollY - desiredScroll) > 1 && attempts < 12) {
+        attempts += 1;
+        frame = requestAnimationFrame(applyRestore);
+        return;
+      }
+
+      if (target) {
+        target.focus({ preventScroll: true });
+        const rect = target.getBoundingClientRect();
+        if (rect.top < 0 || rect.bottom > window.innerHeight) {
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      } else if (snapshot.pop) {
+        const heading =
+          document.getElementById('workspace-route-heading') ??
+          document.getElementById('workspace-page-title');
+        heading?.focus({ preventScroll: true });
+        if (requestedFocus) {
           setAnnouncement('原来的入口已不存在，已落到当前页面标题');
         }
-        setRestore(null);
-      });
-    } else if (!firstRoute.current && (transition === 'forward' || transition === 'back')) {
-      frame = requestAnimationFrame(() => {
-        document.getElementById('workspace-page-title')?.focus({ preventScroll: true });
-      });
+      }
+      setRestore(null);
     }
-    firstRoute.current = false;
+
+    // The second frame lets route panels, token styles and their scroll height
+    // settle without tying completion to an animation event.
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(applyRestore);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [routeKey, restore]);
+
+  useEffect(() => {
+    if (firstRoute.current) {
+      firstRoute.current = false;
+      return;
+    }
+    if (transition !== 'forward' && transition !== 'back') return;
+    if (restoreRef.current?.routeKey === routeKey) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById('workspace-page-title')?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(frame);
-  }, [routeKey, restore, transition]);
+  }, [routeKey, transition]);
 
   function openSettings() {
     settingsBusyRef.current = false;
@@ -754,6 +818,44 @@ export function Center({
     );
   }
 
+  if (data && route.destination === 'quiz') {
+    return (
+      <section className="workspace quiz-focus-shell">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
+        {error && (
+          <p className="ui-inline-error" role="alert">
+            {error}
+          </p>
+        )}
+        {currentQuiz ? (
+          <QuizSession
+            key={quizId}
+            projectId={id}
+            quiz={currentQuiz}
+            decks={data.decks}
+            commit={commit}
+            onBack={goBack}
+            onCreateDeck={() => openOutlineFor('deck')}
+          />
+        ) : (
+          <section className="quiz-focus quiz-focus-empty" aria-labelledby="workspace-route-heading">
+            <div className="quiz-focus-empty-body">
+              <h2 id="workspace-route-heading" tabIndex={-1}>
+                找不到这个测验
+              </h2>
+              <p>测验可能已被删除。请返回测验列表重新选择，或从目录创建新的测验任务点。</p>
+              <Button variant="primary" onClick={goBack}>
+                返回测验列表
+              </Button>
+            </div>
+          </section>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section className="workspace">
       <header className="workspace-header">
@@ -1060,29 +1162,12 @@ export function Center({
                 <QuizzesSection
                   projectId={id}
                   data={data}
-                  run={run}
+                  commit={commit}
                   onStart={openQuiz}
                   onGoOutline={() => openOutlineFor('quiz')}
+                  onCreateDeck={() => openOutlineFor('deck')}
                 />
               )}
-              {tab === '作答' && !currentQuiz ? (
-                <section className="workspace-missing" aria-labelledby="workspace-route-heading">
-                  <h2 id="workspace-route-heading" tabIndex={-1}>找不到这个测验</h2>
-                  <p>测验可能已被删除。请返回测验列表重新选择，或从目录创建新的测验任务点。</p>
-                  <Button variant="secondary" onClick={() => navigateTo('quizzes')}>
-                    返回测验列表
-                  </Button>
-                </section>
-              ) : tab === '作答' ? (
-                <QuizSession
-                  key={quizId}
-                  projectId={id}
-                  quiz={currentQuiz}
-                  decks={data.decks}
-                  run={run}
-                  onBack={() => navigateTo('quizzes')}
-                />
-              ) : null}
           {tab === '资料' && (
             <SourcesPanel
               projectId={id}

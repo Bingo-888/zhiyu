@@ -41,6 +41,7 @@ jobs:
           node apps/web/scripts/outline-smoke.mjs
           node apps/web/scripts/sources-smoke.mjs
           node apps/web/scripts/cards-smoke.mjs
+          node apps/web/scripts/quizzes-smoke.mjs
           ZHIYU_BROWSER_CHANNEL=chromium ZHIYU_URL=http://127.0.0.1:3000 node scripts/workspace-smoke.mjs
           ZHIYU_BROWSER_CHANNEL=chromium ZHIYU_URL=http://127.0.0.1:3000 node apps/web/scripts/ai-smoke.mjs
 

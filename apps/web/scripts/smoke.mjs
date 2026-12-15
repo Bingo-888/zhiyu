@@ -189,8 +189,8 @@ try {
     await heading('项目测验').waitFor();
   }
   await openQuizzes();
-  assert.equal(await button('开始作答').isDisabled(), true);
-  await button('新增题目').click();
+  assert.equal(await button('开始作答').count(), 0);
+  await button('添加题目').click();
   const editor = page.getByRole('dialog', { name: '新增题目' });
   await editor.getByLabel('题型').selectOption('multiple');
   await editor.getByLabel('题干').fill('哪些数是偶数？');
@@ -208,28 +208,44 @@ try {
   await editor.waitFor({ state: 'hidden' });
 
   await button('开始作答').click();
-  assert.equal(await button('提交答案').isDisabled(), true);
+  assert.equal(await button('提交答案').isDisabled(), false);
   assert.equal(await page.getByText('偶数能被 2 整除。', { exact: false }).count(), 0);
   assert.equal(await page.getByText('正确答案：', { exact: false }).count(), 0);
   async function submitQuiz(allCorrect) {
-    await page.getByLabel('2', { exact: true }).check();
-    if (allCorrect) await page.getByLabel('4', { exact: true }).check();
+    await page.getByRole('checkbox', { name: /：2$/ }).check();
+    if (allCorrect) await page.getByRole('checkbox', { name: /：4$/ }).check();
     await button('提交答案').click();
-    await heading(`总分：${allCorrect ? 1 : 0} / 1`).waitFor();
+    await page
+      .locator('.quiz-result-score')
+      .getByText(`${allCorrect ? 1 : 0} / 1`, { exact: false })
+      .waitFor();
   }
   await submitQuiz(true);
   for (let i = 0; i < 21; i++) {
     await button('重新作答').click();
     await submitQuiz(false);
   }
-  await page.getByText('答错', { exact: true }).waitFor();
-  await page.getByText('正确答案：2、4', { exact: true }).waitFor();
-  await page.getByText('解析：偶数能被 2 整除。', { exact: true }).waitFor();
+  await page.getByText('回答错误', { exact: false }).first().waitFor();
+  await page.getByText('正确答案', { exact: false }).first().waitFor();
+  await page.getByText('偶数能被 2 整除。', { exact: true }).waitFor();
+  await button('错题转卡（1）').click();
+  const wrongDialog = page.getByRole('dialog', { name: '错题转卡' });
   await page.getByLabel('目标牌组').selectOption({ label: '向量错题' });
-  await button('错题转卡').click();
-  await page.getByText('已添加 1 张卡片，跳过 0 张重复卡片', { exact: true }).waitFor();
+  await wrongDialog.getByRole('button', { name: '加入牌组', exact: true }).click();
+  await wrongDialog.waitFor({ state: 'hidden' });
+  await page
+    .locator('.quiz-conversion-status')
+    .filter({ hasText: '已把第 22 次作答的错题加入「向量错题」：新增 1 张，跳过 0 张重复卡片' })
+    .waitFor();
 
   await page.reload();
+  await button('返回测验').click();
+  await heading('项目测验').waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('data-focus-key')?.startsWith('quiz:start:') === true,
+    null,
+    { timeout: 5000 },
+  );
   await tab('目录').click();
   const completedQuiz = page
     .locator('.outline-task')
@@ -237,17 +253,37 @@ try {
   await completedQuiz.getByText('1 道题 · 最近成绩 0 / 1', { exact: true }).waitFor();
   await completedQuiz.getByText('✓ 已完成', { exact: true }).waitFor();
   await openQuizzes();
-  await page.getByText('最高分：1 / 1 · 最近成绩：0 / 1 · 累计作答 22 次', { exact: true }).waitFor();
-  await page.getByText('作答历史', { exact: true }).click();
-  const history = page.getByRole('list').filter({ hasText: '第 22 次' });
+  const quizCard = page.locator('.quiz-card').filter({ has: heading('向量测验') });
+  for (const expected of ['最高分', '1 / 1', '100%', '最近成绩', '0 / 1']) {
+    await quizCard.getByText(expected, { exact: true }).first().waitFor();
+  }
+  await quizCard.getByText('作答历史（22）', { exact: true }).click();
+  const history = quizCard.locator('.quiz-history-list');
   assert.equal(await history.getByRole('listitem').count(), 20);
-  await history.getByText('第 1 次 · 1 / 1 分 · 1 道题', { exact: true }).waitFor();
-  const olderWrong = history.getByRole('listitem').filter({ hasText: '第 4 次 ·' });
-  await olderWrong.getByLabel('目标牌组').selectOption({ label: '历史错题' });
-  await olderWrong.getByRole('button', { name: '错题转卡', exact: true }).click();
-  await olderWrong.getByText('已添加 1 张卡片，跳过 0 张重复卡片', { exact: true }).waitFor();
-  await olderWrong.getByRole('button', { name: '错题转卡', exact: true }).click();
-  await olderWrong.getByText('已添加 0 张卡片，跳过 1 张重复卡片', { exact: true }).waitFor();
+  await history.getByText('第 1 次作答', { exact: true }).waitFor();
+  const olderWrong = history.getByRole('listitem').filter({ hasText: '第 4 次作答' });
+  await olderWrong
+    .getByRole('button', { name: '第 4 次作答错题转卡', exact: true })
+    .click();
+  let historyDialog = page.getByRole('dialog', { name: '错题转卡' });
+  await historyDialog.getByLabel('目标牌组').selectOption({ label: '历史错题' });
+  await historyDialog.getByRole('button', { name: '加入牌组', exact: true }).click();
+  await historyDialog.waitFor({ state: 'hidden' });
+  await page
+    .locator('.quiz-list-status')
+    .filter({ hasText: '已把第 4 次作答的错题加入「历史错题」：新增 1 张，跳过 0 张重复卡片' })
+    .waitFor();
+  await olderWrong
+    .getByRole('button', { name: '第 4 次作答错题转卡', exact: true })
+    .click();
+  historyDialog = page.getByRole('dialog', { name: '错题转卡' });
+  await historyDialog.getByLabel('目标牌组').selectOption({ label: '历史错题' });
+  await historyDialog.getByRole('button', { name: '加入牌组', exact: true }).click();
+  await historyDialog.waitFor({ state: 'hidden' });
+  await page
+    .locator('.quiz-list-status')
+    .filter({ hasText: '已把第 4 次作答的错题加入「历史错题」：新增 0 张，跳过 1 张重复卡片' })
+    .waitFor();
   await tab('更多').click();
   await button('查看卡片').click();
   const converted = page.getByText('哪些数是偶数？', { exact: true });
