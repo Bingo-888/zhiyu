@@ -266,8 +266,13 @@ async function main() {
       '执行结果应回填给模型',
     );
     await tab('目录').click();
-    await page.locator('.workspace article .bar strong').filter({ hasText: '第一章 特征值' }).waitFor();
-    await page.locator('.workspace article .bar span').filter({ hasText: '阅读第 1–2 页' }).waitFor();
+    await heading('第一章 特征值').waitFor();
+    const generatedTask = page
+      .locator('.outline-task')
+      .filter({ has: heading('阅读第 1–2 页') });
+    await generatedTask.getByText('资料', { exact: true }).waitFor();
+    await generatedTask.getByText('阅读《讲义.pdf》第 1–2 页', { exact: true }).waitFor();
+    await generatedTask.getByText('待学习', { exact: true }).waitFor();
     await tab('首页').click();
 
     // 4. 分块读取：超长 PDF 第一次截断并回填 nextOffset，第二次续读
@@ -350,7 +355,7 @@ async function main() {
     await openAssistant();
     await page.getByLabel('AI 助手面板').getByText('逐次确认', { exact: true }).waitFor();
     const composer = page.getByLabel('给 AI 助手发消息');
-    const chapter = (title) => page.locator('.workspace .bar strong').filter({ hasText: title });
+    const chapter = (title) => heading(title);
     const pending = page.getByRole('group', { name: '待确认的项目操作' });
     mock.push((request) => JSON.stringify({
       reply: '提议删除定义章节',
@@ -482,9 +487,19 @@ async function main() {
     await page.getByText('父章节已添加', { exact: true }).waitFor();
     await tab('目录').click();
     await chapter('撤销保护父章节').waitFor();
-    await page.getByLabel('章节名称').fill('手动子章节');
-    await page.getByLabel('父章节').selectOption({ label: '撤销保护父章节' });
-    await button('添加章节').click();
+    await button('新建章节').click();
+    const chapterDialog = page.getByRole('dialog', { name: '新建章节' });
+    await chapterDialog.getByLabel('章节名称').fill('手动子章节');
+    const parentSelect = chapterDialog.getByLabel('父章节');
+    const parentId = await parentSelect
+      .locator('option')
+      .filter({ hasText: '撤销保护父章节' })
+      .getAttribute('value');
+    assert.ok(parentId, '应能在父章节选项中找到撤销保护父章节');
+    await parentSelect.selectOption(parentId);
+    const subchapterDialog = page.getByRole('dialog', { name: '新建子章节' });
+    await subchapterDialog.getByRole('button', { name: '创建', exact: true }).click();
+    await subchapterDialog.waitFor({ state: 'hidden' });
     await chapter('手动子章节').waitFor();
     await undo.click();
     await page.getByRole('alert').filter({ hasText: /孤儿/ }).waitFor();

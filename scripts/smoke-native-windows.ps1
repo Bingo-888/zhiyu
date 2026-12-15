@@ -269,18 +269,23 @@ try {
     Write-Host '[smoke] waiting pdf meta'
     $null = Wait-Control $app 'smoke-book.pdf 2 页'
     Invoke-Control (Wait-Control $app '目录' ([System.Windows.Automation.ControlType]::Button))
-    Invoke-Control (Wait-Control $app '添加章节' ([System.Windows.Automation.ControlType]::Button))
+    Assert-HitTarget (Wait-Control $app '新建章节' ([System.Windows.Automation.ControlType]::Button))
+    Invoke-Control (Wait-Control $app '新建章节' ([System.Windows.Automation.ControlType]::Button))
     (Wait-Control $app '章节名称' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('第一章')
     Start-Sleep -Milliseconds 200
-    Invoke-Control (Wait-Control $app '保存' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $app '第一章 · 已完成 0 / 0'
+    Invoke-Control (Wait-Control $app '创建' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '第一章'
+    $null = Wait-Control $app '已完成 0 / 0 个任务点'
 
-    Invoke-Control (Wait-Control $app '添加任务' ([System.Windows.Automation.ControlType]::Button))
-    (Wait-Control $app '任务名称' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('读完讲义')
-    (Wait-Control $app '页码，例如 1-5' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('1-2')
+    Invoke-Control (Wait-Control $app '添加任务点' ([System.Windows.Automation.ControlType]::Button))
+    (Wait-Control $app '资料任务名称' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('读完讲义')
+    (Wait-Control $app '学习范围' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('1-2')
     Start-Sleep -Milliseconds 200
-    Invoke-Control (Wait-Control $app '保存' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $app '第一章 · 已完成 0 / 1'
+    Invoke-Control (Wait-Control $app '创建' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '读完讲义'
+    $null = Wait-Control $app '已完成 0 / 1 个任务点'
+    Assert-HitTarget (Wait-Control $app '收起章节「第一章」' ([System.Windows.Automation.ControlType]::Button))
+    Assert-HitTarget (Wait-Control $app '章节「第一章」的更多操作' ([System.Windows.Automation.ControlType]::Button))
 
     Write-Host '[smoke] opening reader window'
     Invoke-Control (Wait-Control $app '首页' ([System.Windows.Automation.ControlType]::Button))

@@ -26,3 +26,16 @@ test('未知或缺少项目的工作区地址不会被猜成一个页面', () =>
   assert.equal(parseProjectPath('/project'), null);
   assert.equal(parseProjectPath('/'), null);
 });
+
+test('学习目录地址可刷新并只恢复目录页面与项目上下文', () => {
+  const path = projectPath('项目 甲', 'outline');
+  assert.equal(path, '/project/%E9%A1%B9%E7%9B%AE%20%E7%94%B2/outline');
+  const route = parseProjectPath(`${path}?draft=discarded#chapter-2`);
+  assert.ok(route);
+  assert.equal(route.projectId, '项目 甲');
+  assert.equal(route.destination, 'outline');
+  assert.equal(route.tab, 'outline');
+  assert.equal(route.depth, 1);
+  assert.equal(route.parentPath, null);
+  assert.equal(route.targetId, undefined);
+});

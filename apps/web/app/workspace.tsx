@@ -6,26 +6,21 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   buildProjectHome,
-  deckCards,
-  dueCards,
   formatProjectDeletionLines,
-  goalText,
-  outlineDeletionMessage,
   PERMISSION_MODE_LABELS,
   PERMISSION_MODES,
-  quizTaskSummary,
   validateProjectTitle,
   type AnnotationInput,
   type PermissionMode,
   type Project,
   type ProjectDeletionSummary,
   type ProjectHomeTask,
+  type ProjectOutlineAction,
   type ProjectRepository,
   type SubtitleCue,
   type VideoPlaylistItem,
@@ -33,6 +28,7 @@ import {
 } from '@zhiyu/storage';
 import { AssistantPanel } from './assistant-panel';
 import { CardsSection } from './cards-section';
+import { OutlinePanel } from './outline-panel';
 import { ProjectHomeView } from './project-home';
 import { ProjectMore } from './project-more';
 import { QuizSession, QuizzesSection } from './quizzes-section';
@@ -65,7 +61,6 @@ import {
 import { ToastRegion, useToast } from './ui/toast';
 
 type Source = Workspace['sources'][number];
-type TaskKind = 'material' | 'deck' | 'quiz';
 type ReaderExcerpt = { text: string; locator: string };
 type FocusSnapshot = { selector?: string; text?: string; tag?: string };
 
@@ -224,15 +219,10 @@ export function Center({
   const firstRoute = useRef(true);
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
-  const [edit, select] = useState('');
-  const [source, choose] = useState('');
-  const [taskKind, setTaskKind] = useState<TaskKind>('material');
-  const [outlineChapterTitle, setOutlineChapterTitle] = useState('');
-  const [outlineChapterParent, setOutlineChapterParent] = useState('');
-  const [outlineTaskTitle, setOutlineTaskTitle] = useState('');
-  const [outlineTaskParent, setOutlineTaskParent] = useState('');
-  const [outlineRange, setOutlineRange] = useState('');
   const [outlineIntent, setOutlineIntent] = useState<'chapter' | 'deck' | 'quiz' | null>(null);
+  const [collapsedOutline, setCollapsedOutline] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -484,19 +474,6 @@ export function Center({
     return () => cancelAnimationFrame(frame);
   }, [routeKey, restore, transition]);
 
-  useEffect(() => {
-    if (route.destination !== 'outline' || !outlineIntent) return;
-    const frame = requestAnimationFrame(() => {
-      const target =
-        outlineIntent === 'chapter'
-          ? document.querySelector<HTMLElement>('input[aria-label="章节名称"]')
-          : document.querySelector<HTMLElement>('[data-outline-kind]');
-      target?.focus();
-      setOutlineIntent(null);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [outlineIntent, route.destination]);
-
   function openSettings() {
     settingsBusyRef.current = false;
     setSettingsBusy(false);
@@ -613,19 +590,7 @@ export function Center({
   }
 
   function openOutlineFor(kind: 'chapter' | 'deck' | 'quiz') {
-    if (kind === 'deck' || kind === 'quiz') {
-      select('');
-      setTaskKind(kind);
-      setOutlineTaskTitle('');
-      setOutlineTaskParent(data?.chapters[0]?.id ?? '');
-      setOutlineRange('');
-      setOutlineIntent(kind);
-    } else {
-      select('');
-      setOutlineChapterTitle('');
-      setOutlineChapterParent('');
-      setOutlineIntent('chapter');
-    }
+    setOutlineIntent(kind);
     navigateTo('outline');
   }
 
@@ -682,12 +647,6 @@ export function Center({
     />
   );
   const currentQuiz = data?.quizzes.find((q) => q.id === quizId);
-  const chapter = data?.chapters.find((c) => c.id === edit);
-  const point = data?.tasks.find((t) => t.id === edit);
-  const activeTaskKind = point?.task_type === 'deck' || point?.task_type === 'quiz'
-    ? point.task_type
-    : point ? 'material' : taskKind === 'material' && !data?.sources.length ? 'deck' : taskKind;
-  const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
   const assistantVisible = assistantOpen;
   const home = data ? buildProjectHome(data, Date.now()) : undefined;
   function openQuiz(id: string) {
@@ -710,95 +669,55 @@ export function Center({
         : undefined,
     );
   }
-  function submit(event: FormEvent<HTMLFormElement>, task: boolean) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const get = (key: string) => String(fields.get(key) || '');
-    void run(async (repo) => {
-      if (task) {
-        if (activeTaskKind === 'quiz') {
-          if (point) {
-            const quiz = data?.quizzes.find((q) => q.taskPointId === point.id);
-            if (!quiz) throw new Error('找不到测验');
-            await repo.updateQuizTask(id, quiz.id, get('title'), get('parent'));
-          } else {
-            await repo.createQuizTask(id, get('parent'), get('title'));
-          }
-        } else if (activeTaskKind === 'deck') {
-          await repo.saveDeckTask(id, {
-            chapter: get('parent'),
-            title: get('title'),
-            id: point?.id,
-          });
-        } else {
-          await repo.saveTask(id, {
-            chapter: get('parent'),
-            title: get('title'),
-            source: get('source'),
-            range: get('range'),
-            id: point?.id,
-          });
-        }
-      } else {
-        const savedChapter = await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
-        if (!chapter && !outlineTaskParent) setOutlineTaskParent(savedChapter);
+  async function commitOutline(
+    action: (repo: ProjectRepository) => Promise<unknown>,
+    message: string,
+  ) {
+    const repo = await getWebRepository();
+    await action(repo);
+    showToast(message);
+    try {
+      const view = await repo.workspace(id);
+      set(view);
+      return view;
+    } catch {
+      fail(`${message}，但刷新目录失败；请重新打开目录确认结果`);
+      return null;
+    }
+  }
+  function openOutlineAction(action: ProjectOutlineAction) {
+    if (action.destination === 'reader') {
+      const target = data?.sources.find((item) => item.id === action.targetId);
+      if (target) open(target);
+      else {
+        fail('这项任务引用的资料已不存在，请到目录更新任务点');
+        navigateTo('outline');
       }
-      if (task) {
-        setOutlineTaskTitle('');
-        setOutlineTaskParent(data?.chapters[0]?.id ?? '');
-        setOutlineRange('');
-      } else {
-        setOutlineChapterTitle('');
-        setOutlineChapterParent('');
-      }
-      select('');
+      return;
+    }
+    if (action.destination === 'review' || action.destination === 'quiz') {
+      navigateTo(action.destination, action.targetId);
+      return;
+    }
+    navigateTo(action.destination);
+  }
+  function askAiForOutline() {
+    setAssistantDraft((current) =>
+      current.trim()
+        ? current
+        : '请根据项目资料帮我生成学习目录，并说明每一步的依据。',
+    );
+    setAssistantOpen(true);
+    setAnnouncement('已打开 AI 助手');
+  }
+  function toggleOutlineChapter(chapterId: string) {
+    setCollapsedOutline((current) => {
+      const next = new Set(current);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
     });
   }
-  function actions(key: string) {
-    return (
-      <>
-        <button
-          onClick={() => {
-            select(key);
-            const targetPoint = data?.tasks.find((t) => t.id === key);
-            const targetChapter = data?.chapters.find((item) => item.id === key);
-            choose(targetPoint?.source_id || '');
-            if (targetPoint) {
-              setTaskKind(
-                targetPoint.task_type === 'deck' || targetPoint.task_type === 'quiz'
-                  ? targetPoint.task_type
-                  : 'material',
-              );
-              setOutlineTaskTitle(targetPoint.title);
-              setOutlineTaskParent(targetPoint.chapter_id);
-              setOutlineRange(goalText(targetPoint));
-            } else if (targetChapter) {
-              setOutlineChapterTitle(targetChapter.title);
-              setOutlineChapterParent(targetChapter.parent_id || '');
-            }
-          }}
-        >
-          编辑
-        </button>
-        <button onClick={() => run((r) => r.shift(id, key, -1))}>上移</button>
-        <button onClick={() => run((r) => r.shift(id, key, 1))}>下移</button>
-        <button
-          onClick={() => {
-            if (confirm(outlineDeletionMessage(data, key))) void run((r) => r.removeNode(id, key));
-          }}
-        >
-          删除
-        </button>
-      </>
-    );
-  }
-  const options = data?.chapters.map((c) => (
-    <option value={c.id} key={c.id}>
-      {'　'.repeat(c.depth - 1)}
-      {c.title}
-    </option>
-  ));
   const workspaceTabs = [
     { destination: 'home' as const, label: '首页', icon: HomeIcon },
     { destination: 'outline' as const, label: '目录', icon: ChapterIcon },
@@ -1110,15 +1029,7 @@ export function Center({
                   onTaskAction={openTask}
                   onNewChapter={() => openOutlineFor('chapter')}
                   onImportSource={() => navigateTo('sources')}
-                  onAskAi={() => {
-                    setAssistantDraft((current) =>
-                      current.trim()
-                        ? current
-                        : '请根据项目资料帮我生成学习目录，并说明每一步的依据。',
-                    );
-                    setAssistantOpen(true);
-                    setAnnouncement('已打开 AI 助手');
-                  }}
+                  onAskAi={askAiForOutline}
                   onReviewCards={() => navigateTo('review')}
                   onOutline={() => navigateTo('outline')}
                 />
@@ -1242,137 +1153,19 @@ export function Center({
             </>
           )}
           {tab === '目录' && (
-            <>
-              <article className="surface" key={edit}>
-                <form onSubmit={(e) => submit(e, false)}>
-                  <input
-                    name="title"
-                    aria-label="章节名称"
-                    placeholder="章节名称"
-                    value={outlineChapterTitle}
-                    onChange={(event) => setOutlineChapterTitle(event.target.value)}
-                    required
-                  />
-                  <select
-                    aria-label="父章节"
-                    name="parent"
-                    value={outlineChapterParent}
-                    onChange={(event) => setOutlineChapterParent(event.target.value)}
-                  >
-                    <option value="">顶级章节</option>
-                    {options}
-                  </select>
-                  <button>{chapter ? '保存章节' : '添加章节'}</button>
-                </form>
-                {data.chapters.length ? (
-                  <form onSubmit={(e) => submit(e, true)}>
-                    {!point && (
-                      <select
-                        aria-label="任务点类型"
-                        data-outline-kind
-                        value={activeTaskKind}
-                        onChange={(e) => {
-                          const kind = e.target.value;
-                          if (kind === 'material' || kind === 'deck' || kind === 'quiz') setTaskKind(kind);
-                        }}
-                      >
-                        <option value="material" disabled={!material}>
-                          资料任务点
-                        </option>
-                        <option value="deck">牌组任务点</option>
-                        <option value="quiz">测验任务点</option>
-                      </select>
-                    )}
-                    <input
-                      name="title"
-                      aria-label="任务名称"
-                      placeholder={activeTaskKind === 'deck' ? '牌组名称' : activeTaskKind === 'quiz' ? '测验名称' : '任务名称'}
-                      value={outlineTaskTitle}
-                      onChange={(event) => setOutlineTaskTitle(event.target.value)}
-                      required
-                    />
-                    <select
-                      name="parent"
-                      aria-label="所属章节"
-                      value={outlineTaskParent}
-                      onChange={(event) => setOutlineTaskParent(event.target.value)}
-                    >
-                      {options}
-                    </select>
-                    {activeTaskKind === 'material' && material && (
-                      <>
-                        <select
-                          name="source"
-                          aria-label="引用资料"
-                          value={material.id}
-                          onChange={(e) => choose(e.target.value)}
-                        >
-                          {data.sources.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          name="range"
-                          aria-label="学习范围"
-                          value={outlineRange}
-                          onChange={(event) => setOutlineRange(event.target.value)}
-                          placeholder={
-                            material.kind === 'video'
-                              ? '秒数 0-60 或 90%'
-                              : material.kind === 'book'
-                                ? '章节序号，例如 2'
-                                : '页码，例如 1-5'
-                          }
-                        />
-                      </>
-                    )}
-                    <button>{point ? '保存任务' : '添加任务'}</button>
-                  </form>
-                ) : (
-                  <p>请先添加章节，再创建任务点。</p>
-                )}
-                {edit && <button onClick={() => select('')}>取消编辑</button>}
-              </article>
-              {data.chapters.map((c) => (
-                <article className="surface" style={{ marginInlineStart: (c.depth - 1) * 16 }} key={c.id}>
-                  <div className="bar">
-                    <strong>{c.title}</strong><small>已完成 {c.done} / {c.total}</small>
-                    {actions(c.id)}
-                  </div>
-                  {data.tasks
-                    .filter((t) => t.chapter_id === c.id)
-                    .map((t) => {
-                      const linkedDeck =
-                        t.task_type === 'deck' ? data.decks.find((d) => d.taskPointId === t.id) : undefined;
-                      const linkedSource =
-                        t.task_type === 'material' ? data.sources.find((s) => s.id === t.source_id) : undefined;
-                      const linkedQuiz =
-                        t.task_type === 'quiz' ? data.quizzes.find((q) => q.taskPointId === t.id) : undefined;
-                      return (
-                        <div className="bar" key={t.id}>
-                          <span>{t.title}</span>
-                          <small>
-                            {t.task_type === 'deck'
-                              ? `牌组 · ${linkedDeck ? deckCards(data.cards, linkedDeck.id).length : 0} 张卡片`
-                              : t.task_type === 'quiz'
-                                ? linkedQuiz ? quizTaskSummary(linkedQuiz) : '测验'
-                                : `${linkedSource?.title ?? ''} · ${goalText(t)}`}
-                            {Number(t.completed) ? ' · 已完成' : ''}
-                          </small>
-                          {linkedQuiz && (
-                            <button onClick={() => linkedQuiz.questions.length ? openQuiz(linkedQuiz.id) : navigateTo('quizzes')}>
-                              {linkedQuiz.questions.length ? '开始作答' : '前往测验'}
-                            </button>
-                          )}
-                          {actions(t.id)}
-                        </div>
-                      );
-                    })}
-                </article>
-              ))}
-            </>
+            <OutlinePanel
+              projectId={id}
+              workspace={data}
+              collapsed={collapsedOutline}
+              onToggleCollapsed={toggleOutlineChapter}
+              onMutate={commitOutline}
+              onOpenAction={openOutlineAction}
+              onNewChapter={() => openOutlineFor('chapter')}
+              onImportSource={() => navigateTo('sources')}
+              onAskAi={askAiForOutline}
+              startIntent={outlineIntent}
+              onStartIntentHandled={() => setOutlineIntent(null)}
+            />
           )}
           </div>
           </div>

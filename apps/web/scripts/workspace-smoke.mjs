@@ -134,26 +134,35 @@ try {
 
   await tab('目录').click();
   await page.waitForURL(new RegExp(`/project/${projectId}/outline$`));
-  const chapterName = page.getByLabel('章节名称');
-  await chapterName.fill('尚未提交的章节草稿');
-  await tab('更多').click();
-  await tab('目录').click();
-  assert.equal(await chapterName.inputValue(), '尚未提交的章节草稿', '切换页签保留表单草稿');
-  await chapterName.fill('第一章 向量');
-  await button('添加章节').click();
-  await page.locator('.workspace article strong').filter({ hasText: '第一章 向量' }).waitFor();
-  await page.getByLabel('任务点类型').selectOption('material');
-  await page.getByLabel('任务名称').fill('理解子空间');
-  await page.getByLabel('学习范围').fill('2-5');
-  await button('添加任务').click();
+  await button('新建章节').click();
+  const chapterDialog = page.getByRole('dialog', { name: '新建章节' });
+  await chapterDialog.getByLabel('章节名称').fill('第一章 向量');
+  await chapterDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await chapterDialog.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: '第一章 向量', exact: true }).waitFor();
+
+  await button('添加任务点').click();
+  const materialDialog = page.getByRole('dialog', { name: '新建任务点' });
+  await materialDialog.getByLabel('资料任务名称').fill('理解子空间');
+  await materialDialog.getByLabel('学习范围').fill('2-5');
+  await materialDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await materialDialog.waitFor({ state: 'hidden' });
   await page.getByText('理解子空间', { exact: true }).waitFor();
-  await page.getByLabel('任务点类型').selectOption('deck');
-  await page.getByLabel('任务名称').fill('分布牌组');
-  await button('添加任务').click();
+
+  await button('添加任务点').click();
+  const deckDialog = page.getByRole('dialog', { name: '新建任务点' });
+  await deckDialog.getByRole('radio', { name: /牌组任务点/ }).check();
+  await deckDialog.getByLabel('牌组名称').fill('分布牌组');
+  await deckDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await deckDialog.waitFor({ state: 'hidden' });
   await page.getByText('分布牌组', { exact: true }).waitFor();
-  await page.getByLabel('任务点类型').selectOption('quiz');
-  await page.getByLabel('任务名称').fill('期望测验');
-  await button('添加任务').click();
+
+  await button('添加任务点').click();
+  const quizDialog = page.getByRole('dialog', { name: '新建任务点' });
+  await quizDialog.getByRole('radio', { name: /测验任务点/ }).check();
+  await quizDialog.getByLabel('测验名称').fill('期望测验');
+  await quizDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await quizDialog.waitFor({ state: 'hidden' });
   await page.getByText('期望测验', { exact: true }).waitFor();
 
   await tab('首页').click();

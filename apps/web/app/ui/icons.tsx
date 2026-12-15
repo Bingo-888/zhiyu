@@ -161,6 +161,48 @@ export function MoreIcon(props: IconProps) {
   );
 }
 
+export function ChevronIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m7 9 5 5 5-5" />
+    </IconBase>
+  );
+}
+
+export function MoveUpIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </IconBase>
+  );
+}
+
+export function MoveDownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 5v14M6 13l6 6 6-6" />
+    </IconBase>
+  );
+}
+
+export function EditIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m4 20 4.2-1 10.1-10.1-3.2-3.2L5 15.8 4 20Z" />
+      <path d="m13.7 7.1 3.2 3.2" />
+    </IconBase>
+  );
+}
+
+export function TrashIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4.5 7h15M9 7V4.5h6V7M7 7l.8 12h8.4L17 7" />
+      <path d="M10 11v4M14 11v4" />
+    </IconBase>
+  );
+}
+
 export function HomeIcon(props: IconProps) {
   return (
     <IconBase {...props}>

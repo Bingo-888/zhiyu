@@ -43,3 +43,16 @@ test('原生页头返回按工作区层级回到父页，顶层交还项目列�
   );
   assert.equal(parentWorkspaceRoute({ destination: 'home' }), null);
 });
+
+test('原生学习目录计入工作区历史，返回仍停在目录页面且不携带子节点状态', () => {
+  const home: NativeWorkspaceRoute = { destination: 'home' };
+  const outline: NativeWorkspaceRoute = { destination: 'outline' };
+  const stack = pushWorkspaceStack([home], outline);
+  assert.deepEqual(stack, [home, outline]);
+  assert.deepEqual(backWorkspaceStack(stack), {
+    route: home,
+    stack: [home],
+  });
+  assert.equal(parentWorkspaceRoute(outline), null);
+  assert.equal('chapterId' in outline, false);
+});

@@ -104,6 +104,7 @@ export {
   buildProjectActivity,
   buildProjectHome,
   buildProjectMoreSummary,
+  buildProjectOutline,
   goalText,
   outlineDeletionMessage,
   type Metadata,
@@ -111,6 +112,12 @@ export {
   type ProjectHome,
   type ProjectHomeTask,
   type ProjectMoreSummary,
+  type ProjectOutline,
+  type ProjectOutlineAction,
+  type ProjectOutlineChapter,
+  type ProjectOutlineStatus,
+  type ProjectOutlineTask,
+  type ProjectOutlineTaskKind,
   type Workspace,
 } from './workspace.js';
 export { emptyProjectOverview } from './overview.js';

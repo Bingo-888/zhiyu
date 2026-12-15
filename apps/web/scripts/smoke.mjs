@@ -157,20 +157,31 @@ try {
   const heading = (name) => page.getByRole('heading', { name, exact: true });
   await button('高等代数').click();
   await tab('目录').click();
-  await page.getByLabel('章节名称').fill('向量');
-  await button('添加章节').click();
-  await page.getByLabel('任务点类型').selectOption('deck');
-  await page.getByLabel('任务名称').fill('向量错题');
-  await button('添加任务').click();
-  await page.getByText('向量错题', { exact: true }).waitFor();
-  await page.getByLabel('任务点类型').selectOption('deck');
-  await page.getByLabel('任务名称').fill('历史错题');
-  await button('添加任务').click();
-  await page.getByText('历史错题', { exact: true }).waitFor();
-  await page.getByLabel('任务点类型').selectOption('quiz');
-  await page.getByLabel('任务名称').fill('向量测验');
-  await button('添加任务').click();
-  await page.getByText('向量测验', { exact: true }).waitFor();
+  await button('新建章节').click();
+  const chapterDialog = page.getByRole('dialog', { name: '新建章节' });
+  await chapterDialog.getByLabel('章节名称').fill('向量');
+  await chapterDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await chapterDialog.waitFor({ state: 'hidden' });
+  await heading('向量').waitFor();
+
+  async function addTask(kind, title) {
+    await button('添加任务点').click();
+    const taskDialog = page.getByRole('dialog', { name: '新建任务点' });
+    await taskDialog
+      .getByRole('radio', {
+        name: kind === 'deck' ? /牌组任务点/ : /测验任务点/,
+      })
+      .check();
+    await taskDialog
+      .getByLabel(kind === 'deck' ? '牌组名称' : '测验名称')
+      .fill(title);
+    await taskDialog.getByRole('button', { name: '创建', exact: true }).click();
+    await taskDialog.waitFor({ state: 'hidden' });
+    await heading(title).waitFor();
+  }
+  await addTask('deck', '向量错题');
+  await addTask('deck', '历史错题');
+  await addTask('quiz', '向量测验');
 
   async function openQuizzes() {
     await tab('更多').click();
@@ -220,7 +231,11 @@ try {
 
   await page.reload();
   await tab('目录').click();
-  await page.getByText('测验 · 1 道题 · 最近成绩：0 / 1 · 已完成', { exact: true }).waitFor();
+  const completedQuiz = page
+    .locator('.outline-task')
+    .filter({ has: heading('向量测验') });
+  await completedQuiz.getByText('1 道题 · 最近成绩 0 / 1', { exact: true }).waitFor();
+  await completedQuiz.getByText('✓ 已完成', { exact: true }).waitFor();
   await openQuizzes();
   await page.getByText('最高分：1 / 1 · 最近成绩：0 / 1 · 累计作答 22 次', { exact: true }).waitFor();
   await page.getByText('作答历史', { exact: true }).click();
