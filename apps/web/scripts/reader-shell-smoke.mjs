@@ -560,6 +560,11 @@ try {
     return Boolean(video && video.controls && video.readyState >= 1);
   }, null, { timeout: 20000 });
   assert.equal(await page.locator('.reading video').evaluate((video) => video.controls), true);
+  assert.equal(
+    await page.locator('.reader-video-bar').evaluate((node) => getComputedStyle(node).animationName),
+    'reader-video-controls-in',
+    '视频控件层标准动效应播放进入过渡',
+  );
   const playlistSelect = page.getByLabel('播放列表', { exact: true });
   await playlistSelect.waitFor();
   assert.equal(await playlistSelect.locator('option').count(), 3);
@@ -573,7 +578,26 @@ try {
   await page.getByText(/已加载字幕并保存给 AI 读取：短片字幕\.vtt/).waitFor();
   const transcript = page.locator('.reader-video-panel');
   assert.equal(await transcript.evaluate((node) => node.open), true);
+  assert.equal(
+    await transcript.evaluate((node) => getComputedStyle(node).animationName),
+    'reader-video-panel-in',
+    '视频字幕面板标准动效应播放进入过渡',
+  );
   assert.equal(await transcript.locator('.reader-video-cue').count(), 2);
+  await setReaderAppearanceDirectly('md3', 'light', 'reduced');
+  await page.waitForFunction(() => document.querySelector('.reading')?.dataset.motion === 'reduced');
+  const reducedVideoMotion = await page.evaluate(() => ({
+    bar: getComputedStyle(document.querySelector('.reader-video-bar')).animationName,
+    panel: getComputedStyle(document.querySelector('.reader-video-panel')).animationName,
+    barTransition: getComputedStyle(document.querySelector('.reader-video-bar')).transitionDuration,
+  }));
+  assert.deepEqual(reducedVideoMotion, {
+    bar: 'none',
+    panel: 'none',
+    barTransition: '0s',
+  });
+  await setReaderAppearanceDirectly('md3', 'light', 'standard');
+  await page.waitForFunction(() => document.querySelector('.reading')?.dataset.motion === 'standard');
   const videoBox = await page.locator('.reading video').boundingBox();
   const barBox = await page.locator('.reader-video-bar').boundingBox();
   assert.ok(videoBox && barBox && barBox.y >= videoBox.y + videoBox.height - 1, '视频控制条不得遮挡播放器');

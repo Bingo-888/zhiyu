@@ -102,7 +102,7 @@ jobs:
     needs: prepare
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
         with:
@@ -115,6 +115,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build:web
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - name: Web 验收基线与全部冒烟
+        env:
+          ZHIYU_BROWSER_CHANNEL: chromium
+        run: pnpm acceptance:web
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: release-web-acceptance
+          path: .artifacts/acceptance/
+          if-no-files-found: warn
+          retention-days: 14
 
   windows:
     name: Windows ZIP
@@ -135,6 +147,16 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - name: 构建 Windows 发布包
         run: pnpm build:windows
+      - name: Windows 冒烟与截图留档
+        shell: pwsh
+        run: ./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe -ArtifactDir .artifacts/native-windows
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: release-windows-acceptance
+          path: .artifacts/native-windows/
+          if-no-files-found: warn
+          retention-days: 14
       - name: 打包 Windows ZIP
         shell: pwsh
         env:
@@ -237,6 +259,26 @@ jobs:
             cp "$apk_out" "release-assets/Zhiyu-${APP_VERSION}-android-debug.apk"
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: 启用模拟器硬件加速
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 冒烟与截图留档
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          disable-animations: false
+          script: python3 scripts/smoke-native-android.py apps/native/android/app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: release-android-acceptance
+          path: .artifacts/native-android/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: release-android

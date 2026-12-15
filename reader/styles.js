@@ -903,6 +903,11 @@ export const READER_CSS = scopedDesignTokenCss('.reading') + `
   background: var(--color-surface);
   border-top: 1px solid var(--color-line);
   overflow-wrap: anywhere;
+  animation: reader-video-controls-in var(--motion-duration-enter) var(--motion-ease-decelerate) both;
+}
+@keyframes reader-video-controls-in {
+  from { opacity: 0; transform: translateY(var(--motion-offset-sm)); }
+  to { opacity: 1; transform: none; }
 }
 .reading .reader-video-bar label {
   display: inline-flex;
@@ -961,6 +966,13 @@ export const READER_CSS = scopedDesignTokenCss('.reading') + `
   background: var(--color-surface);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-inset);
+}
+.reading .reader-video-panel[open] {
+  animation: reader-video-panel-in var(--motion-duration-state) var(--motion-ease-decelerate) both;
+}
+@keyframes reader-video-panel-in {
+  from { opacity: 0; transform: translateY(calc(var(--motion-offset-sm) * -1)); }
+  to { opacity: 1; transform: none; }
 }
 .reading .reader-video-transcript {
   display: flex;

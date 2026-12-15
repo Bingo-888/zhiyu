@@ -172,11 +172,15 @@ try {
       focused: document.activeElement?.closest('.ui-toast-region') !== null,
       live: node.getAttribute('aria-live'),
       role: node.getAttribute('role'),
+      animation: node.querySelector('.ui-toast')
+        ? getComputedStyle(node.querySelector('.ui-toast')).animationName
+        : 'missing',
     }));
     assert.equal(toastStyle.pointerEvents, 'none', 'Toast 不拦截指针');
     assert.equal(toastStyle.focused, false, 'Toast 不接收焦点');
     assert.equal(toastStyle.live, 'polite');
     assert.equal(toastStyle.role, 'status');
+    assert.equal(toastStyle.animation, 'ui-toast-pulse', '标准动效 Toast 应轻脉冲');
 
     const firstCard = page.locator('.project-card').filter({ hasText: '线性代数' });
     assert.equal(
@@ -390,6 +394,14 @@ try {
       !observedPhases.includes('exiting'),
       `减弱动效下不应进入退场中间态：${observedPhases.join(',')}`,
     );
+    // Presence reaches its final phase before the native-dialog close effect
+    // commits; wait for that same final condition instead of observing a
+    // single microtask boundary.
+    await page.waitForFunction(
+      () => document.querySelector('dialog.ui-dialog')?.open !== true,
+      null,
+      { timeout: 2000 },
+    );
     assert.equal(await page.evaluate(() => document.querySelector('dialog.ui-dialog')?.open ?? false), false);
     await page.getByRole('button', { name: '新建项目', exact: true }).focus();
     await page.keyboard.press('Enter');
@@ -398,6 +410,12 @@ try {
     await page.keyboard.press('Enter');
     await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('heading', { name: '无动效', exact: true }).waitFor();
+    await page.locator('.ui-toast').filter({ hasText: '已创建项目' }).waitFor();
+    assert.equal(
+      await page.locator('.ui-toast').evaluate((node) => getComputedStyle(node).animationName),
+      'none',
+      '减弱动效 Toast 应立即到终态',
+    );
     await context.close();
   }
 

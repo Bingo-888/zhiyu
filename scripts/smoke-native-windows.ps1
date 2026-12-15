@@ -1,9 +1,41 @@
-param([Parameter(Mandatory)][string] $Executable)
+param(
+    [Parameter(Mandatory)][string] $Executable,
+    [string] $ArtifactDir = (Join-Path (Split-Path $PSScriptRoot -Parent) '.artifacts\native-windows')
+)
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Win32Click { [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam); }'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Win32Click {
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+}
+'@
 $Executable = (Resolve-Path -LiteralPath $Executable).Path
+$ArtifactDir = [IO.Path]::GetFullPath($ArtifactDir)
+$null = New-Item -ItemType Directory -Path $ArtifactDir -Force
+$script:Results = [System.Collections.Generic.List[object]]::new()
+$script:Matrix = [ordered]@{
+    platform = 'windows'
+    modes = [System.Collections.Generic.List[object]]::new()
+    checks = $script:Results
+    status = 'running'
+}
+$script:CurrentMode = [ordered]@{
+    id = 'setup'
+    width = $null
+    style = $null
+    theme = $null
+    motion = $null
+    fontScale = 1.0
+}
 
 function Get-MainWindow($Process) {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -130,6 +162,229 @@ function Assert-HitTarget($Control) {
     }
 }
 
+function Save-Results {
+    $json = $script:Matrix | ConvertTo-Json -Depth 12
+    [IO.File]::WriteAllText((Join-Path $ArtifactDir 'results.json'), "$json`n", [Text.UTF8Encoding]::new($false))
+}
+
+function Assert-Check([string]$Name, [bool]$Condition, [string]$Detail) {
+    $entry = [ordered]@{
+        name = $Name
+        passed = $Condition
+        detail = $Detail
+        context = $script:CurrentMode
+    }
+    $script:Results.Add($entry)
+    Save-Results
+    if (-not $Condition) { throw $Detail }
+}
+
+function Save-WindowTree($Window, [string]$Name) {
+    if ($null -eq $Window) { return }
+    $controls = $Window.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    $lines = foreach ($control in $controls) {
+        $rect = $control.Current.BoundingRectangle
+        "{0}`t{1}`t{2}`t{3},{4},{5},{6}`toffscreen={7}" -f (
+            $control.Current.ControlType.ProgrammaticName,
+            $control.Current.Name,
+            $control.Current.AutomationId,
+            [int]$rect.Left, [int]$rect.Top, [int]$rect.Width, [int]$rect.Height,
+            $control.Current.IsOffscreen
+        )
+    }
+    [IO.File]::WriteAllLines((Join-Path $ArtifactDir "$Name.txt"), $lines, [Text.UTF8Encoding]::new($false))
+}
+
+function Save-WindowScreenshot($Process, [string]$Name) {
+    $window = Get-MainWindow $Process
+    if ($null -eq $window) { throw "无法截图：主窗口不存在 ($Name)" }
+    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    $rect = [Win32Click+RECT]::new()
+    if (-not [Win32Click]::GetWindowRect($hwnd, [ref]$rect)) {
+        throw "GetWindowRect 失败：$Name"
+    }
+    $width = [Math]::Max(1, $rect.Right - $rect.Left)
+    $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+    $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $hdc = $graphics.GetHdc()
+    $captured = $false
+    try {
+        $captured = [Win32Click]::PrintWindow($hwnd, $hdc, 2)
+    } finally {
+        $graphics.ReleaseHdc($hdc)
+    }
+    if (-not $captured) {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, [System.Drawing.Size]::new($width, $height))
+    }
+    $path = Join-Path $ArtifactDir "$Name.png"
+    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose()
+    $bitmap.Dispose()
+    Save-WindowTree $window $Name
+    return $path
+}
+
+function Record-Mode(
+    $Process,
+    [string]$Id,
+    [int]$Width,
+    [string]$Style,
+    [string]$Theme,
+    [string]$Motion,
+    [double]$FontScale = 1.0
+) {
+    $window = Get-MainWindow $Process
+    $actualWidth = [int]$window.Current.BoundingRectangle.Width
+    $shot = Save-WindowScreenshot $Process $Id
+    $mode = [ordered]@{
+        id = $Id
+        width = $Width
+        actualWidth = $actualWidth
+        style = $Style
+        theme = $Theme
+        motion = $Motion
+        fontScale = $FontScale
+        screenshot = (Split-Path $shot -Leaf)
+    }
+    $script:Matrix.modes.Add($mode)
+    $script:CurrentMode = $mode
+    Save-Results
+}
+
+function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820) {
+    $window = Get-MainWindow $Process
+    $rect = $window.Current.BoundingRectangle
+    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    if (-not [Win32Click]::MoveWindow($hwnd, [int]$rect.Left, [int]$rect.Top, $Width, $Height, $true)) {
+        throw "无法调整窗口到 ${Width}x${Height}"
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        Start-Sleep -Milliseconds 250
+        $window = Get-MainWindow $Process
+        $actual = $window.Current.BoundingRectangle.Width
+        if ([Math]::Abs($actual - $Width) -le 20) { return }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "窗口未调整到 ${Width}px：实际 $([int]$actual)px"
+}
+
+function Assert-NavigationMode($Process, [ValidateSet('compactRail', 'expandedSidebar')][string]$Expected) {
+    $window = Get-MainWindow $Process
+    $windowRect = $window.Current.BoundingRectangle
+    $settings = Wait-Control $Process '设置' ([System.Windows.Automation.ControlType]::TabItem)
+    $rect = $settings.Current.BoundingRectangle
+    if ($Expected -eq 'compactRail') {
+        $ok = $rect.Width -le 100 -and ($rect.Left - $windowRect.Left) -le 48
+        Assert-Check "windows-$Expected-layout" $ok (
+            "compact rail tab width=$($rect.Width), leftOffset=$($rect.Left - $windowRect.Left), window=$($windowRect.Width)"
+        )
+    } else {
+        $ok = $rect.Width -ge 150
+        Assert-Check "windows-$Expected-layout" $ok (
+            "expanded tab width=$($rect.Width), window=$($windowRect.Width)"
+        )
+    }
+}
+
+function Assert-ClickablesInBounds($Process, [string]$Label) {
+    $window = Get-MainWindow $Process
+    $windowRect = $window.Current.BoundingRectangle
+    $controls = $window.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    $outside = [System.Collections.Generic.List[string]]::new()
+    foreach ($control in $controls) {
+        $type = $control.Current.ControlType
+        if ($type -ne [System.Windows.Automation.ControlType]::Button -and
+            $type -ne [System.Windows.Automation.ControlType]::TabItem) {
+            continue
+        }
+        if ($control.Current.IsOffscreen) { continue }
+        $rect = $control.Current.BoundingRectangle
+        if ($rect.Width -le 0 -or $rect.Height -le 0) { continue }
+        if ($rect.Left -lt ($windowRect.Left - 2) -or
+            $rect.Right -gt ($windowRect.Right + 2) -or
+            $rect.Top -lt ($windowRect.Top - 2) -or
+            $rect.Bottom -gt ($windowRect.Bottom + 2)) {
+            $outside.Add("$($control.Current.Name)=$([int]$rect.Left),$([int]$rect.Top),$([int]$rect.Width)x$([int]$rect.Height)")
+        }
+    }
+    Assert-Check $Label ($outside.Count -eq 0) (
+        "超出窗口 $([int]$windowRect.Width)x$([int]$windowRect.Height) 的控件：$($outside -join '; ')"
+    )
+}
+
+function Get-SystemTextScale {
+    $value = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Accessibility' -Name 'TextScaleFactor' -ErrorAction SilentlyContinue).TextScaleFactor
+    if ($null -eq $value) { return 100 }
+    return [int]$value
+}
+
+function Set-SystemTextScale([int]$Percent) {
+    $path = 'HKCU:\Software\Microsoft\Accessibility'
+    if (-not (Test-Path -LiteralPath $path)) { $null = New-Item -Path $path -Force }
+    New-ItemProperty -Path $path -Name 'TextScaleFactor' -Value $Percent -PropertyType DWord -Force | Out-Null
+    $result = [UIntPtr]::Zero
+    [void][Win32Click]::SendMessageTimeout(
+        [IntPtr]0xffff, [uint32]0x001A, [UIntPtr]::Zero, 'Accessibility',
+        [uint32]2, [uint32]1000, [ref]$result)
+}
+
+function Send-AppKeys($Process, [string]$Keys) {
+    $window = Get-MainWindow $Process
+    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    [void][Win32Click]::SetForegroundWindow($hwnd)
+    $window.SetFocus()
+    Start-Sleep -Milliseconds 150
+    [System.Windows.Forms.SendKeys]::SendWait($Keys)
+}
+
+function Wait-ElementFocused($Control, [int]$TimeoutSeconds = 8) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        if ($Control.Current.HasKeyboardFocus) { return }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "控件未获得键盘焦点：$($Control.Current.Name)"
+}
+
+function Wait-ControlGone($Process, [string]$Name, $ControlType = $null, [int]$TimeoutSeconds = 12) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $window = Get-MainWindow $Process
+        if ($null -ne $window) {
+            $condition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+            if ($ControlType) {
+                $condition = [System.Windows.Automation.AndCondition]::new(
+                    $condition,
+                    [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType))
+            }
+            $el = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($null -eq $el -or $el.Current.IsOffscreen) { return }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "控件未消失：$Name"
+}
+
+function Restart-SmokeApp($Process, [string]$Expected) {
+    $window = Get-MainWindow $Process
+    if ($null -ne $window) {
+        $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    } elseif (-not $Process.CloseMainWindow()) {
+        throw '无法关闭知屿'
+    }
+    if (-not $Process.WaitForExit(10000)) { throw '知屿未关闭' }
+    $next = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
+    $null = Wait-Control $next $Expected
+    return $next
+}
+
 function Select-SettingsCategory($Process, $Name) {
     $window = Get-MainWindow $Process
     $backCondition = [System.Windows.Automation.AndCondition]::new(
@@ -151,6 +406,14 @@ function Open-Settings($Process, $ExpectedProject) {
     Invoke-Control (Wait-Control $Process '设置' ([System.Windows.Automation.ControlType]::TabItem))
     Select-SettingsCategory $Process '外观'
     $null = Wait-Control $Process '当前生效结果'
+}
+
+function Select-Appearance($Process, [string[]]$Options) {
+    foreach ($name in $Options) {
+        Invoke-Control (Wait-Control $Process $name ([System.Windows.Automation.ControlType]::RadioButton))
+        Start-Sleep -Milliseconds 250
+        Assert-Checked (Wait-Control $Process $name ([System.Windows.Automation.ControlType]::RadioButton))
+    }
 }
 
 function Set-ProjectName($Process, $Title, $Action) {
@@ -190,6 +453,7 @@ function New-SmokePdf([string]$Path) {
 }
 
 $previousSmoke = $env:ZHIYU_STORAGE_SMOKE
+$previousTextScale = Get-SystemTextScale
 $id = [guid]::NewGuid().ToString("N")
 $parent = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Zhiyu\smoke'))
 $root = Join-Path $parent $id
@@ -209,14 +473,27 @@ try {
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
     Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
     if (-not (Test-Path -LiteralPath "$root\zhiyu.db")) { throw '测试数据库未创建' }
+    Resize-AppWindow $app 800 820
+    Assert-NavigationMode $app 'compactRail'
+    $null = Save-WindowScreenshot $app 'windows-compact-rail-empty'
     $dialogWindow = Get-MainWindow $app
     $dialogWindowRect = $dialogWindow.Current.BoundingRectangle
     $dialogInput = Wait-Control $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
+    Wait-ElementFocused $dialogInput
     $dialogInputRect = $dialogInput.Current.BoundingRectangle
     if ($dialogInputRect.Top -lt ($dialogWindowRect.Top + $dialogWindowRect.Height * 0.15) -or
         $dialogInputRect.Bottom -gt ($dialogWindowRect.Bottom - $dialogWindowRect.Height * 0.15)) {
         throw "居中对话框的输入框应位于窗口中段：$($dialogInputRect.Top)-$($dialogInputRect.Bottom) / $($dialogWindowRect.Top)-$($dialogWindowRect.Bottom)"
     }
+    Invoke-Control (Wait-Control $app '创建' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '请输入项目名称'
+    $null = Wait-Control $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
+    $null = Save-WindowScreenshot $app 'windows-compact-rail-validation'
+    Assert-Check 'windows-validation-error-keeps-dialog' $true '空项目名显示真实错误且弹窗保持打开'
+    Send-AppKeys $app '{ESC}'
+    Wait-ControlGone $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
+    Assert-Check 'windows-escape-closes-dialog' $true 'Escape 键盘路径关闭项目弹窗'
+    Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
     Set-ProjectName $app '代数' '创建'
     $null = Wait-Control $app '已完成 0 / 0 个任务点'
     $null = Wait-Control $app '资料 0'
@@ -239,11 +516,47 @@ try {
         throw '资料或封面残留未删除'
     }
     Select-SettingsCategory $app '外观'
-    foreach ($name in $options) {
-        Invoke-Control (Wait-Control $app $name $radio)
-        Start-Sleep -Milliseconds 300
-        Assert-Checked (Wait-Control $app $name $radio)
-    }
+    Select-Appearance $app @('圆润', '浅色', '标准动效')
+    Record-Mode $app 'windows-compact-rail' 800 '圆润' '浅色' '标准动效' 1.0
+    $app = Restart-SmokeApp $app '新建项目'
+    Resize-AppWindow $app 800 820
+    Assert-NavigationMode $app 'compactRail'
+    Open-Settings $app '线性代数'
+    foreach ($name in @('圆润', '浅色', '标准动效')) { Assert-Checked (Wait-Control $app $name $radio) }
+    Assert-Check 'windows-appearance-persist-light' $true '圆润/浅色/标准动效重启后保持'
+
+    Select-Appearance $app @('紧凑', '深色', '减弱动效')
+    Resize-AppWindow $app 1400 820
+    Assert-NavigationMode $app 'expandedSidebar'
+    Record-Mode $app 'windows-expanded-sidebar' 1400 '紧凑' '深色' '减弱动效' 1.0
+    $app = Restart-SmokeApp $app '新建项目'
+    Resize-AppWindow $app 1400 820
+    Assert-NavigationMode $app 'expandedSidebar'
+    Open-Settings $app '线性代数'
+    foreach ($name in @('紧凑', '深色', '减弱动效')) { Assert-Checked (Wait-Control $app $name $radio) }
+    Assert-Check 'windows-appearance-persist-dark' $true '紧凑/深色/减弱动效重启后保持'
+
+    # 系统字号放大：记录按钮尺寸变化，并验证关键控件仍在窗口内。
+    Select-Appearance $app @('圆润', '深色', '减弱动效')
+    Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+    Resize-AppWindow $app 800 820
+    $baselineButtonRect = (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
+    Set-SystemTextScale 150
+    $app = Restart-SmokeApp $app '新建项目'
+    Resize-AppWindow $app 800 820
+    $scaledButtonRect = (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
+    Assert-ClickablesInBounds $app 'windows-font-scale-clickables-in-bounds'
+    Record-Mode $app 'windows-font-scale-150' 800 '圆润' '深色' '减弱动效' 1.5
+    Assert-Check 'windows-system-font-scale-applied' (
+        ($scaledButtonRect.Width + $scaledButtonRect.Height) -gt ($baselineButtonRect.Width + $baselineButtonRect.Height)
+    ) (
+        "按钮尺寸未随系统字号放大：baseline=$([int]$baselineButtonRect.Width)x$([int]$baselineButtonRect.Height), scaled=$([int]$scaledButtonRect.Width)x$([int]$scaledButtonRect.Height)"
+    )
+    Set-SystemTextScale $previousTextScale
+    $app = Restart-SmokeApp $app '新建项目'
+    Resize-AppWindow $app 800 820
+
+    Open-Settings $app '线性代数'
     Select-SettingsCategory $app '阅读偏好'
     Invoke-Control (Wait-Control $app '黑体' $radio)
     Start-Sleep -Milliseconds 300
@@ -343,6 +656,7 @@ try {
         )
     )) 30
     Write-Host '[smoke] checking reader panels, fullscreen and live appearance shell'
+    $null = Save-WindowScreenshot $app 'windows-reader-main'
     $navBtn = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '阅读导航')
@@ -397,18 +711,12 @@ try {
     }
     $null = Wait-Control $app '逐次确认'
     $null = Wait-Control $app '模型未配置'
+    Record-Mode $app 'windows-ai-unconfigured' 800 '圆润' '深色' '减弱动效' 1.0
     Invoke-Control (Wait-Control $app '关闭 AI 助手' ([System.Windows.Automation.ControlType]::Button))
     $null = Wait-Control $app '已完成 1 / 1' $null 90
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
 
-    $mainClose = Get-MainWindow $app
-    if ($null -ne $mainClose) {
-        $mainClose.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-    } elseif (-not $app.CloseMainWindow()) {
-        throw '无法关闭知屿'
-    }
-    if (-not $app.WaitForExit(10000)) { throw '知屿未关闭' }
-    $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
+    $app = Restart-SmokeApp $app '已完成 1 / 1 个任务点'
     $null = Wait-Control $app '已完成 1 / 1 个任务点'
     $null = Wait-Control $app '资料 1'
     $null = Wait-Control $app '章节 1'
@@ -424,10 +732,27 @@ try {
     foreach ($name in $options) { Assert-Checked (Wait-Control $app $name $radio) }
     Select-SettingsCategory $app '阅读偏好'
     Assert-Checked (Wait-Control $app '黑体' $radio)
+    Assert-Check 'windows-final-state-persisted' $true '删除后外观与阅读偏好仍保持'
+    $script:Matrix.status = 'passed'
+    Save-Results
 } catch {
+    try {
+        if ($app -and -not $app.HasExited) {
+            $null = Save-WindowScreenshot $app 'failure'
+        }
+    } catch {}
+    $script:Results.Add([ordered]@{
+        name = 'windows-smoke'
+        passed = $false
+        detail = $_.Exception.Message
+        context = $script:CurrentMode
+    })
+    $script:Matrix.status = 'failed'
+    Save-Results
     Write-Host "[smoke-error] $($_.Exception.Message)"
     throw
 } finally {
+    Set-SystemTextScale $previousTextScale
     $env:ZHIYU_STORAGE_SMOKE = $previousSmoke
     if ($app -and -not $app.HasExited) {
         Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue

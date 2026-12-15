@@ -1,6 +1,6 @@
-# 0.6.1 跨端动效探针（#59 底座）
+# 0.6.1 跨端动效探针与验收基线（#59–#69）
 
-本文件记录 #59 先于后续界面切片完成的跨端动效能力探针、已验证手段、允许的降级与复验方式。共享层依据见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md)，当前界面 as-built 见 [docs/ui.md](./ui.md)。
+本文件记录 #59 先于后续界面切片完成的跨端动效能力探针、各切片已验证手段、#69 收口后的完整验收基线、允许的降级与复验方式。共享层依据见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md) 与 [ADR 0013](./adr/0013-visual-motion-acceptance-baseline.md)，当前界面 as-built 见 [docs/ui.md](./ui.md)，最终结论见 [docs/release-0.6.1.md](./release-0.6.1.md)。
 
 ## 探针范围
 
@@ -23,6 +23,8 @@
 - **Windows 构建**：本机 `pnpm build:windows` 成功（Release x64，MSBuild 0 警告 0 错误）；`scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe` 在 #60 新增的「新建/重命名/删除 → 总览数字摘要 → 命中区 → 居中表单 → 级联清单」断言后，继续覆盖外观选择「圆润/深色/减弱动效」并重启校验 → 导入 PDF → 打开独立阅读窗口 → 实时同步与摘录对话全流程通过。该实机冒烟同时确认后端 JS bundle 可加载、新外观标签与三档动效可持久化、独立阅读窗口可同步有效外观。窄窗 48px 图标轨 / ≥1008 248px 侧栏的像素与命中区由共享 `navigationLayout` 单测覆盖；`Animated` transform 按压反馈的动画帧与焦点归还由组件实现/共享 presence 测试覆盖，后续界面切片继续在同一入口复验。
 - **#60 Web**：`node apps/web/scripts/projects-smoke.mjs` 通过（含 390/720/1008/1440 矩阵、圆润底部表单/紧凑居中、减弱无退场中间态、错误与忙碌状态）。**Android**：本机 `pnpm build:android` 仍被 AGP 的「项目路径包含非 ASCII 字符」检查拦截（未进入原生编译/模拟器阶段）；共享层、Android 专用 `sheet-safe-area.android.tsx` 与 JS 通过 `pnpm typecheck`，Android 冒烟脚本已补充底部/居中表单与命中区断言，待 CI 的 ASCII 路径 runner 复验。
 - **#68 Web/共享**：`node apps/web/scripts/reader-shell-smoke.mjs`（`pnpm test:web:reader-shell`）在 `pnpm build:web` 后通过：命名加载宿主、PDF/EPUB/视频真实流程、实时外观与系统减弱、面板退场中重开/Escape/Tab/焦点归还、离开时取消在途过渡与背景恢复、全屏进入/退出/不支持原因、标注失败保留与成功确认、视频字幕/选集/控件/全屏/失败、390/1440 × 两风格/明暗/双动效与 200% 文本；`packages/design/tests/reader-shell.test.ts` 与 `apps/native/tests/reader-bridge.test.ts` 覆盖纯逻辑与实时 getter；既有 `apps/web/scripts/*` 11 个冒烟与 372 项 `pnpm test` 全部通过。Android/Windows 原生构建与运行未在本机重跑，由 CI 复验新增的阅读面板/全屏/返回键断言；200% 文本矩阵在 Web 冒烟实跑，原生系统字号缩放依赖 RN 可缩放 `Text`/WebView 令牌布局并待原生 CI 复验。
+
+- **#69 Web 验收基线**：`pnpm acceptance:web` 在构建后的生产包上实跑：`acceptance-matrix` 用 176 格（11 宽度 × `md3/winui` × 明暗 × 标准/减弱 × 100%/200% 文本）跑满 42 个页面/状态（含目录折叠/重排、来源占位/加载/错误/数据、卡片/复习/测验失败与结果、AI 空/对话/待确认/错误与三种空间态、五类设置、六类弹窗/底部表单、PDF 阅读器/导航面板/视频壳），共 7392 格，全部断言通过；随后 12 个既有 Web 冒烟（`smoke`、`foundation-smoke`、`projects-smoke`、`workspace-smoke`、`outline-smoke`、`sources-smoke`、`cards-smoke`、`quizzes-smoke`、`assistant-smoke`、`settings-smoke`、`reader-shell-smoke`、`ai-smoke`）全部通过。标准动效的“发生且可中断”由这些冒烟中的 WAAPI/CSS/presence 断言直接检查（含页签指示器与路由过渡、Toast `ui-toast-pulse`、AI `assistant-panel-enter/exit` 退场中重开、视频控制层 `reader-video-controls-in` 与字幕面板 `reader-video-panel-in`），减弱零时长/零缩放/零涟漪由共享设计测试 + 每格有效令牌 + 专项冒烟三重检查；未使用 `transition:none` 作为唯一实现。矩阵实际发现并修复了跳过链接/图标轨品牌入口 44px 命中区与 `.workspace strong{min-width:120px}` 泄漏到评分按钮的问题。结果写入 `.artifacts/acceptance/`（截图、逐状态结果、日志），CI 上传为 `zhiyu-web-acceptance` / `release-web-acceptance`。Android/Windows 脚本新增多宽度骨架、明暗/标准与减弱、系统字号、真实校验错误、返回/键盘与焦点路径、截图/界面树/结果留档；本机仅做 Python/AST/静态检查，实机由 CI 三端 job 复验。
 
 ## 允许的降级
 

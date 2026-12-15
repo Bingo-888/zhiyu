@@ -355,6 +355,11 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 900 });
     await toggle.click();
     await expectSurface('modal');
+    assert.equal(
+      await panel.evaluate((node) => getComputedStyle(node).animationName),
+      'assistant-panel-enter',
+      '标准动效下 AI 面板应播放进入过渡',
+    );
     let metrics = await panelMetrics();
     assert.equal(metrics.activeInside, true, '模态打开后焦点进入面板');
     for (let index = 0; index < 14; index += 1) {
@@ -414,8 +419,18 @@ async function main() {
       null,
       { polling: 16 },
     );
+    assert.equal(
+      await panel.evaluate((node) => getComputedStyle(node).animationName),
+      'assistant-panel-exit',
+      '关闭中的 AI 面板应播放退场过渡',
+    );
     await toggle.click();
     await expectSurface('docked');
+    assert.equal(
+      await panel.evaluate((node) => getComputedStyle(node).animationName),
+      'assistant-panel-enter',
+      '退场中重开应立即接管并播放进入过渡',
+    );
     await page.waitForTimeout(250);
     assert.equal(await panel.evaluate((node) => node.open && node.dataset.phase === 'open'), true);
     await closeAssistant();
@@ -678,6 +693,11 @@ async function main() {
     await heading('AI 工作栏').waitFor();
     await toggle.click();
     await expectSurface('fullscreen');
+    assert.equal(
+      await panel.evaluate((node) => getComputedStyle(node).animationName),
+      'none',
+      '减弱动效下 AI 面板立即到终态',
+    );
     await page.evaluate(() => {
       const style = document.createElement('style');
       style.id = 'assistant-zoom-probe';

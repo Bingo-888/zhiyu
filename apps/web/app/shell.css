@@ -95,6 +95,9 @@ time,
   position: fixed;
   top: var(--space-xs);
   left: var(--space-xs);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
   z-index: 100;
   padding: var(--space-xs) var(--space-md);
   border: 1px solid var(--color-control-border);
@@ -143,6 +146,7 @@ time,
   align-self: flex-start;
   gap: var(--space-sm);
   min-height: var(--nav-min-target);
+  min-width: var(--nav-min-target);
   padding: var(--space-xxs) var(--space-xs);
   border-radius: var(--radius-control);
   color: var(--color-ink);
@@ -994,6 +998,12 @@ legend {
   flex: 1;
   min-width: 120px;
   overflow-wrap: anywhere;
+}
+
+.workspace button strong,
+.workspace button small {
+  flex: none;
+  min-width: 0;
 }
 
 .workspace :is(button, input, select, textarea) {

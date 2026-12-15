@@ -305,6 +305,12 @@ try {
   await page.waitForURL(new RegExp(`/project/${projectId}/outline$`));
   assert.equal(await tab('目录').getAttribute('aria-selected'), 'true');
   assert.equal(await page.getByRole('tabpanel').getAttribute('aria-labelledby'), 'workspace-tab-outline');
+  const standardTabMotion = await page.evaluate(() => ({
+    indicator: getComputedStyle(document.querySelector('.workspace-tab-indicator')).transitionDuration,
+    panel: getComputedStyle(document.querySelector('.workspace-route-panel')).animationName,
+  }));
+  assert.notEqual(standardTabMotion.indicator, '0s', '标准动效页签指示器应移动');
+  assert.match(standardTabMotion.panel, /^workspace-/, '标准动效路由面板应播放过渡');
 
   await tab('更多').click();
   await tab('目录').click();

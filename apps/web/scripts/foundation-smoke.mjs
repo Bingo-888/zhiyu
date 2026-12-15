@@ -299,7 +299,7 @@ try {
             assert.ok(layout.links.length === 2, `${label}: 导航仍只有项目与设置`);
             assert.deepEqual(layout.links.map((link) => link.name).sort(), ['设置', '项目'].sort());
             assert.ok(layout.links.every((link) => link.height >= 44 && link.width >= 44), `${label}: 命中区至少 44×44`);
-            assert.ok(layout.brand.height >= 44, `${label}: 品牌入口命中区`);
+            assert.ok(layout.brand.height >= 44 && layout.brand.width >= 44, `${label}: 品牌入口命中区`);
             assert.equal(layout.links.filter((link) => link.current === 'page').length, 1, `${label}: 唯一 aria-current`);
             if (width < 600) {
               assert.ok(layout.nav.y > 700 && Math.abs(layout.nav.bottom - 860) <= 2, `${label}: 窄屏底栏贴在视口底部`);
