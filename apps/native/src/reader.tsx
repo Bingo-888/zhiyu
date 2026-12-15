@@ -83,7 +83,7 @@ export function Reader({
       source,
       project,
       repo,
-      appearance: appearanceRef.current,
+      appearance: () => appearanceRef.current,
       sendToReader: (payload) => {
         if (active) NativeZhiyuReader?.postMessage(JSON.stringify(payload));
       },
@@ -144,6 +144,16 @@ export function Reader({
   const exit = () => {
     if (handlerRef.current) void handlerRef.current.flush().then(close);
     else close();
+  };
+  const requestBack = () => {
+    if (!webRef.current?.injectJavaScript) {
+      exit();
+      return;
+    }
+    webRef.current.injectJavaScript(
+      `(function(){if(window.__zhiyuHandleBack){window.__zhiyuHandleBack();}`
+        + `else if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage(JSON.stringify({type:'exit',exit:true}));}})();true;`,
+    );
   };
   const retry = () => {
     fail('');
@@ -228,7 +238,7 @@ export function Reader({
       source,
       project,
       repo,
-      appearance: appearanceRef.current,
+      appearance: () => appearanceRef.current,
       sendToReader: sendToWebView,
       onSync,
       onPreferencesSynced,
@@ -260,7 +270,7 @@ export function Reader({
     </View>
   );
 
-  return Platform.OS === 'windows' ? content : <Modal visible onRequestClose={exit}>{content}</Modal>;
+  return Platform.OS === 'windows' ? content : <Modal visible onRequestClose={requestBack}>{content}</Modal>;
 }
 
 const styles = StyleSheet.create({

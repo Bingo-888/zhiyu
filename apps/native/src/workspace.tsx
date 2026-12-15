@@ -610,7 +610,7 @@ export function Center({
     if (source.kind === 'video' && Platform.OS === 'android') {
       showReader(<VideoPlayer key={readerKey} source={source} project={id} repo={repo}
         playlist={videos}
-        colors={colors}
+        appearance={appearance}
         onSync={syncWorkspace}
         onOpenSource={openById}
         close={close} />);

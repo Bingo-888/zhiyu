@@ -198,6 +198,22 @@ def check_reader_excerpt():
     find(fixture)
     tap(f'阅读《{fixture}》')
     page = find('Linear Algebra Page 1')
+    # 面板由共享阅读器外壳接管；系统返回先关闭面板/全屏，再退出阅读器。
+    try:
+        nav = find('阅读导航', timeout=5)
+    except AssertionError:
+        nav = find('导航', timeout=5)
+    tap_bounds(nav['bounds'])
+    find('关闭阅读导航', timeout=15)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('关闭阅读导航', timeout=10)
+    page = find('Linear Algebra Page 1')
+    fullscreen = find('全屏', timeout=5)
+    tap_bounds(fullscreen['bounds'])
+    find('退出全屏', timeout=15)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('退出全屏', timeout=10)
+    page = find('Linear Algebra Page 1')
     # Let the toolbar hide, reveal it to measure its bounds, then repeat the
     # reveal and click in one device command before the auto-hide timer expires.
     time.sleep(2.6)

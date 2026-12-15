@@ -36,6 +36,7 @@ const controller = mount(document.querySelector('#reader'), file, source, {
   onSavePreferences: (patch) => invokeHost('savePreferences', { patch }),
   onSubtitles: (cues) => invokeHost('saveSubtitles', { cues }),
 });
+window.__zhiyuHandleBack = () => controller.handleBack?.();
 
 function handleHostMessage(raw) {
   let msg = raw;

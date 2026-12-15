@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { normalizeReaderStore } from '@zhiyu/storage';
 import { createReaderMessageHandler } from '../src/reader-bridge.ts';
 
 test('only delivers a nonempty excerpt from the active reader session', () => {
@@ -24,4 +25,28 @@ test('only delivers a nonempty excerpt from the active reader session', () => {
   send('7', '  资料原文 ');
   send('7', '重复发送');
   assert.deepEqual(drafts, ['请根据以下摘录帮我学习。\n\n资料：资料甲 · 第 4 页\n\n资料原文']);
+});
+
+test('ready 消息发送最新的实时外观，而不是创建处理器时的旧副本', async () => {
+  const sent: Record<string, unknown>[] = [];
+  let appearance = { style: 'md3' as const, theme: 'light' as const, reducedMotion: false };
+  const handler = createReaderMessageHandler({
+    source: { id: 'source-a', title: '资料甲', filename: 'a.pdf', kind: 'pdf' },
+    project: 'project-a',
+    repo: {
+      listAnnotations: async () => [],
+      getReaderPreferences: async () => normalizeReaderStore(null),
+    },
+    appearance: () => appearance,
+    sendToReader: (payload) => sent.push(payload),
+    onExit: () => {},
+    onError: (message) => assert.fail(message),
+  } as unknown as Parameters<typeof createReaderMessageHandler>[0]);
+
+  appearance = { style: 'winui', theme: 'dark', reducedMotion: true };
+  handler.handleMessage(JSON.stringify({ type: 'ready' }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const message = sent.find((item) => item.type === 'appearance');
+  assert.deepEqual(message?.appearance, appearance);
 });

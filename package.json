@@ -25,6 +25,7 @@
     "test:web:workspace": "node apps/web/scripts/workspace-smoke.mjs",
     "test:web:outline": "node apps/web/scripts/outline-smoke.mjs",
     "test:web:sources": "node apps/web/scripts/sources-smoke.mjs",
+    "test:web:reader-shell": "node apps/web/scripts/reader-shell-smoke.mjs",
     "test:web:cards": "node apps/web/scripts/cards-smoke.mjs",
     "test:web:quizzes": "node apps/web/scripts/quizzes-smoke.mjs",
     "test:web:assistant": "node apps/web/scripts/assistant-smoke.mjs",

@@ -161,7 +161,11 @@ export const layout = {
 } as const;
 
 /** Non-motion notice timings shared by Web and native (for example Toast visibility). */
-export const notices = { toastVisibleMs: 4200 } as const;
+export const notices = {
+  toastVisibleMs: 4200,
+  feedbackVisibleMs: 800,
+  feedbackErrorVisibleMs: 1400,
+} as const;
 
 export type Radii = {
   readonly card: number;
@@ -257,6 +261,17 @@ export type AssistantLayoutTokens = {
   readonly pageInset: number;
 };
 
+export type ReaderTokens = {
+  /** Width of a docked reader sidebar. */
+  readonly panelWidth: number;
+  /** At or above this viewport width panels dock beside the reading stage. */
+  readonly dockedBreakpoint: number;
+  /** Rounded style below this width uses a bottom sheet; compact always uses a side drawer. */
+  readonly sheetBreakpoint: number;
+  /** Maximum bottom-sheet height as a viewport-height percentage. */
+  readonly sheetMaxHeight: number;
+};
+
 export type StyleTokens = {
   readonly id: DesignStyle;
   readonly label: '圆润' | '紧凑';
@@ -272,6 +287,7 @@ export type StyleTokens = {
   readonly elevation: Record<ColorScheme, ElevationTokens>;
   readonly nativeElevation: Record<ColorScheme, NativeElevationTokens>;
   readonly assistant: AssistantLayoutTokens;
+  readonly reader: ReaderTokens;
   readonly motion: MotionTokens;
 };
 
@@ -354,6 +370,12 @@ export const styleTokens: Record<DesignStyle, StyleTokens> = {
       gap: 24,
       pageInset: 20,
     },
+    reader: {
+      panelWidth: 352,
+      dockedBreakpoint: 900,
+      sheetBreakpoint: 700,
+      sheetMaxHeight: 78,
+    },
     motion: md3Motion,
   },
   winui: {
@@ -393,6 +415,12 @@ export const styleTokens: Record<DesignStyle, StyleTokens> = {
       fullscreenBreakpoint: 720,
       gap: 20,
       pageInset: 16,
+    },
+    reader: {
+      panelWidth: 320,
+      dockedBreakpoint: 900,
+      sheetBreakpoint: 0,
+      sheetMaxHeight: 78,
     },
     motion: winuiMotion,
   },
@@ -623,6 +651,7 @@ export type ResolvedDesign = {
   readonly feedback: StyleFeedbackTokens;
   readonly elevation: ElevationTokens;
   readonly nativeElevation: NativeElevationTokens;
+  readonly reader: ReaderTokens;
   readonly motion: EffectiveMotion;
 };
 
@@ -644,6 +673,7 @@ export function resolveDesignTokens(style: DesignStyle, scheme: ColorScheme, mot
     feedback: styleToken.feedback,
     elevation: styleToken.elevation[scheme],
     nativeElevation: styleToken.nativeElevation[scheme],
+    reader: styleToken.reader,
     motion: motionTokens(style, motion),
   };
 }

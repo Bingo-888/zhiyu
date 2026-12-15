@@ -41,6 +41,7 @@ jobs:
           node apps/web/scripts/workspace-smoke.mjs
           node apps/web/scripts/outline-smoke.mjs
           node apps/web/scripts/sources-smoke.mjs
+          node apps/web/scripts/reader-shell-smoke.mjs
           node apps/web/scripts/cards-smoke.mjs
           node apps/web/scripts/quizzes-smoke.mjs
           node apps/web/scripts/assistant-smoke.mjs

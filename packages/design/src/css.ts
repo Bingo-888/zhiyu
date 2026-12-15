@@ -112,6 +112,9 @@ function styleVariables(style: DesignStyle, scheme: ColorScheme): Record<string,
     '--assistant-gap': px(tokens.assistant.gap),
     '--assistant-page-inset': px(tokens.assistant.pageInset),
     '--assistant-fullscreen-breakpoint': px(tokens.assistant.fullscreenBreakpoint),
+    '--reader-panel-width': px(tokens.reader.panelWidth),
+    '--reader-docked-breakpoint': px(tokens.reader.dockedBreakpoint),
+    '--reader-sheet-max-height': `${tokens.reader.sheetMaxHeight}dvh`,
     '--shadow-card': elevation.card,
     '--shadow-raised': elevation.raised,
     '--shadow-overlay': elevation.overlay,
@@ -179,13 +182,83 @@ export function designTokenCss(): string {
       blocks.push(declarationBlock([`:root[data-style='${style}'][data-theme='${scheme}']`], styleVariables(style, scheme)));
     }
   }
-  blocks.push(declarationBlock([":root[data-motion='reduced']"], reducedMotionVariables));
+  const reducedRootSelectors = [":root[data-motion='reduced']"];
+  for (const style of ['md3', 'winui'] as const) {
+    for (const scheme of ['light', 'dark'] as const) {
+      reducedRootSelectors.push(
+        `:root[data-style='${style}'][data-theme='${scheme}'][data-motion='reduced']`,
+      );
+    }
+  }
+  blocks.push(declarationBlock(reducedRootSelectors, reducedMotionVariables));
   blocks.push(
     [
       ":root[data-motion='reduced'] *,",
       ":root[data-motion='reduced'] *::before,",
       ":root[data-motion='reduced'] *::after,",
       ":root[data-motion='reduced'] *::backdrop {",
+      '  animation: none !important;',
+      '  transition: none !important;',
+      '  scroll-behavior: auto !important;',
+      '}',
+    ].join('\n'),
+  );
+  return blocks.join('\n');
+}
+
+/**
+ * Scoped token variables for an embedded surface such as the shared reader
+ * shell (which also runs in a standalone WebView document without the app
+ * layout head). Selectors stay scoped so the reader's paper/PDF themes remain
+ * independent from the app chrome.
+ */
+export function scopedDesignTokenCss(scope: string): string {
+  const blocks: string[] = [];
+  blocks.push(
+    declarationBlock([scope], {
+      ...typographyVariables(),
+      ...layoutVariables(),
+    }),
+  );
+  blocks.push(
+    declarationBlock([`${scope},\n${scope}[data-theme='light']`], {
+      ...colorVariables('light'),
+      'color-scheme': 'light',
+    }),
+  );
+  blocks.push(
+    declarationBlock([`${scope}[data-theme='dark']`], {
+      ...colorVariables('dark'),
+      'color-scheme': 'dark',
+    }),
+  );
+  blocks.push(declarationBlock([scope], styleVariables('winui', 'light')));
+  for (const style of ['md3', 'winui'] as const) {
+    for (const scheme of ['light', 'dark'] as const) {
+      blocks.push(
+        declarationBlock(
+          [`${scope}[data-style='${style}'][data-theme='${scheme}']`],
+          styleVariables(style, scheme),
+        ),
+      );
+    }
+  }
+  const reducedScopeSelectors = [`${scope}[data-motion='reduced']`];
+  for (const style of ['md3', 'winui'] as const) {
+    for (const scheme of ['light', 'dark'] as const) {
+      reducedScopeSelectors.push(
+        `${scope}[data-style='${style}'][data-theme='${scheme}'][data-motion='reduced']`,
+      );
+    }
+  }
+  blocks.push(declarationBlock(reducedScopeSelectors, reducedMotionVariables));
+  blocks.push(
+    [
+      `${scope}[data-motion='reduced'],`,
+      `${scope}[data-motion='reduced'] *,`,
+      `${scope}[data-motion='reduced'] *::before,`,
+      `${scope}[data-motion='reduced'] *::after,`,
+      `${scope}[data-motion='reduced'] *::backdrop {`,
       '  animation: none !important;',
       '  transition: none !important;',
       '  scroll-behavior: auto !important;',
