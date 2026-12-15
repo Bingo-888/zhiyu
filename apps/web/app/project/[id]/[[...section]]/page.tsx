@@ -1,5 +1,9 @@
-import { notFound } from 'next/navigation';
-import { parseProjectPath } from '../../../lib/project-route';
+import { notFound, redirect } from 'next/navigation';
+import {
+  parseProjectPath,
+  projectPath,
+  restoreProjectRoute,
+} from '../../../lib/project-route';
 import { ProjectPage } from '../../project-page';
 
 export default async function ProjectWorkspacePage({
@@ -11,5 +15,6 @@ export default async function ProjectWorkspacePage({
   const pathname = `/project/${[id, ...section].map(encodeURIComponent).join('/')}`;
   const route = parseProjectPath(pathname);
   if (!route) notFound();
-  return <ProjectPage projectId={id} initialRoute={route} />;
+  if (route.destination === 'review') redirect(projectPath(id, 'cards'));
+  return <ProjectPage projectId={id} initialRoute={restoreProjectRoute(route)} />;
 }

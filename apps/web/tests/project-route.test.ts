@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseProjectPath,
   projectPath,
+  restoreProjectRoute,
 } from '../app/lib/project-route.ts';
 
 test('项目工作区地址可刷新、可分享，并恢复对应父子层级', () => {
@@ -38,4 +39,15 @@ test('学习目录地址可刷新并只恢复目录页面与项目上下文', ()
   assert.equal(route.depth, 1);
   assert.equal(route.parentPath, null);
   assert.equal(route.targetId, undefined);
+});
+
+test('复习地址只用于客户端专注态，刷新或直接访问回到当前卡片页', () => {
+  const route = parseProjectPath(projectPath('项目甲', 'review', '牌组乙'));
+  assert.ok(route);
+  const restored = restoreProjectRoute(route);
+  assert.equal(restored.destination, 'cards');
+  assert.equal(restored.targetId, undefined);
+  assert.equal(restored.tab, 'more');
+  assert.equal(restored.depth, 2);
+  assert.equal(restored.parentPath, projectPath('项目甲', 'more'));
 });

@@ -111,3 +111,21 @@ export function parseProjectPath(pathname: string): ProjectRoute | null {
           : null;
   return { projectId, destination, targetId, tab, depth, parentPath };
 }
+
+/**
+ * A fresh page load only restores durable project destinations. Review is an
+ * in-progress activity owned by the mounted project shell, so returning from
+ * the browser or reloading its history entry lands on the cards page instead
+ * of recreating a cursor or answer state.
+ */
+export function restoreProjectRoute(route: ProjectRoute): ProjectRoute {
+  if (route.destination !== 'review') return route;
+  return parseProjectPath(projectPath(route.projectId, 'cards')) ?? {
+    ...route,
+    destination: 'cards',
+    targetId: undefined,
+    tab: 'more',
+    depth: 2,
+    parentPath: projectPath(route.projectId, 'more'),
+  };
+}

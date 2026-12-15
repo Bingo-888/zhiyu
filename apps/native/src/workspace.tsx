@@ -217,6 +217,7 @@ export function Center({
     destination: NativeWorkspaceDestination,
     targetId?: string,
   ) {
+    if (destination === 'review' && assistantOpen) onToggleAssistant();
     const nextRoute: NativeWorkspaceRoute = {
       destination,
       targetId:
@@ -429,6 +430,37 @@ export function Center({
       fail(e instanceof Error ? e.message : '操作失败');
     }
   }, [id, repo]);
+  const backgroundRefreshRef = useRef(Promise.resolve());
+  async function commit<T>(
+    action: () => Promise<T>,
+    refresh: 'wait' | 'background' = 'wait',
+  ): Promise<T> {
+    fail('');
+    const result = await action();
+    if (refresh === 'background') {
+      backgroundRefreshRef.current = backgroundRefreshRef.current
+        .then(async () => set(await repo.workspace(id)))
+        .catch((cause) => {
+          fail(
+            `操作已保存，但刷新项目内容失败：${cause instanceof Error ? cause.message : '请稍后重试'}`,
+          );
+        });
+      return result;
+    }
+    try {
+      const next = await repo.workspace(id);
+      set(next);
+      repo.scheduleCovers(id, next.sources, (source) => generate(repo, id, source), {
+        refresh: () => void run(),
+        fail: (cause) => fail(cause.message),
+      });
+    } catch (cause) {
+      fail(
+        `操作已保存，但刷新项目内容失败：${cause instanceof Error ? cause.message : '请稍后重试'}`,
+      );
+    }
+    return result;
+  }
   useEffect(() => {
     void run();
   }, [run, refreshToken]);
@@ -592,6 +624,27 @@ export function Center({
       onPreferencesSynced={onPreferencesSynced}
       onAssistantExcerpt={(draft) => onAssistantExcerpt(id, draft)}
       close={close} />);
+  }
+  if (data && route.destination === 'review') {
+    return (
+      <View style={{ gap: tokens.density.pageGap }}>
+        <NativeReviewSection
+          project={project}
+          data={data}
+          deckId={reviewDeckId}
+          colors={colors}
+          repo={repo}
+          commit={commit}
+          appearanceStyle={appearanceStyle}
+          motion={motion}
+          theme={theme}
+          onBackToCards={navigateHierarchy}
+        />
+        <Text accessibilityLiveRegion="polite" style={{ opacity: 0, height: 1 }}>
+          {liveMessage}
+        </Text>
+      </View>
+    );
   }
   return (
     <View style={{ gap: tokens.density.pageGap }}>
@@ -811,7 +864,12 @@ export function Center({
               data={data}
               colors={colors}
               repo={repo}
-              run={run}
+              commit={commit}
+              appearanceStyle={appearanceStyle}
+              motion={motion}
+              theme={theme}
+              windowWidth={windowWidth}
+              windowHeight={windowHeight}
               onGoOutline={() => navigateTo('outline')}
               onStartReview={(deckId) => navigateTo('review', deckId)}
               onNavigateTrigger={rememberNavigationTrigger}
@@ -819,41 +877,6 @@ export function Center({
               onFocusUnavailable={navigationTargetMissing}
             />
           )}
-          {route.destination === 'review' &&
-          reviewDeckId &&
-          !data.decks.some((deck) => deck.id === reviewDeckId) ? (
-            <SurfaceCard appearanceStyle={appearanceStyle} theme={theme} colors={colors}>
-              <View style={panel}>
-                <Text
-                  accessibilityRole="header"
-                  accessibilityLiveRegion="assertive"
-                  style={ink}
-                >
-                  找不到这个牌组
-                </Text>
-                <Text style={{ color: colors.inkSecondary }}>
-                  牌组可能已被删除。请返回卡片列表重新选择可复习的牌组。
-                </Text>
-                <AppButton
-                  label="返回卡片列表"
-                  onPress={() => navigateTo('cards')}
-                  appearanceStyle={appearanceStyle}
-                  motion={motion}
-                  colors={colors}
-                />
-              </View>
-            </SurfaceCard>
-          ) : route.destination === 'review' ? (
-            <NativeReviewSection
-              project={project}
-              data={data}
-              deckId={reviewDeckId}
-              colors={colors}
-              repo={repo}
-              run={run}
-              onBackToCards={() => navigateTo('cards')}
-            />
-          ) : null}
           {route.destination === 'quizzes' && (
             <NativeQuizzesSection
               projectId={id}

@@ -161,6 +161,17 @@ export {
   type ReviewGrade,
 } from './cards.js';
 export {
+  buildProjectCards,
+  cardDeletionSummary,
+  deckDeletionSummary,
+  type CardDeletionSummary,
+  type DeckDeletionSummary,
+  type ProjectCardStatus,
+  type ProjectCardView,
+  type ProjectCardsModel,
+  type ProjectDeckView,
+} from './cards-page.js';
+export {
   cardDueLabel,
   cardDueState,
   deckCards,

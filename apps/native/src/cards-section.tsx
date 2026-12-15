@@ -1,40 +1,84 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   buildCardUpdatePatch,
-  cardDueLabel,
+  buildProjectCards,
+  cardDeletionSummary,
+  deckDeletionSummary,
   deckCards,
-  deckProgress,
-  dueCards,
   exportableProjectCards,
   importAnkiToProject,
-  sortDecks,
   validateAnkiImportTarget,
   validateCardText,
   validateDeckTitle,
   type Card,
-  type Deck,
   type GenericFlashcard,
   type Project,
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import {
+  space,
+  styleTokens,
+  typography,
+  type DesignMotion,
+  type DesignStyle,
+} from '@zhiyu/design';
 import { focusNativeView } from './accessibility-focus';
 import { ankiExportFilename, exportNativeAnkiFile, pickNativeAnkiFile } from './anki';
+import { FeedbackPressable } from './feedback';
 import type { ThemeColors } from './theme';
+import {
+  AppButton,
+  AppModal,
+  AppTextField,
+  Badge,
+  EmptyState,
+  SurfaceCard,
+  type AppButtonVariant,
+} from './ui';
 
-function shortText(text: string, limit = 24): string {
-  const value = String(text ?? '').replace(/\s+/g, ' ').trim();
-  return value.length > limit ? `${value.slice(0, limit)}…` : value;
-}
+type Commit = <T>(action: () => Promise<T>) => Promise<T>;
 
-type PanelState =
-  | { kind: 'none' }
-  | { kind: 'createCard'; deckId: string; front: string; back: string }
-  | { kind: 'editCard'; card: Card; front: string; back: string; basis: string; hasBasisField: boolean }
-  | { kind: 'renameDeck'; deck: Deck; title: string }
-  | { kind: 'deleteDeck'; deck: Deck; cardCount: number }
-  | { kind: 'deleteCard'; card: Card }
+type ModalState =
+  | {
+      kind: 'createCard';
+      deckId: string;
+      front: string;
+      back: string;
+      error: string;
+      errorField: 'front' | 'back' | '';
+    }
+  | {
+      kind: 'editCard';
+      card: Card;
+      front: string;
+      back: string;
+      basis: string;
+      error: string;
+      errorField: 'front' | 'back' | 'basis' | '';
+    }
+  | {
+      kind: 'renameDeck';
+      deck: Workspace['decks'][number];
+      title: string;
+      error: string;
+      errorField: 'title' | '';
+    }
+  | {
+      kind: 'deleteDeck';
+      deck: Workspace['decks'][number];
+      acknowledged: boolean;
+      error: string;
+      errorField: '';
+    }
+  | {
+      kind: 'deleteCard';
+      card: Card;
+      acknowledged: boolean;
+      error: string;
+      errorField: '';
+    }
   | {
       kind: 'importAnki';
       filename: string;
@@ -42,15 +86,53 @@ type PanelState =
       destination: string;
       title: string;
       chapterId: string;
+      error: string;
+      errorField: 'file' | 'title' | 'chapter' | '';
     }
-  | { kind: 'exportAnki'; scope: string; format: 'apkg' | 'tsv' };
+  | {
+      kind: 'exportAnki';
+      scope: string;
+      format: 'apkg' | 'tsv';
+      error: string;
+      errorField: '';
+    };
+
+const MODAL_TITLES: Record<ModalState['kind'], string> = {
+  createCard: '新增卡片',
+  editCard: '编辑卡片',
+  renameDeck: '重命名牌组',
+  deleteDeck: '删除牌组',
+  deleteCard: '删除卡片',
+  importAnki: '导入 Anki 卡片',
+  exportAnki: '导出 Anki 卡片',
+};
+
+function errorMessage(cause: unknown, fallback: string) {
+  return cause instanceof Error && cause.message.trim() ? cause.message.trim() : fallback;
+}
+
+function shortText(text: string, limit = 32) {
+  const value = text.replace(/\s+/g, ' ').trim();
+  return value.length > limit ? `${value.slice(0, limit)}…` : value;
+}
+
+function statusTone(status: string): 'neutral' | 'accent' | 'buoy' {
+  if (status === 'due') return 'buoy';
+  if (status === 'completed') return 'accent';
+  return 'neutral';
+}
 
 export function NativeCardsSection({
   project,
   data,
   colors,
   repo,
-  run,
+  commit,
+  appearanceStyle,
+  motion,
+  theme,
+  windowWidth,
+  windowHeight,
   onGoOutline,
   onStartReview,
   onNavigateTrigger,
@@ -61,614 +143,947 @@ export function NativeCardsSection({
   data: Workspace;
   colors: ThemeColors;
   repo: ProjectRepository;
-  run: (action?: () => Promise<unknown>) => Promise<void>;
+  commit: Commit;
+  appearanceStyle: DesignStyle;
+  motion: DesignMotion;
+  theme: 'light' | 'dark';
+  windowWidth: number;
+  windowHeight: number;
   onGoOutline: () => void;
   onStartReview: (deckId?: string) => void;
   onNavigateTrigger?: (key: string) => void;
   restoreFocusKey?: string | null;
   onFocusUnavailable?: () => void;
 }) {
-  const [panelState, setPanelState] = useState<PanelState>({ kind: 'none' });
-  const [status, setStatus] = useState('');
-  const [localError, setLocalError] = useState('');
+  const model = buildProjectCards(data, Date.now());
+  const [modal, setModal] = useState<ModalState | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const modalOpenRef = useRef(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [status, setStatus] = useState('');
+  const [pendingCards, setPendingCards] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingCardsRef = useRef(new Set<string>());
+  const [rowError, setRowError] = useState<{ cardId: string; message: string } | null>(null);
+  const [openDeckMenu, setOpenDeckMenu] = useState('');
+  const [openCardMenu, setOpenCardMenu] = useState('');
+  const mountedRef = useRef(true);
   const focusTargets = useRef<Record<string, View | null>>({});
+  const buttonNodesRef = useRef<Record<string, View | null>>({});
+  const activeTriggerRef = useRef<View | null>(null);
+  const firstTextRef = useRef<TextInput | null>(null);
+  const firstControlRef = useRef<View | null>(null);
+  const tokens = styleTokens[appearanceStyle];
+  const row = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs } as const;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!restoreFocusKey?.startsWith('cards:')) return;
-    if (!focusNativeView(focusTargets.current[restoreFocusKey])) {
-      onFocusUnavailable?.();
-    }
-  }, [restoreFocusKey]);
+    if (!focusNativeView(focusTargets.current[restoreFocusKey])) onFocusUnavailable?.();
+  }, [restoreFocusKey, onFocusUnavailable]);
 
-  const decks = sortDecks(data.decks);
-  const cards = data.cards;
-  const totalDue = dueCards(cards).length;
-
-  const ink = { color: colors.ink };
-  const panelStyle = {
-    backgroundColor: colors.surface,
-    borderColor: colors.line,
-    borderWidth: 1,
-    padding: 12,
-    borderRadius: 12,
-    gap: 10,
-  };
-  const rowStyle = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const;
-
-  function btn(
-    text: string,
+  function button(
+    label: string,
     onPress: () => void,
-    active = false,
-    danger = false,
-    label?: string,
-    focusKey?: string,
+    options: {
+      variant?: AppButtonVariant;
+      accessibilityLabel?: string;
+      busy?: boolean;
+      busyLabel?: string;
+      disabled?: boolean;
+      focusKey?: string;
+      style?: object;
+      modalTrigger?: boolean;
+      initialFocus?: boolean;
+    } = {},
   ) {
+    const nodeKey = options.focusKey || options.accessibilityLabel || label;
     const press = () => {
-      if (busy) return;
-      if (focusKey) onNavigateTrigger?.(focusKey);
+      if (options.focusKey) onNavigateTrigger?.(options.focusKey);
+      if (options.modalTrigger) activeTriggerRef.current = buttonNodesRef.current[nodeKey] ?? null;
       onPress();
     };
     return (
-      <Pressable
-        ref={
-          focusKey
-            ? (node) => {
-                focusTargets.current[focusKey] = node;
-              }
-            : undefined
-        }
-        accessibilityRole="button"
-        accessibilityLabel={label ?? text}
-        onAccessibilityTap={press}
-        accessibilityState={{ selected: active }}
-        disabled={busy}
-        onPress={press}
-        style={{
-          padding: 11,
-          minHeight: 44,
-          borderRadius: 10,
-          backgroundColor: active ? colors.selected : colors.surface,
-          borderColor: danger ? colors.danger : colors.controlBorder,
-          borderWidth: 1,
+      <AppButton
+        key={options.focusKey || label}
+        ref={(node) => {
+          buttonNodesRef.current[nodeKey] = node;
+          if (options.focusKey) focusTargets.current[options.focusKey] = node;
+          if (options.initialFocus) firstControlRef.current = node;
         }}
-      >
-        <Text style={{ color: danger ? colors.danger : colors.accent }}>{text}</Text>
-      </Pressable>
-    );
-  }
-
-  function inputField(hint: string, value: string, onChangeText: (text: string) => void, multiline = false) {
-    return (
-      <TextInput
-        accessibilityLabel={hint}
-        placeholder={hint}
-        placeholderTextColor={colors.muted}
-        multiline={multiline}
-        style={[panelStyle, ink, multiline ? { minHeight: 72, textAlignVertical: 'top' } : undefined]}
-        value={value}
-        onChangeText={onChangeText}
+        label={label}
+        accessibilityLabel={options.accessibilityLabel}
+        variant={options.variant}
+        busy={options.busy}
+        busyLabel={options.busyLabel}
+        disabled={options.disabled}
+        onPress={press}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        colors={colors}
+        style={options.style}
       />
     );
   }
 
-  function openImportPanel() {
+  function showModal(next: ModalState) {
     setStatus('');
-    setLocalError('');
-    setPanelState({
-      kind: 'importAnki',
-      filename: '',
-      parsed: [],
-      destination: decks[0]?.id || 'new',
-      title: '导入牌组',
-      chapterId: data.chapters[0]?.id || '',
+    setModal(next);
+    modalOpenRef.current = true;
+    setModalOpen(true);
+  }
+
+  function requestClose() {
+    if (busyRef.current) return;
+    modalOpenRef.current = false;
+    setModalOpen(false);
+  }
+
+  function finishModal() {
+    if (!modalOpenRef.current) setModal(null);
+  }
+
+  function failModal(current: ModalState, message: string, field: ModalState['errorField'] = '') {
+    if (!mountedRef.current) return;
+    setModal({ ...current, error: message, errorField: field } as ModalState);
+  }
+
+  function openCreate(deckId = model.decks[0]?.id) {
+    if (!deckId) return;
+    showModal({
+      kind: 'createCard',
+      deckId,
+      front: '',
+      back: '',
+      error: '',
+      errorField: '',
     });
   }
 
-  async function handlePickAnki() {
-    if (busy || panelState.kind !== 'importAnki') return;
+  async function toggleSuspend(card: Card) {
+    if (pendingCardsRef.current.has(card.id)) return;
+    pendingCardsRef.current.add(card.id);
+    setPendingCards(new Set(pendingCardsRef.current));
+    setRowError(null);
+    try {
+      await commit(() => repo.suspendCard(project.id, card.id, !card.suspended));
+      if (mountedRef.current) setStatus(card.suspended ? '已恢复卡片' : '已暂停卡片');
+    } catch (cause) {
+      if (mountedRef.current) {
+        setRowError({
+          cardId: card.id,
+          message: errorMessage(cause, card.suspended ? '恢复卡片失败' : '暂停卡片失败'),
+        });
+      }
+    } finally {
+      pendingCardsRef.current.delete(card.id);
+      if (mountedRef.current) setPendingCards(new Set(pendingCardsRef.current));
+    }
+  }
+
+  async function pickAnki() {
+    if (!modal || modal.kind !== 'importAnki' || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
-    setLocalError('');
     try {
       const picked = await pickNativeAnkiFile();
-      if (!picked) return;
+      if (!picked || !mountedRef.current) return;
       if (!picked.cards.length) {
-        setLocalError('没有找到可导入的问答卡');
+        failModal(modal, '没有找到可导入的问答卡，请重新选择', 'file');
         return;
       }
       const base = picked.filename.replace(/\.[^.]+$/, '');
-      const nextTitle =
-        base && (!panelState.title.trim() || panelState.title === '导入牌组')
-          ? base.slice(0, 120)
-          : panelState.title;
-      setPanelState({ ...panelState, filename: picked.filename, parsed: picked.cards, title: nextTitle });
-    } catch (e) {
-      setLocalError(e instanceof Error ? e.message : '读取 Anki 文件失败');
+      setModal({
+        ...modal,
+        filename: picked.filename,
+        parsed: picked.cards,
+        title: base && modal.title === '导入牌组' ? base.slice(0, 120) : modal.title,
+        error: '',
+        errorField: '',
+      });
+    } catch (cause) {
+      failModal(modal, errorMessage(cause, '读取 Anki 文件失败，请重试'), 'file');
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 
-  async function submitPanel() {
-    if (busy || panelState.kind === 'none') return;
-    setLocalError('');
-
-    if (panelState.kind === 'createCard') {
-      const f = validateCardText(panelState.front, '正面');
-      if (!f.ok) return setLocalError(f.error);
-      const b = validateCardText(panelState.back, '背面');
-      if (!b.ok) return setLocalError(b.error);
-      setBusy(true);
-      try {
-        await run(() => repo.createCard(project.id, { deckId: panelState.deckId, front: f.text, back: b.text }));
-        setStatus('已添加卡片');
-        setPanelState({ kind: 'none' });
-      } finally {
-        setBusy(false);
-      }
-      return;
+  async function submitModal() {
+    const current = modal;
+    if (!current || busyRef.current) return;
+    if (
+      (current.kind === 'deleteDeck' || current.kind === 'deleteCard') &&
+      !current.acknowledged
+    ) {
+      return failModal(current, '请先勾选确认删除');
     }
+    let perform: (() => Promise<string>) | null = null;
 
-    if (panelState.kind === 'editCard') {
-      const built = buildCardUpdatePatch(panelState.card, {
-        front: panelState.front,
-        back: panelState.back,
-        basis: panelState.basis,
-        hasBasisField: panelState.hasBasisField,
+    if (current.kind === 'createCard') {
+      const front = validateCardText(current.front, '正面');
+      if (!front.ok) return failModal(current, front.error, 'front');
+      const back = validateCardText(current.back, '背面');
+      if (!back.ok) return failModal(current, back.error, 'back');
+      perform = async () => {
+        await commit(() =>
+          repo.createCard(project.id, {
+            deckId: current.deckId,
+            front: front.text,
+            back: back.text,
+          }),
+        );
+        return '已添加卡片';
+      };
+    } else if (current.kind === 'editCard') {
+      const built = buildCardUpdatePatch(current.card, {
+        front: current.front,
+        back: current.back,
+        basis: current.basis,
+        hasBasisField: Boolean(current.card.basis),
       });
-      if (!built.ok) return setLocalError(built.error);
+      if (!built.ok) {
+        const field = built.error.includes('正面')
+          ? 'front'
+          : built.error.includes('背面')
+            ? 'back'
+            : 'basis';
+        return failModal(current, built.error, field);
+      }
       if (Object.keys(built.patch).length === 0) {
-        setPanelState({ kind: 'none' });
+        requestClose();
         return;
       }
-      setBusy(true);
-      try {
-        await run(() => repo.updateCard(project.id, panelState.card.id, built.patch));
-        setStatus('已保存卡片');
-        setPanelState({ kind: 'none' });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-
-    if (panelState.kind === 'renameDeck') {
-      const checked = validateDeckTitle(panelState.title);
-      if (!checked.ok) return setLocalError(checked.error);
-      setBusy(true);
-      try {
-        await run(() => repo.renameDeck(project.id, panelState.deck.id, checked.title));
-        setStatus('已重命名牌组');
-        setPanelState({ kind: 'none' });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-
-    if (panelState.kind === 'deleteDeck') {
-      setBusy(true);
-      try {
-        await run(() => repo.deleteDeck(project.id, panelState.deck.id));
-        setStatus(panelState.cardCount ? '已删除牌组、任务点和卡片' : '已删除牌组和任务点');
-        setPanelState({ kind: 'none' });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-
-    if (panelState.kind === 'deleteCard') {
-      setBusy(true);
-      try {
-        await run(() => repo.deleteCard(project.id, panelState.card.id));
-        setStatus('已删除卡片');
-        setPanelState({ kind: 'none' });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-
-    if (panelState.kind === 'importAnki') {
-      if (!panelState.parsed.length) return setLocalError('请先选择有效的 Anki 文件');
+      perform = async () => {
+        await commit(() => repo.updateCard(project.id, current.card.id, built.patch));
+        return '已保存卡片';
+      };
+    } else if (current.kind === 'renameDeck') {
+      const checked = validateDeckTitle(current.title);
+      if (!checked.ok) return failModal(current, checked.error, 'title');
+      perform = async () => {
+        await commit(() => repo.renameDeck(project.id, current.deck.id, checked.title));
+        return '已重命名牌组';
+      };
+    } else if (current.kind === 'deleteDeck') {
+      perform = async () => {
+        await commit(() => repo.deleteDeck(project.id, current.deck.id));
+        return '已删除牌组、任务点和卡片';
+      };
+    } else if (current.kind === 'deleteCard') {
+      perform = async () => {
+        await commit(() => repo.deleteCard(project.id, current.card.id));
+        return '已删除卡片';
+      };
+    } else if (current.kind === 'importAnki') {
+      if (!current.parsed.length) return failModal(current, '请先选择有效的 Anki 文件', 'file');
       const checked = validateAnkiImportTarget({
-        destination: panelState.destination,
-        title: panelState.title,
-        chapterId: panelState.chapterId,
+        destination: current.destination,
+        title: current.title,
+        chapterId: current.chapterId,
       });
-      if (!checked.ok) return setLocalError(checked.error);
-      setBusy(true);
-      try {
-        let status = '';
-        await run(async () => {
+      if (!checked.ok) {
+        return failModal(
+          current,
+          checked.error,
+          checked.error.includes('章节') ? 'chapter' : 'title',
+        );
+      }
+      perform = async () => {
+        let message = '';
+        await commit(async () => {
           const outcome = await importAnkiToProject(repo, {
             projectId: project.id,
-            chapterId: panelState.chapterId,
-            destination: panelState.destination,
-            title: panelState.title,
-            parsed: panelState.parsed,
-            existingCards: cards,
+            chapterId: current.chapterId,
+            destination: current.destination,
+            title: current.title,
+            parsed: current.parsed,
+            existingCards: data.cards,
           });
-          status = outcome.status;
+          message = outcome.status;
         });
-        setStatus(status);
-        setPanelState({ kind: 'none' });
-      } catch (e) {
-        setLocalError(e instanceof Error ? e.message : '导入失败');
-      } finally {
-        setBusy(false);
-      }
-      return;
+        return message;
+      };
+    } else {
+      const scoped =
+        current.scope === 'project' ? data.cards : deckCards(data.cards, current.scope);
+      const exportable = exportableProjectCards(scoped, data.decks);
+      if (!exportable.length) return failModal(current, '当前范围没有可导出的卡片');
+      perform = async () => {
+        const scopeTitle =
+          current.scope === 'project'
+            ? project.title
+            : model.decks.find((deck) => deck.id === current.scope)?.title || '牌组';
+        const filename = ankiExportFilename(scopeTitle, current.format);
+        const saved = await exportNativeAnkiFile(filename, exportable, current.format);
+        return saved ? `已导出 ${filename}` : '已取消导出';
+      };
     }
 
-    if (panelState.kind === 'exportAnki') {
-      const targetCards = panelState.scope === 'project' ? cards : deckCards(cards, panelState.scope);
-      const exportable = exportableProjectCards(targetCards, decks);
-      if (!exportable.length) return setLocalError('当前范围没有可导出的卡片');
-      setBusy(true);
-      try {
-        const scopeTitle =
-          panelState.scope === 'project'
-            ? project.title
-            : decks.find((d) => d.id === panelState.scope)?.title || '牌组';
-        const filename = ankiExportFilename(scopeTitle, panelState.format);
-        const saved = await exportNativeAnkiFile(filename, exportable, panelState.format);
-        if (saved) setStatus(`已导出 ${filename}`);
-        setPanelState({ kind: 'none' });
-      } catch (e) {
-        setLocalError(e instanceof Error ? e.message : '导出失败');
-      } finally {
-        setBusy(false);
-      }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const message = await perform();
+      if (!mountedRef.current) return;
+      setStatus(message);
+      modalOpenRef.current = false;
+      setModalOpen(false);
+    } catch (cause) {
+      failModal(current, errorMessage(cause, '保存失败，请检查后重试'));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 
+  const deleteDeckImpact =
+    modal?.kind === 'deleteDeck' ? deckDeletionSummary(data, modal.deck.id) : null;
+  const deleteCardImpact =
+    modal?.kind === 'deleteCard' ? cardDeletionSummary(data, modal.card.id) : null;
+  const modalSubmitLabel =
+    modal?.kind === 'createCard'
+      ? '新增'
+      : modal?.kind === 'deleteDeck' || modal?.kind === 'deleteCard'
+        ? '确认删除'
+        : modal?.kind === 'importAnki'
+          ? '开始导入'
+          : modal?.kind === 'exportAnki'
+            ? '确认导出'
+            : '保存';
+  const modalBusyLabel =
+    modal?.kind === 'importAnki'
+      ? '正在导入…'
+      : modal?.kind === 'exportAnki'
+        ? '正在导出…'
+        : modal?.kind === 'deleteCard' || modal?.kind === 'deleteDeck'
+          ? '正在删除…'
+          : '正在保存…';
+
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: tokens.density.pageGap }}>
+      <View
+        style={[
+          row,
+          {
+            alignItems: 'flex-end',
+            justifyContent: 'space-between',
+            gap: space.md,
+          },
+        ]}
+      >
+        <View style={{ flex: 1, minWidth: 220, gap: space.xxs }}>
+          <Text
+            style={{
+              color: colors.accent,
+              fontSize: typography.label.size,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '600',
+            }}
+          >
+            卡片
+          </Text>
+          <Text
+            accessibilityRole="header"
+            style={{
+              color: colors.ink,
+              fontSize: typography.section.size,
+              lineHeight: typography.section.lineHeight,
+              fontWeight: '600',
+            }}
+          >
+            按牌组整理，再专注复习
+          </Text>
+          <Text style={{ color: colors.inkSecondary }}>
+            {model.deckCount
+              ? `共 ${model.deckCount} 个牌组、${model.cardCount} 张卡片；${
+                  model.dueCount ? `有 ${model.dueCount} 张等待复习` : '当前没有到期卡片'
+                }。`
+              : '先在学习目录中创建牌组任务点，或从 Anki 导入已有内容。'}
+          </Text>
+        </View>
+        {model.primaryAction === 'review' &&
+          button('开始复习', () => onStartReview(), {
+            variant: 'primary',
+            focusKey: 'cards:review-all',
+          })}
+        {model.primaryAction === 'createCard' &&
+          button('新增卡片', () => openCreate(), {
+            variant: 'primary',
+            focusKey: 'cards:create',
+            modalTrigger: true,
+          })}
+      </View>
+
       {!!status && (
         <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>
           {status}
         </Text>
       )}
-      {!!localError && <Text style={{ color: colors.danger }}>{localError}</Text>}
 
-      {panelState.kind !== 'none' && (
-        <View style={panelStyle}>
-          {panelState.kind === 'createCard' && (
-            <>
-              <Text style={[ink, { fontWeight: '600' }]}>新增卡片</Text>
-              <Text style={{ color: colors.muted }}>所属牌组</Text>
-              <View style={rowStyle}>
-                {decks.map((d) => (
-                  <View key={d.id}>
-                    {btn(d.title, () => setPanelState({ ...panelState, deckId: d.id }), panelState.deckId === d.id)}
-                  </View>
-                ))}
-              </View>
-              {inputField('正面', panelState.front, (front) => setPanelState({ ...panelState, front }), true)}
-              {inputField('背面', panelState.back, (back) => setPanelState({ ...panelState, back }), true)}
-              <View style={rowStyle}>
-                {btn('新增', () => void submitPanel())}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-
-          {panelState.kind === 'editCard' && (
-            <>
-              <Text style={[ink, { fontWeight: '600' }]}>编辑卡片</Text>
-              {inputField('正面', panelState.front, (front) => setPanelState({ ...panelState, front }), true)}
-              {inputField('背面', panelState.back, (back) => setPanelState({ ...panelState, back }), true)}
-              {panelState.hasBasisField &&
-                inputField('依据（清空可隐藏）', panelState.basis, (basis) =>
-                  setPanelState({ ...panelState, basis }),
+      {model.deckCount === 0 ? (
+        <EmptyState
+          title="项目内还没有牌组"
+          description="牌组来自学习目录中的牌组任务点。创建后即可添加卡片、导入 Anki，并在到期时开始专注复习。"
+          action={
+            <View style={row}>
+              {button(model.primaryLabel, onGoOutline, { variant: 'primary' })}
+              {data.chapters.length > 0 &&
+                button('从 Anki 导入', () =>
+                  showModal({
+                    kind: 'importAnki',
+                    filename: '',
+                    parsed: [],
+                    destination: model.decks[0]?.id || 'new',
+                    title: '导入牌组',
+                    chapterId: data.chapters[0]?.id || '',
+                    error: '',
+                    errorField: '',
+                  }),
+                  { modalTrigger: true },
                 )}
-              <View style={rowStyle}>
-                {btn('保存', () => void submitPanel())}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-
-          {panelState.kind === 'renameDeck' && (
-            <>
-              <Text style={[ink, { fontWeight: '600' }]}>重命名牌组</Text>
-              {inputField('牌组名称', panelState.title, (title) => setPanelState({ ...panelState, title }))}
-              <Text style={{ color: colors.muted }}>目录里的牌组任务点会同步改名。</Text>
-              <View style={rowStyle}>
-                {btn('保存', () => void submitPanel())}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-
-          {panelState.kind === 'deleteDeck' && (
-            <>
-              <Text style={ink}>
-                确定删除牌组「{panelState.deck.title}」吗？将同时删除目录中的牌组任务点
-                {panelState.cardCount ? `和 ${panelState.cardCount} 张卡片` : ''}，且无法恢复。
-              </Text>
-              <View style={rowStyle}>
-                {btn('确认删除', () => void submitPanel(), false, true)}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-
-          {panelState.kind === 'deleteCard' && (
-            <>
-              <Text style={ink}>确定删除卡片「{shortText(panelState.card.front, 40)}」吗？</Text>
-              <View style={rowStyle}>
-                {btn('确认删除', () => void submitPanel(), false, true)}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-
-          {panelState.kind === 'importAnki' && (
-            <>
-              <Text style={[ink, { fontWeight: '600' }]}>导入 Anki 卡片</Text>
-              {btn('选择 Anki 文件 (.apkg/.tsv)', () => void handlePickAnki())}
-              {!!panelState.filename && (
-                <Text style={ink}>
-                  已选择：{panelState.filename}（共解析 {panelState.parsed.length} 张卡片）
-                </Text>
-              )}
-              <Text style={{ color: colors.muted }}>导入到</Text>
-              <View style={rowStyle}>
-                {data.chapters.length > 0 &&
-                  btn(
-                    '新建牌组…',
-                    () => setPanelState({ ...panelState, destination: 'new' }),
-                    panelState.destination === 'new',
-                  )}
-                {data.chapters.length > 0 &&
-                  btn(
-                    '按文件牌组自动导入',
-                    () => setPanelState({ ...panelState, destination: 'byDeck' }),
-                    panelState.destination === 'byDeck',
-                  )}
-                {decks.map((d) => (
-                  <View key={d.id}>
-                    {btn(
-                      `${d.title}（${deckCards(cards, d.id).length} 张）`,
-                      () => setPanelState({ ...panelState, destination: d.id }),
-                      panelState.destination === d.id,
-                    )}
-                  </View>
-                ))}
-              </View>
-              {panelState.destination === 'new' &&
-                inputField('牌组名称', panelState.title, (title) =>
-                  setPanelState({ ...panelState, title }),
-                )}
-              {(panelState.destination === 'new' || panelState.destination === 'byDeck') && (
-                <>
-                  <Text style={{ color: colors.muted }}>所属章节</Text>
-                  <View style={rowStyle}>
-                    {data.chapters.map((c) => (
-                      <View key={c.id}>
-                        {btn(
-                          '　'.repeat(Math.max(0, c.depth - 1)) + c.title,
-                          () => setPanelState({ ...panelState, chapterId: c.id }),
-                          panelState.chapterId === c.id,
-                        )}
-                      </View>
-                    ))}
-                  </View>
-                </>
-              )}
-              <View style={rowStyle}>
-                {btn('导入', () => void submitPanel())}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-
-          {panelState.kind === 'exportAnki' && (
-            <>
-              <Text style={[ink, { fontWeight: '600' }]}>导出 Anki 卡片</Text>
-              <Text style={{ color: colors.muted }}>导出范围</Text>
-              <View style={rowStyle}>
-                {btn(
-                  `整个项目（${cards.length} 张）`,
-                  () => setPanelState({ ...panelState, scope: 'project' }),
-                  panelState.scope === 'project',
-                )}
-                {decks.map((d) => (
-                  <View key={d.id}>
-                    {btn(
-                      `${d.title}（${deckCards(cards, d.id).length} 张）`,
-                      () => setPanelState({ ...panelState, scope: d.id }),
-                      panelState.scope === d.id,
-                    )}
-                  </View>
-                ))}
-              </View>
-              <Text style={{ color: colors.muted }}>文件格式</Text>
-              <View style={rowStyle}>
-                {btn(
-                  'Anki 牌组包 (.apkg)',
-                  () => setPanelState({ ...panelState, format: 'apkg' }),
-                  panelState.format === 'apkg',
-                )}
-                {btn(
-                  'Anki 制表符文本 (.tsv)',
-                  () => setPanelState({ ...panelState, format: 'tsv' }),
-                  panelState.format === 'tsv',
-                )}
-              </View>
-              <View style={rowStyle}>
-                {btn('确认导出', () => void submitPanel())}
-                {btn('取消', () => setPanelState({ kind: 'none' }))}
-              </View>
-            </>
-          )}
-        </View>
-      )}
-
-      {decks.length === 0 ? (
-        <View style={panelStyle}>
-          <Text style={[ink, { fontWeight: '600' }]}>项目内还没有牌组</Text>
-          <Text style={{ color: colors.muted }}>
-            在「目录」里给章节添加牌组任务点，会自动生成同名牌组；也可以直接从 Anki 导入一个牌组。
-          </Text>
-          <View style={rowStyle}>
-            {btn('前往目录创建牌组任务点', onGoOutline)}
-            {data.chapters.length > 0 && btn('从 Anki 导入', openImportPanel)}
-          </View>
-        </View>
+            </View>
+          }
+          appearanceStyle={appearanceStyle}
+          theme={theme}
+          colors={colors}
+        />
       ) : (
         <>
-          <View style={panelStyle}>
-            <Text style={[ink, { fontWeight: '600' }]}>
-              共 {decks.length} 个牌组 · {cards.length} 张卡片 · 待复习 {totalDue} 张
-            </Text>
-            <View style={rowStyle}>
-              {totalDue > 0 && btn(
-                '开始复习',
-                () => onStartReview(),
-                false,
-                false,
-                undefined,
-                'cards:review-all',
-              )}
-              {btn('新增卡片', () => {
-                setLocalError('');
-                setPanelState({ kind: 'createCard', deckId: decks[0].id, front: '', back: '' });
-              })}
-              {btn('导入 Anki', openImportPanel)}
-              {btn('导出', () => {
-                setLocalError('');
-                setPanelState({ kind: 'exportAnki', scope: 'project', format: 'apkg' });
-              })}
+          <SurfaceCard
+            appearanceStyle={appearanceStyle}
+            theme={theme}
+            colors={colors}
+            style={{ gap: space.sm }}
+          >
+            <View style={row}>
+              <Text style={{ color: colors.ink, fontWeight: '600' }}>
+                待复习 {model.dueCount} · 已复习 {model.reviewedCount} · 已暂停{' '}
+                {model.suspendedCount}
+              </Text>
             </View>
-          </View>
+            <View style={row}>
+              {button('导入 Anki', () =>
+                showModal({
+                  kind: 'importAnki',
+                  filename: '',
+                  parsed: [],
+                  destination: model.decks[0]?.id || 'new',
+                  title: '导入牌组',
+                  chapterId: data.chapters[0]?.id || '',
+                  error: '',
+                  errorField: '',
+                }),
+                { variant: 'text', modalTrigger: true },
+              )}
+              {button('导出 Anki', () =>
+                showModal({
+                  kind: 'exportAnki',
+                  scope: 'project',
+                  format: 'apkg',
+                  error: '',
+                  errorField: '',
+                }),
+                { variant: 'text', modalTrigger: true },
+              )}
+            </View>
+          </SurfaceCard>
 
-          {decks.map((deck) => {
-            const list = deckCards(cards, deck.id);
-            const progress = deckProgress(deck, list);
-            const due = dueCards(list).length;
-            const suspendedCount = list.filter((c) => c.suspended).length;
-            const meta =
-              `共 ${progress.total} 张卡片`
-              + (due ? ` · 待复习 ${due} 张` : '')
-              + (progress.reviewed ? ` · 已复习 ${progress.reviewed} 张` : '')
-              + (suspendedCount ? ` · 已暂停 ${suspendedCount} 张` : '');
-
+          {model.decks.map((deck) => {
+            const deckMenuOpen = openDeckMenu === deck.id;
             return (
-              <View key={deck.id} style={panelStyle}>
-                <Text style={[ink, { fontSize: 17, fontWeight: '600' }]}>{deck.title}</Text>
-                <Text style={{ color: colors.muted }}>{meta}</Text>
-                <View style={rowStyle}>
-                  {due > 0 && btn(
-                    `复习 ${due} 张`,
-                    () => onStartReview(deck.id),
-                    false,
-                    false,
-                    undefined,
-                    `cards:review:${deck.id}`,
-                  )}
-                  {btn(
-                    '新增卡片',
-                    () => {
-                      setLocalError('');
-                      setPanelState({ kind: 'createCard', deckId: deck.id, front: '', back: '' });
-                    },
-                    false,
-                    false,
-                    `在「${deck.title}」中新增卡片`,
-                  )}
-                  {btn(
-                    '重命名',
-                    () => {
-                      setLocalError('');
-                      setPanelState({ kind: 'renameDeck', deck, title: deck.title });
-                    },
-                    false,
-                    false,
-                    `重命名牌组「${deck.title}」`,
-                  )}
-                  {btn(
-                    '删除',
-                    () => {
-                      setLocalError('');
-                      setPanelState({ kind: 'deleteDeck', deck, cardCount: list.length });
-                    },
-                    false,
-                    true,
-                    `删除牌组「${deck.title}」`,
-                  )}
+              <SurfaceCard
+                key={deck.id}
+                appearanceStyle={appearanceStyle}
+                theme={theme}
+                colors={colors}
+                style={{ gap: space.md }}
+              >
+                <View
+                  style={[
+                    row,
+                    { justifyContent: 'space-between', alignItems: 'flex-start' },
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 180, gap: space.xxs }}>
+                    <View style={row}>
+                      <Text
+                        accessibilityRole="header"
+                        style={{
+                          color: colors.ink,
+                          fontSize: typography.cardTitle.size,
+                          lineHeight: typography.cardTitle.lineHeight,
+                          fontWeight: '600',
+                          flexShrink: 1,
+                        }}
+                      >
+                        {deck.title}
+                      </Text>
+                      <Badge
+                        label={deck.statusLabel}
+                        tone={deck.dueCount ? 'buoy' : deck.completed ? 'accent' : 'neutral'}
+                        appearanceStyle={appearanceStyle}
+                        colors={colors}
+                      />
+                    </View>
+                    <Text style={{ color: colors.inkSecondary }}>
+                      {deck.cardCount} 张卡片 · 新卡片 {deck.newCount} · 已复习{' '}
+                      {deck.reviewedCount}
+                      {deck.suspendedCount ? ` · 已暂停 ${deck.suspendedCount}` : ''}
+                    </Text>
+                  </View>
+                  <View style={row}>
+                    {deck.dueCount > 0 &&
+                      button(`开始复习 ${deck.dueCount} 张`, () => onStartReview(deck.id), {
+                        accessibilityLabel: `开始复习牌组「${deck.title}」，${deck.dueCount} 张`,
+                        focusKey: `cards:review:${deck.id}`,
+                      })}
+                    {button('新增卡片', () => openCreate(deck.id), {
+                      accessibilityLabel: `在牌组「${deck.title}」中新增卡片`,
+                      modalTrigger: true,
+                    })}
+                    {button('管理', () => setOpenDeckMenu(deckMenuOpen ? '' : deck.id), {
+                      variant: 'text',
+                      accessibilityLabel: `管理牌组「${deck.title}」`,
+                    })}
+                  </View>
+                </View>
+                {deckMenuOpen && (
+                  <View style={row}>
+                    {button('重命名牌组', () => {
+                      showModal({
+                        kind: 'renameDeck',
+                        deck: deck.deck,
+                        title: deck.title,
+                        error: '',
+                        errorField: '',
+                      });
+                    }, {
+                      variant: 'text',
+                      accessibilityLabel: `重命名牌组「${deck.title}」`,
+                      modalTrigger: true,
+                    })}
+                    {button('删除牌组', () => {
+                      showModal({
+                        kind: 'deleteDeck',
+                        deck: deck.deck,
+                        acknowledged: false,
+                        error: '',
+                        errorField: '',
+                      });
+                    }, {
+                      variant: 'dangerText',
+                      accessibilityLabel: `删除牌组「${deck.title}」`,
+                      modalTrigger: true,
+                    })}
+                  </View>
+                )}
+
+                <View style={{ gap: space.xs }}>
+                  <View
+                    accessibilityRole="progressbar"
+                    accessibilityLabel={`「${deck.title}」学习进度`}
+                    accessibilityValue={{
+                      min: 0,
+                      max: deck.cardCount,
+                      now: deck.reviewedCount,
+                      text: deck.progressLabel,
+                    }}
+                    style={{
+                      height: 8,
+                      overflow: 'hidden',
+                      borderRadius: tokens.radii.pill,
+                      backgroundColor: colors.inset,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: `${deck.progressPercent}%`,
+                        height: '100%',
+                        backgroundColor: colors.accent,
+                      }}
+                    />
+                  </View>
+                  <View style={[row, { justifyContent: 'space-between' }]}>
+                    <Text style={{ color: colors.inkSecondary }}>{deck.progressLabel}</Text>
+                    <Text style={{ color: colors.inkSecondary }}>
+                      {deck.progressPercent}%
+                    </Text>
+                  </View>
                 </View>
 
-                {list.length === 0 ? (
-                  <Text style={{ color: colors.muted }}>这个牌组还没有卡片。</Text>
+                {deck.cards.length === 0 ? (
+                  <View style={{ gap: space.sm }}>
+                    <Text style={{ color: colors.inkSecondary }}>
+                      这个牌组还没有卡片。
+                    </Text>
+                    {button('新增第一张卡片', () => openCreate(deck.id), {
+                      accessibilityLabel: `在空牌组「${deck.title}」中新增第一张卡片`,
+                      modalTrigger: true,
+                    })}
+                  </View>
                 ) : (
-                  list.map((card) => {
+                  deck.cards.map((card) => {
                     const label = shortText(card.front);
+                    const pending = pendingCards.has(card.id);
+                    const cardMenuOpen = openCardMenu === card.id;
                     return (
                       <View
                         key={card.id}
                         style={{
-                          borderTopWidth: 1,
+                          gap: space.xs,
+                          paddingTop: space.md,
+                          borderTopWidth: StyleSheet.hairlineWidth,
                           borderTopColor: colors.line,
-                          paddingTop: 8,
-                          gap: 6,
                         }}
                       >
-                        <Text style={[ink, { fontWeight: '600' }]}>{card.front}</Text>
-                        <Text style={{ color: colors.muted }}>{card.back}</Text>
-                        {!!card.basis && <Text style={{ color: colors.accent }}>依据：{card.basis}</Text>}
-                        <Text style={{ color: colors.muted }}>{cardDueLabel(card)}</Text>
-                        <View style={rowStyle}>
-                          {btn(
-                            '编辑',
-                            () => {
-                              setLocalError('');
-                              setPanelState({
+                        <Text
+                          style={{
+                            color: colors.ink,
+                            fontSize: typography.cardTitle.size,
+                            lineHeight: typography.cardTitle.lineHeight,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {card.front}
+                        </Text>
+                        <Text style={{ color: colors.inkSecondary }}>背面：{card.back}</Text>
+                        {!!card.basis && (
+                          <Text style={{ color: colors.inkTertiary }}>
+                            依据：{card.basis}
+                          </Text>
+                        )}
+                        <View style={[row, { justifyContent: 'space-between' }]}>
+                          <Badge
+                            label={card.statusLabel}
+                            tone={statusTone(card.status)}
+                            appearanceStyle={appearanceStyle}
+                            colors={colors}
+                          />
+                          <View style={row}>
+                            {button('编辑', () =>
+                              showModal({
                                 kind: 'editCard',
                                 card,
                                 front: card.front,
                                 back: card.back,
                                 basis: card.basis ?? '',
-                                hasBasisField: Boolean(card.basis),
-                              });
-                            },
-                            false,
-                            false,
-                            `编辑卡片「${label}」`,
-                          )}
-                          {btn(
-                            card.suspended ? '恢复' : '暂停',
-                            () =>
-                              void run(async () => {
-                                await repo.suspendCard(project.id, card.id, !card.suspended);
-                                setStatus(card.suspended ? '已恢复卡片' : '已暂停卡片');
+                                error: '',
+                                errorField: '',
                               }),
-                            false,
-                            false,
-                            `${card.suspended ? '恢复' : '暂停'}卡片「${label}」`,
-                          )}
-                          {btn(
-                            '删除',
-                            () => {
-                              setLocalError('');
-                              setPanelState({ kind: 'deleteCard', card });
-                            },
-                            false,
-                            true,
-                            `删除卡片「${label}」`,
-                          )}
+                              {
+                                variant: 'text',
+                                accessibilityLabel: `编辑卡片「${label}」`,
+                                modalTrigger: true,
+                              },
+                            )}
+                            {button(card.suspended ? '恢复' : '暂停', () => void toggleSuspend(card), {
+                              variant: 'text',
+                              accessibilityLabel: `${card.suspended ? '恢复' : '暂停'}卡片「${label}」`,
+                              busy: pending,
+                              busyLabel: card.suspended ? '恢复中…' : '暂停中…',
+                            })}
+                            {button('更多', () => setOpenCardMenu(cardMenuOpen ? '' : card.id), {
+                              variant: 'text',
+                              accessibilityLabel: `更多操作：卡片「${label}」`,
+                            })}
+                          </View>
                         </View>
+                        {cardMenuOpen &&
+                          button('删除卡片', () => {
+                            showModal({
+                              kind: 'deleteCard',
+                              card,
+                              acknowledged: false,
+                              error: '',
+                              errorField: '',
+                            });
+                          }, {
+                            variant: 'dangerText',
+                            accessibilityLabel: `删除卡片「${label}」`,
+                            modalTrigger: true,
+                          })}
+                        {rowError?.cardId === card.id && (
+                          <Text
+                            accessibilityRole="alert"
+                            accessibilityLiveRegion="polite"
+                            style={{ color: colors.danger }}
+                          >
+                            {rowError.message}
+                          </Text>
+                        )}
                       </View>
                     );
                   })
                 )}
-              </View>
+              </SurfaceCard>
             );
           })}
         </>
       )}
+
+      <AppModal
+        visible={modalOpen}
+        title={modal ? MODAL_TITLES[modal.kind] : ''}
+        busy={busy}
+        onRequestClose={requestClose}
+        onClosed={finishModal}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        theme={theme}
+        colors={colors}
+        windowWidth={windowWidth}
+        windowHeight={windowHeight}
+        initialFocusRef={
+          modal?.kind === 'createCard' ||
+          modal?.kind === 'editCard' ||
+          modal?.kind === 'renameDeck'
+            ? firstTextRef
+            : modal
+              ? firstControlRef
+              : undefined
+        }
+        returnFocusRef={activeTriggerRef}
+        actions={
+          <>
+            {button('取消', requestClose, { variant: 'text', disabled: busy })}
+            {button(modalSubmitLabel, () => void submitModal(), {
+              variant:
+                modal?.kind === 'deleteDeck' || modal?.kind === 'deleteCard'
+                  ? 'danger'
+                  : 'primary',
+              busy,
+              busyLabel: modalBusyLabel,
+              disabled:
+                (modal?.kind === 'deleteDeck' || modal?.kind === 'deleteCard') &&
+                !modal.acknowledged,
+            })}
+          </>
+        }
+      >
+        {modal && (
+          <View style={{ gap: space.md }}>
+            {modal.kind === 'createCard' && (
+              <>
+                <Text style={{ color: colors.inkSecondary }}>所属牌组</Text>
+                <View style={row}>
+                  {model.decks.map((deck) =>
+                    button(deck.title, () => setModal({ ...modal, deckId: deck.id }), {
+                      variant: modal.deckId === deck.id ? 'secondary' : 'text',
+                    }),
+                  )}
+                </View>
+                <AppTextField
+                  ref={firstTextRef}
+                  label="正面"
+                  multiline
+                  value={modal.front}
+                  error={modal.errorField === 'front' ? modal.error : undefined}
+                  onChangeText={(front) =>
+                    setModal({ ...modal, front, error: '', errorField: '' })
+                  }
+                  appearanceStyle={appearanceStyle}
+                  colors={colors}
+                />
+                <AppTextField
+                  label="背面"
+                  multiline
+                  value={modal.back}
+                  error={modal.errorField === 'back' ? modal.error : undefined}
+                  onChangeText={(back) =>
+                    setModal({ ...modal, back, error: '', errorField: '' })
+                  }
+                  appearanceStyle={appearanceStyle}
+                  colors={colors}
+                />
+              </>
+            )}
+            {modal.kind === 'editCard' && (
+              <>
+                <AppTextField
+                  ref={firstTextRef}
+                  label="正面"
+                  multiline
+                  value={modal.front}
+                  error={modal.errorField === 'front' ? modal.error : undefined}
+                  onChangeText={(front) =>
+                    setModal({ ...modal, front, error: '', errorField: '' })
+                  }
+                  appearanceStyle={appearanceStyle}
+                  colors={colors}
+                />
+                <AppTextField
+                  label="背面"
+                  multiline
+                  value={modal.back}
+                  error={modal.errorField === 'back' ? modal.error : undefined}
+                  onChangeText={(back) =>
+                    setModal({ ...modal, back, error: '', errorField: '' })
+                  }
+                  appearanceStyle={appearanceStyle}
+                  colors={colors}
+                />
+                {!!modal.card.basis && (
+                  <AppTextField
+                    label="依据"
+                    value={modal.basis}
+                    error={modal.errorField === 'basis' ? modal.error : undefined}
+                    onChangeText={(basis) =>
+                      setModal({ ...modal, basis, error: '', errorField: '' })
+                    }
+                    appearanceStyle={appearanceStyle}
+                    colors={colors}
+                  />
+                )}
+              </>
+            )}
+            {modal.kind === 'renameDeck' && (
+              <>
+                <AppTextField
+                  ref={firstTextRef}
+                  label="牌组名称"
+                  value={modal.title}
+                  error={modal.errorField === 'title' ? modal.error : undefined}
+                  onChangeText={(title) =>
+                    setModal({ ...modal, title, error: '', errorField: '' })
+                  }
+                  appearanceStyle={appearanceStyle}
+                  colors={colors}
+                />
+                <Text style={{ color: colors.inkSecondary }}>
+                  学习目录里的同名任务点会一起改名。
+                </Text>
+              </>
+            )}
+            {(modal.kind === 'deleteDeck' && deleteDeckImpact) ||
+            (modal.kind === 'deleteCard' && deleteCardImpact) ? (
+              <>
+                {(modal.kind === 'deleteDeck' ? deleteDeckImpact : deleteCardImpact)?.lines.map(
+                  (line) => (
+                    <Text key={line} style={{ color: colors.inkSecondary }}>
+                      • {line}
+                    </Text>
+                  ),
+                )}
+                <FeedbackPressable
+                  ref={firstControlRef}
+                  feedbackStyle={appearanceStyle}
+                  motion={motion}
+                  rippleColor={colors.ripple}
+                  accessibilityRole="checkbox"
+                  accessibilityLabel="我已知晓，删除后无法恢复"
+                  accessibilityState={{ checked: modal.acknowledged }}
+                  onPress={() =>
+                    modal.kind === 'deleteDeck' || modal.kind === 'deleteCard'
+                      ? setModal({ ...modal, acknowledged: !modal.acknowledged, error: '' })
+                      : undefined
+                  }
+                  style={{ minHeight: 44, justifyContent: 'center' }}
+                >
+                  <Text style={{ color: colors.ink }}>
+                    {modal.acknowledged ? '✓ ' : '○ '}
+                    我已知晓，删除后无法恢复
+                  </Text>
+                </FeedbackPressable>
+              </>
+            ) : null}
+            {modal.kind === 'importAnki' && (
+              <>
+                {button('选择 Anki 文件 (.apkg/.tsv)', () => void pickAnki(), {
+                  busy,
+                  busyLabel: '正在读取…',
+                  initialFocus: true,
+                })}
+                {!!modal.filename && (
+                  <Text style={{ color: colors.ink }}>已选择：{modal.filename}</Text>
+                )}
+                <Text style={{ color: colors.inkSecondary }}>导入到</Text>
+                <View style={row}>
+                  {data.chapters.length > 0 &&
+                    button('新建牌组', () =>
+                      setModal({ ...modal, destination: 'new', error: '' }),
+                    )}
+                  {data.chapters.length > 0 &&
+                    button('按文件牌组自动导入', () =>
+                      setModal({ ...modal, destination: 'byDeck', error: '' }),
+                    )}
+                  {model.decks.map((deck) =>
+                    button(`${deck.title}（${deck.cardCount} 张）`, () =>
+                      setModal({ ...modal, destination: deck.id, error: '' }),
+                    ),
+                  )}
+                </View>
+                {modal.destination === 'new' && (
+                  <AppTextField
+                    label="牌组名称"
+                    value={modal.title}
+                    error={modal.errorField === 'title' ? modal.error : undefined}
+                    onChangeText={(title) =>
+                      setModal({ ...modal, title, error: '', errorField: '' })
+                    }
+                    appearanceStyle={appearanceStyle}
+                    colors={colors}
+                  />
+                )}
+                {(modal.destination === 'new' || modal.destination === 'byDeck') && (
+                  <>
+                    <Text style={{ color: colors.inkSecondary }}>所属章节</Text>
+                    <View style={row}>
+                      {data.chapters.map((chapter) =>
+                        button(chapter.title, () =>
+                          setModal({ ...modal, chapterId: chapter.id, error: '' }),
+                        ),
+                      )}
+                    </View>
+                  </>
+                )}
+                <Text style={{ color: colors.inkSecondary }}>
+                  按 Anki 标识或正反面自动去重，不会自动完成牌组任务点。
+                </Text>
+              </>
+            )}
+            {modal.kind === 'exportAnki' && (
+              <>
+                <Text style={{ color: colors.inkSecondary }}>导出范围</Text>
+                <View style={row}>
+                  {button(`整个项目（${data.cards.length} 张）`, () =>
+                    setModal({ ...modal, scope: 'project', error: '' }),
+                    { initialFocus: true },
+                  )}
+                  {model.decks.map((deck) =>
+                    button(`${deck.title}（${deck.cardCount} 张）`, () =>
+                      setModal({ ...modal, scope: deck.id, error: '' }),
+                    ),
+                  )}
+                </View>
+                <Text style={{ color: colors.inkSecondary }}>文件格式</Text>
+                <View style={row}>
+                  {button('Anki 牌组包 (.apkg)', () =>
+                    setModal({ ...modal, format: 'apkg', error: '' }),
+                  )}
+                  {button('Anki 制表符文本 (.tsv)', () =>
+                    setModal({ ...modal, format: 'tsv', error: '' }),
+                  )}
+                </View>
+              </>
+            )}
+            {!!modal.error && (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="assertive"
+                style={{ color: colors.danger }}
+              >
+                {modal.error}
+              </Text>
+            )}
+          </View>
+        )}
+      </AppModal>
     </View>
   );
 }

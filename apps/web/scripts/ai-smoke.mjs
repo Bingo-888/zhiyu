@@ -549,18 +549,18 @@ async function main() {
     await button('查看卡片').click();
     await page.getByRole('heading', { name: 'AI 特征值牌组', exact: true }).waitFor();
     await page.getByText('AI 生成：什么是特征值？', { exact: true }).waitFor();
-    await page.getByText('依据：第 1 页', { exact: true }).first().waitFor();
+    await page.locator('.cards-basis').getByText('第 1 页', { exact: true }).first().waitFor();
     await page.getByRole('button', { name: '编辑卡片「AI 生成：什么是特征值？」', exact: true }).click();
     await page.getByLabel('依据', { exact: true }).fill('第 1 页（已核对）');
     await button('保存').click();
-    await page.getByText('依据：第 1 页（已核对）', { exact: true }).waitFor();
-    await page.getByRole('button', { name: /复习 2 张/ }).click();
+    await page.locator('.cards-basis').getByText('第 1 页（已核对）', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /开始复习牌组「AI 特征值牌组」，2 张/ }).click();
     await button('显示答案').click();
     await page.getByRole('button', { name: /^良好/ }).click();
     await button('显示答案').click();
     await page.getByRole('button', { name: /^简单/ }).click();
     await page.getByText('本轮复习完成', { exact: true }).waitFor();
-    await button('返回卡片').click();
+    await button('返回卡片页').click();
 
     await tab('更多').click();
     await button('查看测验').click();

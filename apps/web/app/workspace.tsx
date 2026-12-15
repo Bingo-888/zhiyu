@@ -137,6 +137,7 @@ export function Center({
   const settingsNameRef = useRef<HTMLInputElement>(null);
   const deleteConfirmRef = useRef<HTMLInputElement>(null);
   const deleteNavigationRef = useRef(false);
+  const backgroundRefreshRef = useRef(Promise.resolve());
   const { toast, show: showToast } = useToast();
   const id = currentProject.id;
   const routeKey = projectPath(
@@ -190,6 +191,32 @@ export function Center({
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : '操作失败');
     }
+  }
+
+  async function commit<T>(
+    action: (repo: ProjectRepository) => Promise<T>,
+    refresh: 'wait' | 'background' = 'wait',
+  ): Promise<T> {
+    fail('');
+    const repo = await getWebRepository();
+    const result = await action(repo);
+    if (refresh === 'background') {
+      backgroundRefreshRef.current = backgroundRefreshRef.current
+        .then(async () => {
+          const latestRepo = await getWebRepository();
+          set(await latestRepo.workspace(id));
+        })
+        .catch((cause) => {
+          fail(`操作已保存，但刷新项目内容失败：${cause instanceof Error ? cause.message : '请稍后重试'}`);
+        });
+      return result;
+    }
+    try {
+      await refreshWorkspace();
+    } catch (cause) {
+      fail(`操作已保存，但刷新项目内容失败：${cause instanceof Error ? cause.message : '请稍后重试'}`);
+    }
+    return result;
   }
 
   useEffect(() => {
@@ -705,6 +732,28 @@ export function Center({
     });
   }
 
+  if (data && route.destination === 'review') {
+    return (
+      <section className="workspace workspace-review-focus">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
+        {error && (
+          <p className="ui-inline-error" role="alert">
+            {error}
+          </p>
+        )}
+        <ReviewSection
+          project={currentProject}
+          data={data}
+          deckId={reviewDeckId}
+          commit={commit}
+          onBackToCards={goBack}
+        />
+      </section>
+    );
+  }
+
   return (
     <section className="workspace">
       <header className="workspace-header">
@@ -1002,28 +1051,11 @@ export function Center({
                 <CardsSection
                   project={currentProject}
                   data={data}
-                  run={run}
+                  commit={commit}
                   onGoOutline={() => navigateTo('outline')}
                   onStartReview={(deckId) => navigateTo('review', deckId)}
                 />
               )}
-              {tab === '复习' && reviewDeckId && !data.decks.some((deck) => deck.id === reviewDeckId) ? (
-                <section className="workspace-missing" aria-labelledby="workspace-route-heading">
-                  <h2 id="workspace-route-heading" tabIndex={-1}>找不到这个牌组</h2>
-                  <p>牌组可能已被删除。请返回卡片列表重新选择可复习的牌组。</p>
-                  <Button variant="secondary" onClick={() => navigateTo('cards')}>
-                    返回卡片列表
-                  </Button>
-                </section>
-              ) : tab === '复习' ? (
-                <ReviewSection
-                  project={currentProject}
-                  data={data}
-                  deckId={reviewDeckId}
-                  run={run}
-                  onBackToCards={() => navigateTo('cards')}
-                />
-              ) : null}
               {tab === '测验' && (
                 <QuizzesSection
                   projectId={id}

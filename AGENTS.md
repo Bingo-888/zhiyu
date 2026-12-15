@@ -46,6 +46,14 @@ The 0.6.0 branch adds a pnpm hoisted workspace with Next.js (`apps/web`), shared
 - 原生 `apps/native/src/sources-section.tsx` 复用同一清单与链路模型，`AppModal` 处理必勾选危险确认，`Reader`/`reader/native.js`/`reader-bridge.ts` 共用命名加载、失败重试与返回宿主；Windows 与 Android 的 `pick` 增加 `argument="multiple"` 暂存数组协议，新增 `copyPicked` 把选择结果逐项交给 `repo.importSource`，成功后再清理暂存，失败保留暂存供重试。
 - 验证：`packages/storage/tests/sources.test.ts` 覆盖元信息、进度、封面状态、打开动作与移除关联任务清单；`pnpm build:web` 后运行 `node apps/web/scripts/sources-smoke.mjs`（`pnpm test:web:sources`），覆盖空态、多选导入忙碌/失败重试、封面骨架/失败/减弱、打开取消/成功/失败/返回焦点与滚动、危险确认取消/失败/重试、四宽度双风格明暗动效矩阵及 200% 文本放大。既有 `workspace-smoke.mjs`、`outline-smoke.mjs` 与 `ai-smoke.mjs` 已适配新资料行；原生 Windows/Android 冒烟同步为新标题与 `阅读《资料》` 可访问名称，原生构建与运行由 CI 复验。
 
+## 0.6.1 牌组卡片与专注复习（#64）
+
+- `@zhiyu/storage` 的 `buildProjectCards(workspace, now)` 是卡片页唯一读取模型：按牌组派生卡片数、新卡片/待复习/已复习/已暂停数量、剩余数、百分比与中文状态，卡片行保留正面、背面、依据和 `new / due / later / suspended / completed` 状态；有到期卡片时唯一主操作为「开始复习」，无到期时为「新增卡片」，无牌组时返回创建牌组任务点。`deckDeletionSummary()` 与 `cardDeletionSummary()` 列出本次删除真实影响的牌组任务点、卡片和不可恢复提示，不新增表、迁移或写入。
+- Web `apps/web/app/cards-section.tsx` 把管理态与复习态分开：页头只保留一个实心主操作，摘要与牌组对象卡显示真实进度，卡片行以降权动作和“管理/更多”分组容纳编辑、暂停/恢复与删除，导入/导出为次级入口。新增、编辑、重命名、删除与 Anki 导入/导出全部改用共享 `Dialog`/`Button`/`Badge`/`EmptyState`；校验错误就地关联字段，删除必须勾选影响确认，忙碌用同步 ref 防重，失败保留草稿/文件并允许原位重试，成功写入后才关闭并显示状态。`restoreProjectRoute()` 与项目路由在首次加载时把历史专用的 `/review[/<deckId>]` 回落为 `/cards`，刷新不会重建复习游标。
+- `apps/web/app/review-section.tsx` 与 `workspace.tsx` 在复习时渲染独立专注壳，只保留返回、牌组/项目范围、进度和当前卡，隐藏项目页签、项目操作与 AI 助手。空牌组、无到期、只差暂停卡和本轮结束分别说明原因与下一步；评分失败保留当前卡与答案并允许按原评分重试。评分写入返回前不推进游标；成功时新卡数据同帧就绪，旧卡与进入卡在容器内重叠，进度条用共享进入时长连续更新，计时器兜底且在下一次操作、减弱切换或卸载时清理。减弱动效下立即到最终卡和最终进度，仍保留切换/完成 live region 与静态完成标记。
+- 原生 `apps/native/src/cards-section.tsx`、`review-section.tsx` 与 `workspace.tsx` 复用同一派生模型、`AppButton/AppModal/AppTextField/Badge/SurfaceCard` 和专注返回栈；卡片操作按重要性分组并使用产品内模态与勾选确认，专注复习隐藏项目壳与 AI，仅有写入成功后推进，标准动效以原生 `Animated` 重叠换卡、减弱时立即终态。Windows/Android 原生构建与冒烟由 CI 复验。
+- 验证：`packages/storage/tests/cards-page.test.ts` 覆盖牌组摘要、状态、主操作切换和删除影响；`apps/web/tests/project-route.test.ts` 锁定刷新回落卡片页。`pnpm build:web` 后运行 `node apps/web/scripts/cards-smoke.mjs`（`pnpm test:web:cards`）覆盖新增失败重试、到期主操作、暂停/重命名/导入失败保留、Anki 导入重试、专注壳、答案稳定展开、评分失败重试与延迟双击防重、结束摘要、删除确认、刷新回落、四宽度双风格明暗双动效矩阵和 200% 文本放大；`workspace-smoke.mjs` 与 `ai-smoke.mjs` 已适配新卡片行、对话框和复习入口。
+
 ## 0.5.2 migration reference
 
 知屿 (Zhiyu) is an offline-first, project-based study app: project-local video/PDF/EPUB/MOBI sources, an AI-generated outline of chapters and task points, FSRS flashcards, quizzes, Anki exchange, and user-supplied AI APIs. One vanilla-JS SPA (`src/`, Vite) shipped three ways: Electron/Windows (`desktop/`, CJS), Capacitor/Android (`android/`), and a plain browser for development. Product/docs are Chinese; see `README.md` and `docs/implementation.md` (module → acceptance map).
