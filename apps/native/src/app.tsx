@@ -58,6 +58,8 @@ export function App() {
   const [storageReady, setStorageReady] = useState(false);
   const [storageUnavailableReason, setStorageUnavailableReason] = useState('');
   const [active,open]=useState<Project>();
+  const workspaceScrollRef = useRef<ScrollView>(null);
+  const workspaceScrollY = useRef(0);
   const [reader, showReader] = useState<React.ReactElement>();
   const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
   const [projectsStatus, setProjectsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -81,6 +83,14 @@ export function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDrafts, setAssistantDrafts] = useState<Record<string, string>>({});
   const [refreshToken, setRefreshToken] = useState(0);
+  const restoreWorkspaceScroll = useCallback((offset: number) => {
+    requestAnimationFrame(() => {
+      workspaceScrollRef.current?.scrollTo({
+        y: Math.max(0, offset),
+        animated: false,
+      });
+    });
+  }, []);
 
   const systemTheme = useSystemTheme();
   const { width, height } = useWindowDimensions();
@@ -444,33 +454,42 @@ export function App() {
                 platform={platform}
               />
             )}
-          <ScrollView style={styles.fill} contentContainerStyle={[styles.page, wide && styles.widePage]}>
+          <ScrollView
+            ref={workspaceScrollRef}
+            style={styles.fill}
+            contentContainerStyle={[styles.page, wide && styles.widePage]}
+            scrollEventThrottle={16}
+            onScroll={(event) => {
+              workspaceScrollY.current = event.nativeEvent.contentOffset.y;
+            }}
+          >
             <View style={[
               styles.content,
               page === '项目' && active && assistantOpen && assistantSidebar && { maxWidth: 1240 },
             ]}>
-              <View style={styles.pageHeader}>
-                <View ref={pageHeadingRef} accessible accessibilityRole="header" accessibilityLabel={page}>
-                  <Text accessible={false} importantForAccessibility="no" style={[styles.title, ink]}>
-                    {page}
-                  </Text>
+              {!(page === '项目' && active) && (
+                <View style={styles.pageHeader}>
+                  <View ref={pageHeadingRef} accessible accessibilityRole="header" accessibilityLabel={page}>
+                    <Text accessible={false} importantForAccessibility="no" style={[styles.title, ink]}>
+                      {page}
+                    </Text>
+                  </View>
+                  {page === '项目' &&
+                    repo &&
+                    projectsStatus === 'ready' &&
+                    overviews.length > 0 && (
+                      <AppButton
+                        ref={createButtonRef}
+                        label="新建项目"
+                        variant="primary"
+                        appearanceStyle={style}
+                        motion={motion}
+                        colors={colors}
+                        onPress={() => openCreateDialog(createButtonRef.current)}
+                      />
+                  )}
                 </View>
-                {page === '项目' &&
-                  !active &&
-                  repo &&
-                  projectsStatus === 'ready' &&
-                  overviews.length > 0 && (
-                    <AppButton
-                      ref={createButtonRef}
-                      label="新建项目"
-                      variant="primary"
-                      appearanceStyle={style}
-                      motion={motion}
-                      colors={colors}
-                      onPress={() => openCreateDialog(createButtonRef.current)}
-                    />
-                )}
-              </View>
+              )}
 
               {page === '项目' && Boolean(storageError) && (
                 <Text accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{storageError}</Text>
@@ -497,6 +516,11 @@ export function App() {
                         assistantOpen={assistantOpen}
                          onToggleAssistant={() => setAssistantOpen((current) => !current)}
                          onAssistantExcerpt={(projectId, draft) => void openAssistantExcerpt(projectId, draft)}
+                        onNotify={showToast}
+                        windowWidth={width}
+                        windowHeight={height}
+                        readWorkspaceScroll={() => workspaceScrollY.current}
+                        restoreWorkspaceScroll={restoreWorkspaceScroll}
                         onProjectChanged={(saved) => {
                           open((current) => current?.id === saved.id ? saved : current);
                           setOverviews((current) =>

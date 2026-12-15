@@ -344,7 +344,12 @@ export function CardsSection({
               </div>
               <div className="card-actions">
                 {totalDue > 0 && (
-                  <button type="button" className="button primary" onClick={() => onStartReview()}>
+                  <button
+                    type="button"
+                    className="button primary"
+                    data-focus-key="cards:review-all"
+                    onClick={() => onStartReview()}
+                  >
                     开始复习
                   </button>
                 )}
@@ -384,6 +389,7 @@ export function CardsSection({
                       <button
                         type="button"
                         className="button soft"
+                        data-focus-key={`cards:review:${deck.id}`}
                         onClick={() => onStartReview(deck.id)}
                       >
                         复习 {due} 张

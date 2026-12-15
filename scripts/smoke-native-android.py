@@ -186,7 +186,7 @@ def check_reader_excerpt():
     tap_bounds(find('项目')['bounds'])
     tap_bounds(find('ProjectA-v2')['bounds'])
     tap('更多')
-    tap('资料')
+    tap('导入资料')
     tap('导入资料')
     try:
         picked = find(fixture, timeout=3, package=None)

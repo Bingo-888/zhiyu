@@ -100,7 +100,19 @@ export {
   type ProjectRepository,
   type RepositoryOptions,
 } from './repository.js';
-export { goalText, outlineDeletionMessage, type Workspace, type Metadata } from './workspace.js';
+export {
+  buildProjectActivity,
+  buildProjectHome,
+  buildProjectMoreSummary,
+  goalText,
+  outlineDeletionMessage,
+  type Metadata,
+  type ProjectActivity,
+  type ProjectHome,
+  type ProjectHomeTask,
+  type ProjectMoreSummary,
+  type Workspace,
+} from './workspace.js';
 export { emptyProjectOverview } from './overview.js';
 export {
   bestQuizAttempt,

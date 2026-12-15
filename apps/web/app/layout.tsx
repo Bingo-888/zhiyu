@@ -5,6 +5,7 @@ import { designTokenCss } from '@zhiyu/design';
 import { Navigation } from './navigation';
 import { AppProviders } from './providers';
 import './shell.css';
+import './workspace.css';
 
 export const metadata: Metadata = { title: { default: '知屿', template: '%s · 知屿' } };
 

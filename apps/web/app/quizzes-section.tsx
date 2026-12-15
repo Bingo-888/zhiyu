@@ -241,7 +241,15 @@ export function QuizzesSection({ projectId, data, run, onStart, onGoOutline }: Q
               <h3>{quiz.title}</h3>
               <p className="muted smaller">共 {quiz.questions.length} 道题</p>
             </div>
-            <button type="button" className="button primary" disabled={!quiz.questions.length || deleting} onClick={() => onStart(quiz.id)}>开始作答</button>
+            <button
+              type="button"
+              className="button primary"
+              data-focus-key={`quiz:start:${quiz.id}`}
+              disabled={!quiz.questions.length || deleting}
+              onClick={() => onStart(quiz.id)}
+            >
+              开始作答
+            </button>
             <button type="button" className="button" disabled={deleting} onClick={() => setEditor({ quiz })}>新增题目</button>
           </div>
           <ScoreSummary quiz={quiz} />

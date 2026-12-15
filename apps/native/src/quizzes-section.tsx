@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
   bestQuizAttempt,
@@ -16,6 +16,7 @@ import {
   type QuizQuestionInput,
   type Workspace,
 } from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
 import { Insets } from './insets';
 import type { ThemeColors } from './theme';
 
@@ -40,7 +41,7 @@ function heading(colors: ThemeColors) {
   return { color: colors.ink, fontSize: 18, fontWeight: '600' } as const;
 }
 
-function QuizButton({ children, colors, onPress, label, disabled = false, active = false, choice, danger = false }: {
+const QuizButton = forwardRef<View, {
   children: string;
   colors: ThemeColors;
   onPress: () => void;
@@ -49,10 +50,14 @@ function QuizButton({ children, colors, onPress, label, disabled = false, active
   active?: boolean;
   choice?: 'checkbox' | 'radio';
   danger?: boolean;
-}) {
+}>(function QuizButton(
+  { children, colors, onPress, label, disabled = false, active = false, choice, danger = false },
+  ref,
+) {
   const press = () => { if (!disabled) onPress(); };
   return (
     <Pressable
+      ref={ref}
       accessibilityRole={choice ?? 'button'}
       accessibilityLabel={label ?? children}
       accessibilityState={choice ? { disabled, checked: active } : { disabled }}
@@ -72,7 +77,7 @@ function QuizButton({ children, colors, onPress, label, disabled = false, active
       <Text style={{ color: danger ? colors.danger : colors.accent }}>{children}</Text>
     </Pressable>
   );
-}
+});
 
 function QuizScreen({ children, colors, onClose }: {
   children: ReactNode;
@@ -265,7 +270,18 @@ function quizStats(quiz: Quiz) {
   return `累计作答 ${quiz.attemptCount} 次 · 最近 ${latest ? `${latest.score}/${latest.total}` : '—'} · 最高 ${best ? `${best.score}/${best.total}` : '—'}`;
 }
 
-function QuizPanel({ quiz, onStart, ...context }: QuizContext & { quiz: Quiz; onStart: (id: string) => void }) {
+function QuizPanel({
+  quiz,
+  onStart,
+  onNavigateTrigger,
+  registerStart,
+  ...context
+}: QuizContext & {
+  quiz: Quiz;
+  onStart: (id: string) => void;
+  onNavigateTrigger?: (key: string) => void;
+  registerStart?: (quizId: string, target: View | null) => void;
+}) {
   const { colors, projectId, repo, refresh } = context;
   const [editor, setEditor] = useState<{ question?: QuizQuestion }>();
   const [deletion, setDeletion] = useState<string>();
@@ -278,7 +294,18 @@ function QuizPanel({ quiz, onStart, ...context }: QuizContext & { quiz: Quiz; on
       <Text accessibilityRole="header" style={heading(colors)}>{quiz.title}</Text>
       <Text style={{ color: colors.muted }}>{quiz.questions.length} 道题 · {quizStats(quiz)}</Text>
       <View style={row}>
-        <QuizButton colors={colors} active disabled={busy || !quiz.questions.length} onPress={() => onStart(quiz.id)}>开始作答</QuizButton>
+        <QuizButton
+          ref={(node) => registerStart?.(quiz.id, node)}
+          colors={colors}
+          active
+          disabled={busy || !quiz.questions.length}
+          onPress={() => {
+            onNavigateTrigger?.(`quiz:start:${quiz.id}`);
+            onStart(quiz.id);
+          }}
+        >
+          开始作答
+        </QuizButton>
         <QuizButton colors={colors} disabled={busy} onPress={() => {
           setShowQuestions(true);
           setEditor({});
@@ -338,11 +365,28 @@ function QuizPanel({ quiz, onStart, ...context }: QuizContext & { quiz: Quiz; on
   );
 }
 
-export function NativeQuizzesSection({ onGoOutline, onStart, ...context }: QuizContext & {
+export function NativeQuizzesSection({
+  onGoOutline,
+  onStart,
+  onNavigateTrigger,
+  restoreFocusKey,
+  onFocusUnavailable,
+  ...context
+}: QuizContext & {
   onGoOutline: () => void;
   onStart: (id: string) => void;
+  onNavigateTrigger?: (key: string) => void;
+  restoreFocusKey?: string | null;
+  onFocusUnavailable?: () => void;
 }) {
   const { data, colors } = context;
+  const focusTargets = useRef<Record<string, View | null>>({});
+  useEffect(() => {
+    if (!restoreFocusKey?.startsWith('quiz:start:')) return;
+    if (!focusNativeView(focusTargets.current[restoreFocusKey])) {
+      onFocusUnavailable?.();
+    }
+  }, [restoreFocusKey]);
   return (
     <View style={stack}>
       <View style={panel(colors)}>
@@ -353,7 +397,18 @@ export function NativeQuizzesSection({ onGoOutline, onStart, ...context }: QuizC
           <QuizButton colors={colors} onPress={onGoOutline}>前往目录创建测验任务点</QuizButton>
         </View>
       </View>
-      {data.quizzes.map((quiz) => <QuizPanel key={quiz.id} {...context} quiz={quiz} onStart={onStart} />)}
+      {data.quizzes.map((quiz) => (
+        <QuizPanel
+          key={quiz.id}
+          {...context}
+          quiz={quiz}
+          onStart={onStart}
+          onNavigateTrigger={onNavigateTrigger}
+          registerStart={(quizId, target) => {
+            focusTargets.current[`quiz:start:${quizId}`] = target;
+          }}
+        />
+      ))}
     </View>
   );
 }

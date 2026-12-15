@@ -4,6 +4,7 @@ import { chromium } from 'playwright-core';
 const origin = process.env.ZHIYU_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
 const browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL ?? 'chromium' });
 
+let failure;
 try {
   const context = await browser.newContext({ colorScheme: 'dark' });
   const page = await context.newPage();
@@ -125,7 +126,11 @@ try {
   await page.getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: '跟随系统', exact: true }).check();
   assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
-  assert.equal(await page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme), 'light');
+  await page.waitForFunction(
+    () => getComputedStyle(document.documentElement).colorScheme === 'light',
+    null,
+    { timeout: 3000 },
+  );
 
   // 双主题 × 浅/深 × 宽窄断点视觉审计：风格与色彩方案随选项即时生效且无横向溢出。
   for (const [styleName, styleValue] of [['圆润', 'md3'], ['紧凑', 'winui']]) {
@@ -148,9 +153,10 @@ try {
 
   // 6. 测验：从目录新建任务点，作答、验证历史窗口并把错题加入牌组。
   const button = (name) => page.getByRole('button', { name, exact: true });
+  const tab = (name) => page.getByRole('tab', { name, exact: true });
   const heading = (name) => page.getByRole('heading', { name, exact: true });
   await button('高等代数').click();
-  await button('目录').click();
+  await tab('目录').click();
   await page.getByLabel('章节名称').fill('向量');
   await button('添加章节').click();
   await page.getByLabel('任务点类型').selectOption('deck');
@@ -167,8 +173,8 @@ try {
   await page.getByText('向量测验', { exact: true }).waitFor();
 
   async function openQuizzes() {
-    await button('更多').click();
-    await button('测验').click();
+    await tab('更多').click();
+    await page.getByRole('button', { name: /^(进入|查看)测验$/ }).click();
     await heading('项目测验').waitFor();
   }
   await openQuizzes();
@@ -213,8 +219,7 @@ try {
   await page.getByText('已添加 1 张卡片，跳过 0 张重复卡片', { exact: true }).waitFor();
 
   await page.reload();
-  await button('高等代数').click();
-  await button('目录').click();
+  await tab('目录').click();
   await page.getByText('测验 · 1 道题 · 最近成绩：0 / 1 · 已完成', { exact: true }).waitFor();
   await openQuizzes();
   await page.getByText('最高分：1 / 1 · 最近成绩：0 / 1 · 累计作答 22 次', { exact: true }).waitFor();
@@ -228,10 +233,21 @@ try {
   await olderWrong.getByText('已添加 1 张卡片，跳过 0 张重复卡片', { exact: true }).waitFor();
   await olderWrong.getByRole('button', { name: '错题转卡', exact: true }).click();
   await olderWrong.getByText('已添加 0 张卡片，跳过 1 张重复卡片', { exact: true }).waitFor();
-  await button('卡片').click();
+  await tab('更多').click();
+  await button('查看卡片').click();
   const converted = page.getByText('哪些数是偶数？', { exact: true });
   await converted.nth(1).waitFor();
   assert.equal(await converted.count(), 2);
-} finally {
-  await browser.close();
+  console.log('smoke: 全部通过');
+} catch (error) {
+  failure = error;
 }
+if (failure) {
+  await Promise.race([
+    browser.close(),
+    new Promise((resolve) => setTimeout(resolve, 2000)),
+  ]);
+  throw failure;
+}
+void browser.close().catch(() => {});
+process.exit(0);

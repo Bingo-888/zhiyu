@@ -79,7 +79,16 @@ try {
   // CI 共享 runner 上 OPFS/Turso 明显慢于本地：放宽默认超时，避免时序误报。
   page.setDefaultTimeout(30000);
   page.on('pageerror', console.error);
-  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  const entryActions = {
+    资料: /^(查看资料|导入资料)$/,
+    卡片: /^(查看卡片|查看牌组)$/,
+    测验: /^(查看测验|进入测验)$/,
+  };
+  const click = (name) =>
+    page.getByRole('button', entryActions[name]
+      ? { name: entryActions[name] }
+      : { name, exact: true }).click();
+  const openTab = (name) => page.getByRole('tab', { name, exact: true }).click();
   await page.goto(process.env.ZHIYU_URL || 'http://127.0.0.1:3219');
 
   // 0. 设置页：全局阅读偏好与减弱动效降级验证
@@ -105,7 +114,7 @@ try {
   await page.getByRole('textbox').fill('代数');
   await click('创建');
   await click('代数');
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   const pdf = buildTextPdf();
   await page
@@ -133,7 +142,7 @@ try {
   await page.getByRole('textbox').fill('几何');
   await click('创建');
   await click('几何');
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await page
     .locator('input[type=file]')
@@ -149,7 +158,7 @@ try {
 
   // 2. 目录任务点与 PDF 阅读器闭环（标注、搜索、单文件偏好、工具栏隐藏、面板与双主题视觉审计）
   await click('代数');
-  await click('目录');
+  await openTab('目录');
   await page.getByLabel('章节名称').fill('第一章');
   await click('添加章节');
   await page.getByLabel('任务名称').fill('读第一页');
@@ -159,7 +168,7 @@ try {
   await page.reload();
   await click('代数');
   await page.getByText(/下一项.*读第一页/).waitFor();
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await click('阅读');
   await page.getByText('第 1 / 2 页').waitFor();
@@ -247,13 +256,13 @@ try {
   });
 
   await click('退出阅读');
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 1 / 1').waitFor();
 
   // 刷新后重开 PDF 验证标注、页码与单文件设置持久化
   await page.reload();
   await click('代数');
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await click('阅读');
   await page.getByText('第 2 / 2 页').waitFor();
@@ -274,11 +283,11 @@ try {
   await page.getByText('暂无资料').waitFor();
   assert.match(message, /读第一页/);
   assert.deepEqual(await counts(), [0, 0]);
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 0 / 0').waitFor();
 
   // 3. 电子书阅读器闭环（书签、高亮、笔记、全书搜索、单文件偏好与级联清理）
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await page.locator('input[type=file]').setInputFiles({
     name: '读本.epub',
@@ -286,12 +295,12 @@ try {
     buffer: epubFixture(),
   });
   await page.getByText('测试作者').waitFor();
-  await click('目录');
+  await openTab('目录');
   await page.getByLabel('任务名称').fill('读第二章');
   await page.getByLabel('学习范围').fill('2');
   await click('添加任务');
   await page.getByText('读第二章', { exact: true }).waitFor();
-  await click('首页');
+  await openTab('首页');
   await click('阅读');
   await page.getByText(/第 1 \/ 2 章/).waitFor();
 
@@ -351,7 +360,7 @@ try {
   await page.reload();
   await click('代数');
   await page.getByText('已完成 1 / 1').waitFor();
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await click('阅读');
   await page.getByText(/第 2 \/ 2 章/).waitFor();
@@ -376,7 +385,7 @@ try {
   const videoBytes = readFileSync(new URL('./fixtures/video-smoke.webm', import.meta.url));
   await page.getByRole('link', { name: '项目', exact: true }).click();
   await click('代数');
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await page
     .locator('input[type=file]')
@@ -384,7 +393,7 @@ try {
   await page.getByText('6 秒', { exact: true }).waitFor();
   assert.deepEqual(await counts(), [1, 1]);
 
-  await click('目录');
+  await openTab('目录');
   await page.getByLabel('章节名称').fill('视频章');
   await click('添加章节');
   await page.locator('.bar strong').filter({ hasText: '视频章' }).waitFor();
@@ -400,7 +409,7 @@ try {
   await page.getByText('看完视频').scrollIntoViewIfNeeded();
   await page.getByText('看完视频').waitFor();
 
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   await page
     .locator('input[type=file]')
@@ -457,7 +466,7 @@ try {
   });
   await page.waitForFunction(() => Math.abs(document.querySelector('video.reader-video')?.currentTime - 3.2) < 0.3);
   await click('退出阅读');
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 1 / 2').waitFor();
 
   await click('播放');
@@ -469,10 +478,10 @@ try {
     document.querySelector('video.reader-video').currentTime = 5.9;
   });
   await click('退出阅读');
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 2 / 2').waitFor();
 
-  await click('更多');
+  await openTab('更多');
   await click('资料');
   for (const name of ['课程视频.webm', '第二课.webm']) {
     page.once('dialog', async (d) => {
@@ -489,13 +498,13 @@ try {
   assert.deepEqual(await counts(), [0, 0]);
 
   // 5. 牌组任务点、抽认卡 CRUD、FSRS 四档评分复习与 Anki (.apkg/.tsv) 双向交换
-  await click('目录');
+  await openTab('目录');
   await page.getByLabel('任务点类型').selectOption('deck');
   await page.getByLabel('任务名称').fill('核心词汇');
   await click('添加任务');
   await page.getByText('牌组 · 0 张卡片', { exact: true }).waitFor();
 
-  await click('更多');
+  await openTab('更多');
   await click('卡片');
   await page.getByRole('heading', { name: '核心词汇', exact: true }).waitFor();
 
@@ -547,7 +556,11 @@ try {
   await page.getByRole('button', { name: '恢复卡片「正交矩阵」', exact: true }).click();
   await page.getByText('已恢复卡片', { exact: true }).waitFor();
   await click('复习 2 张');
-  assert.equal(await page.getByRole('button', { name: '返回项目', exact: true }).count(), 0);
+  assert.equal(
+    await page.getByRole('button', { name: '返回上一级', exact: true }).count(),
+    1,
+    '项目壳在复习中保持稳定',
+  );
   await click('显示答案');
   await page.getByRole('button', { name: /^良好/ }).click();
   await click('显示答案');
@@ -557,14 +570,14 @@ try {
   await click('返回卡片');
   await page.getByText(/已复习 2 张/).waitFor();
 
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 1 / 1').waitFor();
   await page.reload();
   await click('代数');
   await page.getByText('已完成 1 / 1').waitFor();
 
   // 导入 .apkg 到新牌组：保留暂停状态与复习历史，不自动完成任务点
-  await click('更多');
+  await openTab('更多');
   await click('卡片');
   await click('导入 Anki');
   await page.getByLabel('Anki 文件').setInputFiles({
@@ -579,11 +592,11 @@ try {
   await page.getByRole('heading', { name: '导入词汇', exact: true }).waitFor();
   await page.getByText('已暂停', { exact: true }).waitFor();
 
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 1 / 2').waitFor();
 
   // 再次导入 .tsv 到已有牌组验证去重
-  await click('更多');
+  await openTab('更多');
   await click('卡片');
   await click('导入 Anki');
   await page.getByLabel('Anki 文件').setInputFiles({
@@ -602,14 +615,14 @@ try {
   await page.getByLabel('牌组名称').fill('精简词汇');
   await click('保存');
   await page.getByRole('heading', { name: '精简词汇', exact: true }).waitFor();
-  await click('目录');
+  await openTab('目录');
   await page.getByText('精简词汇', { exact: true }).waitFor();
-  await click('更多');
+  await openTab('更多');
   await click('卡片');
   await page.getByRole('button', { name: '删除牌组「精简词汇」', exact: true }).click();
   await click('确认删除');
   await page.getByRole('heading', { name: '精简词汇', exact: true }).waitFor({ state: 'detached' });
-  await click('首页');
+  await openTab('首页');
   await page.getByText('已完成 1 / 1').waitFor();
 
   console.log('项目资料、目录、标注、全文搜索、偏好设置、牌组复习、Anki 交换与视觉审计冒烟全部通过');

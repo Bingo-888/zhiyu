@@ -94,3 +94,78 @@ export function AlertCircleIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+export function ArrowLeftIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M19 12H5M11 6l-6 6 6 6" />
+    </IconBase>
+  );
+}
+
+export function ArrowRightIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </IconBase>
+  );
+}
+
+export function BookIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v16H7.5A2.5 2.5 0 0 0 5 21.5v-16Z" />
+      <path d="M5 19A2.5 2.5 0 0 1 7.5 16.5H19" />
+    </IconBase>
+  );
+}
+
+export function CardsIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="4" y="6" width="13" height="15" rx="2" />
+      <path d="M8 3h10a2 2 0 0 1 2 2v12" />
+      <path d="M8 11h5M8 15h4" />
+    </IconBase>
+  );
+}
+
+export function QuizIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 8h8M8 12h5M8 16h3" />
+      <path d="m15.5 15.5 1.5 1.5 2-3" />
+    </IconBase>
+  );
+}
+
+export function ChapterIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 6h14M5 12h14M5 18h8" />
+      <circle cx="3" cy="6" r=".6" fill="currentColor" />
+      <circle cx="3" cy="12" r=".6" fill="currentColor" />
+      <circle cx="3" cy="18" r=".6" fill="currentColor" />
+    </IconBase>
+  );
+}
+
+export function MoreIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="5" cy="12" r="1" fill="currentColor" />
+      <circle cx="12" cy="12" r="1" fill="currentColor" />
+      <circle cx="19" cy="12" r="1" fill="currentColor" />
+    </IconBase>
+  );
+}
+
+export function HomeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m3 11 9-8 9 8" />
+      <path d="M5.5 9.5V20h13V9.5M9.5 20v-6h5v6" />
+    </IconBase>
+  );
+}

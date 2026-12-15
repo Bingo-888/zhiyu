@@ -44,6 +44,7 @@ const appearance = (style, theme, motion) =>
 
 const primaryCount = (page) => page.locator('button.ui-button-primary:visible').count();
 
+let failure;
 try {
   // ---------------------------------------------------------------------
   // 1. Named loading skeleton, empty state and the single primary action.
@@ -271,8 +272,9 @@ try {
 
     // Seed real content so the delete dialog shows its cascade list.
     await page.getByRole('button', { name: '高等代数', exact: true }).click();
-    await page.getByRole('button', { name: '目录', exact: true }).waitFor();
-    await page.getByRole('button', { name: '目录', exact: true }).click();
+    const directoryTab = page.getByRole('tab', { name: '目录', exact: true });
+    await directoryTab.waitFor();
+    await directoryTab.click();
     await page.getByLabel('章节名称').fill('向量');
     await page.getByRole('button', { name: '添加章节', exact: true }).click();
     await page.locator('.workspace article strong').filter({ hasText: '向量' }).first().waitFor();
@@ -605,9 +607,18 @@ try {
   }
 
   console.log('projects-smoke: 全部通过');
-} finally {
-  await browser.close();
+} catch (error) {
+  failure = error;
 }
+if (failure) {
+  await Promise.race([
+    browser.close(),
+    new Promise((resolve) => setTimeout(resolve, 2000)),
+  ]);
+  throw failure;
+}
+void browser.close().catch(() => {});
+process.exit(0);
 
 function projectAnimation(page) {
   return page.locator('.project-card').first().evaluate((node) => getComputedStyle(node).animationName);

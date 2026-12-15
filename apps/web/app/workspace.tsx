@@ -1,17 +1,31 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  buildProjectHome,
   deckCards,
   dueCards,
+  formatProjectDeletionLines,
   goalText,
   outlineDeletionMessage,
   PERMISSION_MODE_LABELS,
   PERMISSION_MODES,
   quizTaskSummary,
+  validateProjectTitle,
   type AnnotationInput,
   type PermissionMode,
   type Project,
+  type ProjectDeletionSummary,
+  type ProjectHomeTask,
   type ProjectRepository,
   type SubtitleCue,
   type VideoPlaylistItem,
@@ -19,10 +33,19 @@ import {
 } from '@zhiyu/storage';
 import { AssistantPanel } from './assistant-panel';
 import { CardsSection } from './cards-section';
+import { ProjectHomeView } from './project-home';
+import { ProjectMore } from './project-more';
 import { QuizSession, QuizzesSection } from './quizzes-section';
 import { ReviewSection } from './review-section';
 import { getWebRepository } from './lib/storage';
 import { generate, save, thumbnail, original } from './lib/materials';
+import {
+  parseProjectPath,
+  projectPath,
+  type ProjectDestination,
+  type ProjectRoute,
+  type ProjectTab,
+} from './lib/project-route';
 import {
   applyReaderPrefPatch,
   resolveReaderStateForSource,
@@ -30,10 +53,21 @@ import {
   subscribeReaderPreferences,
   type ReaderPrefPatch,
 } from './lib/reader-preferences';
+import { Button } from './ui/button';
+import { Dialog } from './ui/dialog';
+import { TextField } from './ui/field';
+import {
+  ArrowLeftIcon,
+  ChapterIcon,
+  HomeIcon,
+  MoreIcon,
+} from './ui/icons';
+import { ToastRegion, useToast } from './ui/toast';
 
 type Source = Workspace['sources'][number];
 type TaskKind = 'material' | 'deck' | 'quiz';
 type ReaderExcerpt = { text: string; locator: string };
+type FocusSnapshot = { selector?: string; text?: string; tag?: string };
 
 function Reader({
   source,
@@ -164,39 +198,88 @@ const PERMISSION_MODE_HELP: Record<PermissionMode, string> = {
   trust: '通过校验的操作直接执行，不再确认或审核。',
 };
 
-export function Center({ project, back }: { project: Project; back: () => void }) {
-  const [tab, go] = useState('首页');
-  const [name, rename] = useState(project.title);
+export function Center({
+  project,
+  initialRoute,
+  back,
+}: {
+  project: Project;
+  initialRoute: ProjectRoute;
+  back: () => void;
+}) {
+  const router = useRouter();
+  const [currentProject, setCurrentProject] = useState(project);
+  const [route, setRoute] = useState(initialRoute);
+  const routeRef = useRef(initialRoute);
+  const [transition, setTransition] = useState<'initial' | 'tab' | 'forward' | 'back'>('initial');
+  const [restore, setRestore] = useState<{
+    routeKey: string;
+    scrollY: number;
+    focusSelector?: string;
+    focusText?: string;
+    focusTag?: string;
+    pop: boolean;
+  } | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const firstRoute = useRef(true);
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
   const [edit, select] = useState('');
   const [source, choose] = useState('');
   const [taskKind, setTaskKind] = useState<TaskKind>('material');
-  const [reviewDeckId, setReviewDeckId] = useState<string | undefined>();
-  const [quizId, setQuizId] = useState('');
+  const [outlineChapterTitle, setOutlineChapterTitle] = useState('');
+  const [outlineChapterParent, setOutlineChapterParent] = useState('');
+  const [outlineTaskTitle, setOutlineTaskTitle] = useState('');
+  const [outlineTaskParent, setOutlineTaskParent] = useState('');
+  const [outlineRange, setOutlineRange] = useState('');
+  const [outlineIntent, setOutlineIntent] = useState<'chapter' | 'deck' | 'quiz' | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsMode, setSettingsMode] = useState<'settings' | 'delete'>('settings');
+  const [settingsName, setSettingsName] = useState(project.title);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsErrorScope, setSettingsErrorScope] = useState<'name' | 'action'>('name');
+  const [settingsMessage, setSettingsMessage] = useState('');
   const [permissionMode, setPermissionMode] = useState(project.permissionMode);
-  const [savingPermission, setSavingPermission] = useState(false);
-  const [permissionSaved, setPermissionSaved] = useState(false);
-  const settingsDialog = useRef<HTMLDialogElement>(null);
-  const id = project.id;
-  async function changePermission(mode: PermissionMode) {
-    setSavingPermission(true);
-    setPermissionSaved(false);
-    fail('');
-    try {
-      const repo = await getWebRepository();
-      const saved = await repo.setProjectPermissionMode(id, mode);
-      setPermissionMode(saved.permissionMode);
-      setPermissionSaved(true);
-    } catch (cause) {
-      fail(cause instanceof Error ? cause.message : '无法保存 AI 权限模式');
-    } finally {
-      setSavingPermission(false);
-    }
-  }
-  async function run(action?: (repo: ProjectRepository) => Promise<unknown>, onError: (message: string) => void = fail) {
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [deleteSummary, setDeleteSummary] = useState<ProjectDeletionSummary>();
+  const [deleteAcknowledged, setDeleteAcknowledged] = useState(false);
+  const settingsBusyRef = useRef(false);
+  const settingsTriggerRef = useRef<HTMLButtonElement>(null);
+  const settingsNameRef = useRef<HTMLInputElement>(null);
+  const deleteConfirmRef = useRef<HTMLInputElement>(null);
+  const deleteNavigationRef = useRef(false);
+  const { toast, show: showToast } = useToast();
+  const id = currentProject.id;
+  const routeKey = projectPath(
+    id,
+    route.destination,
+    route.destination === 'quiz' || route.destination === 'review' ? route.targetId : undefined,
+  );
+  const tab: string =
+    route.destination === 'home'
+      ? '首页'
+      : route.destination === 'outline'
+        ? '目录'
+        : route.destination === 'sources'
+          ? '资料'
+          : route.destination === 'cards'
+            ? '卡片'
+            : route.destination === 'quizzes'
+              ? '测验'
+              : route.destination === 'review'
+                ? '复习'
+                : route.destination === 'quiz'
+                  ? '作答'
+                  : '更多';
+  const reviewDeckId = route.destination === 'review' ? route.targetId : undefined;
+  const quizId = route.destination === 'quiz' ? route.targetId ?? '' : '';
+
+  async function run(
+    action?: (repo: ProjectRepository) => Promise<unknown>,
+    onError: (message: string) => void = fail,
+  ) {
     try {
       fail('');
       const repo = await getWebRepository();
@@ -207,16 +290,345 @@ export function Center({ project, back }: { project: Project; back: () => void }
         refresh: () => void run(),
         fail: (e) => fail(e.message),
       });
-    } catch (e) {
-      onError(e instanceof Error ? e.message : '操作失败');
+    } catch (cause) {
+      onError(cause instanceof Error ? cause.message : '操作失败');
     }
   }
-  useEffect(() => {
-    setPermissionMode(project.permissionMode);
-  }, [project.id, project.permissionMode]);
+
   useEffect(() => {
     void run();
   }, [id]);
+
+  function focusSnapshot(): FocusSnapshot {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement) || focused === document.body) return {};
+    if (focused.dataset.focusKey) {
+      return { selector: `[data-focus-key="${CSS.escape(focused.dataset.focusKey)}"]` };
+    }
+    const label = focused.getAttribute('aria-label');
+    if (label) return { selector: `[aria-label="${CSS.escape(label)}"]` };
+    if (focused.id) return { selector: `#${CSS.escape(focused.id)}` };
+    const text = focused.textContent?.replace(/\s+/g, ' ').trim();
+    return text ? { text, tag: focused.tagName } : {};
+  }
+
+  function rememberPosition() {
+    const focus = focusSnapshot();
+    window.history.replaceState(
+      {
+        ...(window.history.state ?? {}),
+        __zhiyuReturn: {
+          scrollY: window.scrollY,
+          focusSelector: focus.selector,
+          focusText: focus.text,
+          focusTag: focus.tag,
+        },
+      },
+      '',
+      window.location.href,
+    );
+  }
+
+  function nextTransition(next: ProjectRoute): 'tab' | 'forward' | 'back' {
+    if (next.destination === 'home' || next.destination === 'outline' || next.destination === 'more') {
+      return 'tab';
+    }
+    return next.depth < routeRef.current.depth ? 'back' : 'forward';
+  }
+
+  function navigateTo(
+    destination: ProjectDestination,
+    targetId?: string,
+    options: { replace?: boolean } = {},
+  ) {
+    const path = projectPath(
+      id,
+      destination,
+      destination === 'quiz' || destination === 'review' ? targetId : undefined,
+    );
+    if (path === window.location.pathname) return;
+    rememberPosition();
+    const previousPath = window.location.pathname;
+    const parsed = parseProjectPath(path);
+    if (!parsed) return;
+    const state = {
+      ...(window.history.state ?? {}),
+      __zhiyuWorkspace: true,
+      __zhiyuFrom: previousPath,
+    };
+    if (options.replace) window.history.replaceState(state, '', path);
+    else window.history.pushState(state, '', path);
+    routeRef.current = parsed;
+    setRoute(parsed);
+    setTransition(nextTransition(parsed));
+    setRestore(null);
+    setAnnouncement(`已打开${destinationLabel(destination)}`);
+  }
+
+  function destinationLabel(destination: ProjectDestination) {
+    return {
+      home: '首页',
+      outline: '目录',
+      more: '更多',
+      sources: '资料',
+      cards: '卡片',
+      quizzes: '测验',
+      review: '复习',
+      quiz: '测验作答',
+    }[destination];
+  }
+
+  function goBack() {
+    const state = window.history.state as { __zhiyuWorkspace?: boolean; __zhiyuFrom?: string } | null;
+    if (route.depth === 1) {
+      back();
+      return;
+    }
+    if (route.parentPath) {
+      if (state?.__zhiyuWorkspace && state.__zhiyuFrom === route.parentPath) {
+        window.history.back();
+        return;
+      }
+      const parent = parseProjectPath(route.parentPath);
+      if (parent) {
+        navigateTo(
+          parent.destination,
+          parent.destination === 'quiz' || parent.destination === 'review'
+            ? parent.targetId
+            : undefined,
+          { replace: true },
+        );
+        return;
+      }
+    }
+    back();
+  }
+
+  useEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    const handlePopState = (event: PopStateEvent) => {
+      const parsed = parseProjectPath(window.location.pathname);
+      if (!parsed || parsed.projectId !== id) return;
+      const saved = event.state?.__zhiyuReturn as
+        | {
+            scrollY?: number;
+            focusSelector?: string;
+            focusText?: string;
+            focusTag?: string;
+          }
+        | undefined;
+      const parsedKey = projectPath(
+        id,
+        parsed.destination,
+        parsed.destination === 'quiz' || parsed.destination === 'review'
+          ? parsed.targetId
+          : undefined,
+      );
+      setTransition(nextTransition(parsed));
+      routeRef.current = parsed;
+      setRoute(parsed);
+      setRestore(
+        saved
+          ? {
+              routeKey: parsedKey,
+              scrollY: Number(saved.scrollY) || 0,
+              focusSelector: saved.focusSelector,
+              focusText: saved.focusText,
+              focusTag: saved.focusTag,
+              pop: true,
+            }
+          : { routeKey: parsedKey, scrollY: 0, pop: true },
+      );
+      setAnnouncement(`已返回${destinationLabel(parsed.destination)}`);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.history.scrollRestoration = previous;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    let frame = 0;
+    if (restore && restore.routeKey === routeKey) {
+      frame = requestAnimationFrame(() => {
+        window.scrollTo(0, restore.scrollY);
+        let target = restore.focusSelector
+          ? document.querySelector<HTMLElement>(restore.focusSelector)
+          : null;
+        if (!target && restore.focusText) {
+          target =
+            Array.from(document.querySelectorAll<HTMLElement>(restore.focusTag || 'button,a'))
+              .find(
+                (element) =>
+                  element.textContent?.replace(/\s+/g, ' ').trim() === restore.focusText,
+              ) ?? null;
+        }
+        if (target) target.focus({ preventScroll: true });
+        else if (restore.pop) {
+          const heading =
+            document.getElementById('workspace-route-heading') ??
+            document.getElementById('workspace-page-title');
+          heading?.focus();
+          setAnnouncement('原来的入口已不存在，已落到当前页面标题');
+        }
+        setRestore(null);
+      });
+    } else if (!firstRoute.current && (transition === 'forward' || transition === 'back')) {
+      frame = requestAnimationFrame(() => {
+        document.getElementById('workspace-page-title')?.focus({ preventScroll: true });
+      });
+    }
+    firstRoute.current = false;
+    return () => cancelAnimationFrame(frame);
+  }, [routeKey, restore, transition]);
+
+  useEffect(() => {
+    if (route.destination !== 'outline' || !outlineIntent) return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        outlineIntent === 'chapter'
+          ? document.querySelector<HTMLElement>('input[aria-label="章节名称"]')
+          : document.querySelector<HTMLElement>('[data-outline-kind]');
+      target?.focus();
+      setOutlineIntent(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [outlineIntent, route.destination]);
+
+  function openSettings() {
+    settingsBusyRef.current = false;
+    setSettingsBusy(false);
+    setSettingsMode('settings');
+    setSettingsName(currentProject.title);
+    setSettingsError('');
+    setSettingsErrorScope('name');
+    setSettingsMessage('');
+    setDeleteSummary(undefined);
+    setDeleteAcknowledged(false);
+    setPermissionMode(currentProject.permissionMode);
+    setSettingsOpen(true);
+  }
+
+  function closeSettings() {
+    if (settingsBusyRef.current) return;
+    setSettingsOpen(false);
+  }
+
+  async function saveSettingsName() {
+    if (settingsBusyRef.current) return;
+    const checked = validateProjectTitle(settingsName);
+    if (!checked.ok) {
+      setSettingsError(checked.error);
+      setSettingsErrorScope('name');
+      setSettingsMessage('');
+      return;
+    }
+    settingsBusyRef.current = true;
+    setSettingsBusy(true);
+    setSettingsError('');
+    setSettingsErrorScope('name');
+    setSettingsMessage('');
+    try {
+      const repo = await getWebRepository();
+      const saved = await repo.renameProject(id, checked.title);
+      setCurrentProject(saved);
+      setSettingsName(saved.title);
+      setSettingsMessage('项目名称已保存');
+      showToast('项目名称已保存');
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : '保存项目名称失败');
+      setSettingsErrorScope('name');
+    } finally {
+      settingsBusyRef.current = false;
+      setSettingsBusy(false);
+    }
+  }
+
+  async function changePermission(mode: PermissionMode) {
+    if (settingsBusyRef.current || mode === permissionMode) return;
+    settingsBusyRef.current = true;
+    setSettingsBusy(true);
+    setSettingsError('');
+    setSettingsErrorScope('action');
+    setSettingsMessage('');
+    try {
+      const repo = await getWebRepository();
+      const saved = await repo.setProjectPermissionMode(id, mode);
+      setCurrentProject(saved);
+      setPermissionMode(saved.permissionMode);
+      setSettingsMessage('AI 权限模式已保存');
+      showToast('AI 权限模式已保存');
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : '无法保存 AI 权限模式');
+      setSettingsErrorScope('action');
+    } finally {
+      settingsBusyRef.current = false;
+      setSettingsBusy(false);
+    }
+  }
+
+  async function switchToDelete() {
+    if (settingsBusyRef.current) return;
+    settingsBusyRef.current = true;
+    setSettingsBusy(true);
+    setSettingsError('');
+    setSettingsErrorScope('action');
+    setSettingsMessage('');
+    try {
+      const repo = await getWebRepository();
+      const summary = await repo.getProjectDeletionSummary(id);
+      setDeleteSummary(summary);
+      setDeleteAcknowledged(false);
+      setSettingsMode('delete');
+      requestAnimationFrame(() => deleteConfirmRef.current?.focus());
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : '无法读取删除范围');
+      setSettingsErrorScope('action');
+    } finally {
+      settingsBusyRef.current = false;
+      setSettingsBusy(false);
+    }
+  }
+
+  async function deleteProject() {
+    if (settingsBusyRef.current || !deleteAcknowledged) return;
+    settingsBusyRef.current = true;
+    setSettingsBusy(true);
+    setSettingsError('');
+    setSettingsErrorScope('action');
+    try {
+      const repo = await getWebRepository();
+      await repo.deleteProject(id);
+      deleteNavigationRef.current = true;
+      setSettingsOpen(false);
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : '删除项目失败');
+      setSettingsErrorScope('action');
+    } finally {
+      settingsBusyRef.current = false;
+      setSettingsBusy(false);
+    }
+  }
+
+  function openOutlineFor(kind: 'chapter' | 'deck' | 'quiz') {
+    if (kind === 'deck' || kind === 'quiz') {
+      select('');
+      setTaskKind(kind);
+      setOutlineTaskTitle('');
+      setOutlineTaskParent(data?.chapters[0]?.id ?? '');
+      setOutlineRange('');
+      setOutlineIntent(kind);
+    } else {
+      select('');
+      setOutlineChapterTitle('');
+      setOutlineChapterParent('');
+      setOutlineIntent('chapter');
+    }
+    navigateTo('outline');
+  }
+
   const [reading, open] = useState<Source>();
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -233,9 +645,32 @@ export function Center({ project, back }: { project: Project; back: () => void }
     if (!text.trim()) return;
     setAssistantDraft(`请帮我学习下面的摘录。\n\n资料：「${source.title}」${locator ? ` · ${locator}` : ''}\n\n${text}`);
     setAssistantOpen(true);
-    if (tab === '复习' || tab === '作答') go('首页');
+    if (routeRef.current.destination === 'review' || routeRef.current.destination === 'quiz') {
+      navigateTo('home');
+    }
     exit();
-  }, [exit, tab]);
+  }, [exit]);
+  const missingTarget =
+    data &&
+    route.destination === 'quiz' &&
+    quizId &&
+    !data.quizzes.some((quiz) => quiz.id === quizId)
+      ? '测验'
+      : data &&
+          route.destination === 'review' &&
+          reviewDeckId &&
+          !data.decks.some((deck) => deck.id === reviewDeckId)
+        ? '牌组'
+        : null;
+  useEffect(() => {
+    if (!missingTarget) return;
+    const message = `找不到这个${missingTarget}，可能已被删除`;
+    setAnnouncement(message);
+    const frame = requestAnimationFrame(() => {
+      document.getElementById('workspace-route-heading')?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [missingTarget, routeKey]);
   if (reading) return (
     <Reader
       source={reading}
@@ -246,25 +681,34 @@ export function Center({ project, back }: { project: Project; back: () => void }
       onAssistantExcerpt={useExcerpt}
     />
   );
-  const next = data?.sources.find(s => s.id === data.next?.source_id);
-  const nextDeck = data?.next?.task_type === 'deck'
-    ? data.decks.find((d) => d.taskPointId === data.next?.id)
-    : undefined;
-  const nextQuiz = data?.next?.task_type === 'quiz'
-    ? data.quizzes.find((q) => q.taskPointId === data.next?.id)
-    : undefined;
   const currentQuiz = data?.quizzes.find((q) => q.id === quizId);
-  const dueTotal = data ? dueCards(data.cards).length : 0;
   const chapter = data?.chapters.find((c) => c.id === edit);
   const point = data?.tasks.find((t) => t.id === edit);
   const activeTaskKind = point?.task_type === 'deck' || point?.task_type === 'quiz'
     ? point.task_type
     : point ? 'material' : taskKind === 'material' && !data?.sources.length ? 'deck' : taskKind;
   const material = data?.sources.find((s) => s.id === source) ?? data?.sources[0];
-  const assistantVisible = assistantOpen && tab !== '复习' && tab !== '作答';
+  const assistantVisible = assistantOpen;
+  const home = data ? buildProjectHome(data, Date.now()) : undefined;
   function openQuiz(id: string) {
-    setQuizId(id);
-    go('作答');
+    navigateTo('quiz', id);
+  }
+  function openTask(task: ProjectHomeTask) {
+    if (task.action.destination === 'reader') {
+      const target = data?.sources.find((item) => item.id === task.action.targetId);
+      if (target) open(target);
+      else {
+        fail('这项任务引用的资料已不存在，请到目录更新任务点');
+        navigateTo('outline');
+      }
+      return;
+    }
+    navigateTo(
+      task.action.destination,
+      task.action.destination === 'quiz' || task.action.destination === 'review'
+        ? task.action.targetId
+        : undefined,
+    );
   }
   function submit(event: FormEvent<HTMLFormElement>, task: boolean) {
     event.preventDefault();
@@ -297,9 +741,17 @@ export function Center({ project, back }: { project: Project; back: () => void }
           });
         }
       } else {
-        await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
+        const savedChapter = await repo.chapter(id, get('title'), get('parent') || null, chapter?.id);
+        if (!chapter && !outlineTaskParent) setOutlineTaskParent(savedChapter);
       }
-      form.reset();
+      if (task) {
+        setOutlineTaskTitle('');
+        setOutlineTaskParent(data?.chapters[0]?.id ?? '');
+        setOutlineRange('');
+      } else {
+        setOutlineChapterTitle('');
+        setOutlineChapterParent('');
+      }
       select('');
     });
   }
@@ -310,9 +762,20 @@ export function Center({ project, back }: { project: Project; back: () => void }
           onClick={() => {
             select(key);
             const targetPoint = data?.tasks.find((t) => t.id === key);
+            const targetChapter = data?.chapters.find((item) => item.id === key);
             choose(targetPoint?.source_id || '');
             if (targetPoint) {
-              setTaskKind(targetPoint.task_type === 'deck' || targetPoint.task_type === 'quiz' ? targetPoint.task_type : 'material');
+              setTaskKind(
+                targetPoint.task_type === 'deck' || targetPoint.task_type === 'quiz'
+                  ? targetPoint.task_type
+                  : 'material',
+              );
+              setOutlineTaskTitle(targetPoint.title);
+              setOutlineTaskParent(targetPoint.chapter_id);
+              setOutlineRange(goalText(targetPoint));
+            } else if (targetChapter) {
+              setOutlineChapterTitle(targetChapter.title);
+              setOutlineChapterParent(targetChapter.parent_id || '');
             }
           }}
         >
@@ -336,179 +799,392 @@ export function Center({ project, back }: { project: Project; back: () => void }
       {c.title}
     </option>
   ));
+  const workspaceTabs = [
+    { destination: 'home' as const, label: '首页', icon: HomeIcon },
+    { destination: 'outline' as const, label: '目录', icon: ChapterIcon },
+    { destination: 'more' as const, label: '更多', icon: MoreIcon },
+  ];
+  const activeTabIndex = Math.max(
+    0,
+    workspaceTabs.findIndex((item) => item.destination === route.tab),
+  );
+
+  function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    const currentIndex = Math.max(
+      0,
+      workspaceTabs.findIndex(
+        (item) => `workspace-tab-${item.destination}` === event.currentTarget.id,
+      ),
+    );
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % workspaceTabs.length;
+    else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + workspaceTabs.length) % workspaceTabs.length;
+    } else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = workspaceTabs.length - 1;
+    else return;
+    event.preventDefault();
+    const target = workspaceTabs[nextIndex];
+    navigateTo(target.destination);
+    requestAnimationFrame(() => {
+      document.getElementById(`workspace-tab-${target.destination}`)?.focus();
+    });
+  }
+
   return (
     <section className="workspace">
-      {tab !== '复习' && tab !== '作答' && (
-        <>
-          <div className="bar">
-            <button onClick={back}>返回项目</button>
-            <h1>{name}</h1>
-            <button
-              aria-label="AI 助手"
-              aria-pressed={assistantOpen}
-              aria-controls="project-assistant"
-              onClick={() => setAssistantOpen((open) => !open)}
-            >
-              AI 助手
-            </button>
-            <button onClick={() => { setPermissionSaved(false); settingsDialog.current?.showModal(); }}>项目设置</button>
+      <header className="workspace-header">
+        <div className="workspace-identity">
+          <Button
+            variant="text"
+            className="workspace-back"
+            aria-label={route.depth === 1 ? '返回项目' : '返回上一级'}
+            icon={<ArrowLeftIcon width={18} height={18} />}
+            onClick={goBack}
+          >
+            返回
+          </Button>
+          <div className="workspace-project-name">
+            <p className="workspace-eyebrow">项目</p>
+            <h1 id="workspace-page-title" tabIndex={-1}>
+              {currentProject.title}
+            </h1>
           </div>
-          <nav className="bar">
-            {['首页', '目录', '更多'].map((t) => (
-              <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
-                {t}
-              </button>
-            ))}
-          </nav>
-        </>
-      )}
+        </div>
+        <div className="workspace-header-actions">
+          <Button
+            variant="text"
+            aria-label="AI 助手"
+            aria-pressed={assistantOpen}
+            aria-controls="project-assistant"
+            onClick={() => setAssistantOpen((open) => !open)}
+          >
+            AI 助手
+          </Button>
+          <Button
+            ref={settingsTriggerRef}
+            variant="text"
+            onClick={openSettings}
+          >
+            项目设置
+          </Button>
+        </div>
+      </header>
+
+      <div className="workspace-tabs" role="tablist" aria-label="项目页面">
+        <span
+          className="workspace-tab-indicator"
+          style={{ '--workspace-tab-index': activeTabIndex } as CSSProperties}
+          aria-hidden="true"
+        />
+        {workspaceTabs.map(({ destination, label, icon: Icon }) => {
+          const selected = route.tab === destination;
+          return (
+            <button
+              key={destination}
+              id={`workspace-tab-${destination}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls="workspace-panel"
+              tabIndex={selected ? 0 : -1}
+              className="workspace-tab"
+              onClick={() => navigateTo(destination)}
+              onKeyDown={handleTabKeyDown}
+            >
+              <Icon width={18} height={18} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+
       {error && (
-        <p role="alert" className="danger-text">
-          {error}
+        <div className="ui-inline-error" role="alert">
+          <span className="ui-inline-error-copy">{error}</span>
+          {!data && (
+            <Button variant="secondary" onClick={() => void run()}>
+              重试
+            </Button>
+          )}
+        </div>
+      )}
+
+      <Dialog
+        open={settingsOpen}
+        title={settingsMode === 'settings' ? '项目设置' : '删除项目'}
+        busy={settingsBusy}
+        onRequestClose={closeSettings}
+        onClosed={() => {
+          setSettingsError('');
+          setSettingsMessage('');
+          setDeleteSummary(undefined);
+          setSettingsMode('settings');
+          settingsBusyRef.current = false;
+          setSettingsBusy(false);
+          if (deleteNavigationRef.current) {
+            deleteNavigationRef.current = false;
+            router.replace('/');
+          }
+        }}
+        returnFocusTo={settingsTriggerRef.current}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (settingsMode === 'settings') void saveSettingsName();
+          else void deleteProject();
+        }}
+        actions={
+          settingsMode === 'settings' ? (
+            <>
+              <Button
+                variant="dangerText"
+                className="ui-dialog-danger-action"
+                disabled={settingsBusy}
+                onClick={() => void switchToDelete()}
+              >
+                删除项目…
+              </Button>
+              <Button variant="secondary" onClick={closeSettings} disabled={settingsBusy}>
+                完成
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                busy={settingsBusy}
+                busyLabel="正在保存…"
+              >
+                保存名称
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="secondary"
+                disabled={settingsBusy}
+                onClick={() => {
+                  setSettingsMode('settings');
+                  setSettingsError('');
+                  setDeleteAcknowledged(false);
+                  requestAnimationFrame(() => settingsNameRef.current?.focus());
+                }}
+              >
+                返回设置
+              </Button>
+              <Button
+                type="submit"
+                variant="danger"
+                busy={settingsBusy}
+                busyLabel="正在删除…"
+                disabled={!deleteAcknowledged}
+              >
+                确认删除
+              </Button>
+            </>
+          )
+        }
+      >
+        {settingsMode === 'settings' ? (
+          <div className="project-settings-layout">
+            <TextField
+              ref={settingsNameRef}
+              id="project-settings-name"
+              label="项目名称"
+              value={settingsName}
+              disabled={settingsBusy}
+              error={settingsErrorScope === 'name' ? settingsError || undefined : undefined}
+              onChange={(event) => {
+                setSettingsName(event.target.value);
+                setSettingsError('');
+                setSettingsMessage('');
+              }}
+            />
+            {data && (
+              <dl className="settings-project-stats" aria-label="项目统计">
+                <div><dt>资料</dt><dd>{data.sources.length}</dd></div>
+                <div><dt>章节</dt><dd>{data.chapters.length}</dd></div>
+                <div><dt>任务点</dt><dd>{data.tasks.length}</dd></div>
+                <div><dt>牌组</dt><dd>{data.decks.length}</dd></div>
+                <div><dt>抽认卡</dt><dd>{data.cards.length}</dd></div>
+              </dl>
+            )}
+            <fieldset
+              className="permission-options"
+              disabled={settingsBusy}
+              aria-busy={settingsBusy || undefined}
+            >
+              <legend>AI 权限模式</legend>
+              {PERMISSION_MODES.map((mode) => (
+                <label className="permission-option" key={mode}>
+                  <input
+                    type="radio"
+                    name="project-permission"
+                    value={mode}
+                    aria-label={PERMISSION_MODE_LABELS[mode]}
+                    checked={permissionMode === mode}
+                    aria-describedby={`project-permission-${mode}`}
+                    onChange={() => void changePermission(mode)}
+                  />
+                  <span>
+                    <strong>{PERMISSION_MODE_LABELS[mode]}</strong>
+                    <small id={`project-permission-${mode}`}>{PERMISSION_MODE_HELP[mode]}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {settingsMessage && (
+              <p className="settings-save-message" role="status" aria-live="polite">
+                {settingsMessage}
+              </p>
+            )}
+            {settingsError && settingsErrorScope === 'action' && (
+              <p className="ui-field-error" role="alert">
+                {settingsError}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="delete-confirm-body">
+            <p>
+              删除项目 <strong>{currentProject.title}</strong>{' '}
+              后，以下内容会从本机永久移除，且无法恢复。
+            </p>
+            {deleteSummary && formatProjectDeletionLines(deleteSummary).length > 0 ? (
+              <>
+                <p className="delete-confirm-label">将同时删除：</p>
+                <ul className="summary-list" aria-label="级联删除清单">
+                  {formatProjectDeletionLines(deleteSummary).map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="muted smaller">该项目暂无关联学习记录。</p>
+            )}
+            <label className="check ui-check">
+              <input
+                ref={deleteConfirmRef}
+                type="checkbox"
+                disabled={settingsBusy}
+                checked={deleteAcknowledged}
+                onChange={(event) => {
+                  setDeleteAcknowledged(event.target.checked);
+                  setSettingsError('');
+                }}
+              />
+              <span>我已知晓，删除后无法恢复</span>
+            </label>
+            {settingsError && (
+              <p className="ui-field-error" role="alert">
+                {settingsError}
+              </p>
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      {!data && !error && (
+        <p className="workspace-loading" role="status" aria-live="polite">
+          正在加载项目内容…
         </p>
       )}
-      <dialog ref={settingsDialog} className="surface project-settings-dialog" aria-labelledby="project-settings-title">
-        <h2 id="project-settings-title">项目设置</h2>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const value = String(new FormData(e.currentTarget).get('name'));
-            void run(async (r) => rename((await r.renameProject(id, value)).title));
-          }}
-        >
-          <input aria-label="项目名称" name="name" defaultValue={name} />
-          <button>保存名称</button>
-        </form>
-        {data && (
-          <p>
-            {data.sources.length} 份资料 · {data.chapters.length} 个章节 · {data.tasks.length} 个任务点 · {data.decks.length} 个牌组 · {data.cards.length} 张卡片
-          </p>
-        )}
-        <fieldset disabled={savingPermission}>
-          <legend>AI 权限模式</legend>
-          {PERMISSION_MODES.map((mode) => (
-            <div key={mode}>
-              <label>
-                <input type="radio" name="permission-mode" checked={permissionMode === mode}
-                  aria-describedby={`permission-${mode}-help`} onChange={() => void changePermission(mode)} />
-                {PERMISSION_MODE_LABELS[mode]}
-              </label>
-              <p id={`permission-${mode}-help`} className="muted smaller">{PERMISSION_MODE_HELP[mode]}</p>
-            </div>
-          ))}
-        </fieldset>
-        {permissionSaved && <p role="status">AI 权限模式已保存</p>}
-        {error && <p role="alert" className="danger-text">{error}</p>}
-        <button type="button" disabled={savingPermission} onClick={() => settingsDialog.current?.close()}>完成</button>
-      </dialog>
+
       {data && (
         <div className={assistantVisible ? 'assistant-layout' : undefined}>
           <div className="assistant-main">
-          {tab === '首页' && (
-            <article className="surface">
-              <h2>
-                已完成 {data.done} / {data.tasks.length}
-              </h2>
-              <progress value={data.done} max={data.tasks.length || 1} />
-              <p>下一项 · {data.next?.title || '暂无待完成任务'}</p>
-              {next && <button onClick={() => open(next)}>{next.kind === 'video' ? '播放' : '阅读'}</button>}
-              {nextDeck && (
-                <button
-                  onClick={() => {
-                    const deckDue = dueCards(deckCards(data.cards, nextDeck.id)).length;
-                    if (deckDue > 0) {
-                      setReviewDeckId(nextDeck.id);
-                      go('复习');
-                    } else {
-                      go('卡片');
-                    }
+            <div
+              id="workspace-panel"
+              role="tabpanel"
+              aria-labelledby={`workspace-tab-${route.tab}`}
+              className="workspace-route-panel"
+              data-transition={transition}
+              key={routeKey}
+            >
+              {route.destination === 'home' && home && (
+                <ProjectHomeView
+                  workspace={data}
+                  home={home}
+                  onTaskAction={openTask}
+                  onNewChapter={() => openOutlineFor('chapter')}
+                  onImportSource={() => navigateTo('sources')}
+                  onAskAi={() => {
+                    setAssistantDraft((current) =>
+                      current.trim()
+                        ? current
+                        : '请根据项目资料帮我生成学习目录，并说明每一步的依据。',
+                    );
+                    setAssistantOpen(true);
+                    setAnnouncement('已打开 AI 助手');
                   }}
-                >
-                  {dueCards(deckCards(data.cards, nextDeck.id)).length > 0 ? '前往复习' : '前往卡片'}
-                </button>
+                  onReviewCards={() => navigateTo('review')}
+                  onOutline={() => navigateTo('outline')}
+                />
               )}
-              {nextQuiz && (
-                <>
-                  <p>{quizTaskSummary(nextQuiz)}</p>
-                  <button onClick={() => nextQuiz.questions.length ? openQuiz(nextQuiz.id) : go('测验')}>
-                    {nextQuiz.questions.length ? '开始作答' : '前往测验'}
-                  </button>
-                </>
+              {route.destination === 'more' && (
+                <ProjectMore
+                  workspace={data}
+                  onSources={() => navigateTo('sources')}
+                  onCards={() => navigateTo('cards')}
+                  onQuizzes={() => navigateTo('quizzes')}
+                  onQuickCreate={(kind) => openOutlineFor(kind)}
+                />
               )}
-              {dueTotal > 0 && (
-                <p>
-                  待复习抽认卡：{dueTotal} 张{' '}
-                  <button
-                    onClick={() => {
-                      setReviewDeckId(undefined);
-                      go('复习');
-                    }}
-                  >
-                    开始复习
-                  </button>
-                </p>
+              {tab === '卡片' && (
+                <CardsSection
+                  project={currentProject}
+                  data={data}
+                  run={run}
+                  onGoOutline={() => navigateTo('outline')}
+                  onStartReview={(deckId) => navigateTo('review', deckId)}
+                />
               )}
-              <h3>最近活动</h3>
-              {data.recent.map((row) => (
-                <p key={row.id}>
-                  {row.title} · {new Date(Number(row.updated_at)).toLocaleString()}
-                </p>
-              ))}
-            </article>
-          )}
-          {['更多', '资料', '卡片', '测验'].includes(tab) && (
-            <div className="bar">
-              {['资料', '卡片', '测验'].map((t) => (
-                <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
-                  {t}
-                </button>
-              ))}
-            </div>
-          )}
-          {tab === '卡片' && (
-            <CardsSection
-              project={project}
-              data={data}
-              run={run}
-              onGoOutline={() => go('目录')}
-              onStartReview={(deckId) => {
-                setReviewDeckId(deckId);
-                go('复习');
-              }}
-            />
-          )}
-          {tab === '复习' && (
-            <ReviewSection
-              project={project}
-              data={data}
-              deckId={reviewDeckId}
-              run={run}
-              onBackToCards={() => go('卡片')}
-            />
-          )}
-          {tab === '测验' && (
-            <QuizzesSection
-              projectId={id}
-              data={data}
-              run={run}
-              onStart={openQuiz}
-              onGoOutline={() => {
-                select('');
-                setTaskKind('quiz');
-                go('目录');
-              }}
-            />
-          )}
-          {tab === '作答' && (
-            <QuizSession
-              key={quizId}
-              projectId={id}
-              quiz={currentQuiz}
-              decks={data.decks}
-              run={run}
-              onBack={() => go('测验')}
-            />
-          )}
+              {tab === '复习' && reviewDeckId && !data.decks.some((deck) => deck.id === reviewDeckId) ? (
+                <section className="workspace-missing" aria-labelledby="workspace-route-heading">
+                  <h2 id="workspace-route-heading" tabIndex={-1}>找不到这个牌组</h2>
+                  <p>牌组可能已被删除。请返回卡片列表重新选择可复习的牌组。</p>
+                  <Button variant="secondary" onClick={() => navigateTo('cards')}>
+                    返回卡片列表
+                  </Button>
+                </section>
+              ) : tab === '复习' ? (
+                <ReviewSection
+                  project={currentProject}
+                  data={data}
+                  deckId={reviewDeckId}
+                  run={run}
+                  onBackToCards={() => navigateTo('cards')}
+                />
+              ) : null}
+              {tab === '测验' && (
+                <QuizzesSection
+                  projectId={id}
+                  data={data}
+                  run={run}
+                  onStart={openQuiz}
+                  onGoOutline={() => openOutlineFor('quiz')}
+                />
+              )}
+              {tab === '作答' && !currentQuiz ? (
+                <section className="workspace-missing" aria-labelledby="workspace-route-heading">
+                  <h2 id="workspace-route-heading" tabIndex={-1}>找不到这个测验</h2>
+                  <p>测验可能已被删除。请返回测验列表重新选择，或从目录创建新的测验任务点。</p>
+                  <Button variant="secondary" onClick={() => navigateTo('quizzes')}>
+                    返回测验列表
+                  </Button>
+                </section>
+              ) : tab === '作答' ? (
+                <QuizSession
+                  key={quizId}
+                  projectId={id}
+                  quiz={currentQuiz}
+                  decks={data.decks}
+                  run={run}
+                  onBack={() => navigateTo('quizzes')}
+                />
+              ) : null}
           {tab === '资料' && (
             <>
               <label>
@@ -573,10 +1249,16 @@ export function Center({ project, back }: { project: Project; back: () => void }
                     name="title"
                     aria-label="章节名称"
                     placeholder="章节名称"
-                    defaultValue={chapter?.title}
+                    value={outlineChapterTitle}
+                    onChange={(event) => setOutlineChapterTitle(event.target.value)}
                     required
                   />
-                  <select aria-label="父章节" name="parent" defaultValue={chapter?.parent_id || ''}>
+                  <select
+                    aria-label="父章节"
+                    name="parent"
+                    value={outlineChapterParent}
+                    onChange={(event) => setOutlineChapterParent(event.target.value)}
+                  >
                     <option value="">顶级章节</option>
                     {options}
                   </select>
@@ -587,6 +1269,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                     {!point && (
                       <select
                         aria-label="任务点类型"
+                        data-outline-kind
                         value={activeTaskKind}
                         onChange={(e) => {
                           const kind = e.target.value;
@@ -604,10 +1287,16 @@ export function Center({ project, back }: { project: Project; back: () => void }
                       name="title"
                       aria-label="任务名称"
                       placeholder={activeTaskKind === 'deck' ? '牌组名称' : activeTaskKind === 'quiz' ? '测验名称' : '任务名称'}
-                      defaultValue={point?.title}
+                      value={outlineTaskTitle}
+                      onChange={(event) => setOutlineTaskTitle(event.target.value)}
                       required
                     />
-                    <select name="parent" aria-label="所属章节" defaultValue={point?.chapter_id}>
+                    <select
+                      name="parent"
+                      aria-label="所属章节"
+                      value={outlineTaskParent}
+                      onChange={(event) => setOutlineTaskParent(event.target.value)}
+                    >
                       {options}
                     </select>
                     {activeTaskKind === 'material' && material && (
@@ -627,7 +1316,8 @@ export function Center({ project, back }: { project: Project; back: () => void }
                         <input
                           name="range"
                           aria-label="学习范围"
-                          defaultValue={point ? goalText(point) : ''}
+                          value={outlineRange}
+                          onChange={(event) => setOutlineRange(event.target.value)}
                           placeholder={
                             material.kind === 'video'
                               ? '秒数 0-60 或 90%'
@@ -672,7 +1362,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
                             {Number(t.completed) ? ' · 已完成' : ''}
                           </small>
                           {linkedQuiz && (
-                            <button onClick={() => linkedQuiz.questions.length ? openQuiz(linkedQuiz.id) : go('测验')}>
+                            <button onClick={() => linkedQuiz.questions.length ? openQuiz(linkedQuiz.id) : navigateTo('quizzes')}>
                               {linkedQuiz.questions.length ? '开始作答' : '前往测验'}
                             </button>
                           )}
@@ -685,9 +1375,10 @@ export function Center({ project, back }: { project: Project; back: () => void }
             </>
           )}
           </div>
+          </div>
           {assistantVisible && (
             <AssistantPanel
-              project={{ ...project, permissionMode }}
+              project={{ ...currentProject, permissionMode }}
               workspace={data}
               draft={assistantDraft}
               onDraftChange={setAssistantDraft}
@@ -697,6 +1388,7 @@ export function Center({ project, back }: { project: Project; back: () => void }
           )}
         </div>
       )}
+      <ToastRegion toast={toast} />
     </section>
   );
 }

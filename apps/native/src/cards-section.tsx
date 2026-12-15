@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import {
   buildCardUpdatePatch,
@@ -19,6 +19,7 @@ import {
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
 import { ankiExportFilename, exportNativeAnkiFile, pickNativeAnkiFile } from './anki';
 import type { ThemeColors } from './theme';
 
@@ -52,6 +53,9 @@ export function NativeCardsSection({
   run,
   onGoOutline,
   onStartReview,
+  onNavigateTrigger,
+  restoreFocusKey,
+  onFocusUnavailable,
 }: {
   project: Project;
   data: Workspace;
@@ -60,11 +64,21 @@ export function NativeCardsSection({
   run: (action?: () => Promise<unknown>) => Promise<void>;
   onGoOutline: () => void;
   onStartReview: (deckId?: string) => void;
+  onNavigateTrigger?: (key: string) => void;
+  restoreFocusKey?: string | null;
+  onFocusUnavailable?: () => void;
 }) {
   const [panelState, setPanelState] = useState<PanelState>({ kind: 'none' });
   const [status, setStatus] = useState('');
   const [localError, setLocalError] = useState('');
   const [busy, setBusy] = useState(false);
+  const focusTargets = useRef<Record<string, View | null>>({});
+  useEffect(() => {
+    if (!restoreFocusKey?.startsWith('cards:')) return;
+    if (!focusNativeView(focusTargets.current[restoreFocusKey])) {
+      onFocusUnavailable?.();
+    }
+  }, [restoreFocusKey]);
 
   const decks = sortDecks(data.decks);
   const cards = data.cards;
@@ -81,15 +95,34 @@ export function NativeCardsSection({
   };
   const rowStyle = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const;
 
-  function btn(text: string, onPress: () => void, active = false, danger = false, label?: string) {
+  function btn(
+    text: string,
+    onPress: () => void,
+    active = false,
+    danger = false,
+    label?: string,
+    focusKey?: string,
+  ) {
+    const press = () => {
+      if (busy) return;
+      if (focusKey) onNavigateTrigger?.(focusKey);
+      onPress();
+    };
     return (
       <Pressable
+        ref={
+          focusKey
+            ? (node) => {
+                focusTargets.current[focusKey] = node;
+              }
+            : undefined
+        }
         accessibilityRole="button"
         accessibilityLabel={label ?? text}
-        onAccessibilityTap={onPress}
+        onAccessibilityTap={press}
         accessibilityState={{ selected: active }}
         disabled={busy}
-        onPress={onPress}
+        onPress={press}
         style={{
           padding: 11,
           minHeight: 44,
@@ -492,7 +525,14 @@ export function NativeCardsSection({
               共 {decks.length} 个牌组 · {cards.length} 张卡片 · 待复习 {totalDue} 张
             </Text>
             <View style={rowStyle}>
-              {totalDue > 0 && btn('开始复习', () => onStartReview())}
+              {totalDue > 0 && btn(
+                '开始复习',
+                () => onStartReview(),
+                false,
+                false,
+                undefined,
+                'cards:review-all',
+              )}
               {btn('新增卡片', () => {
                 setLocalError('');
                 setPanelState({ kind: 'createCard', deckId: decks[0].id, front: '', back: '' });
@@ -521,7 +561,14 @@ export function NativeCardsSection({
                 <Text style={[ink, { fontSize: 17, fontWeight: '600' }]}>{deck.title}</Text>
                 <Text style={{ color: colors.muted }}>{meta}</Text>
                 <View style={rowStyle}>
-                  {due > 0 && btn(`复习 ${due} 张`, () => onStartReview(deck.id))}
+                  {due > 0 && btn(
+                    `复习 ${due} 张`,
+                    () => onStartReview(deck.id),
+                    false,
+                    false,
+                    undefined,
+                    `cards:review:${deck.id}`,
+                  )}
                   {btn(
                     '新增卡片',
                     () => {

@@ -43,7 +43,7 @@ Web 直接读取 OPFS 文件。原生构建会运行 `scripts/build-reader.mjs`�
 
 在「目录」添加章节，最多三级。编辑时可重新选择父章节或任务所属章节。PDF 使用含首尾的页码范围（如 `1-5`），电子书填写从 1 开始的章节序号，视频填写起止秒数（如 `0-60`）或完成百分比（如 `80%`），视频留空按 90% 计算。
 
-运行 `pnpm --filter @zhiyu/web dev --port 3219` 后，在另一终端执行 `node scripts/workspace-smoke.mjs`。默认使用 Edge，可通过 `ZHIYU_URL` 和 `ZHIYU_BROWSER_CHANNEL` 指定本地服务地址与浏览器通道。
+运行 `pnpm --filter @zhiyu/web dev` 后，在另一终端执行 `node apps/web/scripts/workspace-smoke.mjs`。可通过 `ZHIYU_URL` 和 `ZHIYU_BROWSER_CHANNEL` 指定本地服务地址与浏览器通道。
 
 ### AI 模型与项目助手
 

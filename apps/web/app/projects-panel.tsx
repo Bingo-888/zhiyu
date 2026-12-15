@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   emptyProjectOverview,
   formatProjectDeletionLines,
@@ -11,8 +12,8 @@ import {
   type ProjectDeletionSummary,
   type ProjectOverview,
 } from '@zhiyu/storage';
-import { Center } from './workspace';
 import { getWebRepository } from './lib/storage';
+import { projectPath } from './lib/project-route';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { TextField } from './ui/field';
@@ -36,7 +37,7 @@ function ProjectCard({
   onDelete,
 }: {
   overview: ProjectOverview;
-  onOpen: (project: Project) => void;
+  onOpen: (project: Project, trigger: HTMLElement | null) => void;
   onRename: (project: Project, trigger: HTMLElement | null) => void;
   onDelete: (project: Project, trigger: HTMLElement | null) => void;
 }) {
@@ -58,8 +59,9 @@ function ProjectCard({
           <button
             type="button"
             className="project-card-link"
+            data-project-entry={project.id}
             data-no-ripple
-            onClick={() => onOpen(project)}
+            onClick={(event) => onOpen(project, event.currentTarget)}
           >
             {project.title}
           </button>
@@ -115,7 +117,7 @@ function ProjectCard({
 }
 
 export function ProjectsPanel() {
-  const [activeProject, openProject] = useState<Project>();
+  const router = useRouter();
   const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [loadError, setLoadError] = useState('');
@@ -124,6 +126,7 @@ export function ProjectsPanel() {
   const [dialog, setDialog] = useState<DialogState>({ kind: 'closed' });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [restoreNotice, setRestoreNotice] = useState('');
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const requestRef = useRef(0);
@@ -131,6 +134,7 @@ export function ProjectsPanel() {
   const dialogTriggerRef = useRef<HTMLElement | null>(null);
   const dialogOpenRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const { toast, show: showToast } = useToast();
 
   const loadOverviews = useCallback(async (mode: LoadMode) => {
@@ -161,6 +165,35 @@ export function ProjectsPanel() {
       mountedRef.current = false;
     };
   }, [loadOverviews]);
+
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const raw = window.sessionStorage.getItem('zhiyu:project-list-return');
+    if (!raw) return;
+    window.sessionStorage.removeItem('zhiyu:project-list-return');
+    let restore: { scrollY?: number; focusId?: string };
+    try {
+      restore = JSON.parse(raw) as { scrollY?: number; focusId?: string };
+    } catch {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      window.scrollTo(0, Number(restore.scrollY) || 0);
+      const target = restore.focusId
+        ? document.querySelector<HTMLElement>(
+            `[data-project-entry="${CSS.escape(restore.focusId)}"]`,
+          )
+        : null;
+      if (target) {
+        target.focus({ preventScroll: true });
+        setRestoreNotice('');
+      } else {
+        headingRef.current?.focus({ preventScroll: true });
+        setRestoreNotice('刚才的项目已不存在，已回到项目列表');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [status]);
 
   const closeDialog = useCallback(() => {
     if (busyRef.current) return;
@@ -302,16 +335,19 @@ export function ProjectsPanel() {
     }
   }
 
-  if (activeProject) {
-    return (
-      <Center
-        project={activeProject}
-        back={() => {
-          openProject(undefined);
-          void loadOverviews('refresh');
-        }}
-      />
+  function openProject(project: Project, trigger: HTMLElement | null) {
+    window.sessionStorage.setItem('zhiyu:project-origin', project.id);
+    window.sessionStorage.setItem(
+      'zhiyu:project-list-return',
+      JSON.stringify({
+        scrollY: window.scrollY,
+        focusId:
+          trigger?.dataset.projectEntry ??
+          (trigger ? document.activeElement?.getAttribute('data-project-entry') : undefined) ??
+          project.id,
+      }),
     );
+    router.push(projectPath(project.id, 'home'));
   }
 
   const dialogTitle =
@@ -332,7 +368,7 @@ export function ProjectsPanel() {
     <>
       <header className="page-head projects-head">
         <div className="projects-head-copy">
-          <h1>项目</h1>
+          <h1 ref={headingRef} tabIndex={-1}>项目</h1>
           <p className="muted smaller">{description}</p>
         </div>
         {status === 'ready' && overviews.length > 0 && (
@@ -345,6 +381,10 @@ export function ProjectsPanel() {
           </Button>
         )}
       </header>
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {restoreNotice}
+      </div>
 
       {pageError && (
         <div className="ui-inline-error" role="alert">

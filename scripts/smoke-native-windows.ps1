@@ -220,7 +220,7 @@ try {
     Invoke-Control (Wait-Control $app '线性代数' ([System.Windows.Automation.ControlType]::Button))
     Write-Host '[smoke] opening sources tab'
     Invoke-Control (Wait-Control $app '更多' ([System.Windows.Automation.ControlType]::Button))
-    Invoke-Control (Wait-Control $app '资料' ([System.Windows.Automation.ControlType]::Button))
+    Invoke-Control (Wait-Control $app '导入资料' ([System.Windows.Automation.ControlType]::Button))
     Write-Host '[smoke] clicking import'
     Invoke-Control (Wait-Control $app '导入资料' ([System.Windows.Automation.ControlType]::Button))
 

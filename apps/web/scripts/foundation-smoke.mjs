@@ -40,6 +40,7 @@ const contrast = (a, b) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 
+let failure;
 try {
   // 1. Default follows the system truth table before and after paint.
   {
@@ -113,6 +114,7 @@ try {
 
     // 3. Compact style: no ripple nodes, 3px selection bar and press scale tokens.
     await choose(page, '界面风格', '紧凑');
+    await page.waitForFunction(() => !document.querySelector('.ripple'), null, { timeout: 2000 });
     await page.evaluate(() => {
       const nav = document.querySelector('.nav-link[aria-current="page"]');
       nav.dispatchEvent(new PointerEvent('pointerdown', {
@@ -339,6 +341,15 @@ try {
   }
 
   console.log('foundation-smoke: 全部通过');
-} finally {
-  await browser.close();
+} catch (error) {
+  failure = error;
 }
+if (failure) {
+  await Promise.race([
+    browser.close(),
+    new Promise((resolve) => setTimeout(resolve, 2000)),
+  ]);
+  throw failure;
+}
+void browser.close().catch(() => {});
+process.exit(0);
