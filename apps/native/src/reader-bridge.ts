@@ -110,6 +110,11 @@ export function createReaderMessageHandler(options: {
       return;
     }
 
+    if (type === 'loadError' && typeof message.message === 'string') {
+      onError(message.message.slice(0, 240));
+      return;
+    }
+
     if (type === 'progress' || typeof message.page === 'number') {
       const page = Number(message.page);
       const percent = Number(message.percent ?? 0);

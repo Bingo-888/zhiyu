@@ -200,7 +200,7 @@ async function main() {
       mimeType: 'application/pdf',
       buffer: buildPdf(['Eigenvalue Linear Algebra', 'Vector Basis Orthogonal']),
     });
-    await page.getByText('2 页', { exact: true }).waitFor();
+    await page.getByText(/2 页/).waitFor();
     await fileInput.setInputFiles({
       name: '长讲义.pdf',
       mimeType: 'application/pdf',
@@ -208,13 +208,13 @@ async function main() {
         Array.from({ length: 3 }, () => Array.from({ length: 30 }, () => 'A'.repeat(100))),
       ),
     });
-    await page.getByText('3 页', { exact: true }).waitFor();
+    await page.getByText(/3 页/).waitFor();
     await fileInput.setInputFiles({
       name: '读本.epub',
       mimeType: 'application/epub+zip',
       buffer: epubFixture(),
     });
-    await page.getByText('测试作者', { exact: true }).waitFor();
+    await page.getByText(/测试作者/).waitFor();
 
     // 3. 对话、非法 JSON 修复与目录生成闭环
     await openAssistant();
@@ -587,7 +587,8 @@ async function main() {
     await button('关闭 AI 助手').click();
     await tab('更多').click();
     await button('查看资料').click();
-    const material = (name) => page.getByText(name, { exact: true }).locator('..');
+    const material = (name) =>
+      page.locator('.source-row').filter({ has: page.getByText(name, { exact: true }) });
     const beforeExcerpt = mock.requests.length;
     await material('讲义.pdf').getByRole('button', { name: '阅读' }).click();
     const pdfText = page.getByText('Eigenvalue Linear Algebra', { exact: true });
@@ -608,11 +609,21 @@ async function main() {
     await pdfText.waitFor();
     await button('用 AI 学习本页').click();
     await heading('AI 助手').waitFor();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('textarea')].some((input) =>
+        /讲义\.pdf[\s\S]*第 1 页[\s\S]*Eigenvalue Linear Algebra/.test(input.value),
+      ),
+    );
     assert.match(await composer.inputValue(), /讲义\.pdf[\s\S]*第 1 页[\s\S]*Eigenvalue Linear Algebra/);
 
     await material('读本.epub').getByRole('button', { name: '阅读' }).click();
     await button('用 AI 学习本章').click();
     await heading('AI 助手').waitFor();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('textarea')].some((input) =>
+        /读本\.epub[\s\S]*第一章正文[\s\S]*间隔复习可以帮助记忆/.test(input.value),
+      ),
+    );
     assert.match(await composer.inputValue(), /读本\.epub[\s\S]*第一章正文[\s\S]*间隔复习可以帮助记忆/);
 
     assert.equal(mock.requests.length, beforeExcerpt);

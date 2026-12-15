@@ -130,7 +130,7 @@ try {
     mimeType: 'application/pdf',
     buffer: buildPdf(['向量', '子空间', '线性相关', '基', '维数']),
   });
-  await page.getByText('5 页', { exact: true }).waitFor();
+  await page.getByText(/5 页/).waitFor();
 
   await tab('目录').click();
   await page.waitForURL(new RegExp(`/project/${projectId}/outline$`));

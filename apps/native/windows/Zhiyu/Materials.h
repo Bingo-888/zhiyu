@@ -42,14 +42,18 @@ inline std::filesystem::path storageRoot() {
   return root;
 }
 
-inline std::filesystem::path pickedDialogPath(IFileDialog *dialog) {
-  winrt::com_ptr<IShellItem> item;
-  winrt::check_hresult(dialog->GetResult(item.put()));
+inline std::filesystem::path shellItemPath(IShellItem *item) {
   PWSTR path{};
   winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
   std::filesystem::path result(path);
   CoTaskMemFree(path);
   return result;
+}
+
+inline std::filesystem::path pickedDialogPath(IFileDialog *dialog) {
+  winrt::com_ptr<IShellItem> item;
+  winrt::check_hresult(dialog->GetResult(item.put()));
+  return shellItemPath(item.get());
 }
 
 inline winrt::fire_and_forget perform(
@@ -71,21 +75,66 @@ inline winrt::fire_and_forget perform(
     winrt::Windows::Data::Json::JsonObject meta;
     if (op == "pick" || op == "pickAnki") {
       auto dialog = winrt::create_instance<IFileOpenDialog>(CLSID_FileOpenDialog);
+      const bool multiple = op == "pick" && argument == "multiple";
       COMDLG_FILTERSPEC filter = op == "pickAnki"
           ? COMDLG_FILTERSPEC{L"Anki (*.apkg;*.tsv;*.txt;*.csv)", L"*.apkg;*.tsv;*.txt;*.csv"}
           : COMDLG_FILTERSPEC{L"PDF / EPUB / MOBI / AZW3 / Video", L"*.pdf;*.epub;*.mobi;*.azw3;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v"};
       winrt::check_hresult(dialog->SetFileTypes(1, &filter));
+      DWORD options{};
+      winrt::check_hresult(dialog->GetOptions(&options));
+      winrt::check_hresult(dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | (multiple ? FOS_ALLOWMULTISELECT : 0)));
       const auto status = dialog->Show(owner);
       if (status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
         result.Resolve(std::string{});
         co_return;
       }
       winrt::check_hresult(status);
+      if (multiple) {
+        winrt::com_ptr<IShellItemArray> picked;
+        winrt::check_hresult(dialog->GetResults(picked.put()));
+        DWORD count{};
+        winrt::check_hresult(picked->GetCount(&count));
+        winrt::Windows::Data::Json::JsonArray stagedItems;
+        for (DWORD index = 0; index < count; ++index) {
+          winrt::com_ptr<IShellItem> item;
+          winrt::check_hresult(picked->GetItemAt(index, item.put()));
+          const auto original = shellItemPath(item.get());
+          const auto stage = id + "-" + std::to_string(index);
+          const auto staged = temp.parent_path() / std::filesystem::path(stage);
+          std::filesystem::copy_file(original, staged, std::filesystem::copy_options::overwrite_existing);
+          std::filesystem::path sidecar = staged;
+          sidecar += L".json";
+          std::ofstream metadata(sidecar, std::ios::binary | std::ios::trunc);
+          metadata << winrt::to_string(original.filename().wstring());
+          metadata.close();
+          winrt::Windows::Data::Json::JsonObject entry;
+          entry.Insert(L"filename", JsonValue::CreateStringValue(original.filename().wstring()));
+          entry.Insert(L"size", JsonValue::CreateNumberValue(static_cast<double>(std::filesystem::file_size(staged))));
+          entry.Insert(L"stage", JsonValue::CreateStringValue(winrt::to_hstring(stage)));
+          stagedItems.Append(JsonValue::Parse(entry.Stringify()));
+        }
+        result.Resolve(winrt::to_string(stagedItems.Stringify()));
+        co_return;
+      }
       std::filesystem::path original = pickedDialogPath(dialog.get());
       const auto &target = op == "pickAnki" ? temp : source;
       std::filesystem::copy_file(original, target, std::filesystem::copy_options::overwrite_existing);
       meta.Insert(L"filename", JsonValue::CreateStringValue(original.filename().wstring()));
       meta.Insert(L"size", JsonValue::CreateNumberValue(static_cast<double>(std::filesystem::file_size(target))));
+    } else if (op == "copyPicked") {
+      if (argument.empty() || argument.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
+        throw winrt::hresult_invalid_argument();
+      const auto staged = temp.parent_path() / std::filesystem::path(argument);
+      std::filesystem::path sidecar = staged;
+      sidecar += L".json";
+      std::ifstream metadata(sidecar, std::ios::binary);
+      std::string filename;
+      std::getline(metadata, filename);
+      if (!metadata || filename.empty() || !std::filesystem::exists(staged))
+        throw winrt::hresult_invalid_argument();
+      std::filesystem::copy_file(staged, source, std::filesystem::copy_options::overwrite_existing);
+      meta.Insert(L"filename", JsonValue::CreateStringValue(winrt::to_hstring(filename)));
+      meta.Insert(L"size", JsonValue::CreateNumberValue(static_cast<double>(std::filesystem::file_size(source))));
     } else if (op == "saveAnki") {
       auto dialog = winrt::create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);
       const auto suggested = winrt::to_hstring(argument.empty() ? "zhiyu-export.apkg" : argument);
@@ -132,6 +181,7 @@ inline winrt::fire_and_forget perform(
       for (const auto &suffix : {L"", L"-wal", L"-shm"}) {
         std::filesystem::remove(std::filesystem::path(temp.wstring() + suffix), ec);
       }
+      std::filesystem::remove(std::filesystem::path(temp.wstring() + L".json"), ec);
       result.Resolve(std::string{"ok"});
       co_return;
     } else if (op == "read" || op == "readTemp" || op == "thumbnail") {

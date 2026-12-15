@@ -122,6 +122,15 @@ export {
 } from './workspace.js';
 export { emptyProjectOverview } from './overview.js';
 export {
+  buildProjectSources,
+  sourceKindLabel,
+  sourceDeletionSummary,
+  type ProjectSourceCoverState,
+  type ProjectSourceDeletionSummary,
+  type ProjectSourceItem,
+  type ProjectSources,
+} from './sources.js';
+export {
   bestQuizAttempt,
   changeQuizQuestionType,
   createQuizQuestionDraft,

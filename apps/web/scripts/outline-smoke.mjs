@@ -148,7 +148,7 @@ try {
     mimeType: 'application/pdf',
     buffer: buildPdf(['向量', '空间', '基', '维数', '矩阵', '秩', '概率', '统计']),
   });
-  await page.getByText('8 页', { exact: true }).waitFor();
+  await page.getByText(/8 页/).waitFor();
   await tab('目录').click();
   await page.getByRole('heading', { name: '学习目录还是空的', exact: true }).waitFor();
   assert.equal(await button('请 AI 按资料生成目录').isEnabled(), true);

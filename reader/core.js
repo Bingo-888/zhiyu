@@ -239,6 +239,7 @@ function mountVideo(root, file, source, opts) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onOpenSource = typeof opts.onOpenSource === 'function' ? opts.onOpenSource : null;
+  const onLoadError = typeof opts.onLoadError === 'function' ? opts.onLoadError : null;
   const onSubtitles = typeof opts.onSubtitles === 'function' ? opts.onSubtitles : null;
   const abort = new AbortController();
   const { signal } = abort;
@@ -488,8 +489,10 @@ function mountVideo(root, file, source, opts) {
     lastSaved = video.currentTime;
   }, { once: true, signal });
   video.addEventListener('error', () => {
+    const message = '无法播放此文件。请检查封装和编码，或尝试 H.264/AAC 的 MP4。';
     status.setAttribute('role', 'alert');
-    status.textContent = '无法播放此文件。请检查封装和编码，或尝试 H.264/AAC 的 MP4。';
+    status.textContent = message;
+    if (onLoadError) onLoadError(message);
   }, { signal });
   video.addEventListener('timeupdate', () => {
     markActiveCue();
@@ -546,6 +549,7 @@ export function mount(root, file, source, opts = {}) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onAssistantExcerpt = typeof opts.onAssistantExcerpt === 'function' ? opts.onAssistantExcerpt : null;
+  const onLoadError = typeof opts.onLoadError === 'function' ? opts.onLoadError : null;
   const onSaveAnnotation = typeof opts.onSaveAnnotation === 'function' ? opts.onSaveAnnotation : null;
   const onDeleteAnnotation = typeof opts.onDeleteAnnotation === 'function' ? opts.onDeleteAnnotation : null;
   const onSavePreferences = typeof opts.onSavePreferences === 'function' ? opts.onSavePreferences : null;
@@ -1587,6 +1591,10 @@ export function mount(root, file, source, opts = {}) {
     console.error(error);
     const detail = error?.message ? `（${error.message.slice(0, 160)}）` : '';
     statusOutput.textContent = `无法阅读，请检查文件是否完整或受 DRM 保护${detail}`;
+    if (onLoadError) {
+      onLoadError(statusOutput.textContent);
+      return;
+    }
     showToast(statusOutput.textContent, true);
   }
 

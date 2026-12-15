@@ -195,8 +195,8 @@ def check_reader_excerpt():
         tap_bounds(find('Downloads', timeout=10, package=None)['bounds'])
         picked = find(fixture, timeout=15, package=None)
     tap_bounds(picked['bounds'])
-    find(f'{fixture} 1 页')
-    tap('阅读')
+    find(fixture)
+    tap(f'阅读《{fixture}》')
     page = find('Linear Algebra Page 1')
     # Let the toolbar hide, reveal it to measure its bounds, then repeat the
     # reveal and click in one device command before the auto-hide timer expires.

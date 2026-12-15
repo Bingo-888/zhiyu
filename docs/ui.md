@@ -120,6 +120,13 @@
 - **折叠、移动与恢复**：折叠集合由 `workspace.tsx` 当前挂载的项目壳持有，切换页签保留，刷新/后退只按 `/project/<id>/outline` 恢复页面与项目，不保存折叠或草稿。移动动作进入一个 promise 队列；每个动作在实际执行前重新读取行位置，快速点击不会丢动作或使用上一个位置的动画坐标。标准动效下移动完成后用 Web Animations 从旧位置平移回新位置并静态高亮一小段；减弱模式跳过错位动画但保留同样时长的静态提示与 live region 文本。每步行先提交成功才更新树，失败保持顺序、在原位置报错；焦点在落位后恢复到同方向按钮，边界禁用时落到移动后的行。空目录根据 `sources.length` 展示创建章节、导入资料、AI 生成目录；无资料时 AI 路径禁用并说明先导入。
 - **原生与验证**：`apps/native/src/outline-section.tsx` 使用相同模型、字段、校验与确认，递归分支以原生引导线表达层级；折叠时卸载分支并以 `LayoutAnimation` 改变局部高度（Android 初始化时显式启用该能力），移动通过串行队列、局部布局动画、静态高亮和方向按钮的真实 ref/`AccessibilityInfo.setAccessibilityFocus` 保留反馈。`scripts/smoke-native-windows.ps1` 已同步新对话框标签并检查折叠/更多菜单命中区，原生构建与运行由 CI 复验。`apps/web/scripts/outline-smoke.mjs` 在生产 Web 构建上覆盖空态、三级树、类型对话框、保存失败、跨父编辑、快速重排、折叠 `inert`/会话范围、减弱模式、删除确认、刷新返回、32 组外观矩阵与 200% 文本放大；`packages/storage/tests/outline.test.ts` 在真实 SQLite 仓库上覆盖编号、摘要、状态与删除后果。
 
+## 资料清单、封面状态与安全的导入移除（#63 as-built）
+
+- **共享读取与后果模型**（`packages/storage/src/sources.ts`）：`buildProjectSources(workspace)` 从现有资料派生标题、首字、类型、页数/章节/时长/作者与大小、学习进度、封面状态及关联任务点数；`sourceDeletionSummary(workspace, id)` 列出真实受影响的材料任务点，并说明本地文件、封面、标注和资料专属偏好会被清理。两者只读 workspace，不新增表、迁移或写入。
+- **资料页与封面**（`apps/web/app/sources-panel.tsx`、`workspace.css`）：页头唯一实心主操作为「导入资料」，空态提供「导入第一份资料」。同一隐藏多选输入接受 PDF/EPUB/MOBI/AZW/AZW3 和常见视频；串行导入显示 `已处理 X / Y` 与当前文件，按钮和输入在忙碌时禁用，失败项保留文件、原因和重试入口，已有资料不被清空。每行由 52px 文档框或视频框、完整可访问标题、类型徽标、元信息、真实进度与行尾动作组成，窄屏动作换到文本列下方。封面生成中显示匹配方向骨架，标准动效微光、减弱关闭；生成失败、缩略图加载失败和图片解码失败各有文字与原地重试，无封面时使用首字和类型占位。
+- **安全移除与阅读宿主**：移除共用 `Dialog`，先展示 `sourceDeletionSummary()` 的任务点清单并要求勾选，取消不写入，忙碌时禁用关闭与重复提交，失败保留资料和弹窗供重试，成功后才乐观移除并静默刷新。`source-reader-host.tsx` 保持项目壳不变，在宿主模态中依次显示准备组件、读取本地资料、恢复阅读记录、打开资料四步骨架与命名标题；文件缺失、解析或播放失败显示原因、返回项目与重试。取消、切换资料、返回或卸载会忽略迟到异步结果并释放阅读器；退出后恢复滚动位置与触发焦点，资料已删除时落到资料页标题并用 live region 播报。
+- **原生与验证**：`apps/native/src/sources-section.tsx`、`Reader` 与 `reader/native.js` 复用同一清单、危险确认和命名加载/失败宿主；Reader 的进入状态由共享 `AppModal` 呈现，取消移除归还触发按钮，成功删除后落到标题。Windows/Android 文件选择器支持多选暂存，`copyPicked` 将暂存文件交给 `repo.importSource`，成功后清理、失败可重试。`packages/storage/tests/sources.test.ts` 覆盖模型；`apps/web/scripts/sources-smoke.mjs`（`pnpm test:web:sources`）覆盖空态、导入忙碌/失败重试、封面生成/加载/解码错误与减弱、打开取消/成功/失败重试/返回恢复及移除后回退播报、移除取消/失败重试、四宽度外观矩阵与 200% 文本；既有 Web 冒烟与原生自动化已适配新资料行名称，原生构建与运行由 CI 复验。
+
 ## 测试与验证
 
 - 共享层：`pnpm test` 现会先构建 `@zhiyu/design`、`@zhiyu/appearance`、`@zhiyu/storage`，并运行 `packages/design/tests/*.test.ts`、`packages/appearance/tests/*.test.ts`、既有 storage/native 测试与旧回归测试。

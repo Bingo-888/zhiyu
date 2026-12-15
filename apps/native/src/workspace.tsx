@@ -4,7 +4,6 @@ import {
   Animated,
   BackHandler,
   Easing,
-  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -40,9 +39,9 @@ import { FeedbackPressable } from './feedback';
 import { NativeProjectHome } from './project-home';
 import { NativeProjectMore } from './project-more';
 import { NativeOutlineSection } from './outline-section';
+import { NativeSourcesSection } from './sources-section';
 import { NativeQuizSession, NativeQuizzesSection } from './quizzes-section';
 import { NativeReviewSection } from './review-section';
-import { material } from './storage';
 import { Reader } from './reader';
 import { VideoPlayer } from './video';
 import type { NativeReaderAppearance } from './reader-bridge';
@@ -68,18 +67,6 @@ const permissionHelp = {
   review: '每批操作先由一次独立的模型调用审核，无法获得有效审核时不执行。',
   trust: '无需确认或审核，AI 可直接执行项目操作。',
 } satisfies Record<PermissionMode, string>;
-
-function Thumbnail({ id, video }: { id: string; video: boolean }) {
-  const [uri, set] = useState('');
-  useEffect(() => {
-    void material('thumbnail', id)
-      .then(set)
-      .catch(() => {});
-  }, [id]);
-  return uri ? (
-    <Image source={{ uri }} style={{ width: video ? 160 : 72, height: video ? 90 : 108 }} />
-  ) : null;
-}
 
 export function Center({
   repo,
@@ -138,7 +125,6 @@ export function Center({
   const [name, rename] = useState(project.title);
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
-  const [confirm, ask] = useState<{ message: string; action: () => Promise<unknown> }>();
   const [outlineIntent, setOutlineIntent] = useState<'chapter' | 'deck' | 'quiz' | null>(null);
   const [collapsedOutline, setCollapsedOutline] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -599,6 +585,8 @@ export function Center({
       appearance={appearance}
       preferencesStore={readerPreferences}
       playlist={playlist}
+      windowWidth={windowWidth}
+      windowHeight={windowHeight}
       onOpenSource={openById}
       onSync={syncWorkspace}
       onPreferencesSynced={onPreferencesSynced}
@@ -762,16 +750,6 @@ export function Center({
         {liveMessage}
       </Text>
       {!!error && <Text style={{ color: colors.danger }}>{error}</Text>}
-      {confirm && (
-        <View style={panel}>
-          <Text style={ink}>{confirm.message}</Text>
-          {button('确认删除', () => {
-            void run(confirm.action);
-            ask(undefined);
-          })}
-          {button('取消', () => ask(undefined))}
-        </View>
-      )}
       {data && (
         <Animated.View
           style={{
@@ -928,53 +906,21 @@ export function Center({
             />
           ) : null}
           {route.destination === 'sources' && (
-            <>
-              {button('导入资料', () =>
-                run(async () => {
-                  try {
-                    await repo.importSource(id, async (key) => {
-                      const picked = await material('pick', key);
-                      if (!picked) throw new Error('已取消选择');
-                      return JSON.parse(picked);
-                    });
-                  } catch (e) {
-                    if (!(e instanceof Error && e.message === '已取消选择')) throw e;
-                  }
-                }),
-              )}
-              {data.sources.map((s) => {
-                const meta = JSON.parse(s.meta_json || '{}');
-                const refs = data.tasks.filter((t) => t.source_id === s.id).map((t) => t.title);
-                return (
-                  <View key={s.id} style={panel}>
-                    {s.thumb_state === 'deleting' && <Text style={ink}>请重试移除</Text>}
-                    {s.thumb_state === 'ready' && <Thumbnail id={s.id} video={s.kind === 'video'} />}
-                    <Text style={ink}>
-                      {s.title}{' '}
-                      {meta.pages
-                        ? meta.pages + ' 页'
-                        : meta.duration
-                          ? Number(meta.duration.toFixed(2)) + ' 秒'
-                          : meta.author}
-                    </Text>
-                    {s.thumb_state === 'pending' && <Text style={ink}>正在生成封面…</Text>}
-                    {s.thumb_state === 'failed' &&
-                      button('重试生成封面', () => run(() => generate(repo, id, s)))}
-                    {button(s.kind === 'video' ? '播放' : '阅读', () => setReading(s))}
-                    {button('移除', () =>
-                      ask({
-                        message:
-                          '移除「' +
-                          s.title +
-                          '」、文件、封面、标注和引用任务点？' +
-                          (refs.join('、') || '无引用'),
-                        action: () => repo.removeSource(id, s.id),
-                      }),
-                    )}
-                  </View>
-                );
-              })}
-            </>
+            <NativeSourcesSection
+              projectId={id}
+              workspace={data}
+              repo={repo}
+              colors={colors}
+              appearanceStyle={appearanceStyle}
+              motion={motion}
+              theme={theme}
+              windowWidth={windowWidth}
+              windowHeight={windowHeight}
+              onWorkspaceChange={set}
+              onOpenSource={setReading}
+              onNotify={onNotify}
+              onError={fail}
+            />
           )}
           {route.destination === 'outline' && (
             <NativeOutlineSection

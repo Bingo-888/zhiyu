@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { DeviceEventEmitter, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, DeviceEventEmitter, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { space, typography } from '@zhiyu/design';
 import { normalizeReaderStore, type ProjectRepository, type ReaderPreferencesStore, type VideoPlaylistItem, type Workspace } from '@zhiyu/storage';
 import NativeZhiyuReader from '../specs/NativeZhiyuReader';
 import { buildReaderHashPayload, createReaderMessageHandler, type NativeReaderAppearance } from './reader-bridge';
 import { nativeColors } from './theme';
+import { AppButton, AppModal } from './ui';
 
 type Source = Workspace['sources'][number];
 
@@ -17,6 +19,8 @@ export function Reader({
   appearance,
   preferencesStore,
   playlist,
+  windowWidth,
+  windowHeight,
   onOpenSource,
   onSync,
   onPreferencesSynced,
@@ -29,6 +33,8 @@ export function Reader({
   appearance: NativeReaderAppearance;
   preferencesStore?: ReaderPreferencesStore | null;
   playlist?: VideoPlaylistItem[];
+  windowWidth: number;
+  windowHeight: number;
   onOpenSource?: (id: string) => void;
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
@@ -41,9 +47,12 @@ export function Reader({
 
   const [error, fail] = useState('');
   const [resolvedStore, setResolvedStore] = useState<ReaderPreferencesStore | null>(preferencesStore ?? null);
-  const [session] = useState(() => String(++openSequence));
+  const [session, setSession] = useState(() => String(++openSequence));
   const [initialUri, setInitialUri] = useState('');
   const handlerRef = useRef<ReturnType<typeof createReaderMessageHandler> | null>(null);
+  const colors = nativeColors(appearance.style, appearance.theme);
+  const motion = appearance.reducedMotion ? 'reduced' : 'standard';
+  const title = source.title || source.filename || '未命名资料';
 
   useEffect(() => {
     if (preferencesStore) {
@@ -132,22 +141,79 @@ export function Reader({
     }
   }, [appearance, initialUri]);
 
-  if (Platform.OS === 'windows' && NativeZhiyuReader) {
-    if (error) {
-      return (
-        <View style={{ padding: 12 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${error}，返回项目`}
-            onPress={close}
-          >
-            <Text>{error}，返回项目</Text>
-          </Pressable>
+  const exit = () => {
+    if (handlerRef.current) void handlerRef.current.flush().then(close);
+    else close();
+  };
+  const retry = () => {
+    fail('');
+    setInitialUri('');
+    handlerRef.current = null;
+    setSession(String(++openSequence));
+  };
+  const hostModal = (
+    <AppModal
+      visible
+      title={error ? `无法打开《${title}》` : `正在打开《${title}》`}
+      onRequestClose={exit}
+      appearanceStyle={appearance.style}
+      motion={motion}
+      theme={appearance.theme}
+      colors={colors}
+      windowWidth={windowWidth}
+      windowHeight={windowHeight}
+      actions={
+        error ? (
+          <>
+            <AppButton
+              label="返回项目"
+              onPress={exit}
+              appearanceStyle={appearance.style}
+              motion={motion}
+              colors={colors}
+            />
+            <AppButton
+              label="重试"
+              variant="primary"
+              onPress={retry}
+              appearanceStyle={appearance.style}
+              motion={motion}
+              colors={colors}
+            />
+          </>
+        ) : (
+          <AppButton
+            label="返回项目"
+            variant="text"
+            onPress={exit}
+            appearanceStyle={appearance.style}
+            motion={motion}
+            colors={colors}
+          />
+        )
+      }
+    >
+      {error ? (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+          style={[styles.hostMessage, { color: colors.ink }]}
+        >
+          {error}
+        </Text>
+      ) : (
+        <View style={[styles.hostContent, { backgroundColor: colors.inset }]}>
+          <ActivityIndicator color={colors.accent} />
+          <Text style={[styles.hostMessage, { color: colors.inkSecondary }]}>
+            正在准备阅读器并读取本地资料…
+          </Text>
         </View>
-      );
-    }
-    return null;
-  }
+      )}
+    </AppModal>
+  );
+
+  if (error || !initialUri) return hostModal;
+  if (Platform.OS === 'windows' && NativeZhiyuReader) return null;
 
   // Android (or fallback if NativeZhiyuReader unavailable)
   const sendToWebView = (payload: Record<string, unknown>) => {
@@ -176,32 +242,36 @@ export function Reader({
     });
   }
 
-  const exit = () => {
-    void handlerRef.current?.flush().then(close);
-  };
-
   const content = (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: nativeColors(appearance.style, appearance.theme).canvas }]}>
-      {error ? (
-        <Pressable accessibilityRole="button" onPress={exit}>
-          <Text>{error}，返回项目</Text>
-        </Pressable>
-      ) : initialUri ? (
-        <WebView
-          {...({ ref: webRef } as object)}
-          source={{ uri: initialUri }}
-          allowFileAccess={false}
-          originWhitelist={['https://reader.invalid', 'blob:https:']}
-          onShouldStartLoadWithRequest={({ url }: { url: string }) =>
-            url === 'about:blank'
-            || url.startsWith('https://reader.invalid/')
-            || url.startsWith('blob:https://reader.invalid/')}
-          onError={() => fail('无法打开阅读器')}
-          onMessage={({ nativeEvent }: { nativeEvent: { data: string } }) => handlerRef.current?.handleMessage(nativeEvent.data)}
-        />
-      ) : null}
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.canvas }]}>
+      <WebView
+        key={session}
+        {...({ ref: webRef } as object)}
+        source={{ uri: initialUri }}
+        allowFileAccess={false}
+        originWhitelist={['https://reader.invalid', 'blob:https:']}
+        onShouldStartLoadWithRequest={({ url }: { url: string }) =>
+          url === 'about:blank'
+          || url.startsWith('https://reader.invalid/')
+          || url.startsWith('blob:https://reader.invalid/')}
+        onError={() => fail('无法打开阅读器')}
+        onMessage={({ nativeEvent }: { nativeEvent: { data: string } }) => handlerRef.current?.handleMessage(nativeEvent.data)}
+      />
     </View>
   );
 
   return Platform.OS === 'windows' ? content : <Modal visible onRequestClose={exit}>{content}</Modal>;
 }
+
+const styles = StyleSheet.create({
+  hostContent: {
+    alignItems: 'center',
+    gap: space.sm,
+    padding: space.md,
+  },
+  hostMessage: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+    textAlign: 'center',
+  },
+});

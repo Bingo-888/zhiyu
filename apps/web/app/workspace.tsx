@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -15,15 +16,12 @@ import {
   PERMISSION_MODE_LABELS,
   PERMISSION_MODES,
   validateProjectTitle,
-  type AnnotationInput,
   type PermissionMode,
   type Project,
   type ProjectDeletionSummary,
   type ProjectHomeTask,
   type ProjectOutlineAction,
   type ProjectRepository,
-  type SubtitleCue,
-  type VideoPlaylistItem,
   type Workspace,
 } from '@zhiyu/storage';
 import { AssistantPanel } from './assistant-panel';
@@ -33,8 +31,10 @@ import { ProjectHomeView } from './project-home';
 import { ProjectMore } from './project-more';
 import { QuizSession, QuizzesSection } from './quizzes-section';
 import { ReviewSection } from './review-section';
+import { SourceReaderHost } from './source-reader-host';
+import { SourcesPanel } from './sources-panel';
 import { getWebRepository } from './lib/storage';
-import { generate, save, thumbnail, original } from './lib/materials';
+import { generate } from './lib/materials';
 import {
   parseProjectPath,
   projectPath,
@@ -42,13 +42,6 @@ import {
   type ProjectRoute,
   type ProjectTab,
 } from './lib/project-route';
-import {
-  applyReaderPrefPatch,
-  resolveReaderStateForSource,
-  resolveWebAppearance,
-  subscribeReaderPreferences,
-  type ReaderPrefPatch,
-} from './lib/reader-preferences';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { TextField } from './ui/field';
@@ -61,131 +54,7 @@ import {
 import { ToastRegion, useToast } from './ui/toast';
 
 type Source = Workspace['sources'][number];
-type ReaderExcerpt = { text: string; locator: string };
 type FocusSnapshot = { selector?: string; text?: string; tag?: string };
-
-function Reader({
-  source,
-  project,
-  close,
-  playlist,
-  onOpenSource,
-  onAssistantExcerpt,
-}: {
-  source: Source;
-  project: string;
-  close: () => void;
-  playlist?: VideoPlaylistItem[];
-  onOpenSource?: (id: string) => void;
-  onAssistantExcerpt: (source: Source, excerpt: ReaderExcerpt) => void;
-}) {
-  const [error, fail] = useState('');
-  useEffect(() => {
-    const root = document.createElement('dialog');
-    document.body.append(root);
-    root.showModal();
-    root.style.cssText = 'margin:0;border:0;padding:0;width:100%;height:100%;max-width:none;max-height:none';
-    let active = true;
-    let controller: ReturnType<typeof import('../../../reader/core.js').mount> | undefined;
-    let writes = Promise.resolve();
-    const exit = () => { void writes.then(close); };
-    root.oncancel = (e) => { e.preventDefault(); exit(); };
-
-    const observer = new MutationObserver(() => {
-      controller?.setAppearance(resolveWebAppearance());
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-style', 'data-theme', 'data-motion'],
-    });
-    const stopPrefs = subscribeReaderPreferences((store) => {
-      controller?.setPreferences(resolveReaderStateForSource(store, source.id));
-    });
-
-    Promise.all([import('../../../reader/core.js'), original(source), getWebRepository()])
-      .then(async ([reader, file, repo]) => {
-        if (!active) return;
-        const [annotations, prefsStore] = await Promise.all([
-          repo.listAnnotations(project, source.id),
-          repo.getReaderPreferences(),
-        ]);
-        if (!active) return;
-        const resolved = resolveReaderStateForSource(prefsStore, source.id);
-        controller = reader.mount(root, file, source, {
-          annotations,
-          preferences: resolved.preferences,
-          customized: resolved.customized,
-          pdfSettings: resolved.pdfSettings,
-          ui: resolved.ui,
-          appearance: resolveWebAppearance(),
-          playlist,
-          onOpenSource,
-          onAssistantExcerpt: (excerpt: ReaderExcerpt) => {
-            void writes.then(() => {
-              if (active) onAssistantExcerpt(source, excerpt);
-            });
-          },
-          onProgress: (page: number, percent: number, location?: { cfi: string; starts: number[]; titles?: string[] }) => {
-            writes = writes.then(() => repo.progress(project, source.id, page, percent, location))
-              .catch(() => { root.close(); fail('阅读进度保存失败'); });
-          },
-          onExit: exit,
-          onSaveAnnotation: (input: AnnotationInput) => {
-            const p = writes.then(() => repo.saveAnnotation(project, { ...input, sourceId: source.id }));
-            writes = p.then(() => undefined, () => undefined);
-            return p;
-          },
-          onDeleteAnnotation: (id: string) => {
-            const p = writes.then(() => repo.deleteAnnotation(project, id));
-            writes = p.then(() => undefined, () => undefined);
-            return p;
-          },
-          onSubtitles: (cues: readonly SubtitleCue[]) => {
-            const p = writes.then(() => repo.saveSourceSubtitles(project, source.id, cues));
-            writes = p.then(() => undefined, () => undefined);
-            return p;
-          },
-          onSavePreferences: (patch: ReaderPrefPatch) => {
-            const p = writes.then(async () => {
-              const saved = await applyReaderPrefPatch(repo, patch);
-              return resolveReaderStateForSource(saved, source.id);
-            });
-            writes = p.then(() => undefined, () => undefined);
-            return p;
-          },
-        });
-      })
-      .catch(() => { root.close(); fail('无法打开资料'); });
-
-    return () => {
-      active = false;
-      observer.disconnect();
-      stopPrefs();
-      controller?.();
-      root.remove();
-    };
-  }, [source, project, close, onAssistantExcerpt]);
-  return error ? <button onClick={close}>{error}，返回项目</button> : null;
-}
-
-function Cover({ id, video }: { id: string; video: boolean }) {
-  const [url, set] = useState('');
-  useEffect(() => {
-    let active = true,
-      src = '';
-    thumbnail(id)
-      .then((value) => {
-        if (active) set((src = value));
-        else URL.revokeObjectURL(value);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      URL.revokeObjectURL(src);
-    };
-  }, [id]);
-  return url ? <img width={video ? 144 : 72} src={url} alt="" /> : null;
-}
 
 const PERMISSION_MODE_HELP: Record<PermissionMode, string> = {
   confirm: '删除或跨父章节移动需要确认；其他操作直接执行。',
@@ -219,6 +88,34 @@ export function Center({
   const firstRoute = useRef(true);
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
+  const [readerLaunch, setReaderLaunch] = useState<{ source: Source; attempt: number }>();
+  const readerLaunchRef = useRef(readerLaunch);
+  readerLaunchRef.current = readerLaunch;
+  const readerReturnRef = useRef<
+    | {
+        sourceId: string;
+        title: string;
+        focusKey?: string;
+        scrollY: number;
+      }
+    | undefined
+  >(undefined);
+  const [readerReturn, setReaderReturn] = useState<
+    | {
+        sourceId: string;
+        title: string;
+        focusKey?: string;
+        scrollY: number;
+      }
+    | undefined
+  >(undefined);
+  const playlist = useMemo(
+    () => data?.sources.filter((source) => source.kind === 'video').map((source) => ({
+      id: source.id,
+      title: source.title,
+    })),
+    [data],
+  );
   const [outlineIntent, setOutlineIntent] = useState<'chapter' | 'deck' | 'quiz' | null>(null);
   const [collapsedOutline, setCollapsedOutline] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -266,6 +163,21 @@ export function Center({
   const reviewDeckId = route.destination === 'review' ? route.targetId : undefined;
   const quizId = route.destination === 'quiz' ? route.targetId ?? '' : '';
 
+  const refreshWorkspace = useCallback(async (): Promise<Workspace> => {
+    const repo = await getWebRepository();
+    const view = await repo.workspace(id);
+    set(view);
+    repo.scheduleCovers(id, view.sources, (source) => generate(repo, id, source), {
+      refresh: () => {
+        void refreshWorkspace().catch((cause) => {
+          fail(cause instanceof Error ? cause.message : '无法刷新资料封面');
+        });
+      },
+      fail: (cause) => fail(cause.message),
+    });
+    return view;
+  }, [id]);
+
   async function run(
     action?: (repo: ProjectRepository) => Promise<unknown>,
     onError: (message: string) => void = fail,
@@ -274,12 +186,7 @@ export function Center({
       fail('');
       const repo = await getWebRepository();
       await action?.(repo);
-      const view = await repo.workspace(id);
-      set(view);
-      repo.scheduleCovers(id, view.sources, (s) => generate(repo, id, s), {
-        refresh: () => void run(),
-        fail: (e) => fail(e.message),
-      });
+      await refreshWorkspace();
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : '操作失败');
     }
@@ -594,27 +501,85 @@ export function Center({
     navigateTo('outline');
   }
 
-  const [reading, open] = useState<Source>();
   const dataRef = useRef(data);
   dataRef.current = data;
+  const openSource = useCallback((source: Source, trigger?: HTMLElement) => {
+    if (!readerLaunchRef.current) {
+      const focused =
+        trigger ??
+        (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+      readerReturnRef.current = {
+        sourceId: source.id,
+        title: source.title,
+        focusKey: focused?.dataset.focusKey,
+        scrollY: window.scrollY,
+      };
+    }
+    setReaderLaunch((current) => ({ source, attempt: (current?.attempt ?? 0) + 1 }));
+    setAnnouncement(`正在打开《${source.title}》`);
+  }, []);
   const openSourceById = useCallback((id: string) => {
     const target = dataRef.current?.sources.find((s) => s.id === id);
-    if (target) open(target);
-  }, []);
-  const playlist = data?.sources.filter((s) => s.kind === 'video').map((s) => ({ id: s.id, title: s.title }));
-  const exit = useCallback(() => {
-    open(undefined);
-    void getWebRepository().then(repo => repo.getProject(id)).then(p => p ? run() : back()).catch(() => void run());
-  }, [id, back]);
-  const useExcerpt = useCallback((source: Source, { text, locator }: ReaderExcerpt) => {
+    if (target) openSource(target);
+  }, [openSource]);
+  const finishReading = useCallback(() => {
+    const saved = readerReturnRef.current;
+    readerReturnRef.current = undefined;
+    setReaderLaunch(undefined);
+    void (async () => {
+      try {
+        const repo = await getWebRepository();
+        const existing = await repo.getProject(id);
+        if (!existing) {
+          back();
+          return;
+        }
+        await refreshWorkspace();
+      } catch {
+        // The saved workspace remains visible and can still restore focus.
+      }
+      if (saved) setReaderReturn(saved);
+    })();
+  }, [id, back, refreshWorkspace]);
+  const useExcerpt = useCallback((source: Source, { text, locator }: { text: string; locator: string }) => {
     if (!text.trim()) return;
     setAssistantDraft(`请帮我学习下面的摘录。\n\n资料：「${source.title}」${locator ? ` · ${locator}` : ''}\n\n${text}`);
     setAssistantOpen(true);
     if (routeRef.current.destination === 'review' || routeRef.current.destination === 'quiz') {
       navigateTo('home');
     }
-    exit();
-  }, [exit]);
+    finishReading();
+  }, [finishReading]);
+  useEffect(() => {
+    if (!readerReturn || readerLaunch || !data) return;
+    const frame = requestAnimationFrame(() => {
+      const sourceStillExists = data.sources.some((source) => source.id === readerReturn.sourceId);
+      window.scrollTo(0, sourceStillExists ? readerReturn.scrollY : 0);
+      const target =
+        sourceStillExists && readerReturn.focusKey
+          ? document.querySelector<HTMLElement>(
+              `[data-focus-key="${CSS.escape(readerReturn.focusKey)}"]`,
+            )
+          : null;
+      if (target) {
+        target.focus({ preventScroll: true });
+        setAnnouncement('已返回资料列表');
+      } else {
+        const fallback =
+          document.getElementById('sources-page-title') ??
+          document.getElementById('workspace-route-heading') ??
+          document.getElementById('workspace-page-title');
+        fallback?.focus({ preventScroll: true });
+        setAnnouncement(
+          sourceStillExists
+            ? '已返回资料列表'
+            : `资料《${readerReturn.title}》已不存在，已返回资料列表`,
+        );
+      }
+      setReaderReturn(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [readerReturn, readerLaunch, data, routeKey]);
   const missingTarget =
     data &&
     route.destination === 'quiz' &&
@@ -636,16 +601,6 @@ export function Center({
     });
     return () => cancelAnimationFrame(frame);
   }, [missingTarget, routeKey]);
-  if (reading) return (
-    <Reader
-      source={reading}
-      project={id}
-      close={exit}
-      playlist={playlist}
-      onOpenSource={openSourceById}
-      onAssistantExcerpt={useExcerpt}
-    />
-  );
   const currentQuiz = data?.quizzes.find((q) => q.id === quizId);
   const assistantVisible = assistantOpen;
   const home = data ? buildProjectHome(data, Date.now()) : undefined;
@@ -655,7 +610,7 @@ export function Center({
   function openTask(task: ProjectHomeTask) {
     if (task.action.destination === 'reader') {
       const target = data?.sources.find((item) => item.id === task.action.targetId);
-      if (target) open(target);
+      if (target) openSource(target);
       else {
         fail('这项任务引用的资料已不存在，请到目录更新任务点');
         navigateTo('outline');
@@ -688,7 +643,7 @@ export function Center({
   function openOutlineAction(action: ProjectOutlineAction) {
     if (action.destination === 'reader') {
       const target = data?.sources.find((item) => item.id === action.targetId);
-      if (target) open(target);
+      if (target) openSource(target);
       else {
         fail('这项任务引用的资料已不存在，请到目录更新任务点');
         navigateTo('outline');
@@ -1097,60 +1052,15 @@ export function Center({
                 />
               ) : null}
           {tab === '资料' && (
-            <>
-              <label>
-                导入资料{' '}
-                <input
-                  type="file"
-                  multiple
-                  accept=".pdf,.epub,.azw,.azw3,.mobi,.mp4,.webm,.mov,.mkv,.avi,.m4v"
-                  onChange={async (e) => {
-                    const files = Array.from(e.target.files || []);
-                    e.target.value = '';
-                    for (const file of files) await run((r) => r.importSource(id, (key) => save(key, file)));
-                  }}
-                />
-              </label>
-              {!data.sources.length && <p>暂无资料</p>}
-              {data.sources.map((s) => {
-                const meta = JSON.parse(s.meta_json || '{}');
-                const refs = data.tasks.filter((t) => t.source_id === s.id);
-                return (
-                  <article className="surface bar" key={s.id}>
-                    {s.thumb_state === 'deleting' && <span>请重试移除</span>}
-                    {s.thumb_state === 'ready' && <Cover id={s.id} video={s.kind === 'video'} />}
-                    <strong>{s.title}</strong>
-                    <button onClick={() => open(s)}>{s.kind === 'video' ? '播放' : '阅读'}</button>
-                    <span>
-                      {meta.pages
-                        ? meta.pages + ' 页'
-                        : meta.duration
-                          ? Number(meta.duration.toFixed(2)) + ' 秒'
-                          : meta.author}
-                    </span>
-                    {s.thumb_state === 'pending' && '正在生成封面…'}
-                    {s.thumb_state === 'failed' && (
-                      <button onClick={() => run((r) => generate(r, id, s))}>重试生成封面</button>
-                    )}
-                    <button
-                      onClick={() => {
-                        if (
-                          confirm(
-                            '移除「' +
-                              s.title +
-                              '」并删除本地文件、封面、标注与以下任务点？\n' +
-                              (refs.map((t) => t.title).join('、') || '无引用'),
-                          )
-                        )
-                          void run((r) => r.removeSource(id, s.id));
-                      }}
-                    >
-                      移除
-                    </button>
-                  </article>
-                );
-              })}
-            </>
+            <SourcesPanel
+              projectId={id}
+              workspace={data}
+              onWorkspaceChange={set}
+              onRefresh={refreshWorkspace}
+              onOpenSource={openSource}
+              onAnnounce={setAnnouncement}
+              onToast={showToast}
+            />
           )}
           {tab === '目录' && (
             <OutlinePanel
@@ -1180,6 +1090,24 @@ export function Center({
             />
           )}
         </div>
+      )}
+      {readerLaunch && (
+        <SourceReaderHost
+          key={`${readerLaunch.source.id}:${readerLaunch.attempt}`}
+          source={readerLaunch.source}
+          project={id}
+          attempt={readerLaunch.attempt}
+          playlist={playlist}
+          onClose={finishReading}
+          onRetry={() =>
+            setReaderLaunch((current) =>
+              current ? { ...current, attempt: current.attempt + 1 } : current,
+            )
+          }
+          onOpenSource={openSourceById}
+          onAssistantExcerpt={useExcerpt}
+          onAnnounce={setAnnouncement}
+        />
       )}
       <ToastRegion toast={toast} />
     </section>

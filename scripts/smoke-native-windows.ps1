@@ -48,6 +48,24 @@ function Wait-Control($Process, $Name, $ControlType = $null, [int]$TimeoutSecond
     throw "找不到控件 $Name"
 }
 
+function Wait-ControlLike($Process, $Pattern, [int]$TimeoutSeconds = 45) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $Process.Refresh()
+        if ($Process.HasExited) { throw "知屿提前退出（$($Process.ExitCode)）" }
+        $window = Get-MainWindow $Process
+        if ($null -ne $window) {
+            $controls = $window.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            $match = $controls | Where-Object { $_.Current.Name -like $Pattern } | Select-Object -First 1
+            if ($null -ne $match) { return $match }
+        }
+        Start-Sleep -Milliseconds 350
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "找不到名称匹配 $Pattern 的控件"
+}
+
 function Wait-ProcessWindow($Process, [string]$TitleSubstring, [int]$TimeoutSeconds = 30) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -267,7 +285,8 @@ try {
     }
 
     Write-Host '[smoke] waiting pdf meta'
-    $null = Wait-Control $app 'smoke-book.pdf 2 页'
+    $null = Wait-Control $app 'smoke-book.pdf'
+    $null = Wait-ControlLike $app '2 页*'
     Invoke-Control (Wait-Control $app '目录' ([System.Windows.Automation.ControlType]::Button))
     Assert-HitTarget (Wait-Control $app '新建章节' ([System.Windows.Automation.ControlType]::Button))
     Invoke-Control (Wait-Control $app '新建章节' ([System.Windows.Automation.ControlType]::Button))
