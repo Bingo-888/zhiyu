@@ -330,25 +330,48 @@ function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820, [int]$MinAc
     throw "窗口未调整到 ${Width}px：实际 $(ConvertTo-SmokeMetric ([double]$actual))px"
 }
 
-function Assert-NavigationMode($Process, [ValidateSet('compactRail', 'expandedSidebar')][string]$Expected) {
-    $window = Get-MainWindow $Process
-    $windowRect = $window.Current.BoundingRectangle
-    $settings = Wait-Control $Process '设置' ([System.Windows.Automation.ControlType]::TabItem)
-    $rect = $settings.Current.BoundingRectangle
-    if (-not (Test-UiRectFinite $windowRect) -or -not (Test-UiRectFinite $rect)) {
-        throw "无法判断导航布局：window=$(Format-UiRect $windowRect), tab=$(Format-UiRect $rect)"
+function Assert-NavigationMode(
+    $Process,
+    [ValidateSet('compactRail', 'expandedSidebar')][string]$Expected,
+    [int]$TimeoutSeconds = 10
+) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, '设置')
+    $typeCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::TabItem)
+    $condition = [System.Windows.Automation.AndCondition]::new($nameCondition, $typeCondition)
+    $ok = $false
+    $detail = '尚未找到设置导航项'
+    do {
+        $window = Get-MainWindow $Process
+        if ($null -ne $window) {
+            $settings = $window.FindFirst(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                $condition)
+            if ($null -ne $settings) {
+                $windowRect = $window.Current.BoundingRectangle
+                $rect = $settings.Current.BoundingRectangle
+                if ((Test-UiRectFinite $windowRect) -and (Test-UiRectFinite $rect)) {
+                    if ($Expected -eq 'compactRail') {
+                        $ok = $rect.Width -le 100 -and ($rect.Left - $windowRect.Left) -le 48
+                        $detail = "compact rail tab width=$($rect.Width), leftOffset=$($rect.Left - $windowRect.Left), window=$($windowRect.Width)"
+                    } else {
+                        $ok = $rect.Width -ge 150
+                        $detail = "expanded tab width=$($rect.Width), window=$($windowRect.Width)"
+                    }
+                } else {
+                    $detail = "无法判断导航布局：window=$(Format-UiRect $windowRect), tab=$(Format-UiRect $rect)"
+                }
+            }
+        }
+        if (-not $ok) { Start-Sleep -Milliseconds 250 }
+    } while (-not $ok -and [DateTime]::UtcNow -lt $deadline)
+    if (-not $ok) {
+        $detail = "$detail（等待 ${TimeoutSeconds} 秒后仍未达到 $Expected）"
     }
-    if ($Expected -eq 'compactRail') {
-        $ok = $rect.Width -le 100 -and ($rect.Left - $windowRect.Left) -le 48
-        Assert-Check "windows-$Expected-layout" $ok (
-            "compact rail tab width=$($rect.Width), leftOffset=$($rect.Left - $windowRect.Left), window=$($windowRect.Width)"
-        )
-    } else {
-        $ok = $rect.Width -ge 150
-        Assert-Check "windows-$Expected-layout" $ok (
-            "expanded tab width=$($rect.Width), window=$($windowRect.Width)"
-        )
-    }
+    Assert-Check "windows-$Expected-layout" $ok $detail
 }
 
 function Assert-ClickablesInBounds($Process, [string]$Label) {

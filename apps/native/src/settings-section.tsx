@@ -18,7 +18,7 @@ import {
   type EffectiveMotion,
   type EffectiveTheme,
 } from '@zhiyu/appearance';
-import { motionTokens, space, styleTokens, type DesignMotion, type DesignStyle } from '@zhiyu/design';
+import { space, styleTokens, type DesignMotion, type DesignStyle } from '@zhiyu/design';
 import {
   DEFAULT_SETTINGS_CATEGORY,
   SETTINGS_CATEGORIES,
@@ -44,6 +44,7 @@ import { AppearancePanel } from './settings-appearance';
 import { AboutSettingsPanel } from './settings-about';
 import { ReadingSettingsPanel } from './settings-reading';
 import { StorageSettingsPanel } from './settings-storage';
+import { settingsTransitionPlan } from './settings-transition';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 import { AppButton } from './ui';
 
@@ -110,13 +111,11 @@ export function SettingsSection({
   const [direction, setDirection] = useState<SettingsTransitionDirection>('none');
   const appearanceStyle: DesignStyle = appearance.style;
   const motion: DesignMotion = effectiveMotion;
-  const reduced = motion === 'reduced';
   const tokens = styleTokens[appearanceStyle];
   const view = resolveSettingsView(windowWidth, category);
   const activeCategory = view.activeCategory || DEFAULT_SETTINGS_CATEGORY;
   const activeMeta = SETTINGS_CATEGORIES.find((item) => item.id === activeCategory) ?? SETTINGS_CATEGORIES[0];
   const translateX = useRef(new Animated.Value(0)).current;
-  const opacity = useRef(new Animated.Value(1)).current;
   const hubScrollRef = useRef(0);
   const hubItemRefs = useRef<Partial<Record<SettingsCategoryId, View | null>>>({});
   const pendingHubFocusRef = useRef<SettingsCategoryId | null>(null);
@@ -168,34 +167,30 @@ export function SettingsSection({
   }, [category, view.layout]);
 
   useEffect(() => {
-    if (reduced || direction === 'none') {
-      translateX.stopAnimation();
-      opacity.stopAnimation();
-      translateX.setValue(0);
-      opacity.setValue(1);
+    const plan = settingsTransitionPlan(direction, appearanceStyle, motion);
+    translateX.stopAnimation();
+    translateX.setValue(plan.translateX);
+    if (plan.duration <= 0 || !plan.curve) {
       return;
     }
-    const effectiveMotion = motionTokens(appearanceStyle, motion);
-    const curve = effectiveMotion.curves.decelerate;
-    translateX.setValue(direction === 'forward' ? effectiveMotion.offsets.medium : -effectiveMotion.offsets.medium);
-    opacity.setValue(0);
-    const animation = Animated.parallel([
-      Animated.timing(translateX, {
-        toValue: 0,
-        duration: effectiveMotion.durations.enter,
-        easing: Easing.bezier(curve[0], curve[1], curve[2], curve[3]),
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: effectiveMotion.durations.enter,
-        easing: Easing.bezier(curve[0], curve[1], curve[2], curve[3]),
-        useNativeDriver: true,
-      }),
-    ]);
+    const [x1, y1, x2, y2] = plan.curve;
+    const animation = Animated.timing(translateX, {
+      toValue: 0,
+      duration: plan.duration,
+      easing: Easing.bezier(x1, y1, x2, y2),
+      useNativeDriver: true,
+    });
     animation.start();
-    return () => animation.stop();
-  }, [appearanceStyle, direction, motion, opacity, reduced, translateX]);
+    const settle = setTimeout(() => {
+      translateX.stopAnimation();
+      translateX.setValue(0);
+    }, plan.fallbackDelayMs);
+    return () => {
+      clearTimeout(settle);
+      animation.stop();
+      translateX.setValue(0);
+    };
+  }, [appearanceStyle, direction, motion, translateX]);
 
   const summaries: Record<SettingsCategoryId, string> = {
     appearance: `${appearanceThemeSummary(appearance.theme, effectiveTheme)} · ${appearanceMotionSummary(appearance.motion, effectiveMotion)}${saveError ? ' · 仅本次生效' : ''}`,
@@ -367,7 +362,7 @@ export function SettingsSection({
             </Text>
             <Text style={muted}>{activeMeta.description}</Text>
           </View>
-          <Animated.View style={{ opacity, transform: [{ translateX }] }}>
+          <Animated.View style={{ transform: [{ translateX }] }}>
             {renderPanel(activeCategory)}
           </Animated.View>
         </View>
@@ -377,7 +372,7 @@ export function SettingsSection({
 
   if (view.layout === 'hub') {
     return (
-      <Animated.View style={[styles.list, { opacity, transform: [{ translateX }] }]}>
+      <Animated.View style={[styles.list, { transform: [{ translateX }] }]}>
         <Text style={[styles.controlText, muted]}>选择一个分类调整设置</Text>
         {SETTINGS_CATEGORIES.map((item) => (
           <FeedbackPressable
@@ -425,7 +420,7 @@ export function SettingsSection({
   }
 
   return (
-    <Animated.View style={[styles.list, { opacity, transform: [{ translateX }] }]}>
+    <Animated.View style={[styles.list, { transform: [{ translateX }] }]}>
       <View style={localStyles.spokeHead}>
         <AppButton
           label="返回设置分类"

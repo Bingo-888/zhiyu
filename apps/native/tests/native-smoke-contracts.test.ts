@@ -103,6 +103,17 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
     [...windows.matchAll(/\$null = Resize-AppWindow \$app 800 820/g)].length,
     5,
   );
+  const navigation = windows.slice(
+    windows.indexOf('function Assert-NavigationMode'),
+    windows.indexOf('function Assert-ClickablesInBounds'),
+  );
+  assert.match(navigation, /\[int\]\$TimeoutSeconds = 10/);
+  assert.match(navigation, /\$rect\.Width -le 100/);
+  assert.match(navigation, /\(\$rect\.Left - \$windowRect\.Left\) -le 48/);
+  assert.match(navigation, /\$rect\.Width -ge 150/);
+  assert.match(navigation, /Start-Sleep -Milliseconds 250/);
+  assert.match(navigation, /while \(-not \$ok -and \[DateTime\]::UtcNow -lt \$deadline\)/);
+  assert.match(navigation, /Assert-Check "windows-\$Expected-layout" \$ok \$detail/);
   const gone = windows.slice(
     windows.indexOf('function Wait-ControlGone'),
     windows.indexOf('function Restart-SmokeApp'),
