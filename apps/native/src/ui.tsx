@@ -4,6 +4,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -47,6 +48,22 @@ import {
 import { FeedbackPressable } from './feedback';
 import { SheetSafeArea } from './sheet-safe-area';
 import type { ThemeColors } from './theme';
+
+type WindowsKeyEvent = {
+  nativeEvent: { code: string };
+};
+
+type WindowsKeyViewProps = ViewProps & {
+  onKeyDown?: (event: WindowsKeyEvent) => void;
+  keyDownEvents?: readonly {
+    code: 'Escape';
+    handledEventPhase: 3;
+  }[];
+};
+
+// React Native core does not declare RNW's keyboard props. Keep the extension
+// narrow and render through the same core View on Android.
+const WindowsKeyView = View as unknown as ComponentType<WindowsKeyViewProps>;
 
 /* ------------------------------------------------------------------ */
 /* Buttons                                                             */
@@ -877,6 +894,15 @@ export function AppModal({
   const requestClose = () => {
     if (!busy) onRequestClose();
   };
+  const windowsKeyProps: Pick<WindowsKeyViewProps, 'onKeyDown' | 'keyDownEvents'> =
+    Platform.OS === 'windows'
+      ? {
+          onKeyDown: (event) => {
+            if (event.nativeEvent.code === 'Escape') requestClose();
+          },
+          keyDownEvents: [{ code: 'Escape', handledEventPhase: 3 }],
+        }
+      : {};
 
   const cardWidth = Math.min(windowWidth - 32, 480);
   const cardMaxHeight = Math.max(240, windowHeight - 48);
@@ -923,7 +949,8 @@ export function AppModal({
       onRequestClose={requestClose}
       statusBarTranslucent={Platform.OS === 'android'}
     >
-      <View
+      <WindowsKeyView
+        {...windowsKeyProps}
         style={[
           uiStyles.modalRoot,
           placement === 'sheet' ? uiStyles.modalRootSheet : uiStyles.modalRootCenter,
@@ -997,7 +1024,7 @@ export function AppModal({
             </SheetSafeArea>
           </Animated.View>
         </KeyboardAvoidingView>
-      </View>
+      </WindowsKeyView>
     </Modal>
   );
 }

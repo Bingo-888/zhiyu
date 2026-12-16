@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 
 
 APP = 'org.zhiyu.study'
+MORE_PAGE_DESCRIPTION = '资料、抽认卡和测验各自保存真实内容，也可以从当前进度继续下一步。'
 SCRIPT_ROOT = Path(__file__).resolve().parent.parent
 ARTIFACT_DIR = Path(
     next(
@@ -449,7 +450,7 @@ def check_reader_excerpt():
         adb('push', str(file), f'/sdcard/Download/{fixture}')
     tap_bounds(find('项目')['bounds'])
     tap_bounds(find('ProjectA-v2')['bounds'])
-    tap('更多')
+    tap_expect('更多', MORE_PAGE_DESCRIPTION)
     tap('导入资料')
     tap('导入资料')
     try:
@@ -690,7 +691,7 @@ try:
     # 4. 项目内子路由与 Android 返回栈、未配置模型状态
     tap_bounds(find('ProjectA-v2')['bounds'])
     find('从第一步开始搭建学习路径')
-    tap('更多')
+    tap_expect('更多', MORE_PAGE_DESCRIPTION)
     find_with_scroll('进入测验')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     find('从第一步开始搭建学习路径')

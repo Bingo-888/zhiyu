@@ -34,6 +34,12 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.match(appearance, /scroll_to_top\(\)/);
   assert.match(appearance, /for option in \(theme, style, motion\):/);
   assert.match(appearance, /find_with_scroll\(option\)/);
+  assert.match(android, /MORE_PAGE_DESCRIPTION = '资料、抽认卡和测验/);
+  assert.doesNotMatch(android, /\n\s*tap\('更多'\)/);
+  assert.equal(
+    [...android.matchAll(/tap_expect\('更多', MORE_PAGE_DESCRIPTION\)/g)].length,
+    2,
+  );
 });
 
 test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断控件消失', () => {
