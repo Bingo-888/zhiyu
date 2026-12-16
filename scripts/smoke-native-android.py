@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 APP = 'org.zhiyu.study'
 MORE_PAGE_DESCRIPTION = '资料、抽认卡和测验各自保存真实内容，也可以从当前进度继续下一步。'
+APPEARANCE_READY = '主题'
 SCRIPT_ROOT = Path(__file__).resolve().parent.parent
 ARTIFACT_DIR = Path(
     next(
@@ -290,11 +291,20 @@ def scroll_screen(direction, xml=None):
     return True
 
 
-def scroll_to_top(max_swipes=20):
+def scroll_to_top(max_swipes=20, no_scroll_retries=6):
     last_signature = None
     unchanged = 0
-    for _ in range(max_swipes + 1):
+    missing_scroll = 0
+    swipes = 0
+    while swipes <= max_swipes:
         xml = dump_tree()
+        if scrollable_bounds(xml) is None:
+            missing_scroll += 1
+            if missing_scroll >= no_scroll_retries:
+                return
+            time.sleep(0.25)
+            continue
+        missing_scroll = 0
         signature = tuple(
             (
                 node.attrib.get('text', ''),
@@ -311,8 +321,11 @@ def scroll_to_top(max_swipes=20):
         else:
             unchanged = 0
             last_signature = signature
+        if swipes >= max_swipes:
+            break
         if not scroll_screen('up', xml):
             return
+        swipes += 1
     raise AssertionError('滚动后仍无法回到页面顶部')
 
 
@@ -602,7 +615,16 @@ def start(expected='暂无项目'):
     find(expected)
 
 
+def wait_for_appearance_ready(timeout=15):
+    find(APPEARANCE_READY, timeout=timeout)
+
+
+def open_appearance_panel():
+    tap_expect('外观', APPEARANCE_READY)
+
+
 def choose_appearance(style, theme, motion, expected_outcome):
+    wait_for_appearance_ready()
     scroll_to_top()
     for option in (theme, style, motion):
         find_with_scroll(option)
@@ -613,6 +635,7 @@ def choose_appearance(style, theme, motion, expected_outcome):
 
 
 def assert_appearance_persisted(style, theme, motion, expected_outcome):
+    wait_for_appearance_ready()
     scroll_to_top()
     for option in (theme, style, motion):
         find_with_scroll(option)
@@ -710,21 +733,21 @@ try:
 
     # 5. 手机外观矩阵：圆润/浅色/标准、紧凑/深色/减弱，并校验重启持久化
     tap_expect('设置', '外观')
-    tap('外观')
+    open_appearance_panel()
     find_with_scroll('界面风格')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     wait_gone('界面风格')
     find_with_scroll('本地存储')
     scroll_to_top()
     record('settings-back-to-hub', True, '窄屏设置二级分类由系统返回键回到分类 Hub')
-    tap('外观')
+    open_appearance_panel()
     find_with_scroll('界面风格')
     choose_appearance('圆润', '浅色', '标准动效', '圆润 · 浅色 · 标准动效')
     remember_mode('android-phone-md3-light-standard', 720, 1600, 280, 'md3', 'light', 'standard', 1.0)
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     tap_expect('设置', '外观')
-    tap('外观')
+    open_appearance_panel()
     assert_appearance_persisted('圆润', '浅色', '标准动效', '圆润 · 浅色 · 标准动效')
     record('android-appearance-persist-light', True, '圆润/浅色/标准在强杀重启后保留')
 
@@ -733,7 +756,7 @@ try:
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     tap_expect('设置', '外观')
-    tap('外观')
+    open_appearance_panel()
     assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
     record('android-appearance-persist-dark', True, '紧凑/深色/减弱在强杀重启后保留')
 
@@ -766,13 +789,13 @@ try:
     start('ProjectA-v2')
     assert_rail_navigation()
     tap_expect('设置', '外观')
-    tap('外观')
+    open_appearance_panel()
     choose_appearance('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
     remember_mode('android-tablet-rail', 1280, 1600, 320, 'winui', 'dark', 'reduced', 1.0)
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     tap_expect('设置', '外观')
-    tap('外观')
+    open_appearance_panel()
     assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
     tap_expect('项目', 'ProjectA-v2')
     tap_expect('重命名 ProjectA-v2', '项目名称')
@@ -790,7 +813,7 @@ try:
     start('ProjectA-v2')
     assert_bottom_navigation()
     tap_expect('设置', '外观')
-    tap('外观')
+    open_appearance_panel()
     choose_appearance('圆润', '深色', '减弱动效', '圆润 · 深色 · 减弱动效')
     remember_mode('android-font-scale-150', 720, 1600, 280, 'md3', 'dark', 'reduced', 1.5)
     assert_clickables_in_bounds('android-font-scale-clickables-in-bounds')

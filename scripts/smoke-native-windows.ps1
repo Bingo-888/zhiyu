@@ -293,7 +293,7 @@ function Record-Mode(
     Save-Results
 }
 
-function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820) {
+function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820, [int]$MinAcceptedWidth = 0) {
     $window = Get-MainWindow $Process
     $rect = $window.Current.BoundingRectangle
     if (-not (Test-UiRectFinite $rect)) {
@@ -304,13 +304,28 @@ function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820) {
         throw "无法调整窗口到 ${Width}x${Height}"
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    $actual = $null
+    $clampedCandidate = $null
     do {
         Start-Sleep -Milliseconds 250
         $window = Get-MainWindow $Process
         $currentRect = $window.Current.BoundingRectangle
         $actual = $currentRect.Width
-        if ((Test-UiRectFinite $currentRect) -and
-            [Math]::Abs($actual - $Width) -le 20) { return }
+        if (Test-UiRectFinite $currentRect) {
+            $rounded = [int][Math]::Round($actual)
+            if ([Math]::Abs($rounded - $Width) -le 20) { return $rounded }
+            if ($MinAcceptedWidth -gt 0 -and
+                $rounded -ge $MinAcceptedWidth -and
+                $rounded -lt ($Width - 20)) {
+                if ($null -ne $clampedCandidate -and
+                    [Math]::Abs($rounded - $clampedCandidate) -le 1) {
+                    return $rounded
+                }
+                $clampedCandidate = $rounded
+            } else {
+                $clampedCandidate = $null
+            }
+        }
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "窗口未调整到 ${Width}px：实际 $(ConvertTo-SmokeMetric ([double]$actual))px"
 }
@@ -564,7 +579,7 @@ try {
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
     Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
     if (-not (Test-Path -LiteralPath "$root\zhiyu.db")) { throw '测试数据库未创建' }
-    Resize-AppWindow $app 800 820
+    $null = Resize-AppWindow $app 800 820
     Assert-NavigationMode $app 'compactRail'
     $null = Save-WindowScreenshot $app 'windows-compact-rail-empty'
     $dialogWindow = Get-MainWindow $app
@@ -613,19 +628,22 @@ try {
     Select-Appearance $app @('圆润', '浅色', '标准动效')
     Record-Mode $app 'windows-compact-rail' 800 '圆润' '浅色' '标准动效' 1.0
     $app = Restart-SmokeApp $app '新建项目'
-    Resize-AppWindow $app 800 820
+    $null = Resize-AppWindow $app 800 820
     Assert-NavigationMode $app 'compactRail'
     Open-Settings $app '线性代数'
     foreach ($name in @('圆润', '浅色', '标准动效')) { Assert-Checked (Wait-Control $app $name $radio) }
     Assert-Check 'windows-appearance-persist-light' $true '圆润/浅色/标准动效重启后保持'
 
     Select-Appearance $app @('紧凑', '深色', '减弱动效')
-    Resize-AppWindow $app 1400 820
+    $expandedWidth = Resize-AppWindow $app 1400 820 1008
     Assert-NavigationMode $app 'expandedSidebar'
-    Record-Mode $app 'windows-expanded-sidebar' 1400 '紧凑' '深色' '减弱动效' 1.0
+    Record-Mode $app 'windows-expanded-sidebar' $expandedWidth '紧凑' '深色' '减弱动效' 1.0
     $app = Restart-SmokeApp $app '新建项目'
-    Resize-AppWindow $app 1400 820
+    $restartedExpandedWidth = Resize-AppWindow $app 1400 820 1008
     Assert-NavigationMode $app 'expandedSidebar'
+    Assert-Check 'windows-expanded-sidebar-width' (
+        $restartedExpandedWidth -ge 1008
+    ) "重启后展开侧栏实际宽度=${restartedExpandedWidth}px"
     Open-Settings $app '线性代数'
     foreach ($name in @('紧凑', '深色', '减弱动效')) { Assert-Checked (Wait-Control $app $name $radio) }
     Assert-Check 'windows-appearance-persist-dark' $true '紧凑/深色/减弱动效重启后保持'
@@ -633,11 +651,11 @@ try {
     # 系统字号放大：记录按钮尺寸变化，并验证关键控件仍在窗口内。
     Select-Appearance $app @('圆润', '深色', '减弱动效')
     Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
-    Resize-AppWindow $app 800 820
+    $null = Resize-AppWindow $app 800 820
     $baselineButtonRect = (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
     Set-SystemTextScale 150
     $app = Restart-SmokeApp $app '新建项目'
-    Resize-AppWindow $app 800 820
+    $null = Resize-AppWindow $app 800 820
     $scaledButtonRect = (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
     Assert-ClickablesInBounds $app 'windows-font-scale-clickables-in-bounds'
     Record-Mode $app 'windows-font-scale-150' 800 '圆润' '深色' '减弱动效' 1.5
@@ -648,7 +666,7 @@ try {
     )
     Set-SystemTextScale $previousTextScale
     $app = Restart-SmokeApp $app '新建项目'
-    Resize-AppWindow $app 800 820
+    $null = Resize-AppWindow $app 800 820
 
     Open-Settings $app '线性代数'
     Select-SettingsCategory $app '阅读偏好'

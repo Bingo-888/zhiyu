@@ -25,15 +25,33 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.match(android, /find_with_scroll\('进入测验'\)/);
   assert.doesNotMatch(android, /\n\s*find\('进入测验'\)/);
   assert.match(android, /def scroll_screen\(direction, xml=None\):/);
-  assert.match(android, /def scroll_to_top\(max_swipes=20\):/);
+  assert.match(android, /def scroll_to_top\(max_swipes=20, no_scroll_retries=6\):/);
+  const scrollToTop = android.slice(
+    android.indexOf('def scroll_to_top('),
+    android.indexOf('def find_with_scroll('),
+  );
+  assert.match(scrollToTop, /if scrollable_bounds\(xml\) is None:/);
+  assert.match(scrollToTop, /missing_scroll >= no_scroll_retries/);
+  assert.match(scrollToTop, /time\.sleep\(0\.25\)/);
   assert.doesNotMatch(android, /\n\s*find\('界面风格'\)/);
   const appearance = android.slice(
-    android.indexOf('def choose_appearance('),
+    android.indexOf('def wait_for_appearance_ready('),
     android.indexOf('original_size ='),
   );
+  assert.match(android, /APPEARANCE_READY = '主题'/);
+  assert.match(appearance, /def wait_for_appearance_ready\(timeout=15\):/);
+  assert.match(appearance, /find\(APPEARANCE_READY, timeout=timeout\)/);
+  assert.match(appearance, /tap_expect\('外观', APPEARANCE_READY\)/);
+  assert.match(appearance, /def choose_appearance[\s\S]*?wait_for_appearance_ready\(\)/);
+  assert.match(appearance, /def assert_appearance_persisted[\s\S]*?wait_for_appearance_ready\(\)/);
   assert.match(appearance, /scroll_to_top\(\)/);
   assert.match(appearance, /for option in \(theme, style, motion\):/);
   assert.match(appearance, /find_with_scroll\(option\)/);
+  assert.doesNotMatch(android, /\n\s*tap\('外观'\)/);
+  assert.equal(
+    [...android.matchAll(/^\s+open_appearance_panel\(\)$/gm)].length,
+    7,
+  );
   assert.match(android, /MORE_PAGE_DESCRIPTION = '资料、抽认卡和测验/);
   assert.doesNotMatch(android, /\n\s*tap\('更多'\)/);
   assert.equal(
@@ -66,6 +84,25 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(sendKeys, /Get-UiOwnerWindow \$Target/);
   assert.match(sendKeys, /\$Target\.SetFocus\(\)/);
   assert.match(sendKeys, /SetForegroundWindow/);
+  const resize = windows.slice(
+    windows.indexOf('function Resize-AppWindow'),
+    windows.indexOf('function Assert-NavigationMode'),
+  );
+  assert.match(resize, /\[int\]\$MinAcceptedWidth = 0/);
+  assert.match(resize, /\$MinAcceptedWidth -gt 0/);
+  assert.match(resize, /\$rounded -ge \$MinAcceptedWidth/);
+  assert.match(resize, /\$rounded -lt \(\$Width - 20\)/);
+  assert.match(resize, /return \$rounded/);
+  assert.match(windows, /\$expandedWidth = Resize-AppWindow \$app 1400 820 1008/);
+  assert.match(windows, /Record-Mode \$app 'windows-expanded-sidebar' \$expandedWidth/);
+  assert.match(windows, /\$restartedExpandedWidth = Resize-AppWindow \$app 1400 820 1008/);
+  assert.match(windows, /\$restartedExpandedWidth -ge 1008/);
+  assert.match(windows, /\$ok = \$rect\.Width -ge 150/);
+  assert.doesNotMatch(windows, /Record-Mode \$app 'windows-expanded-sidebar' 1400/);
+  assert.equal(
+    [...windows.matchAll(/\$null = Resize-AppWindow \$app 800 820/g)].length,
+    5,
+  );
   const gone = windows.slice(
     windows.indexOf('function Wait-ControlGone'),
     windows.indexOf('function Restart-SmokeApp'),
