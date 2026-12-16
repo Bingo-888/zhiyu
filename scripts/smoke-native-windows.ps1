@@ -15,6 +15,7 @@ public static class Win32Click {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 '@
@@ -401,6 +402,35 @@ function Wait-ElementFocused($Control, [int]$TimeoutSeconds = 8) {
     throw "控件未获得键盘焦点：$($Control.Current.Name)"
 }
 
+function Get-UiOwnerWindow($Element) {
+    $cursor = $Element
+    while ($null -ne $cursor) {
+        try {
+            if ($cursor.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window) {
+                return $cursor
+            }
+            $cursor = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($cursor)
+        } catch {
+            return $null
+        }
+    }
+    return $null
+}
+
+function Test-UiElementVisible($Element) {
+    if ($null -eq $Element) { return $false }
+    try {
+        if ($Element.Current.IsOffscreen) { return $false }
+        $ownerWindow = Get-UiOwnerWindow $Element
+        if ($null -eq $ownerWindow) { return $false }
+        $handle = [IntPtr]$ownerWindow.Current.NativeWindowHandle
+        if ($handle -eq [IntPtr]::Zero) { return $false }
+        return [Win32Click]::IsWindowVisible($handle)
+    } catch {
+        return $false
+    }
+}
+
 function Wait-ControlGone($Process, [string]$Name, $ControlType = $null, [int]$TimeoutSeconds = 12) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
@@ -415,7 +445,7 @@ function Wait-ControlGone($Process, [string]$Name, $ControlType = $null, [int]$T
                         [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType))
             }
             $el = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($null -eq $el -or $el.Current.IsOffscreen) { return }
+            if ($null -eq $el -or -not (Test-UiElementVisible $el)) { return }
         }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)

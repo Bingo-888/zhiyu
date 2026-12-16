@@ -631,7 +631,7 @@ try:
     tap_bounds(find('ProjectA-v2')['bounds'])
     find('从第一步开始搭建学习路径')
     tap('更多')
-    find('进入测验')
+    find_with_scroll('进入测验')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     find('从第一步开始搭建学习路径')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')

@@ -11,7 +11,7 @@ const windows = readFileSync(
   'utf8',
 );
 
-test('Android 冒烟按 dp 密度换算并稳定重试空名称提交', () => {
+test('Android 冒烟按 dp 密度换算、稳定提交并滚动定位更多页入口', () => {
   assert.match(android, /def dpi_to_scale\(density_dpi\):/);
   assert.match(android, /def px_to_dp\(pixels, density_scale\):/);
   assert.match(android, /width_dp = px_to_dp\(width, dpi_to_scale\(density\)\)/);
@@ -22,9 +22,11 @@ test('Android 冒烟按 dp 密度换算并稳定重试空名称提交', () => {
     android.indexOf('def write_pdf('),
   );
   assert.match(tapExpect, /tap_stable\(label\)/);
+  assert.match(android, /find_with_scroll\('进入测验'\)/);
+  assert.doesNotMatch(android, /\n\s*find\('进入测验'\)/);
 });
 
-test('Windows 冒烟序列化 UIA 边界时安全处理 Infinity/NaN', () => {
+test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断控件消失', () => {
   assert.match(windows, /function Format-UiCoordinate/);
   assert.match(windows, /\[double\]::IsPositiveInfinity/);
   assert.match(windows, /function Test-UiRectFinite/);
@@ -35,4 +37,22 @@ test('Windows 冒烟序列化 UIA 边界时安全处理 Infinity/NaN', () => {
   assert.match(tree, /\(Format-UiRect \$rect\)/);
   assert.doesNotMatch(tree, /\[int\]\$rect/);
   assert.doesNotMatch(tree, /\{3\},\{4\},\{5\},\{6\}/);
+  assert.match(windows, /public static extern bool IsWindowVisible\(IntPtr hWnd\)/);
+  assert.match(windows, /function Get-UiOwnerWindow/);
+  assert.match(windows, /RawViewWalker\.GetParent/);
+  assert.match(windows, /function Test-UiElementVisible/);
+  assert.match(windows, /\[Win32Click\]::IsWindowVisible\(\$handle\)/);
+  const gone = windows.slice(
+    windows.indexOf('function Wait-ControlGone'),
+    windows.indexOf('function Restart-SmokeApp'),
+  );
+  assert.match(gone, /Test-UiElementVisible \$el/);
+  assert.doesNotMatch(gone, /\$el\.Current\.IsOffscreen/);
+  const escapeFlow = windows.slice(
+    windows.indexOf("Send-AppKeys $app '{ESC}'"),
+    windows.indexOf("Set-ProjectName $app '代数'"),
+  );
+  assert.match(escapeFlow, /Wait-ControlGone \$app '项目名称'/);
+  assert.match(escapeFlow, /Assert-Check 'windows-escape-closes-dialog'/);
+  assert.match(escapeFlow, /Wait-Control \$app '新建项目'/);
 });
