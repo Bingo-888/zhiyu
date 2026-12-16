@@ -7,6 +7,7 @@ import {
   Text,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
 } from 'react-native';
 import {
   defaultAppearance,
@@ -47,6 +48,11 @@ import { NativeBrand, NativeNavigation } from './navigation';
 import { nativeDesign, nativeStyles as styles, palettes } from './theme';
 import type { NativeReaderAppearance } from './reader-bridge';
 import { AppButton, Toast, useToast } from './ui';
+import {
+  nextMeasuredViewport,
+  resolveAppViewport,
+  type ViewportSize,
+} from './viewport';
 
 const defaults = defaultAppearance(Platform.OS === 'android' ? 'md3' : 'winui');
 const pages = ['项目', '设置'] as const;
@@ -100,9 +106,12 @@ export function App() {
   }, []);
 
   const systemTheme = useSystemTheme();
-  const { width, height } = useWindowDimensions();
-  const wide = width >= 600;
+  const windowViewport = useWindowDimensions();
   const platform: NavigationPlatform = Platform.OS === 'android' ? 'android' : Platform.OS === 'windows' ? 'windows' : 'web';
+  const [measuredViewport, setMeasuredViewport] = useState<ViewportSize | null>(null);
+  const viewport = resolveAppViewport(platform, windowViewport, measuredViewport);
+  const { width, height } = viewport;
+  const wide = width >= 600;
   const navLayout = navigationLayout(platform, width);
   const resolved = resolveAppearance(appearance, { colorScheme: systemTheme, reducedMotion: systemReduced });
   const style = resolved.style;
@@ -118,6 +127,16 @@ export function App() {
     () => ({ style, theme, reducedMotion }),
     [style, theme, reducedMotion],
   );
+  const handleRootLayout = useCallback((event: LayoutChangeEvent) => {
+    if (Platform.OS !== 'windows') return;
+    const { width: measuredWidth, height: measuredHeight } = event.nativeEvent.layout;
+    setMeasuredViewport((current) =>
+      nextMeasuredViewport(current, {
+        width: measuredWidth,
+        height: measuredHeight,
+      }),
+    );
+  }, []);
 
   useEffect(() => {
     try {
@@ -446,7 +465,10 @@ export function App() {
   const isBottom = navLayout.skeleton === 'bottom';
 
   return (
-    <View style={[styles.fill, { backgroundColor: colors.canvas }]}>
+    <View
+      style={[styles.fill, { backgroundColor: colors.canvas }]}
+      onLayout={handleRootLayout}
+    >
       {Platform.OS === 'android' && <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.canvas} />}
       <Insets>
         <View style={[styles.fill, { flexDirection: 'column' }]}>
