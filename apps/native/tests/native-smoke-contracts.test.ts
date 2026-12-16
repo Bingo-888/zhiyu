@@ -11,7 +11,7 @@ const windows = readFileSync(
   'utf8',
 );
 
-test('Android 冒烟按 dp 密度换算、稳定提交并滚动定位更多页入口', () => {
+test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长页面', () => {
   assert.match(android, /def dpi_to_scale\(density_dpi\):/);
   assert.match(android, /def px_to_dp\(pixels, density_scale\):/);
   assert.match(android, /width_dp = px_to_dp\(width, dpi_to_scale\(density\)\)/);
@@ -24,6 +24,16 @@ test('Android 冒烟按 dp 密度换算、稳定提交并滚动定位更多页�
   assert.match(tapExpect, /tap_stable\(label\)/);
   assert.match(android, /find_with_scroll\('进入测验'\)/);
   assert.doesNotMatch(android, /\n\s*find\('进入测验'\)/);
+  assert.match(android, /def scroll_screen\(direction, xml=None\):/);
+  assert.match(android, /def scroll_to_top\(max_swipes=20\):/);
+  assert.doesNotMatch(android, /\n\s*find\('界面风格'\)/);
+  const appearance = android.slice(
+    android.indexOf('def choose_appearance('),
+    android.indexOf('original_size ='),
+  );
+  assert.match(appearance, /scroll_to_top\(\)/);
+  assert.match(appearance, /for option in \(theme, style, motion\):/);
+  assert.match(appearance, /find_with_scroll\(option\)/);
 });
 
 test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断控件消失', () => {
@@ -42,6 +52,14 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(windows, /RawViewWalker\.GetParent/);
   assert.match(windows, /function Test-UiElementVisible/);
   assert.match(windows, /\[Win32Click\]::IsWindowVisible\(\$handle\)/);
+  const sendKeys = windows.slice(
+    windows.indexOf('function Send-AppKeys'),
+    windows.indexOf('function Wait-ElementFocused'),
+  );
+  assert.match(sendKeys, /\$Target = \$null/);
+  assert.match(sendKeys, /Get-UiOwnerWindow \$Target/);
+  assert.match(sendKeys, /\$Target\.SetFocus\(\)/);
+  assert.match(sendKeys, /SetForegroundWindow/);
   const gone = windows.slice(
     windows.indexOf('function Wait-ControlGone'),
     windows.indexOf('function Restart-SmokeApp'),
@@ -55,4 +73,5 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(escapeFlow, /Wait-ControlGone \$app '项目名称'/);
   assert.match(escapeFlow, /Assert-Check 'windows-escape-closes-dialog'/);
   assert.match(escapeFlow, /Wait-Control \$app '新建项目'/);
+  assert.match(escapeFlow, /Send-AppKeys \$app '\{ESC\}' \$dialogInput/);
 });

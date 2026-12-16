@@ -158,6 +158,11 @@ try {
     assert.equal(await titleInput.getAttribute('aria-invalid'), 'true');
     const describedBy = await titleInput.getAttribute('aria-describedby');
     assert.ok(describedBy?.includes('project-title-error'));
+    await page.waitForFunction(
+      () => document.activeElement?.id === 'project-title',
+      null,
+      { timeout: 2000 },
+    );
     assert.equal(await titleInput.evaluate((node) => node === document.activeElement), true);
     assert.equal(await createDialog.isVisible(), true);
     await titleInput.fill('线性代数');

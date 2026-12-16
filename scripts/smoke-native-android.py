@@ -256,6 +256,65 @@ def assert_clickables_in_bounds(label):
     )
 
 
+def scrollable_bounds(xml):
+    for node in xml.iter('node'):
+        attrs = node.attrib
+        if attrs.get('package') != APP or attrs.get('scrollable') != 'true':
+            continue
+        matches = re.findall(r'\d+', attrs.get('bounds', ''))
+        if len(matches) == 4:
+            bounds = tuple(map(int, matches))
+            if bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                return bounds
+    return None
+
+
+def scroll_screen(direction, xml=None):
+    if direction not in ('up', 'down'):
+        raise ValueError(f'无效的滚动方向：{direction}')
+    current = xml if xml is not None else dump_tree()
+    bounds = scrollable_bounds(current)
+    if bounds is None:
+        return False
+    x1, y1, x2, y2 = bounds
+    x = str((x1 + x2) // 2)
+    if direction == 'down':
+        start_y = y1 + (y2 - y1) * 4 // 5
+        end_y = y1 + (y2 - y1) // 5
+    else:
+        start_y = y1 + (y2 - y1) // 5
+        end_y = y1 + (y2 - y1) * 4 // 5
+    adb('shell', 'input', 'swipe', x, str(start_y), x, str(end_y), '350')
+    time.sleep(0.4)
+    return True
+
+
+def scroll_to_top(max_swipes=20):
+    last_signature = None
+    unchanged = 0
+    for _ in range(max_swipes + 1):
+        xml = dump_tree()
+        signature = tuple(
+            (
+                node.attrib.get('text', ''),
+                node.attrib.get('content-desc', ''),
+                node.attrib.get('bounds', ''),
+            )
+            for node in xml.iter('node')
+            if node.attrib.get('package') == APP
+        )
+        if signature == last_signature:
+            unchanged += 1
+            if unchanged >= 2:
+                return
+        else:
+            unchanged = 0
+            last_signature = signature
+        if not scroll_screen('up', xml):
+            return
+    raise AssertionError('滚动后仍无法回到页面顶部')
+
+
 def find_with_scroll(label, max_swipes=20):
     seen = []
     last_seen = None
@@ -278,13 +337,8 @@ def find_with_scroll(label, max_swipes=20):
         else:
             unchanged = 0
             last_seen = seen
-        scrolling = next((n.attrib for n in xml.iter('node') if n.get('package') == APP and n.get('scrollable') == 'true'), None)
-        if not scrolling:
+        if not scroll_screen('down', xml):
             break
-        x1, y1, x2, y2 = map(int, re.findall(r'\d+', scrolling['bounds']))
-        x = str((x1 + x2) // 2)
-        adb('shell', 'input', 'swipe', x, str(y1 + (y2-y1)*4//5), x, str(y1 + (y2-y1)//5), '350')
-        time.sleep(0.4)
     raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
 
 
@@ -548,15 +602,21 @@ def start(expected='暂无项目'):
 
 
 def choose_appearance(style, theme, motion, expected_outcome):
-    for option in (style, theme, motion):
+    scroll_to_top()
+    for option in (theme, style, motion):
+        find_with_scroll(option)
         tap(option)
         find(option, checked=True)
+    scroll_to_top()
     find_contains(f'当前生效：{expected_outcome}')
 
 
 def assert_appearance_persisted(style, theme, motion, expected_outcome):
-    for option in (style, theme, motion):
+    scroll_to_top()
+    for option in (theme, style, motion):
+        find_with_scroll(option)
         find(option, checked=True)
+    scroll_to_top()
     find_contains(f'当前生效：{expected_outcome}')
 
 
@@ -650,13 +710,14 @@ try:
     # 5. 手机外观矩阵：圆润/浅色/标准、紧凑/深色/减弱，并校验重启持久化
     tap_expect('设置', '外观')
     tap('外观')
-    find('界面风格')
+    find_with_scroll('界面风格')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     wait_gone('界面风格')
-    find('本地存储')
+    find_with_scroll('本地存储')
+    scroll_to_top()
     record('settings-back-to-hub', True, '窄屏设置二级分类由系统返回键回到分类 Hub')
     tap('外观')
-    find('界面风格')
+    find_with_scroll('界面风格')
     choose_appearance('圆润', '浅色', '标准动效', '圆润 · 浅色 · 标准动效')
     remember_mode('android-phone-md3-light-standard', 720, 1600, 280, 'md3', 'light', 'standard', 1.0)
     adb('shell', 'am', 'force-stop', APP)
@@ -691,6 +752,7 @@ try:
 
     # 本地存储统计与空残留状态。
     tap_expect('设置', '外观')
+    find_with_scroll('本地存储')
     tap('本地存储')
     find_with_scroll('空间分解')
     find_with_scroll('1 个项目 · 0 个章节 · 0 个任务点')

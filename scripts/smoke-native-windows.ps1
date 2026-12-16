@@ -384,11 +384,22 @@ function Set-SystemTextScale([int]$Percent) {
         [uint32]2, [uint32]1000, [ref]$result)
 }
 
-function Send-AppKeys($Process, [string]$Keys) {
-    $window = Get-MainWindow $Process
+function Send-AppKeys($Process, [string]$Keys, $Target = $null) {
+    $window = $null
+    if ($null -ne $Target) {
+        $window = Get-UiOwnerWindow $Target
+    } else {
+        $window = Get-MainWindow $Process
+    }
+    if ($null -eq $window) { throw "无法定位按键目标窗口：$Keys" }
     $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    if ($hwnd -eq [IntPtr]::Zero) { throw "按键目标窗口没有有效句柄：$Keys" }
     [void][Win32Click]::SetForegroundWindow($hwnd)
-    $window.SetFocus()
+    if ($null -ne $Target) {
+        $Target.SetFocus()
+    } else {
+        $window.SetFocus()
+    }
     Start-Sleep -Milliseconds 150
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
 }
@@ -573,7 +584,7 @@ try {
     $null = Wait-Control $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
     $null = Save-WindowScreenshot $app 'windows-compact-rail-validation'
     Assert-Check 'windows-validation-error-keeps-dialog' $true '空项目名显示真实错误且弹窗保持打开'
-    Send-AppKeys $app '{ESC}'
+    Send-AppKeys $app '{ESC}' $dialogInput
     Wait-ControlGone $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
     Assert-Check 'windows-escape-closes-dialog' $true 'Escape 键盘路径关闭项目弹窗'
     Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
