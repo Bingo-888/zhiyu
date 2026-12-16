@@ -115,8 +115,17 @@ export type PresenceController = {
   readonly subscribe: (listener: () => void) => () => void;
   /** Opens the layer. Reopening while exiting interrupts the exit and invalidates its completion token. */
   readonly open: () => number;
-  /** Starts the exit. In reduced motion (or a zero-duration exit) it closes synchronously. */
+  /**
+   * Enters the exiting phase. In reduced motion (or a zero-duration exit) it
+   * closes synchronously; otherwise the animation owner calls `beginExit`
+   * once the animated property is actually running.
+   */
   readonly close: () => void;
+  /**
+   * Arms the completion timer from the moment an exit animation starts.
+   * Repeated calls for the same epoch are idempotent; stale epochs are ignored.
+   */
+  readonly beginExit: (epoch?: number) => boolean;
   readonly toggle: () => void;
   /** Completes an exit; a token from an interrupted exit is ignored so a new instance is never closed. */
   readonly finishExit: (epoch?: number) => boolean;
@@ -175,6 +184,17 @@ export function createPresence(options: PresenceOptions): PresenceController {
       return;
     }
     transition('exiting');
+  }
+
+  function beginExit(epoch?: number): boolean {
+    if (disposed || state.phase !== 'exiting') return false;
+    if (epoch !== undefined && epoch !== state.epoch) return false;
+    if (timerArmed) return true;
+    const duration = exitDuration();
+    if (duration <= 0) {
+      finishExit(state.epoch);
+      return true;
+    }
     const token = state.epoch;
     timerArmed = true;
     timer = scheduler.setTimeout(() => {
@@ -183,6 +203,7 @@ export function createPresence(options: PresenceOptions): PresenceController {
       // A newer open/close changed the epoch, so an old timer can never close it.
       finishExit(token);
     }, duration);
+    return true;
   }
 
   function finishExit(epoch?: number): boolean {
@@ -228,6 +249,7 @@ export function createPresence(options: PresenceOptions): PresenceController {
     },
     open,
     close,
+    beginExit,
     toggle,
     finishExit,
     setMotion,

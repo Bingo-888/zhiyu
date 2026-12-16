@@ -19,7 +19,9 @@ import {
 } from '@zhiyu/design';
 import {
   buildProjectSources,
+  sourceCoverImageError,
   sourceDeletionSummary,
+  type SourceCoverImageError,
   type ProjectRepository,
   type ProjectSourceItem,
   type Workspace,
@@ -176,17 +178,30 @@ function ReadyCover({
   appearanceStyle,
   motion,
   colors,
+  onRegenerate,
 }: {
   source: Source;
   item: ProjectSourceItem;
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
   colors: ThemeColors;
+  onRegenerate: () => Promise<void>;
 }) {
   const tokens = styleTokens[appearanceStyle];
   const [uri, setUri] = useState('');
-  const [state, setState] = useState<'loading' | 'ready' | 'load-error' | 'decode-error'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | SourceCoverImageError>('loading');
   const [attempt, setAttempt] = useState(0);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
     setState('loading');
@@ -204,13 +219,50 @@ function ReadyCover({
     };
   }, [source.id, attempt]);
 
+  async function recoverCover() {
+    if (recovering) return;
+    setRecovering(true);
+    setRecoveryError('');
+    let regenerated = false;
+    try {
+      await onRegenerate();
+      regenerated = true;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setRecoveryError(`重新生成封面失败：${cause instanceof Error && cause.message ? cause.message : '操作失败'}`);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRecovering(false);
+        if (regenerated) {
+          setState('loading');
+          setUri('');
+          setAttempt((value) => value + 1);
+        }
+      }
+    }
+  }
+
+  if (recovering) {
+    return (
+      <View style={styles.coverSlot}>
+        <CoverSkeleton
+          item={item}
+          appearanceStyle={appearanceStyle}
+          motion={motion}
+          colors={colors}
+        />
+      </View>
+    );
+  }
   if (state === 'load-error' || state === 'decode-error') {
+    const recovery = sourceCoverImageError(state);
     return (
       <CoverPlaceholder
         item={item}
-        message={state === 'load-error' ? '封面加载失败' : '封面无法显示'}
-        actionLabel={state === 'load-error' ? '重试加载' : '重试显示'}
-        onRetry={() => setAttempt((value) => value + 1)}
+        message={recoveryError || recovery.message}
+        actionLabel={recovery.actionLabel}
+        onRetry={() => void recoverCover()}
         appearanceStyle={appearanceStyle}
         motion={motion}
         colors={colors}
@@ -240,6 +292,7 @@ function ReadyCover({
         )}
         {!!uri && (
           <Image
+            key={attempt}
             source={{ uri }}
             style={[StyleSheet.absoluteFill, { opacity: state === 'ready' ? 1 : 0 }]}
             resizeMode="cover"
@@ -258,6 +311,7 @@ function SourceCover({
   item,
   retrying,
   onRetryGenerate,
+  onRegenerate,
   appearanceStyle,
   motion,
   colors,
@@ -266,6 +320,7 @@ function SourceCover({
   item: ProjectSourceItem;
   retrying: boolean;
   onRetryGenerate: () => void;
+  onRegenerate: () => Promise<void>;
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
   colors: ThemeColors;
@@ -300,6 +355,7 @@ function SourceCover({
       <ReadyCover
         source={source}
         item={item}
+        onRegenerate={onRegenerate}
         appearanceStyle={appearanceStyle}
         motion={motion}
         colors={colors}
@@ -446,13 +502,17 @@ export function NativeSourcesSection({
     if (retryingCoverId) return;
     setRetryingCoverId(source.id);
     try {
-      await generate(repo, projectId, source);
-      await refreshWorkspace();
+      await regenerateCover(source);
     } catch (cause) {
       onError(`封面重试失败：${messageOf(cause)}`);
     } finally {
       setRetryingCoverId('');
     }
+  }
+
+  async function regenerateCover(source: Source) {
+    await generate(repo, projectId, source);
+    await refreshWorkspace();
   }
 
   function openDelete(source: Source) {
@@ -600,6 +660,7 @@ export function NativeSourcesSection({
                     item={item}
                     retrying={retryingCoverId === item.id}
                     onRetryGenerate={() => void retryCover(source)}
+                    onRegenerate={() => regenerateCover(source)}
                     appearanceStyle={appearanceStyle}
                     motion={motion}
                     colors={colors}

@@ -4,9 +4,21 @@ import { connect } from '@tursodatabase/database';
 import {
   adaptTursoDatabase,
   buildProjectSources,
+  sourceCoverImageError,
   sourceDeletionSummary,
   createProjectRepository,
 } from '../dist/index.js';
+
+test('ready 封面的读取或解码失败都提供同一个重新生成恢复动作', () => {
+  assert.deepEqual(sourceCoverImageError('load-error'), {
+    message: '封面加载失败',
+    actionLabel: '重新生成封面',
+  });
+  assert.deepEqual(sourceCoverImageError('decode-error'), {
+    message: '封面无法显示',
+    actionLabel: '重新生成封面',
+  });
+});
 
 test('资料清单派生类型、元信息、学习进度、封面状态与打开动作', async () => {
   const db = adaptTursoDatabase(await connect(':memory:'));

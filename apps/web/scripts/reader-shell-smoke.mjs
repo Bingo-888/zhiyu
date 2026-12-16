@@ -298,13 +298,16 @@ try {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await settings.close();
 
-  // 2. Wide panels dock from their edges, trap focus, close on Escape and return focus.
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // 2. Wide unpinned panels are modal overlays; pinning makes them a true
+  // non-modal sidebar with an operable reading stage behind it.
+  await page.setViewportSize({ width: 900, height: 900 });
   const navPanel = await openPanel(page, '阅读导航', 'nav');
-  assert.equal(await navPanel.getAttribute('role'), 'complementary');
+  assert.equal(await navPanel.getAttribute('role'), 'dialog');
+  assert.equal(await navPanel.getAttribute('aria-modal'), 'true');
   assert.equal(await reading.getAttribute('data-panel-layout'), 'docked');
   assert.equal(await navPanel.getAttribute('data-drawer-edge'), 'left');
   assert.equal(await page.locator('.reader-stage').getAttribute('inert'), '');
+  assert.equal(await page.locator('.reader-scrim').isVisible(), true);
   await page.keyboard.press('Tab');
   assert.equal(await navPanel.evaluate((node) => node.contains(document.activeElement)), true);
   await page.keyboard.press('Shift+Tab');
@@ -324,6 +327,46 @@ try {
   await waitPanelHidden(page, 'nav');
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '阅读导航');
   assert.equal(await page.locator('.reader-stage').getAttribute('inert'), null);
+
+  await openPanel(page, '阅读导航', 'nav');
+  await navPanel.getByRole('button', { name: '固定阅读导航', exact: true }).click();
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.reader-panel[data-reader-panel="nav"]');
+    const stage = document.querySelector('.reader-stage');
+    const scrim = document.querySelector('.reader-scrim');
+    return panel?.getAttribute('role') === 'complementary'
+      && panel.getAttribute('aria-modal') === null
+      && !stage?.hasAttribute('inert')
+      && scrim?.hidden;
+  });
+  await ensureChrome(page);
+  const backgroundNext = page.getByRole('button', { name: '下一页', exact: true });
+  await backgroundNext.focus();
+  assert.equal(
+    await navPanel.evaluate((node) => node.contains(document.activeElement)),
+    false,
+    '固定侧栏不得抢回已移到正文工具栏的焦点',
+  );
+  const pageBeforeBackgroundAction = await page.locator('.reader-progress-meta output').innerText();
+  await backgroundNext.click();
+  await page.waitForFunction(
+    (before) => document.querySelector('.reader-progress-meta output')?.textContent !== before,
+    pageBeforeBackgroundAction,
+  );
+  await page.getByRole('button', { name: '上一页', exact: true }).click();
+  await navPanel.getByRole('button', { name: '取消固定阅读导航', exact: true }).click();
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.reader-panel[data-reader-panel="nav"]');
+    const stage = document.querySelector('.reader-stage');
+    const scrim = document.querySelector('.reader-scrim');
+    return panel?.getAttribute('role') === 'dialog'
+      && panel.getAttribute('aria-modal') === 'true'
+      && stage?.hasAttribute('inert')
+      && !scrim?.hidden;
+  });
+  await navPanel.getByRole('button', { name: '关闭阅读导航', exact: true }).click();
+  await waitPanelHidden(page, 'nav');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '阅读导航');
 
   const settingsPanel = await openPanel(page, '阅读设置', 'settings');
   assert.equal(await settingsPanel.getAttribute('data-drawer-edge'), 'right');
@@ -660,7 +703,7 @@ try {
     for (const theme of ['light', 'dark']) {
       for (const motion of ['standard', 'reduced']) {
         await setReaderAppearanceDirectly(style, theme, motion);
-        for (const width of [390, 1440]) {
+        for (const width of [390, 900, 1440]) {
           await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
           await ensureChrome(page);
           const panelBox = await openPanel(page, '阅读导航', 'nav');

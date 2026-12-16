@@ -1,5 +1,5 @@
 import { dueCards } from './cards.js';
-import { deckCards, isCardReviewedInApp, rowToCard, rowToDeck } from './decks.js';
+import { deckCards, deckProgress, rowToCard, rowToDeck } from './decks.js';
 import { deckOperations } from './decks-repo.js';
 import { formatRelativeTime } from './format.js';
 import { generateId } from './project.js';
@@ -533,7 +533,7 @@ function outlineTask(
     }
     const cards = deckCards(view.cards, deck.id);
     const due = dueCards(cards, new Date(nowMs)).length;
-    const reviewed = cards.filter(card => isCardReviewedInApp(card)).length;
+    const reviewed = deckProgress(deck, cards).reviewed;
     const suspended = cards.filter(card => card.suspended).length;
     const allSuspended = cards.length > 0 && cards.every(card => card.suspended);
     const status: ProjectOutlineStatus = completed

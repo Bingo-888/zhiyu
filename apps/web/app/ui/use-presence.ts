@@ -74,5 +74,19 @@ export function usePresence(role: PresenceRole, open: boolean): {
     else controller.close();
   }, [open]);
 
+  useEffect(() => {
+    if (phase !== 'exiting') return undefined;
+    const controller = controllerRef.current;
+    if (!controller) return undefined;
+    const epoch = controller.getSnapshot().epoch;
+    // The DOM has committed and the CSS exit animation is running by the
+    // time this post-paint frame fires. Start the completion fallback here,
+    // rather than when the close request was made.
+    const frame = requestAnimationFrame(() => {
+      controller.beginExit(epoch);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [phase]);
+
   return { phase, policy: presencePolicies[role] };
 }

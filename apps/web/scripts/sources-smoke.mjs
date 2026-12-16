@@ -223,8 +223,9 @@ try {
   );
   await brokenAgain.getByText('封面生成失败', { exact: true }).waitFor();
 
-  // Missing stored cover and undecodable image bytes are separate states and
-  // both retry in place without blocking the row.
+  // Missing stored cover and undecodable image bytes are separate states.
+  // Retrying regenerates new bytes instead of reopening the same broken file;
+  // a failed generation keeps the row usable and can be retried in place.
   const lectureCoverRow = rowFor('学习笔记.pdf');
   await lectureCoverRow.locator('.source-cover-ready img').waitFor({ timeout: 20000 });
   const lectureCoverId = await lectureCoverRow.getAttribute('data-source-id');
@@ -232,8 +233,16 @@ try {
   await page.reload();
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   await lectureCoverRow.getByText('封面加载失败', { exact: false }).waitFor();
-  await lectureCoverRow.getByRole('button', { name: '重试加载《学习笔记.pdf》' }).click();
-  await lectureCoverRow.getByText('封面加载失败', { exact: false }).waitFor();
+  await setHooks({
+    delayOnce: { cover: 350 },
+    failures: { cover: 1 },
+    messages: { cover: '模拟封面写入失败' },
+  });
+  await lectureCoverRow.getByRole('button', { name: '重新生成封面《学习笔记.pdf》' }).click();
+  await lectureCoverRow.locator('.source-cover-skeleton').waitFor();
+  await lectureCoverRow.getByText(/重新生成封面失败：模拟封面写入失败/).waitFor();
+  await lectureCoverRow.getByRole('button', { name: '重新生成封面《学习笔记.pdf》' }).click();
+  await lectureCoverRow.locator('.source-cover-ready img').waitFor({ timeout: 20000 });
 
   const longCoverRow = rowFor(longTitle);
   await longCoverRow.locator('.source-cover-ready img').waitFor({ timeout: 20000 });
@@ -242,8 +251,8 @@ try {
   await page.reload();
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   await longCoverRow.getByText('封面无法显示', { exact: false }).waitFor();
-  await longCoverRow.getByRole('button', { name: `重试显示《${longTitle}》` }).click();
-  await longCoverRow.getByText('封面无法显示', { exact: false }).waitFor();
+  await longCoverRow.getByRole('button', { name: `重新生成封面《${longTitle}》` }).click();
+  await longCoverRow.locator('.source-cover-ready img').waitFor({ timeout: 20000 });
 
   // Restore standard motion for the remaining interaction checks.
   await page.evaluate(

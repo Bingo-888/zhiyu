@@ -2,6 +2,7 @@ import { formatStorageBytes, parseJsonObject } from './format.js';
 import type { Workspace } from './workspace.js';
 
 export type ProjectSourceCoverState = 'pending' | 'ready' | 'failed' | 'deleting';
+export type SourceCoverImageError = 'load-error' | 'decode-error';
 
 export type ProjectSourceItem = {
   id: string;
@@ -37,6 +38,21 @@ export function sourceKindLabel(kind: string): ProjectSourceItem['kindLabel'] {
   if (kind === 'book') return '电子书';
   if (kind === 'video') return '视频';
   return '资料';
+}
+
+/**
+ * A stored ready cover can still be missing or undecodable. In that case the
+ * only recovery that can produce new bytes is regeneration, so both clients
+ * present the same action and failure copy.
+ */
+export function sourceCoverImageError(error: SourceCoverImageError): {
+  message: string;
+  actionLabel: '重新生成封面';
+} {
+  return {
+    message: error === 'load-error' ? '封面加载失败' : '封面无法显示',
+    actionLabel: '重新生成封面',
+  };
 }
 
 function coverState(value: string): ProjectSourceCoverState {

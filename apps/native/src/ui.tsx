@@ -736,6 +736,19 @@ export function useNativePresence(
     else controller.close();
   }, [open]);
 
+  useEffect(() => {
+    if (phase !== 'exiting') return undefined;
+    const controller = controllerRef.current;
+    if (!controller) return undefined;
+    const epoch = controller.getSnapshot().epoch;
+    // Component animation effects start in this commit; the next frame is
+    // when the native Animated value and this timer can advance together.
+    const frame = requestAnimationFrame(() => {
+      controller.beginExit(epoch);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [phase]);
+
   return phase;
 }
 
@@ -792,10 +805,6 @@ export function AppModal({
   const exitCurve = effective.curves.accelerate;
   const reduced = effective.reduced;
   const progress = useRef(new Animated.Value(0)).current;
-  const enterDelayRef = useRef(enterDuration);
-  enterDelayRef.current = enterDuration;
-  const exitDelayRef = useRef(exitDuration);
-  exitDelayRef.current = exitDuration;
 
   const initialFocusLatest = useRef(initialFocusRef);
   initialFocusLatest.current = initialFocusRef;
@@ -834,8 +843,7 @@ export function AppModal({
     if (phase === 'open') {
       wasOpenRef.current = true;
       const target = initialFocusLatest.current?.current;
-      const timer = setTimeout(() => {
-        if (!target) return;
+      if (target) {
         try {
           const focusable = target as { focus?: () => void };
           if (typeof focusable.focus === 'function') focusable.focus();
@@ -844,23 +852,22 @@ export function AppModal({
         } catch {
           // accessibility focus is best-effort across Android and Windows
         }
-      }, enterDelayRef.current);
-      return () => clearTimeout(timer);
+      }
+      return undefined;
     }
     if (phase === 'closed' && previous !== 'closed' && wasOpenRef.current) {
       wasOpenRef.current = false;
       const target = returnFocusLatest.current?.current;
-      const timer = setTimeout(() => {
-        if (!target) return;
+      if (target) {
         try {
           const handle = findNodeHandle(target as never);
           if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
         } catch {
           // keep the dialog usable even if the platform refuses focus changes
         }
-      }, exitDelayRef.current);
+      }
       onClosedLatest.current?.();
-      return () => clearTimeout(timer);
+      return undefined;
     }
     return undefined;
   }, [phase]);

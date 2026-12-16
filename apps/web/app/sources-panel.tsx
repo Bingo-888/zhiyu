@@ -8,7 +8,9 @@ import {
 } from 'react';
 import {
   buildProjectSources,
+  sourceCoverImageError,
   sourceDeletionSummary,
+  type SourceCoverImageError,
   type ProjectSourceItem,
   type Workspace,
 } from '@zhiyu/storage';
@@ -25,7 +27,7 @@ const ACCEPT = '.pdf,.epub,.azw,.azw3,.mobi,.mp4,.webm,.mov,.mkv,.avi,.m4v';
 type Source = Workspace['sources'][number];
 type ImportFailure = { file: File; message: string };
 type ImportProgress = { total: number; completed: number; current: string };
-type ImagePhase = 'loading' | 'ready' | 'load-error' | 'decode-error';
+type ImagePhase = 'loading' | 'ready' | SourceCoverImageError;
 
 function failureMessage(cause: unknown) {
   return cause instanceof Error && cause.message.trim()
@@ -91,13 +93,25 @@ function CoverPlaceholder({
 function ReadyCover({
   id,
   item,
+  onRegenerate,
 }: {
   id: string;
   item: ProjectSourceItem;
+  onRegenerate: () => Promise<void>;
 }) {
   const [phase, setPhase] = useState<ImagePhase>('loading');
   const [url, setUrl] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -122,23 +136,41 @@ function ReadyCover({
     };
   }, [id, attempt]);
 
-  if (phase === 'load-error') {
-    return (
-      <CoverPlaceholder
-        item={item}
-        message="封面加载失败"
-        actionLabel="重试加载"
-        onRetry={() => setAttempt((value) => value + 1)}
-      />
-    );
+  async function recoverCover() {
+    if (recovering) return;
+    setRecovering(true);
+    setRecoveryError('');
+    let regenerated = false;
+    try {
+      await onRegenerate();
+      regenerated = true;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setRecoveryError(`重新生成封面失败：${failureMessage(cause)}`);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRecovering(false);
+        if (regenerated) {
+          setPhase('loading');
+          setUrl('');
+          setAttempt((value) => value + 1);
+        }
+      }
+    }
   }
-  if (phase === 'decode-error') {
+
+  if (recovering) {
+    return <CoverSkeleton item={item} />;
+  }
+  if (phase === 'load-error' || phase === 'decode-error') {
+    const recovery = sourceCoverImageError(phase);
     return (
       <CoverPlaceholder
         item={item}
-        message="封面无法显示"
-        actionLabel="重试显示"
-        onRetry={() => setAttempt((value) => value + 1)}
+        message={recoveryError || recovery.message}
+        actionLabel={recovery.actionLabel}
+        onRetry={() => void recoverCover()}
       />
     );
   }
@@ -173,11 +205,13 @@ function SourceCover({
   source,
   item,
   onRetryGenerate,
+  onRegenerate,
   retrying,
 }: {
   source: Source;
   item: ProjectSourceItem;
   onRetryGenerate: () => void;
+  onRegenerate: () => Promise<void>;
   retrying: boolean;
 }) {
   if (retrying || item.coverState === 'pending') {
@@ -194,7 +228,13 @@ function SourceCover({
     );
   }
   if (item.coverState === 'ready') {
-    return <ReadyCover id={source.id} item={item} />;
+    return (
+      <ReadyCover
+        id={source.id}
+        item={item}
+        onRegenerate={onRegenerate}
+      />
+    );
   }
   return <CoverPlaceholder item={item} message="" />;
 }
@@ -316,19 +356,22 @@ export function SourcesPanel({
     setRetryingCoverId(source.id);
     setRefreshError('');
     try {
-      const repo = await getWebRepository();
-      await generate(repo, projectId, source);
+      await regenerateCover(source);
     } catch (cause) {
       setRefreshError(`封面重试失败：${failureMessage(cause)}`);
       setRetryingCoverId('');
       return;
     }
+    setRetryingCoverId('');
+  }
+
+  async function regenerateCover(source: Source) {
+    const repo = await getWebRepository();
+    await generate(repo, projectId, source);
     try {
       await onRefresh();
     } catch (cause) {
-      setRefreshError(`封面重试已结束，但刷新资料列表失败：${failureMessage(cause)}`);
-    } finally {
-      setRetryingCoverId('');
+      throw new Error(`封面已重新生成，但刷新资料列表失败：${failureMessage(cause)}`);
     }
   }
 
@@ -493,6 +536,7 @@ export function SourcesPanel({
                   item={item}
                   retrying={retryingCoverId === item.id}
                   onRetryGenerate={() => void retryCover(source)}
+                  onRegenerate={() => regenerateCover(source)}
                 />
                 <div className="source-copy">
                   <div className="source-title-line">

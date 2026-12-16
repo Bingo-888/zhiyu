@@ -55,6 +55,8 @@ test('presence 生命周期：closed→open→exiting→closed，不依赖 anima
   controller.close();
   assert.equal(controller.getPhase(), 'exiting');
   assert.equal(controller.isMounted(), true, '退场中仍应挂载');
+  assert.equal(clock.tasks.size, 0, '请求关闭时不得在动画启动前开始计时');
+  assert.equal(controller.beginExit(), true);
   assert.deepEqual(clock.delays(), [180], '圆润标准退出时长 180ms');
 
   // 不触发 animationend，仅由计时器完成退场。
@@ -77,6 +79,8 @@ test('退场中重开可被打断，旧退场完成不会误关新实例', () =>
   controller.open();
   controller.close();
   assert.equal(controller.getPhase(), 'exiting');
+  assert.equal(clock.tasks.size, 0);
+  assert.equal(controller.beginExit(), true);
   assert.deepEqual(clock.delays(), [140], '紧凑标准退出时长 140ms');
   const staleToken = controller.getSnapshot().epoch;
   const staleCallback = [...clock.tasks.values()][0]?.callback;
@@ -96,6 +100,7 @@ test('退场中重开可被打断，旧退场完成不会误关新实例', () =>
   assert.notEqual(currentToken, staleToken);
   assert.equal(controller.finishExit(staleToken), false, '旧令牌不能关闭新的退场');
   assert.equal(controller.getPhase(), 'exiting');
+  assert.equal(controller.beginExit(currentToken), true);
   assert.equal(controller.finishExit(currentToken), true);
   assert.equal(controller.getPhase(), 'closed');
   assert.deepEqual(states, ['open', 'exiting', 'open', 'exiting', 'closed']);
@@ -108,6 +113,9 @@ test('重复关闭不会重复排程，销毁清理计时器', () => {
   controller.open();
   controller.close();
   controller.close();
+  assert.equal(clock.tasks.size, 0);
+  assert.equal(controller.beginExit(), true);
+  assert.equal(controller.beginExit(), true);
   assert.equal(clock.tasks.size, 1);
   controller.dispose();
   assert.equal(clock.tasks.size, 0);
@@ -121,6 +129,7 @@ test('减弱的有效动效立即结束退场并清零延迟', () => {
   controller.open();
   controller.close();
   assert.equal(controller.getPhase(), 'exiting');
+  assert.equal(controller.beginExit(), true);
   controller.setMotion('reduced');
   assert.equal(controller.getPhase(), 'closed');
   assert.equal(clock.tasks.size, 0);
@@ -141,8 +150,37 @@ test('toggle 在打开与退场之间切换', () => {
   assert.equal(controller.getPhase(), 'open');
   controller.toggle();
   assert.equal(controller.getPhase(), 'exiting');
+  assert.equal(clock.tasks.size, 0, '退场阶段等待动画真正启动后再计时');
   controller.toggle();
   assert.equal(controller.getPhase(), 'open');
+  controller.dispose();
+});
+
+test('退场计时从动画实际启动时起算，过期启动通知不会影响重开后的实例', () => {
+  const clock = fakeScheduler();
+  const controller = createPresence({
+    role: 'modal',
+    style: 'md3',
+    scheduler: clock.scheduler,
+    getMotion: () => 'standard',
+  });
+  controller.open();
+  controller.close();
+  const staleEpoch = controller.getSnapshot().epoch;
+  assert.equal(clock.tasks.size, 0, 'close 只进入 exiting，不提前计时');
+  assert.equal(controller.beginExit(staleEpoch - 1), false, '旧 epoch 不得启动当前退场');
+  assert.equal(clock.tasks.size, 0);
+
+  controller.open();
+  controller.close();
+  const currentEpoch = controller.getSnapshot().epoch;
+  assert.notEqual(currentEpoch, staleEpoch);
+  assert.equal(controller.beginExit(staleEpoch), false, '重开前的动画启动通知必须失效');
+  assert.equal(clock.tasks.size, 0);
+  assert.equal(controller.beginExit(currentEpoch), true);
+  assert.deepEqual(clock.delays(), [180]);
+  clock.runNext();
+  assert.equal(controller.getPhase(), 'closed');
   controller.dispose();
 });
 

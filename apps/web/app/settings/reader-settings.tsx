@@ -34,28 +34,16 @@ import { Dialog } from '../ui/dialog';
 import { SelectField } from '../ui/field';
 import { AlertCircleIcon, CheckCircleIcon, RefreshIcon } from '../ui/icons';
 import { ErrorState, LoadingState } from '../ui/states';
+import { createReaderSettingsSaveQueue } from './reader-settings-save-queue';
 
 const initialStore = normalizeReaderStore(null);
 type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
-let detachedSaveTail: Promise<void> = Promise.resolve();
-
-function queueDetachedSave(
-  ops: ReaderPreferenceEditPatch[],
-  inFlight: Promise<void> | null,
-  takeRemaining: () => ReaderPreferenceEditPatch[],
-) {
-  if (!inFlight && ops.length === 0) return;
-  detachedSaveTail = detachedSaveTail
-    .catch(() => {})
-    .then(async () => {
-      if (inFlight) await inFlight.catch(() => {});
-      const queue = [...takeRemaining(), ...ops];
-      if (queue.length === 0) return;
-      const repo = await getWebRepository();
-      for (const op of queue) await applyReaderPrefPatch(repo, op);
-    })
-    .catch(() => {});
-}
+const readerSettingsSaveQueue = createReaderSettingsSaveQueue(async (edits) => {
+  const repo = await getWebRepository();
+  let saved: ReaderPreferencesStore | null = null;
+  for (const edit of edits) saved = await applyReaderPrefPatch(repo, edit);
+  return saved;
+});
 
 function SliderRow({
   id,
@@ -163,7 +151,6 @@ export function ReaderSettings({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingOpsRef = useRef<ReaderPreferenceEditPatch[]>([]);
   const savingRef = useRef(false);
-  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
   const saveMessageRef = useRef('已保存阅读偏好');
   const onStoreChangeRef = useRef(onStoreChange);
   onStoreChangeRef.current = onStoreChange;
@@ -175,7 +162,7 @@ export function ReaderSettings({
     setLoadError('');
     getWebRepository()
       .then(async (repo) => {
-        await detachedSaveTail.catch(() => {});
+        await readerSettingsSaveQueue.settled();
         return repo.getReaderPreferences();
       })
       .then((loaded) => {
@@ -184,6 +171,12 @@ export function ReaderSettings({
         setStoreState(loaded);
         setLoadState('ready');
         onStoreChangeRef.current?.(loaded);
+        const detached = readerSettingsSaveQueue.snapshot();
+        if (detached.error || detached.pendingCount > 0) {
+          setSaveState('error');
+          setSaveMessage('离开设置时有阅读偏好尚未保存');
+          setSaveError(detached.error || '离开设置时有阅读偏好尚未保存，请重试');
+        }
       })
       .catch((error) => {
         if (!active) return;
@@ -197,11 +190,10 @@ export function ReaderSettings({
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
-      queueDetachedSave(
-        pendingOpsRef.current.splice(0),
-        inFlightPromiseRef.current,
-        () => pendingOpsRef.current.splice(0),
-      );
+      const remaining = pendingOpsRef.current.splice(0);
+      if (remaining.length > 0) {
+        void readerSettingsSaveQueue.enqueue(remaining);
+      }
     };
   }, [loadAttempt]);
 
@@ -222,41 +214,31 @@ export function ReaderSettings({
     setSaveState('saving');
     setSaveError('');
     const batch = pendingOpsRef.current.splice(0);
-    let failed = false;
-    const promise = (async () => {
-      try {
-        const repo = await getWebRepository();
-        let saved: ReaderPreferencesStore | null = null;
-        for (const op of batch) {
-          saved = await applyReaderPrefPatch(repo, op);
-        }
-        if (!mountedRef.current) return;
-        if (pendingOpsRef.current.length === 0) {
-          if (saved) {
-            storeRef.current = saved;
-            setStoreState(saved);
-            onStoreChangeRef.current?.(saved);
-          }
-          setSaveState('saved');
-          setSaveMessage(saveMessageRef.current || '已保存阅读偏好');
-          setSaveError('');
-        }
-      } catch (error) {
-        failed = true;
-        pendingOpsRef.current = [...batch, ...pendingOpsRef.current];
-        if (!mountedRef.current) return;
+    let retryPendingLocal = false;
+    try {
+      const result = await readerSettingsSaveQueue.enqueue(batch);
+      if (!mountedRef.current) return;
+      if (!result.ok) {
         setSaveState('error');
-        setSaveError(error instanceof Error ? error.message : '保存阅读偏好失败');
-      } finally {
-        savingRef.current = false;
-        inFlightPromiseRef.current = null;
-        if (mountedRef.current && !failed && pendingOpsRef.current.length > 0) {
-          void flushQueue();
-        }
+        setSaveError(result.error);
+        return;
       }
-    })();
-    inFlightPromiseRef.current = promise;
-    await promise;
+      if (pendingOpsRef.current.length === 0) {
+        if (result.store) {
+          storeRef.current = result.store;
+          setStoreState(result.store);
+          onStoreChangeRef.current?.(result.store);
+        }
+        setSaveState('saved');
+        setSaveMessage(saveMessageRef.current || '已保存阅读偏好');
+        setSaveError('');
+      } else {
+        retryPendingLocal = true;
+      }
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current && retryPendingLocal) void flushQueue();
+    }
   }
 
   function enqueueSave(
@@ -301,10 +283,39 @@ export function ReaderSettings({
   }
 
   async function retrySave() {
-    if (pendingOpsRef.current.length === 0 || savingRef.current) return;
+    if (savingRef.current) return;
+    if (
+      pendingOpsRef.current.length === 0
+      && readerSettingsSaveQueue.snapshot().pendingCount === 0
+    ) {
+      return;
+    }
     setSaveError('');
     setSaveState('saving');
-    await flushQueue();
+    if (pendingOpsRef.current.length > 0) {
+      await flushQueue();
+      return;
+    }
+    savingRef.current = true;
+    try {
+      const result = await readerSettingsSaveQueue.retry();
+      if (!mountedRef.current) return;
+      if (!result.ok) {
+        setSaveState('error');
+        setSaveError(result.error);
+        return;
+      }
+      if (result.store) {
+        storeRef.current = result.store;
+        setStoreState(result.store);
+        onStoreChangeRef.current?.(result.store);
+      }
+      setSaveState('saved');
+      setSaveMessage(saveMessageRef.current || '已保存阅读偏好');
+      setSaveError('');
+    } finally {
+      savingRef.current = false;
+    }
   }
 
   async function restoreDefaults() {
@@ -317,7 +328,8 @@ export function ReaderSettings({
     }
     pendingOpsRef.current = [];
     try {
-      if (inFlightPromiseRef.current) await inFlightPromiseRef.current;
+      await readerSettingsSaveQueue.settled();
+      readerSettingsSaveQueue.discardPending();
       const repo = await getWebRepository();
       const saved = await applyReaderPrefPatch(repo, { scope: 'resetGlobalDefaults' });
       if (!mountedRef.current) return;

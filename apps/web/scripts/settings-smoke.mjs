@@ -380,6 +380,38 @@ async function phaseReading(browser) {
     await page.getByRole('button', { name: '重试保存', exact: true }).click();
     await page.getByText('已保存全局阅读偏好', { exact: true }).waitFor();
 
+    // A debounced edit made just before leaving must survive an unmount. If its
+    // detached save fails, reopening the category keeps the pending value and
+    // exposes a real retry action instead of silently falling back to old data.
+    const savedLineHeight = await page.getByRole('slider', { name: '默认行高', exact: true }).inputValue();
+    await page.evaluate(() => {
+      window.__failReadingSave = true;
+    });
+    await setRange(page, '默认行高', 2);
+    await openCategory(page, 'appearance');
+    await page.waitForTimeout(450);
+    await openCategory(page, 'reading');
+    await waitReadingReady(page);
+    await page.getByRole('alert').filter({ hasText: '模拟阅读保存失败' }).waitFor();
+    assert.equal(
+      await page.getByRole('slider', { name: '默认行高', exact: true }).inputValue(),
+      savedLineHeight,
+      '重新进入时显示已落盘值，同时保留失败的待写补丁',
+    );
+    await page.evaluate(() => {
+      window.__failReadingSave = false;
+    });
+    await page.getByRole('button', { name: '重试保存', exact: true }).click();
+    // A detached retry is restored in a fresh component instance, so the
+    // generic saved message is expected here; the value assertion below
+    // proves the pending global edit was actually applied.
+    await page.getByText('已保存阅读偏好', { exact: true }).waitFor();
+    assert.equal(
+      await page.getByRole('slider', { name: '默认行高', exact: true }).inputValue(),
+      '2',
+      '重试成功后应用离开前尚未落盘的修改',
+    );
+
     await page.evaluate(() => {
       window.__delayReadingSave = 180;
     });

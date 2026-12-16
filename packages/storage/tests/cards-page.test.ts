@@ -4,6 +4,7 @@ import { connect } from '@tursodatabase/database';
 import {
   adaptTursoDatabase,
   buildProjectCards,
+  buildProjectOutline,
   cardDeletionSummary,
   createProjectRepository,
   deckDeletionSummary,
@@ -104,6 +105,75 @@ test('卡片页按牌组派生真实摘要、学习进度与状态徽标，并�
     assert.equal(withoutDue.dueCount, 0);
     assert.equal(withoutDue.primaryAction, 'createCard');
     assert.equal(withoutDue.primaryLabel, '新增卡片');
+  } finally {
+    await db.close?.();
+  }
+});
+
+test('仅在 Anki 导入历史中复习过的未到期卡片不会被算作应用内进度或完成', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  try {
+    const now = 1_800_000_000_000;
+    const due = now + 86_400_000;
+    const repo = createProjectRepository(db, { now: () => now });
+    await repo.migrate();
+    const project = await repo.createProject({ title: '导入历史' });
+    const chapter = await repo.chapter(project.id, '第一章');
+    const saved = await repo.saveDeckTask(project.id, { chapter, title: '原 Anki 牌组' });
+    const schedule = {
+      due: new Date(due),
+      stability: 5,
+      difficulty: 5,
+      elapsed_days: 0,
+      scheduled_days: 1,
+      reps: 1,
+      lapses: 0,
+      learning_steps: 0,
+      state: 2,
+      last_review: new Date(now),
+    };
+    await repo.importCards(project.id, saved.deckId, [
+      {
+        front: '已有历史',
+        back: '但尚未在知屿中复习',
+        schedule,
+        reviews: [
+          {
+            rating: 3,
+            state: 2,
+            review: new Date(now),
+            due: new Date(due),
+            stability: 5,
+            difficulty: 5,
+            elapsed_days: 0,
+            last_elapsed_days: 0,
+            scheduled_days: 1,
+            learning_steps: 0,
+          },
+        ],
+      },
+    ]);
+
+    const workspace = await repo.workspace(project.id);
+    const cards = buildProjectCards(workspace, now + 1_000);
+    const deck = cards.decks.find((item) => item.id === saved.deckId);
+    assert.ok(deck);
+    assert.equal(deck.cardCount, 1);
+    assert.equal(deck.dueCount, 0, '导入的到期时间仍参与调度');
+    assert.equal(deck.reviewedCount, 0, '导入历史不计作应用内已复习');
+    assert.equal(deck.remainingCount, 1);
+    assert.equal(deck.progressPercent, 0);
+    assert.equal(deck.progressLabel, '已复习 0 / 1 张');
+    assert.equal(deck.statusLabel, '尚未复习');
+    assert.equal(deck.completed, false);
+    assert.equal(deck.cards[0]?.status, 'later');
+    assert.equal(Number(workspace.tasks.find((task) => task.id === saved.taskPointId)?.completed), 0);
+
+    const outline = buildProjectOutline(workspace, now + 1_000);
+    const task = outline.chapters[0]?.tasks.find((item) => item.id === saved.taskPointId);
+    assert.ok(task);
+    assert.equal(task.status, 'pending');
+    assert.match(task.summary, /1 张卡片.*0 张待复习.*0 张已复习/);
   } finally {
     await db.close?.();
   }

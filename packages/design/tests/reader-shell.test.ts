@@ -30,13 +30,19 @@ test('阅读面板在宽屏为侧栏，圆润窄屏为底部抽屉，紧凑窄�
   assert.equal(roundedModal.modal, true);
   assert.equal(roundedModal.safeArea, 'all');
 
-  const roundedDocked = readerPanelPresentation('md3', 900, 'left');
-  assert.equal(roundedDocked.mode, 'docked');
-  assert.equal(roundedDocked.edge, 'left');
-  assert.equal(roundedDocked.modal, false);
-  assert.equal(roundedDocked.scrim, false);
-  assert.equal(roundedDocked.role, 'complementary');
-  assert.equal(roundedDocked.safeArea, 'sides');
+  const roundedOverlay = readerPanelPresentation('md3', 900, 'left');
+  assert.equal(roundedOverlay.mode, 'docked');
+  assert.equal(roundedOverlay.edge, 'left');
+  assert.equal(roundedOverlay.modal, true, '未固定的宽屏侧栏是带遮罩的覆盖面板');
+  assert.equal(roundedOverlay.scrim, true);
+  assert.equal(roundedOverlay.role, 'dialog');
+  assert.equal(roundedOverlay.safeArea, 'sides');
+
+  const roundedPinned = readerPanelPresentation('md3', 900, 'left', true);
+  assert.equal(roundedPinned.mode, 'docked');
+  assert.equal(roundedPinned.modal, false);
+  assert.equal(roundedPinned.scrim, false);
+  assert.equal(roundedPinned.role, 'complementary');
 
   const compactDraft = readerPanelPresentation('winui', 390, 'left');
   assert.equal(compactDraft.mode, 'modal');
@@ -44,12 +50,16 @@ test('阅读面板在宽屏为侧栏，圆润窄屏为底部抽屉，紧凑窄�
   assert.equal(compactDraft.modal, true, '紧凑风格窄屏使用侧边抽屉');
   assert.equal(compactDraft.safeArea, 'all');
 
-  const compactDocked = readerPanelPresentation('winui', 900, 'right');
-  assert.equal(compactDocked.mode, 'docked');
-  assert.equal(compactDocked.role, 'complementary');
+  const compactOverlay = readerPanelPresentation('winui', 900, 'right');
+  assert.equal(compactOverlay.mode, 'docked');
+  assert.equal(compactOverlay.modal, true);
+  assert.equal(compactOverlay.role, 'dialog');
+  const compactPinned = readerPanelPresentation('winui', 900, 'right', true);
+  assert.equal(compactPinned.mode, 'docked');
+  assert.equal(compactPinned.role, 'complementary');
 });
 
-test('面板焦点策略区分模态抽屉与宽屏固定侧栏', () => {
+test('面板焦点策略与模态、遮罩和角色保持一致', () => {
   const drawer = readerPanelPresentation('md3', 390, 'left');
   assert.deepEqual(readerPanelFocusPolicy(drawer, false), {
     trapFocus: true,
@@ -57,13 +67,18 @@ test('面板焦点策略区分模态抽屉与宽屏固定侧栏', () => {
     restoreFocus: 'always',
   });
 
-  const docked = readerPanelPresentation('winui', 1440, 'right');
-  assert.deepEqual(readerPanelFocusPolicy(docked, true), {
+  const pinned = readerPanelPresentation('winui', 1440, 'right', true);
+  assert.equal(pinned.modal, false);
+  assert.deepEqual(readerPanelFocusPolicy(pinned, true), {
     trapFocus: false,
     isolateBackground: false,
     restoreFocus: 'if-contained',
   });
-  assert.deepEqual(readerPanelFocusPolicy(docked, false), {
+  const unpinned = readerPanelPresentation('winui', 1440, 'right');
+  assert.equal(unpinned.modal, true);
+  assert.equal(unpinned.scrim, true);
+  assert.equal(unpinned.role, 'dialog');
+  assert.deepEqual(readerPanelFocusPolicy(unpinned, false), {
     trapFocus: true,
     isolateBackground: true,
     restoreFocus: 'always',

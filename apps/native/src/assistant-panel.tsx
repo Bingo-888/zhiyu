@@ -549,11 +549,8 @@ export function AssistantPanel({
     if (phase === 'open') {
       wasOpenRef.current = true;
       if (role !== 'modal') return undefined;
-      const timer = setTimeout(
-        () => composerRef.current?.focus(),
-        reducedMotion ? 0 : effective.durations.enter,
-      );
-      return () => clearTimeout(timer);
+      composerRef.current?.focus();
+      return undefined;
     }
     if (phase === 'closed' && wasOpenRef.current) {
       wasOpenRef.current = false;
@@ -564,7 +561,7 @@ export function AssistantPanel({
       }
     }
     return undefined;
-  }, [effective.durations.enter, phase, reducedMotion, returnFocusRef, role]);
+  }, [phase, returnFocusRef, role]);
 
   function requestClose() {
     explicitCloseRef.current = true;

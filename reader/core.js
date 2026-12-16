@@ -555,8 +555,30 @@ function createPanel({
     },
     close() {
       if (controller.getPhase() === 'closed') return;
+      if (controller.getPhase() === 'exiting') return;
       controller.close();
       applyPhase(controller.getPhase());
+      if (controller.getPhase() !== 'exiting') return;
+      const activeController = controller;
+      const epoch = activeController.getSnapshot().epoch;
+      const arm = () => {
+        activeController.beginExit(epoch);
+      };
+      const onAnimationStart = (event) => {
+        if (!String(event.animationName || '').startsWith('reader-drawer-out-')) return;
+        element.removeEventListener('animationstart', onAnimationStart);
+        arm();
+      };
+      element.addEventListener('animationstart', onAnimationStart, { signal });
+      // Some environments suppress animation events (for example while the
+      // WebView is occluded). Two frames still arm the timer only after the
+      // exiting state has been committed and painted.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          element.removeEventListener('animationstart', onAnimationStart);
+          arm();
+        });
+      });
     },
     setPinned(value) {
       setPinned(value, false);
@@ -1304,6 +1326,7 @@ export function mount(root, file, source, opts = {}) {
       appearance.style,
       window.innerWidth,
       which === 'nav' ? 'left' : 'right',
+      panels[which].pinned,
     );
   }
 
@@ -2398,8 +2421,11 @@ export function mount(root, file, source, opts = {}) {
       return;
     }
     const active = activePanelName();
-    if (active) focusPanel(panels[active]);
-    else stage.focus({ preventScroll: true });
+    if (active && panelPolicy(active).trapFocus) {
+      focusPanel(panels[active]);
+      return;
+    }
+    if (!active) stage.focus({ preventScroll: true });
   }, { signal });
   root.addEventListener('pointerdown', (event) => {
     const active = activePanelName();

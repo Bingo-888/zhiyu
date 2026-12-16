@@ -157,6 +157,9 @@ function Assert-Checked($Control) {
 
 function Assert-HitTarget($Control) {
     $rect = $Control.Current.BoundingRectangle
+    if (-not (Test-UiRectFinite $rect)) {
+        throw "控件边界无效：$($Control.Current.Name) $(Format-UiRect $rect)"
+    }
     if ($rect.Width -lt 44 -or $rect.Height -lt 44) {
         throw "命中区不足 44x44：$($Control.Current.Name) $($rect.Width)x$($rect.Height)"
     }
@@ -179,6 +182,41 @@ function Assert-Check([string]$Name, [bool]$Condition, [string]$Detail) {
     if (-not $Condition) { throw $Detail }
 }
 
+function Format-UiCoordinate([double]$Value) {
+    if ([double]::IsNaN($Value)) { return 'NaN' }
+    if ([double]::IsPositiveInfinity($Value)) { return '∞' }
+    if ([double]::IsNegativeInfinity($Value)) { return '-∞' }
+    return ([Math]::Round($Value, 2)).ToString(
+        '0.##',
+        [Globalization.CultureInfo]::InvariantCulture
+    )
+}
+
+function Test-UiRectFinite($Rect) {
+    foreach ($value in @($Rect.Left, $Rect.Top, $Rect.Width, $Rect.Height)) {
+        $number = [double]$value
+        if ([double]::IsNaN($number) -or [double]::IsInfinity($number)) { return $false }
+    }
+    return $true
+}
+
+function Format-UiRect($Rect) {
+    return '{0},{1},{2},{3}' -f (
+        (Format-UiCoordinate ([double]$Rect.Left)),
+        (Format-UiCoordinate ([double]$Rect.Top)),
+        (Format-UiCoordinate ([double]$Rect.Width)),
+        (Format-UiCoordinate ([double]$Rect.Height))
+    )
+}
+
+function ConvertTo-SmokeMetric([double]$Value) {
+    if ([double]::IsNaN($Value) -or [double]::IsInfinity($Value) -or
+        [Math]::Abs($Value) -gt [int]::MaxValue) {
+        return Format-UiCoordinate $Value
+    }
+    return [int][Math]::Round($Value)
+}
+
 function Save-WindowTree($Window, [string]$Name) {
     if ($null -eq $Window) { return }
     $controls = $Window.FindAll(
@@ -186,11 +224,11 @@ function Save-WindowTree($Window, [string]$Name) {
         [System.Windows.Automation.Condition]::TrueCondition)
     $lines = foreach ($control in $controls) {
         $rect = $control.Current.BoundingRectangle
-        "{0}`t{1}`t{2}`t{3},{4},{5},{6}`toffscreen={7}" -f (
+        "{0}`t{1}`t{2}`t{3}`toffscreen={4}" -f (
             $control.Current.ControlType.ProgrammaticName,
             $control.Current.Name,
             $control.Current.AutomationId,
-            [int]$rect.Left, [int]$rect.Top, [int]$rect.Width, [int]$rect.Height,
+            (Format-UiRect $rect),
             $control.Current.IsOffscreen
         )
     }
@@ -237,7 +275,7 @@ function Record-Mode(
     [double]$FontScale = 1.0
 ) {
     $window = Get-MainWindow $Process
-    $actualWidth = [int]$window.Current.BoundingRectangle.Width
+    $actualWidth = ConvertTo-SmokeMetric ([double]$window.Current.BoundingRectangle.Width)
     $shot = Save-WindowScreenshot $Process $Id
     $mode = [ordered]@{
         id = $Id
@@ -257,6 +295,9 @@ function Record-Mode(
 function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820) {
     $window = Get-MainWindow $Process
     $rect = $window.Current.BoundingRectangle
+    if (-not (Test-UiRectFinite $rect)) {
+        throw "无法调整窗口：当前边界无效 $(Format-UiRect $rect)"
+    }
     $hwnd = [IntPtr]$window.Current.NativeWindowHandle
     if (-not [Win32Click]::MoveWindow($hwnd, [int]$rect.Left, [int]$rect.Top, $Width, $Height, $true)) {
         throw "无法调整窗口到 ${Width}x${Height}"
@@ -265,10 +306,12 @@ function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820) {
     do {
         Start-Sleep -Milliseconds 250
         $window = Get-MainWindow $Process
-        $actual = $window.Current.BoundingRectangle.Width
-        if ([Math]::Abs($actual - $Width) -le 20) { return }
+        $currentRect = $window.Current.BoundingRectangle
+        $actual = $currentRect.Width
+        if ((Test-UiRectFinite $currentRect) -and
+            [Math]::Abs($actual - $Width) -le 20) { return }
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "窗口未调整到 ${Width}px：实际 $([int]$actual)px"
+    throw "窗口未调整到 ${Width}px：实际 $(ConvertTo-SmokeMetric ([double]$actual))px"
 }
 
 function Assert-NavigationMode($Process, [ValidateSet('compactRail', 'expandedSidebar')][string]$Expected) {
@@ -276,6 +319,9 @@ function Assert-NavigationMode($Process, [ValidateSet('compactRail', 'expandedSi
     $windowRect = $window.Current.BoundingRectangle
     $settings = Wait-Control $Process '设置' ([System.Windows.Automation.ControlType]::TabItem)
     $rect = $settings.Current.BoundingRectangle
+    if (-not (Test-UiRectFinite $windowRect) -or -not (Test-UiRectFinite $rect)) {
+        throw "无法判断导航布局：window=$(Format-UiRect $windowRect), tab=$(Format-UiRect $rect)"
+    }
     if ($Expected -eq 'compactRail') {
         $ok = $rect.Width -le 100 -and ($rect.Left - $windowRect.Left) -le 48
         Assert-Check "windows-$Expected-layout" $ok (
@@ -292,6 +338,9 @@ function Assert-NavigationMode($Process, [ValidateSet('compactRail', 'expandedSi
 function Assert-ClickablesInBounds($Process, [string]$Label) {
     $window = Get-MainWindow $Process
     $windowRect = $window.Current.BoundingRectangle
+    if (-not (Test-UiRectFinite $windowRect)) {
+        throw "无法检查可点击控件：窗口边界无效 $(Format-UiRect $windowRect)"
+    }
     $controls = $window.FindAll(
         [System.Windows.Automation.TreeScope]::Descendants,
         [System.Windows.Automation.Condition]::TrueCondition)
@@ -304,16 +353,17 @@ function Assert-ClickablesInBounds($Process, [string]$Label) {
         }
         if ($control.Current.IsOffscreen) { continue }
         $rect = $control.Current.BoundingRectangle
+        if (-not (Test-UiRectFinite $rect)) { continue }
         if ($rect.Width -le 0 -or $rect.Height -le 0) { continue }
         if ($rect.Left -lt ($windowRect.Left - 2) -or
             $rect.Right -gt ($windowRect.Right + 2) -or
             $rect.Top -lt ($windowRect.Top - 2) -or
             $rect.Bottom -gt ($windowRect.Bottom + 2)) {
-            $outside.Add("$($control.Current.Name)=$([int]$rect.Left),$([int]$rect.Top),$([int]$rect.Width)x$([int]$rect.Height)")
+            $outside.Add("$($control.Current.Name)=$(Format-UiRect $rect)")
         }
     }
     Assert-Check $Label ($outside.Count -eq 0) (
-        "超出窗口 $([int]$windowRect.Width)x$([int]$windowRect.Height) 的控件：$($outside -join '; ')"
+        "超出窗口 $(ConvertTo-SmokeMetric ([double]$windowRect.Width))x$(ConvertTo-SmokeMetric ([double]$windowRect.Height)) 的控件：$($outside -join '; ')"
     )
 }
 
@@ -481,6 +531,9 @@ try {
     $dialogInput = Wait-Control $app '项目名称' ([System.Windows.Automation.ControlType]::Edit)
     Wait-ElementFocused $dialogInput
     $dialogInputRect = $dialogInput.Current.BoundingRectangle
+    if (-not (Test-UiRectFinite $dialogWindowRect) -or -not (Test-UiRectFinite $dialogInputRect)) {
+        throw "无法判断对话框位置：window=$(Format-UiRect $dialogWindowRect), input=$(Format-UiRect $dialogInputRect)"
+    }
     if ($dialogInputRect.Top -lt ($dialogWindowRect.Top + $dialogWindowRect.Height * 0.15) -or
         $dialogInputRect.Bottom -gt ($dialogWindowRect.Bottom - $dialogWindowRect.Height * 0.15)) {
         throw "居中对话框的输入框应位于窗口中段：$($dialogInputRect.Top)-$($dialogInputRect.Bottom) / $($dialogWindowRect.Top)-$($dialogWindowRect.Bottom)"
@@ -550,7 +603,7 @@ try {
     Assert-Check 'windows-system-font-scale-applied' (
         ($scaledButtonRect.Width + $scaledButtonRect.Height) -gt ($baselineButtonRect.Width + $baselineButtonRect.Height)
     ) (
-        "按钮尺寸未随系统字号放大：baseline=$([int]$baselineButtonRect.Width)x$([int]$baselineButtonRect.Height), scaled=$([int]$scaledButtonRect.Width)x$([int]$scaledButtonRect.Height)"
+        "按钮尺寸未随系统字号放大：baseline=$(ConvertTo-SmokeMetric ([double]$baselineButtonRect.Width))x$(ConvertTo-SmokeMetric ([double]$baselineButtonRect.Height)), scaled=$(ConvertTo-SmokeMetric ([double]$scaledButtonRect.Width))x$(ConvertTo-SmokeMetric ([double]$scaledButtonRect.Height))"
     )
     Set-SystemTextScale $previousTextScale
     $app = Restart-SmokeApp $app '新建项目'

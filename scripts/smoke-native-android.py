@@ -66,8 +66,20 @@ def screenshot(name):
     return str(path)
 
 
+def dpi_to_scale(density_dpi):
+    if density_dpi <= 0:
+        raise ValueError(f'无效的屏幕密度：{density_dpi}')
+    return density_dpi / 160
+
+
+def px_to_dp(pixels, density_scale):
+    if density_scale <= 0:
+        raise ValueError(f'无效的密度倍率：{density_scale}')
+    return round(pixels / density_scale)
+
+
 def remember_mode(mode_id, width, height, density, style, theme, motion, font_scale):
-    width_dp = round(width / density)
+    width_dp = px_to_dp(width, dpi_to_scale(density))
     mode = {
         'id': mode_id,
         'width_px': width,
@@ -190,7 +202,7 @@ def assert_bottom_navigation():
     record(
         'android-phone-bottom-bar',
         True,
-        f'width_dp={round(width / density)} bottom={height} bounds={nav}',
+        f'width_dp={px_to_dp(width, density)} bottom={height} bounds={nav}',
     )
 
 
@@ -205,7 +217,7 @@ def assert_rail_navigation():
     record(
         'android-tablet-rail',
         True,
-        f'width_dp={round(width / density)} rail_bounds={nav}',
+        f'width_dp={px_to_dp(width, density)} rail_bounds={nav}',
     )
 
 
@@ -280,7 +292,7 @@ def screen_metrics():
     sizes = re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))
     width, height = map(int, sizes[-1])
     density = re.findall(r'(\d+)', adb('shell', 'wm', 'density'))
-    return width, height, int(density[-1]) / 160
+    return width, height, dpi_to_scale(int(density[-1]))
 
 
 def find_edit(label, timeout=20):
@@ -344,7 +356,7 @@ def tap_expect(label, expected, attempts=3):
     # 模拟器上点击偶尔落在布局动画完成前的旧坐标上：点后短时确认目标出现，
     # 没有出现就重新定位再点，避免一次未命中的点击让后续查找空等 40 秒。
     for _ in range(attempts):
-        tap(label)
+        tap_stable(label)
         try:
             find(expected, timeout=6)
             return
@@ -445,10 +457,16 @@ def type_into(label, text, append=False):
 
 def tap_stable(label, timeout=5):
     # 输入法弹出或界面布局调整时对话框可能位移：等连续两次 dump 的按钮 bounds 一致再点。
-    bounds = find(label, control=True, timeout=timeout)['bounds']
+    try:
+        bounds = find(label, control=True, timeout=timeout)['bounds']
+    except AssertionError:
+        bounds = find(label, timeout=timeout)['bounds']
     for _ in range(6):
         time.sleep(0.25)
-        current = find(label, control=True, timeout=2)['bounds']
+        try:
+            current = find(label, control=True, timeout=2)['bounds']
+        except AssertionError:
+            current = find(label, timeout=2)['bounds']
         if current == bounds:
             break
         bounds = current
@@ -560,7 +578,7 @@ try:
     tap_expect('新建项目', '项目名称')
     wait_focused('项目名称')
     record('dialog-initial-focus', True, '新建项目弹窗初始焦点进入项目名称输入框')
-    tap('创建')
+    tap_expect('创建', '请输入项目名称')
     find('请输入项目名称')
     find('项目名称')
     screenshot('android-phone-validation-error')

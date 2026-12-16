@@ -623,11 +623,11 @@ export function App() {
             </View>
           </ScrollView>
               </View>
-              {assistantDocked && active && repo && (
+              {page === '项目' && active && repo && (
                 <AssistantPanel
-                  key={`docked-${active.id}`}
+                  key={`assistant-${active.id}`}
                   open={assistantOpen}
-                  surface="docked"
+                  surface={assistantViewport.surface}
                   project={active}
                   repo={repo}
                   colors={colors}
@@ -660,26 +660,6 @@ export function App() {
         </View>
       </Insets>
       {activeReader}
-      {page === '项目' && active && repo && !assistantDocked && (
-        <AssistantPanel
-          key={`modal-${active.id}-${assistantViewport.surface}`}
-          open={assistantOpen}
-          surface={assistantViewport.surface}
-          project={active}
-          repo={repo}
-          colors={colors}
-          appearanceStyle={style}
-          motion={motion}
-          theme={theme}
-          windowWidth={width}
-          windowHeight={height}
-          returnFocusRef={assistantReturnRef}
-          input={assistantDrafts[active.id] ?? ''}
-          updateInput={(update) => changeAssistantInput(active.id, update)}
-          close={() => setAssistantOpen(false)}
-          onChanged={() => setRefreshToken((current) => current + 1)}
-        />
-      )}
       <Toast
         toast={toast}
         appearanceStyle={style}

@@ -158,7 +158,9 @@ export {
 export {
   buildProjectSources,
   sourceKindLabel,
+  sourceCoverImageError,
   sourceDeletionSummary,
+  type SourceCoverImageError,
   type ProjectSourceCoverState,
   type ProjectSourceDeletionSummary,
   type ProjectSourceItem,

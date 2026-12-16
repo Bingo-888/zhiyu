@@ -25,6 +25,7 @@ export function readerPanelPresentation(
   style: DesignStyle,
   viewportWidth: number,
   side: ReaderPanelSide = 'left',
+  pinned = false,
 ): ReaderPanelPresentation {
   const tokens = styleTokens[style].reader;
   const width = Math.max(0, Number.isFinite(viewportWidth) ? viewportWidth : 0);
@@ -32,9 +33,9 @@ export function readerPanelPresentation(
     return {
       mode: 'docked',
       edge: side === 'right' ? 'right' : 'left',
-      modal: false,
-      scrim: false,
-      role: 'complementary',
+      modal: !pinned,
+      scrim: !pinned,
+      role: pinned ? 'complementary' : 'dialog',
       safeArea: 'sides',
       width: tokens.panelWidth,
     };
@@ -68,25 +69,21 @@ export type ReaderPanelFocusPolicy = {
 };
 
 /**
- * Modal drawers trap focus and isolate the stage. Docked sidebars stay
- * non-modal only while explicitly pinned; an unpinned docked sidebar behaves
- * like an overlay until it is dismissed.
+ * Modal drawers and unpinned wide overlays trap focus and isolate the stage.
+ * A pinned wide sidebar is the only non-modal docked presentation.
  */
 export function readerPanelFocusPolicy(
   presentation: ReaderPanelPresentation,
-  pinned: boolean,
+  _pinned: boolean,
 ): ReaderPanelFocusPolicy {
   if (presentation.modal) {
     return { trapFocus: true, isolateBackground: true, restoreFocus: 'always' };
   }
-  if (pinned) {
-    return {
-      trapFocus: false,
-      isolateBackground: false,
-      restoreFocus: 'if-contained',
-    };
-  }
-  return { trapFocus: true, isolateBackground: true, restoreFocus: 'always' };
+  return {
+    trapFocus: false,
+    isolateBackground: false,
+    restoreFocus: 'if-contained',
+  };
 }
 
 export type ReaderPageTurnResolution = {
