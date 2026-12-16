@@ -9,6 +9,8 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class Win32Click {
+    public const int SW_MAXIMIZE = 3;
+    public const int SW_RESTORE = 9;
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
@@ -16,6 +18,8 @@ public static class Win32Click {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 '@
@@ -295,11 +299,23 @@ function Record-Mode(
 
 function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820, [int]$MinAcceptedWidth = 0) {
     $window = Get-MainWindow $Process
+    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    if ([Win32Click]::IsZoomed($hwnd)) {
+        [void][Win32Click]::ShowWindow($hwnd, [Win32Click]::SW_RESTORE)
+        $restoreDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        $restored = $false
+        do {
+            Start-Sleep -Milliseconds 150
+            $window = Get-MainWindow $Process
+            $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+            $restored = -not [Win32Click]::IsZoomed($hwnd)
+        } while (-not $restored -and [DateTime]::UtcNow -lt $restoreDeadline)
+        if (-not $restored) { throw "无法在调整窗口前恢复普通状态到 ${Width}px" }
+    }
     $rect = $window.Current.BoundingRectangle
     if (-not (Test-UiRectFinite $rect)) {
         throw "无法调整窗口：当前边界无效 $(Format-UiRect $rect)"
     }
-    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
     if (-not [Win32Click]::MoveWindow($hwnd, [int]$rect.Left, [int]$rect.Top, $Width, $Height, $true)) {
         throw "无法调整窗口到 ${Width}x${Height}"
     }
@@ -328,6 +344,37 @@ function Resize-AppWindow($Process, [int]$Width, [int]$Height = 820, [int]$MinAc
         }
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "窗口未调整到 ${Width}px：实际 $(ConvertTo-SmokeMetric ([double]$actual))px"
+}
+
+function Maximize-AppWindow($Process, [int]$MinAcceptedWidth = 1008, [int]$TimeoutSeconds = 10) {
+    $window = Get-MainWindow $Process
+    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    if ($hwnd -eq [IntPtr]::Zero) { throw '无法最大化窗口：窗口句柄无效' }
+    [void][Win32Click]::ShowWindow($hwnd, [Win32Click]::SW_MAXIMIZE)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $actual = $null
+    $stableWidth = $null
+    do {
+        Start-Sleep -Milliseconds 250
+        $window = Get-MainWindow $Process
+        $currentHwnd = [IntPtr]$window.Current.NativeWindowHandle
+        $currentRect = $window.Current.BoundingRectangle
+        $actual = $currentRect.Width
+        if ((Test-UiRectFinite $currentRect) -and [Win32Click]::IsZoomed($currentHwnd)) {
+            $rounded = [int][Math]::Round($actual)
+            if ($rounded -ge $MinAcceptedWidth) {
+                if ($null -ne $stableWidth -and [Math]::Abs($rounded - $stableWidth) -le 1) {
+                    return $rounded
+                }
+                $stableWidth = $rounded
+            } else {
+                $stableWidth = $null
+            }
+        } else {
+            $stableWidth = $null
+        }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "最大化后窗口宽度不足 ${MinAcceptedWidth}px：实际 $(ConvertTo-SmokeMetric ([double]$actual))px"
 }
 
 function Assert-NavigationMode(
@@ -658,11 +705,11 @@ try {
     Assert-Check 'windows-appearance-persist-light' $true '圆润/浅色/标准动效重启后保持'
 
     Select-Appearance $app @('紧凑', '深色', '减弱动效')
-    $expandedWidth = Resize-AppWindow $app 1400 820 1008
+    $expandedWidth = Maximize-AppWindow $app 1008
     Assert-NavigationMode $app 'expandedSidebar'
     Record-Mode $app 'windows-expanded-sidebar' $expandedWidth '紧凑' '深色' '减弱动效' 1.0
     $app = Restart-SmokeApp $app '新建项目'
-    $restartedExpandedWidth = Resize-AppWindow $app 1400 820 1008
+    $restartedExpandedWidth = Maximize-AppWindow $app 1008
     Assert-NavigationMode $app 'expandedSidebar'
     Assert-Check 'windows-expanded-sidebar-width' (
         $restartedExpandedWidth -ge 1008

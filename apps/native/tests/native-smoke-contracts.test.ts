@@ -76,6 +76,10 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(windows, /RawViewWalker\.GetParent/);
   assert.match(windows, /function Test-UiElementVisible/);
   assert.match(windows, /\[Win32Click\]::IsWindowVisible\(\$handle\)/);
+  assert.match(windows, /public const int SW_MAXIMIZE = 3/);
+  assert.match(windows, /public const int SW_RESTORE = 9/);
+  assert.match(windows, /ShowWindow\(IntPtr hWnd, int nCmdShow\)/);
+  assert.match(windows, /IsZoomed\(IntPtr hWnd\)/);
   const sendKeys = windows.slice(
     windows.indexOf('function Send-AppKeys'),
     windows.indexOf('function Wait-ElementFocused'),
@@ -93,12 +97,27 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(resize, /\$rounded -ge \$MinAcceptedWidth/);
   assert.match(resize, /\$rounded -lt \(\$Width - 20\)/);
   assert.match(resize, /return \$rounded/);
-  assert.match(windows, /\$expandedWidth = Resize-AppWindow \$app 1400 820 1008/);
+  assert.match(resize, /if \(\[Win32Click\]::IsZoomed\(\$hwnd\)\)/);
+  assert.match(resize, /ShowWindow\(\$hwnd, \[Win32Click\]::SW_RESTORE\)/);
+  assert.match(resize, /无法在调整窗口前恢复普通状态/);
+  const maximize = windows.slice(
+    windows.indexOf('function Maximize-AppWindow'),
+    windows.indexOf('function Assert-NavigationMode'),
+  );
+  assert.match(maximize, /\[int\]\$MinAcceptedWidth = 1008/);
+  assert.match(maximize, /\[Win32Click\]::SW_MAXIMIZE/);
+  assert.match(maximize, /\[Win32Click\]::IsZoomed\(\$currentHwnd\)/);
+  assert.match(maximize, /\$rounded -ge \$MinAcceptedWidth/);
+  assert.match(maximize, /\$stableWidth/);
+  assert.match(maximize, /return \$rounded/);
+  assert.match(maximize, /throw "最大化后窗口宽度不足 \$\{MinAcceptedWidth\}px/);
+  assert.match(windows, /\$expandedWidth = Maximize-AppWindow \$app 1008/);
   assert.match(windows, /Record-Mode \$app 'windows-expanded-sidebar' \$expandedWidth/);
-  assert.match(windows, /\$restartedExpandedWidth = Resize-AppWindow \$app 1400 820 1008/);
+  assert.match(windows, /\$restartedExpandedWidth = Maximize-AppWindow \$app 1008/);
   assert.match(windows, /\$restartedExpandedWidth -ge 1008/);
   assert.match(windows, /\$ok = \$rect\.Width -ge 150/);
   assert.doesNotMatch(windows, /Record-Mode \$app 'windows-expanded-sidebar' 1400/);
+  assert.doesNotMatch(windows, /Resize-AppWindow \$app 1400 820/);
   assert.equal(
     [...windows.matchAll(/\$null = Resize-AppWindow \$app 800 820/g)].length,
     5,
