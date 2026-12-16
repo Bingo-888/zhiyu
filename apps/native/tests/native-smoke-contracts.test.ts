@@ -10,6 +10,14 @@ const windows = readFileSync(
   new URL('../../../scripts/smoke-native-windows.ps1', import.meta.url),
   'utf8',
 );
+const buildWorkflow = readFileSync(
+  new URL('../../../.github/workflows/build.yml', import.meta.url),
+  'utf8',
+);
+const releaseWorkflow = readFileSync(
+  new URL('../../../.github/workflows/release.yml', import.meta.url),
+  'utf8',
+);
 
 test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长页面', () => {
   assert.match(android, /def dpi_to_scale\(density_dpi\):/);
@@ -147,4 +155,21 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(escapeFlow, /Assert-Check 'windows-escape-closes-dialog'/);
   assert.match(escapeFlow, /Wait-Control \$app '新建项目'/);
   assert.match(escapeFlow, /Send-AppKeys \$app '\{ESC\}' \$dialogInput/);
+});
+
+test('Windows CI 在原生冒烟前设置可验证展开侧栏的 1920×1080 显示分辨率', () => {
+  for (const workflow of [buildWorkflow, releaseWorkflow]) {
+    const step = workflow.indexOf('name: 设置宽窗口验收显示分辨率');
+    const resolution = workflow.indexOf(
+      'Set-DisplayResolution -Width 1920 -Height 1080 -Force',
+    );
+    const smoke = workflow.indexOf('./scripts/smoke-native-windows.ps1');
+    assert.ok(step >= 0, '缺少设置显示分辨率步骤');
+    assert.ok(resolution > step, '显示分辨率步骤必须使用 Set-DisplayResolution 1920×1080');
+    assert.ok(smoke > resolution, '显示分辨率必须在 Windows 冒烟前设置');
+    assert.match(
+      workflow.slice(step, smoke),
+      /shell: pwsh[\s\S]*Set-DisplayResolution -Width 1920 -Height 1080 -Force/,
+    );
+  }
 });

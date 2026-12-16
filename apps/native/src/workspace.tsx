@@ -47,6 +47,7 @@ import { Reader } from './reader';
 import { VideoPlayer } from './video';
 import type { NativeReaderAppearance } from './reader-bridge';
 import { generate } from './materials';
+import { animationFallbackDelayMs } from './motion-fallback';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -499,7 +500,15 @@ export function Center({
       useNativeDriver: true,
     });
     animation.start();
-    return () => animation.stop();
+    const settle = setTimeout(() => {
+      contentProgress.stopAnimation();
+      contentProgress.setValue(1);
+    }, animationFallbackDelayMs(effectiveMotion.durations.state));
+    return () => {
+      clearTimeout(settle);
+      animation.stop();
+      contentProgress.setValue(1);
+    };
   }, [appearanceStyle, motion, routeKey]);
   const activeTabIndex =
     route.destination === 'home' ? 0 : route.destination === 'outline' ? 1 : 2;
@@ -878,7 +887,6 @@ export function Center({
         <Animated.View
           style={{
             gap: tokens.density.pageGap,
-            opacity: contentProgress,
             transform: [
               {
                 translateX: contentProgress.interpolate({

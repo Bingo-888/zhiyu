@@ -147,6 +147,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - name: 构建 Windows 发布包
         run: pnpm build:windows
+      - name: 设置宽窗口验收显示分辨率
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Windows 冒烟与截图留档
         shell: pwsh
         run: ./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe -ArtifactDir .artifacts/native-windows

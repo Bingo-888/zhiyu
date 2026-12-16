@@ -59,6 +59,7 @@ import type { AssistantSurface } from '@zhiyu/design';
 import { focusNativeView } from './accessibility-focus';
 import { createDirectTransport } from './ai-client';
 import { SourceExtractor } from './extract-bridge';
+import { animationFallbackDelayMs } from './motion-fallback';
 import { SheetSafeArea } from './sheet-safe-area';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 import {
@@ -140,7 +141,15 @@ function AnimatedMessage({
       useNativeDriver: true,
     });
     animation.start();
-    return () => animation.stop();
+    const settle = setTimeout(() => {
+      progress.stopAnimation();
+      progress.setValue(1);
+    }, animationFallbackDelayMs(duration, reducedMotion));
+    return () => {
+      clearTimeout(settle);
+      animation.stop();
+      progress.setValue(1);
+    };
   }, [curve, duration, fresh, progress, reducedMotion]);
   return (
     <Animated.View

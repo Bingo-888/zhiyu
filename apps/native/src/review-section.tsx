@@ -23,6 +23,7 @@ import {
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import { animationFallbackDelayMs } from './motion-fallback';
 import type { ThemeColors } from './theme';
 import { AppButton, SurfaceCard } from './ui';
 
@@ -80,6 +81,7 @@ export function NativeReviewSection({
   const incomingOpacity = useRef(new Animated.Value(1)).current;
   const outgoingOpacity = useRef(new Animated.Value(0)).current;
   const animationRef = useRef<Animated.CompositeAnimation | null>(null);
+  const swapFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effective = motionTokens(appearanceStyle, motion);
   const tokens = styleTokens[appearanceStyle];
   const row = {
@@ -89,20 +91,33 @@ export function NativeReviewSection({
     gap: space.xs,
   } as const;
 
+  function clearSwapFallback() {
+    if (swapFallbackRef.current) {
+      clearTimeout(swapFallbackRef.current);
+      swapFallbackRef.current = null;
+    }
+  }
+
+  function resetSwapVisual() {
+    incomingOpacity.setValue(1);
+    outgoingOpacity.setValue(0);
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearSwapFallback();
       animationRef.current?.stop();
     };
   }, []);
 
   useEffect(() => {
     if (!effective.reduced) return;
+    clearSwapFallback();
     animationRef.current?.stop();
     animationRef.current = null;
-    incomingOpacity.setValue(1);
-    outgoingOpacity.setValue(0);
+    resetSwapVisual();
     setSwapFrom(null);
   }, [effective.reduced, incomingOpacity, outgoingOpacity]);
 
@@ -134,12 +149,15 @@ export function NativeReviewSection({
   ]);
 
   function stopSwap() {
+    clearSwapFallback();
     animationRef.current?.stop();
     animationRef.current = null;
+    resetSwapVisual();
     if (mountedRef.current) setSwapFrom(null);
   }
 
   function moveTo(from: Card, nextCursor: number, nextAnnouncement: string) {
+    clearSwapFallback();
     animationRef.current?.stop();
     animationRef.current = null;
     setCursor(nextCursor);
@@ -149,13 +167,20 @@ export function NativeReviewSection({
     setAnnouncement(nextAnnouncement);
     if (effective.reduced || effective.durations.enter <= 0 || nextCursor >= snapshot.length) {
       setSwapFrom(null);
-      incomingOpacity.setValue(1);
-      outgoingOpacity.setValue(0);
+      resetSwapVisual();
       return;
     }
     setSwapFrom(from);
     incomingOpacity.setValue(0);
     outgoingOpacity.setValue(1);
+    swapFallbackRef.current = setTimeout(() => {
+      swapFallbackRef.current = null;
+      if (!mountedRef.current) return;
+      animationRef.current?.stop();
+      animationRef.current = null;
+      resetSwapVisual();
+      setSwapFrom(null);
+    }, animationFallbackDelayMs(effective.durations.enter));
     const animation = Animated.parallel([
       Animated.timing(incomingOpacity, {
         toValue: 1,
@@ -173,7 +198,9 @@ export function NativeReviewSection({
     animationRef.current = animation;
     animation.start(({ finished }) => {
       if (!finished || !mountedRef.current) return;
+      clearSwapFallback();
       animationRef.current = null;
+      resetSwapVisual();
       setSwapFrom(null);
     });
   }
