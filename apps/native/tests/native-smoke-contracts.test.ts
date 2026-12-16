@@ -126,9 +126,31 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(windows, /\$ok = \$rect\.Width -ge 150/);
   assert.doesNotMatch(windows, /Record-Mode \$app 'windows-expanded-sidebar' 1400/);
   assert.doesNotMatch(windows, /Resize-AppWindow \$app 1400 820/);
+  const compact = windows.slice(
+    windows.indexOf('function Set-CompactAppWindow'),
+    windows.indexOf('function Assert-ClickablesInBounds'),
+  );
+  assert.match(compact, /Resize-AppWindow \$Process 800 820/);
+  assert.match(compact, /Assert-NavigationMode \$Process 'compactRail'/);
+  assert.doesNotMatch(windows, /Resize-AppWindow \$app 800 820/);
   assert.equal(
-    [...windows.matchAll(/\$null = Resize-AppWindow \$app 800 820/g)].length,
+    [...windows.matchAll(/^\s+Set-CompactAppWindow \$app$/gm)].length,
     5,
+  );
+  const fontScale = windows.slice(
+    windows.indexOf('系统字号放大'),
+    windows.indexOf('Set-SystemTextScale $previousTextScale'),
+  );
+  const baselineMeasure = fontScale.indexOf('$baselineButtonRect');
+  const scaledMeasure = fontScale.indexOf('$scaledButtonRect');
+  assert.ok(fontScale.indexOf('Set-CompactAppWindow $app') >= 0);
+  assert.ok(
+    fontScale.indexOf('Set-CompactAppWindow $app') < baselineMeasure,
+    'baseline 测量前必须等待 compactRail',
+  );
+  assert.ok(
+    fontScale.lastIndexOf('Set-CompactAppWindow $app', scaledMeasure) > baselineMeasure,
+    'scaled 测量前必须等待 compactRail',
   );
   const navigation = windows.slice(
     windows.indexOf('function Assert-NavigationMode'),

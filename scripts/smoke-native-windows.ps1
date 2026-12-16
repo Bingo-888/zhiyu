@@ -421,6 +421,11 @@ function Assert-NavigationMode(
     Assert-Check "windows-$Expected-layout" $ok $detail
 }
 
+function Set-CompactAppWindow($Process) {
+    $null = Resize-AppWindow $Process 800 820
+    Assert-NavigationMode $Process 'compactRail'
+}
+
 function Assert-ClickablesInBounds($Process, [string]$Label) {
     $window = Get-MainWindow $Process
     $windowRect = $window.Current.BoundingRectangle
@@ -649,8 +654,7 @@ try {
     $app = Start-Process $Executable -WorkingDirectory (Split-Path $Executable) -PassThru
     Invoke-Control (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button))
     if (-not (Test-Path -LiteralPath "$root\zhiyu.db")) { throw '测试数据库未创建' }
-    $null = Resize-AppWindow $app 800 820
-    Assert-NavigationMode $app 'compactRail'
+    Set-CompactAppWindow $app
     $null = Save-WindowScreenshot $app 'windows-compact-rail-empty'
     $dialogWindow = Get-MainWindow $app
     $dialogWindowRect = $dialogWindow.Current.BoundingRectangle
@@ -698,8 +702,7 @@ try {
     Select-Appearance $app @('圆润', '浅色', '标准动效')
     Record-Mode $app 'windows-compact-rail' 800 '圆润' '浅色' '标准动效' 1.0
     $app = Restart-SmokeApp $app '新建项目'
-    $null = Resize-AppWindow $app 800 820
-    Assert-NavigationMode $app 'compactRail'
+    Set-CompactAppWindow $app
     Open-Settings $app '线性代数'
     foreach ($name in @('圆润', '浅色', '标准动效')) { Assert-Checked (Wait-Control $app $name $radio) }
     Assert-Check 'windows-appearance-persist-light' $true '圆润/浅色/标准动效重启后保持'
@@ -721,11 +724,11 @@ try {
     # 系统字号放大：记录按钮尺寸变化，并验证关键控件仍在窗口内。
     Select-Appearance $app @('圆润', '深色', '减弱动效')
     Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
-    $null = Resize-AppWindow $app 800 820
+    Set-CompactAppWindow $app
     $baselineButtonRect = (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
     Set-SystemTextScale 150
     $app = Restart-SmokeApp $app '新建项目'
-    $null = Resize-AppWindow $app 800 820
+    Set-CompactAppWindow $app
     $scaledButtonRect = (Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
     Assert-ClickablesInBounds $app 'windows-font-scale-clickables-in-bounds'
     Record-Mode $app 'windows-font-scale-150' 800 '圆润' '深色' '减弱动效' 1.5
@@ -736,7 +739,7 @@ try {
     )
     Set-SystemTextScale $previousTextScale
     $app = Restart-SmokeApp $app '新建项目'
-    $null = Resize-AppWindow $app 800 820
+    Set-CompactAppWindow $app
 
     Open-Settings $app '线性代数'
     Select-SettingsCategory $app '阅读偏好'
