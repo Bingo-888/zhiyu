@@ -41,15 +41,15 @@ test('发布说明、README、ADR 与 CI 都指向 0.6.1 验收入口', () => {
   assert.match(readme, /pnpm acceptance:web/);
   const changelog = text('docs/CHANGELOG.md');
   assert.match(changelog, /^## 0\.6\.1/m);
-  const ui = text('docs/ui.md');
+  const ui = text('docs/agents/ui.md');
   assert.match(ui, /知屿 0\.6\.1/);
   assert.match(ui, /#69/);
   assert.match(ui, /acceptance:web/);
-  const adrFiles = readdirSync(join(root, 'docs/adr')).filter((file) =>
+  const adrFiles = readdirSync(join(root, 'docs/agents/adr')).filter((file) =>
     file.startsWith('0013-'),
   );
   assert.equal(adrFiles.length, 1, '应存在一条 0013 ADR 记录最终动效与验收取舍');
-  const adr = text(join('docs/adr', adrFiles[0]));
+  const adr = text(join('docs/agents/adr', adrFiles[0]));
   assert.match(adr, /共享令牌/);
   assert.match(adr, /不新增.*动画库/);
   assert.match(adr, /0007/);
@@ -58,7 +58,7 @@ test('发布说明、README、ADR 与 CI 都指向 0.6.1 验收入口', () => {
   assert.match(text('.github/workflows/build.yml'), /zhiyu-web-acceptance/);
   assert.match(text('.github/workflows/build.yml'), /native-android/);
   assert.match(text('.github/workflows/build.yml'), /native-windows/);
-  const releaseNotes = text('docs/release-0.6.1.md');
+  const releaseNotes = text('docs/agents/release-0.6.1.md');
   assert.match(releaseNotes, /验收结论/);
   assert.match(releaseNotes, /未解决 blocker/);
 });

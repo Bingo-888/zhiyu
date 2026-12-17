@@ -6,6 +6,8 @@
 - [开源许可证](LICENSE)
 - [第三方组件](THIRD-PARTY.md)
 
+> 注：以下部分为AI生成并整合
+
 ## 0.6.1 开发与构建
 
 安装 Node.js 24 和 `package.json` 中固定的 pnpm 版本，然后在仓库根目录运行：
@@ -69,8 +71,8 @@ AI 还可以创建牌组任务点（自动生成同名牌组）并用 `card.crea
 - 应用支持 Android 8.0 及以上，运行时需使用已更新的 Android System WebView。
 - 参考：
     - [文档](./docs/)
-    - [领域词汇](./GLOSSARY.md)
-    - [架构决策](./docs/adr/)
+    - [领域词汇](./docs/agents/GLOSSARY.md)
+    - [架构决策](./docs/agents/adr/)
 
 ### 开发
 

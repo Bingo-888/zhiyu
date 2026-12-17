@@ -1,6 +1,6 @@
 # 0.6.1 跨端动效探针与验收基线（#59–#69）
 
-本文件记录 #59 先于后续界面切片完成的跨端动效能力探针、各切片已验证手段、#69 收口后的完整验收基线、允许的降级与复验方式。共享层依据见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md) 与 [ADR 0013](./adr/0013-visual-motion-acceptance-baseline.md)，当前界面 as-built 见 [docs/ui.md](./ui.md)，最终结论见 [docs/release-0.6.1.md](./release-0.6.1.md)。
+本文件记录 #59 先于后续界面切片完成的跨端动效能力探针、各切片已验证手段、#69 收口后的完整验收基线、允许的降级与复验方式。共享层依据见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md) 与 [ADR 0013](./adr/0013-visual-motion-acceptance-baseline.md)，当前界面 as-built 见 [docs/agents/ui.md](./ui.md)，最终结论见 [docs/agents/release-0.6.1.md](./release-0.6.1.md)。
 
 ## 探针范围
 
