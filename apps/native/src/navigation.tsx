@@ -1,7 +1,5 @@
-import { Image, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import brandIcon from '../assets/icons/brand.png';
-import projectsIcon from '../assets/icons/projects.png';
-import settingsIcon from '../assets/icons/settings.png';
 import {
   layout,
   navigationLayout,
@@ -14,13 +12,15 @@ import {
   type NavigationPlatform,
 } from '@zhiyu/design';
 import { FeedbackPressable } from './feedback';
+import { NavigationGlyph, type NavigationGlyphKind } from './navigation-glyph';
+import { navigationGlyphColor } from './navigation-presentation';
 import type { ThemeColors } from './theme';
 
 export type NativePage = '项目' | '设置';
 
-const items: ReadonlyArray<{ page: NativePage; label: string; icon: ImageSourcePropType }> = [
-  { page: '项目', label: '项目', icon: projectsIcon },
-  { page: '设置', label: '设置', icon: settingsIcon },
+const items: ReadonlyArray<{ page: NativePage; label: string; glyph: NavigationGlyphKind }> = [
+  { page: '项目', label: '项目', glyph: 'projects' },
+  { page: '设置', label: '设置', glyph: 'settings' },
 ];
 
 type BrandProps = {
@@ -132,9 +132,10 @@ export function NativeNavigation({ page, onNavigate, appearanceStyle, motion, co
         },
       ]}
     >
-      {items.map(({ page: target, label, icon }) => {
+      {items.map(({ page: target, label, glyph }) => {
         const current = target === page;
         const selectedBackground = rounded && current ? colors.accentSoft : colors.nav;
+        const glyphSize = isCompactRail ? layout.navigation.compactIconSize : layout.navigation.iconSize;
         return (
           <FeedbackPressable
             key={target}
@@ -180,10 +181,10 @@ export function NativeNavigation({ page, onNavigate, appearanceStyle, motion, co
                 ]}
               />
             )}
-            <Image
-              source={icon}
-              style={{ width: isCompactRail ? layout.navigation.compactIconSize : layout.navigation.iconSize, height: isCompactRail ? layout.navigation.compactIconSize : layout.navigation.iconSize }}
-              tintColor={current ? colors.accent : colors.ink}
+            <NavigationGlyph
+              kind={glyph}
+              color={navigationGlyphColor(colors, current)}
+              size={glyphSize}
             />
             {showLabel && (
               <Text

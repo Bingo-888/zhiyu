@@ -55,7 +55,7 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.match(appearance, /scroll_to_top\(\)/);
   assert.match(appearance, /for option in \(theme, style, motion\):/);
   assert.match(appearance, /find_with_scroll\(option\)/);
-  assert.doesNotMatch(android, /\n\s*tap\('外观'\)/);
+  assert.doesNotMatch(appearance, /\n\s*tap\('外观'\)/);
   assert.equal(
     [...android.matchAll(/^\s+open_appearance_panel\(\)$/gm)].length,
     7,
@@ -66,6 +66,12 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
     [...android.matchAll(/tap_expect\('更多', MORE_PAGE_DESCRIPTION\)/g)].length,
     2,
   );
+  assert.match(android, /'settings_wide': \[\]/);
+  assert.match(android, /def capture_settings_wide\(/);
+  assert.match(android, /configure_display\(1600, 1200, 240\)/);
+  assert.match(android, /assert_selected_settings_category\('模型接口'\)/);
+  assert.match(android, /android-settings-wide-\{style_key\}-\{theme_key\}-models/);
+  assert.match(android, /android-settings-wide-\{style_key\}-light-font150-appearance/);
 });
 
 test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断控件消失', () => {
@@ -135,8 +141,13 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.doesNotMatch(windows, /Resize-AppWindow \$app 800 820/);
   assert.equal(
     [...windows.matchAll(/^\s+Set-CompactAppWindow \$app$/gm)].length,
-    5,
+    6,
   );
+  assert.match(windows, /function Capture-SettingsCategorySurface\(/);
+  assert.match(windows, /\$prefix = "windows-settings-wide-\$StyleKey-\$ThemeKey\$Suffix"/);
+  assert.match(windows, /Capture-SettingsCategorySurface \$app \$combo\.StyleKey \$combo\.ThemeKey/);
+  assert.match(windows, /Capture-SettingsCategorySurface \$app 'md3' 'light' '-font150'/);
+  assert.match(windows, /Capture-SettingsCategorySurface \$app 'winui' 'light' '-font150'/);
   const fontScale = windows.slice(
     windows.indexOf('系统字号放大'),
     windows.indexOf('Set-SystemTextScale $previousTextScale'),

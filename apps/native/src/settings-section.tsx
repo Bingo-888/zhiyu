@@ -44,6 +44,7 @@ import { AppearancePanel } from './settings-appearance';
 import { AboutSettingsPanel } from './settings-about';
 import { ReadingSettingsPanel } from './settings-reading';
 import { StorageSettingsPanel } from './settings-storage';
+import { settingsCategoryPresentation } from './settings-presentation';
 import { settingsTransitionPlan } from './settings-transition';
 import { nativeStyles as styles, type ThemeColors } from './theme';
 import { AppButton } from './ui';
@@ -112,6 +113,7 @@ export function SettingsSection({
   const appearanceStyle: DesignStyle = appearance.style;
   const motion: DesignMotion = effectiveMotion;
   const tokens = styleTokens[appearanceStyle];
+  const categoryPresentation = settingsCategoryPresentation(appearanceStyle);
   const view = resolveSettingsView(windowWidth, category);
   const activeCategory = view.activeCategory || DEFAULT_SETTINGS_CATEGORY;
   const activeMeta = SETTINGS_CATEGORIES.find((item) => item.id === activeCategory) ?? SETTINGS_CATEGORIES[0];
@@ -329,24 +331,14 @@ export function SettingsSection({
                   {
                     borderColor: active ? colors.accent : colors.line,
                     backgroundColor: active ? colors.selected : colors.surface,
-                    borderRadius: tokens.radii.navItem,
+                    borderRadius: categoryPresentation.radius,
+                    paddingHorizontal: categoryPresentation.paddingHorizontal,
+                    paddingVertical: categoryPresentation.paddingVertical,
                     minHeight: tokens.density.minTarget,
                   },
                 ]}
-                contentStyle={localStyles.navItemContent}
+                contentStyle={[localStyles.navItemContent, { gap: categoryPresentation.gap }]}
               >
-                {active && appearanceStyle === 'winui' && (
-                  <View
-                    style={[
-                      localStyles.navBar,
-                      {
-                        width: tokens.selection.barWidth,
-                        backgroundColor: colors.accent,
-                        borderRadius: tokens.radii.pill,
-                      },
-                    ]}
-                  />
-                )}
                 <Text style={[styles.controlText, active ? { color: colors.accent, fontWeight: '700' } : ink]}>
                   {item.title}
                 </Text>
@@ -453,15 +445,10 @@ const localStyles = StyleSheet.create({
   masterDetail: { flex: 1, minWidth: 0, gap: space.md },
   detailHead: { gap: space.xxs },
   navItem: {
-    position: 'relative',
     borderWidth: 1,
-    paddingHorizontal: space.xs,
-    paddingVertical: space.xs,
-    gap: space.xxs / 2,
     overflow: 'hidden',
   },
-  navItemContent: { alignItems: 'flex-start', gap: space.xxs / 2 },
-  navBar: { position: 'absolute', left: 0, top: space.xs, bottom: space.xs },
+  navItemContent: { alignItems: 'flex-start' },
   hubItem: {
     flexDirection: 'row',
     alignItems: 'center',

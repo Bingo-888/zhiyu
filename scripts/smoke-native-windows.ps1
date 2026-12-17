@@ -614,6 +614,23 @@ function Select-Appearance($Process, [string[]]$Options) {
     }
 }
 
+function Capture-SettingsCategorySurface(
+    $Process,
+    [string]$StyleKey,
+    [string]$ThemeKey,
+    [string]$Suffix = ''
+) {
+    $prefix = "windows-settings-wide-$StyleKey-$ThemeKey$Suffix"
+    $null = Wait-Control $Process '当前生效结果'
+    $null = Save-WindowScreenshot $Process "$prefix-appearance"
+    Select-SettingsCategory $Process '模型接口'
+    $null = Wait-ControlLike $Process '尚未配置模型接口*'
+    $null = Save-WindowScreenshot $Process "$prefix-models"
+    Select-SettingsCategory $Process '外观'
+    $null = Wait-Control $Process '当前生效结果'
+    Assert-Check "settings-wide-$StyleKey-$ThemeKey$Suffix" $true '已记录外观与模型接口的选中分类宽布局截图'
+}
+
 function Set-ProjectName($Process, $Title, $Action) {
     $inputControl = Wait-Control $Process '项目名称' ([System.Windows.Automation.ControlType]::Edit)
     $inputControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Title)
@@ -754,6 +771,33 @@ try {
     ) (
         "按钮尺寸未随系统字号放大：baseline=$(ConvertTo-SmokeMetric ([double]$baselineButtonRect.Width))x$(ConvertTo-SmokeMetric ([double]$baselineButtonRect.Height)), scaled=$(ConvertTo-SmokeMetric ([double]$scaledButtonRect.Width))x$(ConvertTo-SmokeMetric ([double]$scaledButtonRect.Height))"
     )
+    Set-SystemTextScale $previousTextScale
+    $app = Restart-SmokeApp $app '新建项目'
+    Set-CompactAppWindow $app
+
+    # 宽布局截图：展开侧栏 + 设置 master-detail，覆盖两风格、两主题和选中非首项。
+    Write-Host '[smoke] capturing wide settings categories'
+    $null = Maximize-AppWindow $app 1008
+    Open-Settings $app '线性代数'
+    foreach ($combo in @(
+        @{ Style = '圆润'; StyleKey = 'md3'; Theme = '浅色'; ThemeKey = 'light' },
+        @{ Style = '圆润'; StyleKey = 'md3'; Theme = '深色'; ThemeKey = 'dark' },
+        @{ Style = '紧凑'; StyleKey = 'winui'; Theme = '浅色'; ThemeKey = 'light' },
+        @{ Style = '紧凑'; StyleKey = 'winui'; Theme = '深色'; ThemeKey = 'dark' }
+    )) {
+        Select-Appearance $app @($combo.Style, $combo.Theme, '标准动效')
+        Capture-SettingsCategorySurface $app $combo.StyleKey $combo.ThemeKey
+    }
+
+    # 150% 系统字号下分类标题与摘要仍完整留在描边内。
+    Select-Appearance $app @('圆润', '浅色', '标准动效')
+    Set-SystemTextScale 150
+    $app = Restart-SmokeApp $app '新建项目'
+    $null = Maximize-AppWindow $app 1008
+    Open-Settings $app '线性代数'
+    Capture-SettingsCategorySurface $app 'md3' 'light' '-font150'
+    Select-Appearance $app @('紧凑', '浅色', '标准动效')
+    Capture-SettingsCategorySurface $app 'winui' 'light' '-font150'
     Set-SystemTextScale $previousTextScale
     $app = Restart-SmokeApp $app '新建项目'
     Set-CompactAppWindow $app

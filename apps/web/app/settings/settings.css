@@ -53,19 +53,12 @@
   left: 0;
   z-index: 0;
   border: 1px solid var(--color-accent);
-  border-radius: var(--radius-nav-item);
+  border-radius: var(--radius-control);
   background: var(--color-accent-soft);
   pointer-events: none;
   transition:
     transform var(--motion-duration-spatial) var(--motion-ease-emphasized),
     height var(--motion-duration-spatial) var(--motion-ease-emphasized);
-}
-
-:root[data-style='winui'] .settings-nav-marker {
-  border: 0;
-  border-left: var(--selection-indicator-width) solid var(--color-accent);
-  border-radius: var(--radius-none);
-  background: var(--color-hover);
 }
 
 .settings-nav-item {
@@ -77,9 +70,9 @@
   width: 100%;
   min-width: 0;
   min-height: var(--min-target);
-  padding: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   border: 1px solid transparent;
-  border-radius: var(--radius-nav-item);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-ink);
   text-align: left;
@@ -124,7 +117,7 @@
 
 .settings-category-copy {
   display: grid;
-  gap: 2px;
+  gap: var(--space-xxs);
   min-width: 0;
   overflow-wrap: anywhere;
 }
