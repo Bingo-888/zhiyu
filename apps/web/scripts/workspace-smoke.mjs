@@ -344,6 +344,7 @@ try {
         );
         await page.reload();
         await heading('改名后的工作区').waitFor();
+        await page.locator('.project-home').waitFor();
         const root = await page.locator('html').evaluate((node) => ({
           style: node.dataset.style,
           theme: node.dataset.theme,

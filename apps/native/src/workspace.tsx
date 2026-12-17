@@ -845,6 +845,7 @@ export function Center({
               accessibilityRole="button"
               accessibilityLabel={label}
               accessibilityState={{ selected }}
+              onAccessibilityTap={() => navigateTo(destination as NativeWorkspaceDestination)}
               onPress={() => navigateTo(destination as NativeWorkspaceDestination)}
               style={{
                 flex: 1,
