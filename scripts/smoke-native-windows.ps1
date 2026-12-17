@@ -150,7 +150,24 @@ function Wait-Descendant($RootElement, $Condition, [int]$TimeoutSeconds = 30) {
 }
 
 function Invoke-Control($Control) {
-    $Control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    try {
+        $Control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    } catch {
+        try {
+            $current = $Control.Current
+            $patterns = ($Control.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
+            Write-Host "[smoke-invoke] control='$($current.Name)' type=$($current.ControlType.ProgrammaticName) class='$($current.ClassName)' framework='$($current.FrameworkId)' offscreen=$($current.IsOffscreen) enabled=$($current.IsEnabled) patterns=[$patterns]"
+        } catch {}
+        throw
+    }
+}
+
+function Expand-Control($Control) {
+    $Control.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+}
+
+function Toggle-Control($Control) {
+    $Control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 }
 
 function Assert-Checked($Control) {
@@ -851,7 +868,9 @@ try {
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '阅读导航')
     )) 15
     Assert-HitTarget $navBtn
-    Invoke-Control $navBtn
+    # WebView2 按 ARIA 语义把 aria-expanded/aria-pressed 按钮暴露为
+    # ExpandCollapse/Toggle 模式；它们不提供 Invoke，应走对应的无障碍动作。
+    Expand-Control $navBtn
     $closeNav = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '关闭阅读导航')
@@ -863,12 +882,12 @@ try {
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '全屏')
     )) 15
     Assert-HitTarget $fullscreenBtn
-    Invoke-Control $fullscreenBtn
+    Toggle-Control $fullscreenBtn
     $exitFullscreen = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '退出全屏')
     )) 15
-    Invoke-Control $exitFullscreen
+    Toggle-Control $exitFullscreen
     $null = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '全屏')
