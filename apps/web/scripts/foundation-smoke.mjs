@@ -97,7 +97,7 @@ try {
     }));
     assert.equal(pointerStyle.animation, 'zhiyu-ripple');
     assert.ok(pointerStyle.left < 0 && pointerStyle.left + pointerStyle.size > box.width, '指针涟漪覆盖整个控件');
-    await page.waitForTimeout(650);
+    await pointerRipple.waitFor({ state: 'detached', timeout: 5000 });
     assert.equal(await pointerRipple.count(), 0, '涟漪不依赖 animationend 也能清理');
 
     await page.evaluate(() => {
@@ -157,10 +157,10 @@ try {
     await choose(page, '主题', '跟随系统');
     await choose(page, '动效', '跟随系统');
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
-    await page.waitForTimeout(80);
+    await page.locator('html[data-theme="dark"][data-motion="standard"]').waitFor({ state: 'attached', timeout: 5000 });
     assert.deepEqual([(await readRoot(page)).theme, (await readRoot(page)).motion], ['dark', 'standard']);
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.waitForTimeout(80);
+    await page.locator('html[data-theme="light"][data-motion="reduced"]').waitFor({ state: 'attached', timeout: 5000 });
     const live = await readRoot(page);
     assert.equal(live.theme, 'light');
     assert.equal(live.motion, 'reduced');

@@ -170,6 +170,9 @@ function NativeSlider({
 }) {
   const tokens = styleTokens[appearanceStyle];
   const widthRef = useRef(1);
+  // Fabric reads accessibility ranges as integers. Keep thousandths (including
+  // the off-step default 1.75) and announce the original formatted value.
+  const scale = step < 1 || !Number.isInteger(value) ? 1000 : 1;
   const percent = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
 
   function snap(raw: number): number {
@@ -210,7 +213,12 @@ function NativeSlider({
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={label}
-        accessibilityValue={{ min, max, now: value, text: display }}
+        accessibilityValue={{
+          min: Math.round(min * scale),
+          max: Math.round(max * scale),
+          now: Math.round(value * scale),
+          text: display,
+        }}
         accessibilityState={{ disabled }}
         accessibilityActions={[
           { name: 'increment', label: '增大' },
@@ -852,4 +860,3 @@ const localStyles = StyleSheet.create({
     borderWidth: 2,
   },
 });
-
