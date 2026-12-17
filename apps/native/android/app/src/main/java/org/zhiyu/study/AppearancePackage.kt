@@ -24,10 +24,8 @@ internal fun startupBackground(context: Context): Int {
     "dark" -> true
     else -> usesDarkTheme(context)
   }
-  return when (saved?.optString("style")) {
-    "winui" -> if (dark) 0xff202020.toInt() else 0xfff3f3f3.toInt()
-    else -> if (dark) 0xff101510.toInt() else 0xfff5fbf5.toInt()
-  }
+  // Mirrors @zhiyu/design colors.canvas: light #E9EFEA / dark #0B1714.
+  return if (dark) 0xff0b1714.toInt() else 0xffe9efea.toInt()
 }
 
 class AppearancePackage : BaseReactPackage() {

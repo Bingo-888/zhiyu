@@ -73,10 +73,9 @@ winrt::Windows::UI::Color startupBackground() {
   };
   const auto theme = readOption(L"theme");
   const bool dark = theme == L"dark" || (theme != L"light" && usesDarkTheme(UISettings()));
-  const bool md3 = readOption(L"style") == L"md3";
   using winrt::Windows::UI::Color;
-  if (md3) return dark ? Color{255, 0x10, 0x15, 0x10} : Color{255, 0xf5, 0xfb, 0xf5};
-  return dark ? Color{255, 0x20, 0x20, 0x20} : Color{255, 0xf3, 0xf3, 0xf3};
+  // Mirrors @zhiyu/design colors.canvas: light #E9EFEA / dark #0B1714.
+  return dark ? Color{255, 0x0b, 0x17, 0x14} : Color{255, 0xe9, 0xef, 0xea};
 }
 }
 

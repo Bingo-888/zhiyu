@@ -61,3 +61,25 @@ export function formatProjectDeletionLines(summary: ProjectDeletionSummary): str
     counts.annotations ? `标注 ${counts.annotations} 条` : '',
   ].filter(Boolean);
 }
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * 中文相对时间：一分钟内为「刚刚」，此后依次用分钟、小时、天，
+ * 超过七天回退到本地日期。非法时间戳返回空字符串，未来时间按「刚刚」处理。
+ */
+export function formatRelativeTime(timestamp: number, nowMs: number = Date.now()): string {
+  const value = Number(timestamp);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const now = Number(nowMs);
+  if (!Number.isFinite(now)) return '';
+  const elapsed = Math.max(0, now - value);
+  if (elapsed < MINUTE_MS) return '刚刚';
+  if (elapsed < HOUR_MS) return `${Math.floor(elapsed / MINUTE_MS)} 分钟前`;
+  if (elapsed < DAY_MS) return `${Math.floor(elapsed / HOUR_MS)} 小时前`;
+  if (elapsed < 8 * DAY_MS) return `${Math.floor(elapsed / DAY_MS)} 天前`;
+  const date = new Date(value);
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}

@@ -47,7 +47,7 @@ export function createReaderMessageHandler(options: {
   source: Source;
   project: string;
   repo: ProjectRepository;
-  appearance: NativeReaderAppearance;
+  appearance: NativeReaderAppearance | (() => NativeReaderAppearance);
   sendToReader: (payload: Record<string, unknown>) => void;
   onSync?: () => void;
   onPreferencesSynced?: (store: ReaderPreferencesStore) => void;
@@ -60,6 +60,7 @@ export function createReaderMessageHandler(options: {
   const { source, project, repo, appearance, sendToReader, onSync, onPreferencesSynced, onOpenSource, onAssistantExcerpt, excerptSession, onExit, onError } = options;
   let writes = Promise.resolve();
   let excerptAccepted = false;
+  const currentAppearance = () => (typeof appearance === 'function' ? appearance() : appearance);
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const task = writes.then(work);
@@ -102,11 +103,16 @@ export function createReaderMessageHandler(options: {
           repo.getReaderPreferences(),
         ]);
         sendToReader({ type: 'annotations', annotations });
-        sendToReader({ type: 'appearance', appearance });
+        sendToReader({ type: 'appearance', appearance: currentAppearance() });
         sendToReader({ type: 'preferences', ...resolveReaderStateForSource(store, source.id) });
       } catch (err) {
         onError(err instanceof Error ? err.message : '读取标注失败');
       }
+      return;
+    }
+
+    if (type === 'loadError' && typeof message.message === 'string') {
+      onError(message.message.slice(0, 240));
       return;
     }
 

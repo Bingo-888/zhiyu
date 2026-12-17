@@ -28,6 +28,7 @@ const controller = mount(document.querySelector('#reader'), file, source, {
   videoSrc: window.chrome?.webview ? 'https://sources.invalid/sources/' + source.id : undefined,
   onOpenSource: (id) => send({ type: 'openSource', id }),
   onProgress: (page, percent, location) => send({ type: 'progress', page, percent, location }),
+  onLoadError: (message) => send({ type: 'loadError', message }),
   onExit: () => send({ type: 'exit', exit: true }),
   onAssistantExcerpt: ({ text, locator }) => send({ type: 'assistantExcerpt', session, text, locator }),
   onSaveAnnotation: (input) => invokeHost('saveAnnotation', { input }),
@@ -35,6 +36,7 @@ const controller = mount(document.querySelector('#reader'), file, source, {
   onSavePreferences: (patch) => invokeHost('savePreferences', { patch }),
   onSubtitles: (cues) => invokeHost('saveSubtitles', { cues }),
 });
+window.__zhiyuHandleBack = () => controller.handleBack?.();
 
 function handleHostMessage(raw) {
   let msg = raw;

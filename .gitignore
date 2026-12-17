@@ -22,3 +22,4 @@ apps/web/public/pdf-assets/
 apps/web/public/anki-assets/
 apps/native/reader-dist/
 __pycache__/
+.artifacts/

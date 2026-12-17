@@ -24,8 +24,16 @@ import {
   normalizeReaderPreferences,
   readerStyleText,
   readerThemePalette,
-  resolveReaderPageAnimation,
 } from '../packages/storage/dist/reader-preferences.js';
+import {
+  createPresence,
+  focusReturnTarget,
+  notices,
+  readerFullscreenCapability,
+  readerPageTurnMotion,
+  readerPanelFocusPolicy,
+  readerPanelPresentation,
+} from '@zhiyu/design';
 import {
   activeCueAt,
   cuesToVtt,
@@ -58,20 +66,269 @@ function btn(text, className = '', attrs = {}) {
   return node;
 }
 
-function layoutModeFor(width) {
-  if (width >= 900) return 'docked';
-  if (width >= 700) return 'modal';
-  return 'sheet';
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+function focusableIn(node) {
+  if (!node) return [];
+  return [...node.querySelectorAll(FOCUSABLE_SELECTOR)].filter((item) => {
+    if (item.closest('[inert]') || item.disabled) return false;
+    return item.getClientRects().length > 0 || item === document.activeElement;
+  });
 }
 
-function createPanel({ name, label, side, signal, onRequestClose }) {
+function trapFocusIn(event, container) {
+  const list = focusableIn(container);
+  if (!list.length) {
+    event.preventDefault();
+    if (container && typeof container.focus === 'function') {
+      container.focus({ preventScroll: true });
+    }
+    return;
+  }
+  const first = list[0];
+  const last = list[list.length - 1];
+  const current = document.activeElement;
+  if (event.shiftKey && (current === first || !container.contains(current))) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!event.shiftKey && (current === last || !container.contains(current))) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+}
+
+function isolateReaderBackground(root) {
+  const isolated = [];
+  const ignored = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TITLE', 'BASE']);
+  const mark = (node) => {
+    if (!node || node === root || ignored.has(node.tagName) || node.hasAttribute('data-reader-isolated')) return;
+    if (node.hasAttribute('inert')) return;
+    node.setAttribute('inert', '');
+    node.setAttribute('data-reader-isolated', 'true');
+    isolated.push(node);
+  };
+  let node = root;
+  while (node && node.parentElement && node.parentElement !== document.documentElement) {
+    const parent = node.parentElement;
+    for (const sibling of parent.children) {
+      if (sibling !== node) mark(sibling);
+    }
+    node = parent;
+  }
+  return () => {
+    for (const item of isolated) {
+      if (item.getAttribute('data-reader-isolated') === 'true') {
+        item.removeAttribute('inert');
+        item.removeAttribute('data-reader-isolated');
+      }
+    }
+  };
+}
+
+function createReaderFullscreen({
+  root,
+  toggleButton,
+  exitButton,
+  signal,
+  showError,
+  enterImmersive,
+  exitImmersive,
+  onActiveChange,
+}) {
+  const requestNative = root?.requestFullscreen?.bind(root)
+    ?? root?.webkitRequestFullscreen?.bind(root)
+    ?? null;
+  const exitNativeDocument = document.exitFullscreen?.bind(document)
+    ?? document.webkitExitFullscreen?.bind(document)
+    ?? null;
+  const override = typeof window !== 'undefined' && window.__ZHIYU_READER_FULLSCREEN_ENV;
+  const environment = {
+    nativeFullscreen: typeof override?.nativeFullscreen === 'boolean'
+      ? override.nativeFullscreen
+      : Boolean(requestNative),
+    nativeImmersive: Boolean(enterImmersive) && (typeof override?.nativeImmersive === 'boolean'
+      ? override.nativeImmersive
+      : true),
+    pseudoFullscreen: typeof override?.pseudoFullscreen === 'boolean'
+      ? override.pseudoFullscreen
+      : true,
+  };
+  const capability = readerFullscreenCapability(environment);
+  let pseudo = false;
+  let immersive = false;
+  let disposed = false;
+
+  const nativeActive = () => Boolean(root) && (
+    document.fullscreenElement === root || document.webkitFullscreenElement === root
+  );
+  const active = () => pseudo || immersive || nativeActive();
+  const activeMode = () => (pseudo ? 'pseudo' : immersive ? 'immersive' : nativeActive() ? 'native' : null);
+
+  function paint() {
+    const on = active();
+    const mode = activeMode();
+    if (toggleButton) {
+      toggleButton.setAttribute('aria-pressed', String(on));
+      if (!capability.supported && !on) {
+        toggleButton.dataset.unsupported = 'true';
+        toggleButton.setAttribute('aria-disabled', 'true');
+        toggleButton.textContent = '全屏不可用';
+        toggleButton.setAttribute('aria-label', `全屏不可用：${capability.reason}`);
+        toggleButton.title = capability.reason;
+      } else {
+        delete toggleButton.dataset.unsupported;
+        toggleButton.removeAttribute('aria-disabled');
+        const label = on ? '退出全屏' : '全屏';
+        toggleButton.textContent = label;
+        toggleButton.setAttribute('aria-label', label);
+        toggleButton.title = label;
+      }
+    }
+    if (exitButton) {
+      exitButton.hidden = !on;
+      exitButton.setAttribute('aria-label', '退出全屏');
+      exitButton.textContent = '退出全屏';
+    }
+    if (root) {
+      root.classList.toggle('is-pseudo-fullscreen', pseudo);
+      root.dataset.fullscreen = mode || 'none';
+      root.dataset.fullscreenSupport = capability.supported ? capability.mode : 'unsupported';
+    }
+    try {
+      onActiveChange?.(on, mode);
+    } catch {
+      // Fullscreen resizing must never interrupt the reader.
+    }
+  }
+
+  async function toggle() {
+    if (disposed) return false;
+    if (pseudo) {
+      pseudo = false;
+      paint();
+      return false;
+    }
+    if (immersive) {
+      try {
+        await exitImmersive?.();
+      } catch {
+        // Keep UI responsive even when the native immersive call rejects.
+      }
+      immersive = false;
+      paint();
+      return false;
+    }
+    if (nativeActive()) {
+      try {
+        await exitNativeDocument?.();
+      } catch {
+        // Some embedded webviews exit fullscreen through their own window.
+      }
+      paint();
+      return false;
+    }
+    if (!capability.supported) {
+      showError?.(`无法进入全屏：${capability.reason}`);
+      return false;
+    }
+    if (requestNative && environment.nativeFullscreen) {
+      try {
+        await requestNative();
+        if (nativeActive()) {
+          paint();
+          return true;
+        }
+      } catch {
+        // Permission, gesture and embedded-webview restrictions fall back below.
+      }
+    }
+    if (enterImmersive && environment.nativeImmersive) {
+      try {
+        await enterImmersive();
+        immersive = true;
+        paint();
+        return true;
+      } catch {
+        // Continue to the explicit in-app fallback.
+      }
+    }
+    if (environment.pseudoFullscreen) {
+      pseudo = true;
+      paint();
+      return true;
+    }
+    showError?.(`无法进入全屏：${capability.reason}`);
+    return false;
+  }
+
+  async function exit() {
+    if (disposed) return;
+    if (pseudo) pseudo = false;
+    if (immersive) {
+      try {
+        await exitImmersive?.();
+      } catch {
+        // ignore exit failures while tearing down
+      }
+      immersive = false;
+    }
+    if (nativeActive()) {
+      try {
+        await exitNativeDocument?.();
+      } catch {
+        // WebView2 may exit through the host window.
+      }
+    }
+    paint();
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    pseudo = false;
+    immersive = false;
+    if (nativeActive()) exitNativeDocument?.().catch?.(() => {});
+    root?.classList.remove('is-pseudo-fullscreen');
+    if (exitButton) exitButton.hidden = true;
+  }
+
+  toggleButton?.addEventListener('click', () => { void toggle(); }, { signal });
+  exitButton?.addEventListener('click', () => { void exit(); }, { signal });
+  document.addEventListener('fullscreenchange', paint, { signal });
+  document.addEventListener('webkitfullscreenchange', paint, { signal });
+  signal.addEventListener('abort', dispose, { once: true });
+  paint();
+
+  return { toggle, exit, active, mode: activeMode, capability, dispose };
+}
+
+function createPanel({
+  name,
+  label,
+  side,
+  signal,
+  getStyle,
+  getMotion,
+  onRequestClose,
+  onPhaseChange,
+}) {
   const element = el('aside', 'reader-panel');
   element.id = `reader-${name}-panel`;
   element.dataset.readerPanel = name;
   element.dataset.side = side;
   element.hidden = true;
+  element.tabIndex = -1;
   element.setAttribute('aria-label', label);
 
+  const grip = el('span', 'reader-panel-grip');
+  grip.setAttribute('aria-hidden', 'true');
   const head = el('div', 'reader-panel-head');
   const titleNode = el('span', 'reader-panel-title', label);
   const tools = el('div', 'reader-panel-tools');
@@ -87,7 +344,7 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
   toolbarEl.hidden = true;
   const bodyEl = el('div', 'reader-panel-body');
 
-  element.append(head, tabsEl, toolbarEl, bodyEl);
+  element.append(grip, head, tabsEl, toolbarEl, bodyEl);
 
   const records = new Map();
   let order = [];
@@ -95,11 +352,56 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
   let pinned = false;
   let tabHandler = null;
   let pinHandler = null;
+  let phase = 'closed';
+  let controller = null;
+  let controllerRole = 'modal';
+  let controllerStyle = getStyle ? getStyle() : 'winui';
+
+  function applyPhase(next) {
+    phase = next;
+    if (next === 'closed') {
+      element.hidden = true;
+      element.removeAttribute('data-panel-state');
+      element.removeAttribute('aria-hidden');
+      element.removeAttribute('inert');
+      element.inert = false;
+    } else {
+      element.hidden = false;
+      element.dataset.panelState = next;
+      if (next === 'exiting') {
+        element.setAttribute('aria-hidden', 'true');
+        element.setAttribute('inert', '');
+        element.inert = true;
+      } else {
+        element.removeAttribute('aria-hidden');
+        element.removeAttribute('inert');
+        element.inert = false;
+      }
+    }
+  }
+
+  function buildController(role) {
+    controller?.dispose();
+    controllerRole = role;
+    controllerStyle = getStyle ? getStyle() : 'winui';
+    controller = createPresence({
+      role,
+      style: controllerStyle,
+      getMotion: () => (getMotion ? getMotion() : 'standard'),
+      onStateChange: (state) => {
+        applyPhase(state.phase);
+        onPhaseChange?.(name, state.phase);
+      },
+    });
+  }
+
+  buildController('modal');
 
   function applyActive() {
     for (const rec of order) {
       const selected = rec.id === activeId;
       rec.button.setAttribute('aria-selected', String(selected));
+      rec.button.tabIndex = selected ? 0 : -1;
       rec.pane.hidden = !selected;
     }
   }
@@ -114,14 +416,21 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
 
   function ensureRecord(id, tabLabel) {
     if (records.has(id)) return records.get(id);
+    const slug = String(id).replace(/[^a-zA-Z0-9_-]/g, '-') || 'tab';
+    const safeName = String(name).replace(/[^a-zA-Z0-9_-]/g, '-') || 'panel';
     const button = btn(tabLabel ?? id, 'reader-tab', {
       role: 'tab',
+      id: `reader-${safeName}-tab-${slug}`,
+      'aria-controls': `reader-${safeName}-pane-${slug}`,
       'aria-selected': 'false',
+      tabindex: '-1',
       'data-reader-tab': id,
     });
     const pane = el('div', 'reader-pane');
+    pane.id = `reader-${safeName}-pane-${slug}`;
     pane.setAttribute('role', 'tabpanel');
-    pane.setAttribute('aria-label', String(tabLabel ?? id));
+    pane.setAttribute('aria-labelledby', button.id);
+    pane.tabIndex = 0;
     pane.hidden = true;
     const rec = { id, button, pane, label: String(tabLabel ?? id), badge: '' };
     records.set(id, rec);
@@ -142,6 +451,21 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
     const target = event.target?.closest?.('[data-reader-tab]');
     if (!target) return;
     activate(String(target.dataset.readerTab), true);
+  }, { signal });
+  tabsEl.addEventListener('keydown', (event) => {
+    if (!order.length) return;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const current = String(event.target?.closest?.('[data-reader-tab]')?.dataset.readerTab ?? activeId);
+    let index = order.findIndex((rec) => rec.id === current);
+    if (index < 0) index = 0;
+    if (event.key === 'ArrowLeft') index = (index - 1 + order.length) % order.length;
+    else if (event.key === 'ArrowRight') index = (index + 1) % order.length;
+    else if (event.key === 'Home') index = 0;
+    else index = order.length - 1;
+    event.preventDefault();
+    const rec = order[index];
+    activate(rec.id, true);
+    rec.button.focus({ preventScroll: true });
   }, { signal });
 
   closeBtn.addEventListener('click', () => onRequestClose?.(), { signal });
@@ -205,14 +529,56 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
       rec.badge = text ? String(text) : '';
       renderLabel(rec);
     },
+    configure({ role = 'modal', style } = {}) {
+      const nextStyle = style ?? (getStyle ? getStyle() : 'winui');
+      const nextMotion = getMotion ? getMotion() : 'standard';
+      if (controller && role === controllerRole && nextStyle === controllerStyle) {
+        controller.setMotion(nextMotion);
+        return;
+      }
+      const wasOpen = phase === 'open';
+      buildController(role);
+      controller.setMotion(nextMotion);
+      if (wasOpen) {
+        controller.open();
+        applyPhase(controller.getPhase());
+      } else {
+        applyPhase('closed');
+      }
+    },
     open(tabId) {
       if (tabId && records.has(String(tabId))) activeId = String(tabId);
       if (!activeId && order.length) activeId = order[0].id;
       applyActive();
-      element.hidden = false;
+      controller.open();
+      applyPhase(controller.getPhase());
     },
     close() {
-      element.hidden = true;
+      if (controller.getPhase() === 'closed') return;
+      if (controller.getPhase() === 'exiting') return;
+      controller.close();
+      applyPhase(controller.getPhase());
+      if (controller.getPhase() !== 'exiting') return;
+      const activeController = controller;
+      const epoch = activeController.getSnapshot().epoch;
+      const arm = () => {
+        activeController.beginExit(epoch);
+      };
+      const onAnimationStart = (event) => {
+        if (!String(event.animationName || '').startsWith('reader-drawer-out-')) return;
+        element.removeEventListener('animationstart', onAnimationStart);
+        arm();
+      };
+      element.addEventListener('animationstart', onAnimationStart, { signal });
+      // Some environments suppress animation events (for example while the
+      // WebView is occluded). Two frames still arm the timer only after the
+      // exiting state has been committed and painted.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          element.removeEventListener('animationstart', onAnimationStart);
+          arm();
+        });
+      });
     },
     setPinned(value) {
       setPinned(value, false);
@@ -225,7 +591,13 @@ function createPanel({ name, label, side, signal, onRequestClose }) {
     },
     get activeTab() { return activeId; },
     get pinned() { return pinned; },
-    get isOpen() { return !element.hidden; },
+    get phase() { return phase; },
+    get isOpen() { return phase === 'open'; },
+    get isMounted() { return phase !== 'closed'; },
+    dispose() {
+      controller?.dispose();
+      applyPhase('closed');
+    },
   };
 }
 
@@ -239,6 +611,7 @@ function mountVideo(root, file, source, opts) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onOpenSource = typeof opts.onOpenSource === 'function' ? opts.onOpenSource : null;
+  const onLoadError = typeof opts.onLoadError === 'function' ? opts.onLoadError : null;
   const onSubtitles = typeof opts.onSubtitles === 'function' ? opts.onSubtitles : null;
   const abort = new AbortController();
   const { signal } = abort;
@@ -257,6 +630,7 @@ function mountVideo(root, file, source, opts) {
   root.dataset.chrome = 'visible';
   root.dataset.style = appearance.style;
   root.dataset.theme = appearance.theme;
+  root.dataset.motion = appearance.reducedMotion ? 'reduced' : 'standard';
   root.dataset.reducedMotion = String(appearance.reducedMotion);
   root.replaceChildren(styleEl);
 
@@ -273,6 +647,15 @@ function mountVideo(root, file, source, opts) {
     el('span', 'reader-subtitle', '视频'),
   );
   const actionsBar = el('div', 'reader-actions');
+  const fullscreenBtn = btn('全屏', '', {
+    'aria-label': '全屏',
+    'aria-pressed': 'false',
+  });
+  const fullscreenExitBtn = btn('退出全屏', 'reader-fullscreen-exit', {
+    'aria-label': '退出全屏',
+  });
+  fullscreenExitBtn.hidden = true;
+  actionsBar.append(fullscreenBtn);
   let playlistSelect = null;
   let prevVideoBtn = null;
   let nextVideoBtn = null;
@@ -359,6 +742,8 @@ function mountVideo(root, file, source, opts) {
   subtitleSelect.add(new Option('关闭字幕', '-1'));
 
   const status = el('div', 'reader-video-status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
   bar.append(rateLabel, backBtn, fwdBtn, subtitleBtn, subtitleSelect, status);
   if (prevVideoBtn) bar.append(prevVideoBtn);
   if (playlistSelect) bar.append(playlistSelect);
@@ -370,9 +755,29 @@ function mountVideo(root, file, source, opts) {
   const transcript = el('div', 'reader-video-transcript');
   panel.append(summary, transcript);
 
-  stage.append(video, bar, panel, subtitleInput);
+  const errorBox = el('div', 'reader-video-error');
+  errorBox.hidden = true;
+  errorBox.setAttribute('role', 'alert');
+  const errorText = el('p', '', '');
+  const errorActions = el('div', 'reader-video-error-actions');
+  const retryBtn = btn('重试播放', 'primary');
+  const errorExitBtn = btn('返回项目');
+  errorActions.append(retryBtn, errorExitBtn);
+  errorBox.append(errorText, errorActions);
+
+  stage.append(video, errorBox, bar, panel, subtitleInput);
   body.append(stage);
-  root.append(topbar, body);
+  root.append(topbar, body, fullscreenExitBtn);
+
+  const fullscreen = createReaderFullscreen({
+    root,
+    toggleButton: fullscreenBtn,
+    exitButton: fullscreenExitBtn,
+    signal,
+    showError: (message) => setVideoStatus(message, true),
+    enterImmersive: opts.enterImmersiveFullscreen,
+    exitImmersive: opts.exitImmersiveFullscreen,
+  });
 
   let metaDuration = 0;
   try {
@@ -394,6 +799,37 @@ function mountVideo(root, file, source, opts) {
     if (!Number.isFinite(at)) return;
     lastSaved = at;
     onProgress(at, videoPercent(at, duration()));
+  }
+  function setVideoStatus(message, isError = false) {
+    status.textContent = message || '';
+    status.classList.toggle('is-error', Boolean(isError));
+    status.setAttribute('role', isError ? 'alert' : 'status');
+    status.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+  }
+  function showVideoError(message) {
+    try { video.pause(); } catch { /* ignore pause errors */ }
+    root.dataset.playback = 'error';
+    setVideoStatus('播放失败', false);
+    errorText.textContent = message;
+    errorBox.hidden = false;
+    if (onLoadError) onLoadError(message);
+  }
+  function clearVideoError() {
+    delete root.dataset.playback;
+    errorBox.hidden = true;
+    errorText.textContent = '';
+    setVideoStatus('', false);
+  }
+  function retryPlayback() {
+    if (signal.aborted) return;
+    clearVideoError();
+    root.dataset.playback = 'loading';
+    setVideoStatus('正在重试播放…', false);
+    try {
+      video.load();
+    } catch {
+      showVideoError('无法重新加载视频文件');
+    }
   }
   function renderTranscript() {
     cueButtons = [];
@@ -439,13 +875,13 @@ function mountVideo(root, file, source, opts) {
     try {
       for (const file of [...subtitleInput.files]) {
         if (file.size > MAX_SUBTITLE_BYTES) {
-          status.textContent = '字幕文件过大，无法加载';
+          setVideoStatus('字幕文件过大，无法加载', true);
           continue;
         }
         const cues = parseSubtitles(await file.text());
         if (signal.aborted) return;
         if (!cues.length) {
-          status.textContent = '字幕中没有可识别的 SRT 或 VTT 时间轴';
+          setVideoStatus('字幕中没有可识别的 SRT 或 VTT 时间轴', true);
           continue;
         }
         const url = URL.createObjectURL(new Blob([cuesToVtt(cues)], { type: 'text/vtt' }));
@@ -458,13 +894,13 @@ function mountVideo(root, file, source, opts) {
         tracks.push({ label: file.name, cues, url, node });
         subtitleSelect.add(new Option(file.name, String(tracks.length - 1)));
         selected = tracks.length - 1;
-        status.textContent = '已加载字幕：' + file.name;
+        setVideoStatus('已加载字幕：' + file.name, false);
         if (onSubtitles) {
           try {
             await onSubtitles(cues);
-            if (!signal.aborted) status.textContent = '已加载字幕并保存给 AI 读取：' + file.name;
+            if (!signal.aborted) setVideoStatus('已加载字幕并保存给 AI 读取：' + file.name, false);
           } catch {
-            if (!signal.aborted) status.textContent = '已加载字幕：' + file.name + '（保存给 AI 读取失败）';
+            if (!signal.aborted) setVideoStatus('已加载字幕：' + file.name + '（保存给 AI 读取失败）', true);
           }
         }
       }
@@ -473,7 +909,7 @@ function mountVideo(root, file, source, opts) {
         panel.open = true;
       }
     } catch {
-      status.textContent = '字幕加载失败';
+      setVideoStatus('字幕加载失败', true);
     } finally {
       subtitleInput.value = '';
     }
@@ -481,6 +917,7 @@ function mountVideo(root, file, source, opts) {
 
   video.addEventListener('loadedmetadata', () => {
     ready = true;
+    clearVideoError();
     const position = Number(source.position);
     if (Number.isFinite(position) && position > 0 && position < video.duration) {
       try { video.currentTime = position; } catch { /* 不可跳转时从头播放 */ }
@@ -488,8 +925,8 @@ function mountVideo(root, file, source, opts) {
     lastSaved = video.currentTime;
   }, { once: true, signal });
   video.addEventListener('error', () => {
-    status.setAttribute('role', 'alert');
-    status.textContent = '无法播放此文件。请检查封装和编码，或尝试 H.264/AAC 的 MP4。';
+    const message = '无法播放此文件。请检查封装和编码，或尝试 H.264/AAC 的 MP4。';
+    showVideoError(message);
   }, { signal });
   video.addEventListener('timeupdate', () => {
     markActiveCue();
@@ -510,12 +947,18 @@ function mountVideo(root, file, source, opts) {
     persist();
     onExit();
   });
+  retryBtn.addEventListener('click', retryPlayback, { signal });
+  errorExitBtn.addEventListener('click', () => {
+    persist();
+    onExit();
+  }, { signal });
 
   renderTranscript();
 
   function cleanup() {
     if (signal.aborted) return;
     persist();
+    fullscreen.dispose();
     abort.abort();
     try { video.pause(); } catch { /* 已释放时忽略 */ }
     video.remove();
@@ -535,9 +978,20 @@ function mountVideo(root, file, source, opts) {
     };
     root.dataset.style = appearance.style;
     root.dataset.theme = appearance.theme;
+    root.dataset.motion = appearance.reducedMotion ? 'reduced' : 'standard';
     root.dataset.reducedMotion = String(appearance.reducedMotion);
   };
   cleanup.setPreferences = () => {};
+  cleanup.handleBack = () => {
+    if (signal.aborted) return false;
+    if (fullscreen.active()) {
+      void fullscreen.exit();
+      return true;
+    }
+    persist();
+    onExit();
+    return false;
+  };
   return cleanup;
 }
 
@@ -546,6 +1000,7 @@ export function mount(root, file, source, opts = {}) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
   const onAssistantExcerpt = typeof opts.onAssistantExcerpt === 'function' ? opts.onAssistantExcerpt : null;
+  const onLoadError = typeof opts.onLoadError === 'function' ? opts.onLoadError : null;
   const onSaveAnnotation = typeof opts.onSaveAnnotation === 'function' ? opts.onSaveAnnotation : null;
   const onDeleteAnnotation = typeof opts.onDeleteAnnotation === 'function' ? opts.onDeleteAnnotation : null;
   const onSavePreferences = typeof opts.onSavePreferences === 'function' ? opts.onSavePreferences : null;
@@ -587,6 +1042,7 @@ export function mount(root, file, source, opts = {}) {
   root.dataset.chrome = 'visible';
   root.dataset.style = appearance.style;
   root.dataset.theme = appearance.theme;
+  root.dataset.motion = appearance.reducedMotion ? 'reduced' : 'standard';
   root.dataset.reducedMotion = String(appearance.reducedMotion);
   root.replaceChildren(styleEl);
 
@@ -603,7 +1059,6 @@ export function mount(root, file, source, opts = {}) {
   const actionsBar = el('div', 'reader-actions');
   const tocSelect = el('select', 'reader-toc-select');
   tocSelect.setAttribute('aria-label', '阅读目录');
-  tocSelect.style.maxWidth = '140px';
   tocSelect.add(new Option('目录', ''));
   const navBtn = btn('导航', '', {
     'aria-label': '阅读导航',
@@ -617,12 +1072,16 @@ export function mount(root, file, source, opts = {}) {
   });
   const minusBtn = btn('−', 'reader-icon-btn', { 'aria-label': '缩小' });
   const plusBtn = btn('＋', 'reader-icon-btn', { 'aria-label': '放大' });
+  const fullscreenBtn = btn('全屏', '', {
+    'aria-label': '全屏',
+    'aria-pressed': 'false',
+  });
   const settingsBtn = btn('设置', '', {
     'aria-label': '阅读设置',
     'aria-controls': 'reader-settings-panel',
     'aria-expanded': 'false',
   });
-  actionsBar.append(tocSelect, navBtn, searchBtn, bookmarkBtn, minusBtn, plusBtn, settingsBtn);
+  actionsBar.append(tocSelect, navBtn, searchBtn, bookmarkBtn, minusBtn, plusBtn, fullscreenBtn, settingsBtn);
   topbar.append(exitBtn, heading);
   if (onAssistantExcerpt) topbar.append(learnBtn);
   topbar.append(actionsBar);
@@ -641,14 +1100,20 @@ export function mount(root, file, source, opts = {}) {
     label: '阅读导航',
     side: 'left',
     signal,
+    getStyle: () => appearance.style,
+    getMotion: () => (appearance.reducedMotion ? 'reduced' : 'standard'),
     onRequestClose: () => closePanel('nav'),
+    onPhaseChange: handlePanelPhaseChange,
   });
   const settingsPanel = createPanel({
     name: 'settings',
     label: '阅读设置',
     side: 'right',
     signal,
+    getStyle: () => appearance.style,
+    getMotion: () => (appearance.reducedMotion ? 'reduced' : 'standard'),
     onRequestClose: () => closePanel('settings'),
+    onPhaseChange: handlePanelPhaseChange,
   });
 
   body.append(navPanel.element, stage, settingsPanel.element);
@@ -695,7 +1160,23 @@ export function mount(root, file, source, opts = {}) {
   statusToast.setAttribute('role', 'status');
   statusToast.setAttribute('aria-live', 'polite');
 
-  root.append(topbar, body, bottombar, scrim, selectionMenu, noteOverlay, statusToast);
+  const fullscreenExitBtn = btn('退出全屏', 'reader-fullscreen-exit', {
+    'aria-label': '退出全屏',
+  });
+  fullscreenExitBtn.hidden = true;
+
+  root.append(
+    topbar,
+    body,
+    bottombar,
+    scrim,
+    selectionMenu,
+    noteOverlay,
+    statusToast,
+    fullscreenExitBtn,
+  );
+
+  const restoreBackground = isolateReaderBackground(root);
 
   let chromeVisible = true;
   let hideTimer = 0;
@@ -707,6 +1188,10 @@ export function mount(root, file, source, opts = {}) {
   let searchToken = 0;
   let searchActive = false;
   let excerptLoading = false;
+  let noteReturnFocus = null;
+  let panelReturnFocus = new Map();
+  const panelOrder = [];
+  const panels = { nav: navPanel, settings: settingsPanel };
 
   // Inner reader hooks populated by pdf() or book()
   let engine = {
@@ -756,16 +1241,45 @@ export function mount(root, file, source, opts = {}) {
     clearTimeout(toastTimer);
     if (!message) {
       statusToast.hidden = true;
+      statusToast.replaceChildren();
       return;
     }
-    statusToast.textContent = message;
+    const mark = el('span', 'reader-toast-mark', isError ? '!' : '✓');
+    mark.setAttribute('aria-hidden', 'true');
+    const text = el('span', 'reader-toast-text', String(message));
+    statusToast.replaceChildren(mark, text);
+    statusToast.setAttribute('role', isError ? 'alert' : 'status');
+    statusToast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
     statusToast.classList.toggle('is-error', isError);
     statusToast.hidden = false;
     if (!isError) {
       toastTimer = setTimeout(() => {
         statusToast.hidden = true;
-      }, 2200);
+        statusToast.replaceChildren();
+      }, notices.toastVisibleMs);
     }
+  }
+
+  const feedbackTimers = new WeakMap();
+  function flashFeedback(node, tone = 'saved') {
+    if (!node) return;
+    const previous = feedbackTimers.get(node);
+    if (previous) clearTimeout(previous);
+    node.dataset.feedback = tone;
+    const handle = setTimeout(() => {
+      if (node.dataset.feedback === tone) delete node.dataset.feedback;
+      feedbackTimers.delete(node);
+    }, tone === 'error' ? notices.feedbackErrorVisibleMs : notices.feedbackVisibleMs);
+    feedbackTimers.set(node, handle);
+  }
+
+  function syncBookmarkButton(bookmarked) {
+    const on = Boolean(bookmarked);
+    const label = on ? '移除书签' : '添加书签';
+    bookmarkBtn.setAttribute('aria-pressed', String(on));
+    bookmarkBtn.setAttribute('aria-label', label);
+    bookmarkBtn.title = label;
+    bookmarkBtn.textContent = on ? '已书签' : '书签';
   }
 
   function clearHideTimer() {
@@ -801,57 +1315,258 @@ export function mount(root, file, source, opts = {}) {
 
   function hideSelectionMenu() {
     selectionMenu.hidden = true;
+    selectionMenu.classList.remove('is-sheet');
     selectionMenu.replaceChildren();
     selectionSnapshot = null;
     scheduleChromeHide();
   }
 
+  function panelPresentation(which) {
+    return readerPanelPresentation(
+      appearance.style,
+      window.innerWidth,
+      which === 'nav' ? 'left' : 'right',
+      panels[which].pinned,
+    );
+  }
+
+  function panelPolicy(which) {
+    return readerPanelFocusPolicy(panelPresentation(which), panels[which].pinned);
+  }
+
+  function activePanelName() {
+    return panelOrder[panelOrder.length - 1] || null;
+  }
+
+  function pushPanelOrder(which) {
+    const index = panelOrder.indexOf(which);
+    if (index >= 0) panelOrder.splice(index, 1);
+    panelOrder.push(which);
+  }
+
+  function removePanelOrder(which) {
+    const index = panelOrder.indexOf(which);
+    if (index >= 0) panelOrder.splice(index, 1);
+  }
+
+  function updateTriggers() {
+    navBtn.setAttribute('aria-expanded', String(navPanel.phase !== 'closed'));
+    settingsBtn.setAttribute('aria-expanded', String(settingsPanel.phase !== 'closed'));
+  }
+
+  function syncScrim() {
+    const modalPanels = [navPanel, settingsPanel].filter((panel) => (
+      panelPresentation(panel.element.dataset.readerPanel).modal
+    ));
+    const hasOpen = modalPanels.some((panel) => panel.phase === 'open');
+    const hasExiting = modalPanels.some((panel) => panel.phase === 'exiting');
+    if (hasOpen) {
+      scrim.hidden = false;
+      scrim.dataset.scrimState = 'open';
+    } else if (hasExiting) {
+      scrim.hidden = false;
+      scrim.dataset.scrimState = 'exiting';
+    } else {
+      scrim.hidden = true;
+      scrim.removeAttribute('data-scrim-state');
+    }
+  }
+
+  function syncStageIsolation() {
+    const isolated = !noteOverlay.hidden
+      || panelOrder.some((name) => panelPolicy(name).isolateBackground)
+      || [navPanel, settingsPanel].some((panel) => (
+        panel.phase !== 'closed' && panelPresentation(panel.element.dataset.readerPanel).modal
+      ));
+    if (isolated) {
+      stage.setAttribute('inert', '');
+      stage.setAttribute('aria-hidden', 'true');
+    } else {
+      stage.removeAttribute('inert');
+      stage.removeAttribute('aria-hidden');
+    }
+  }
+
+  function focusPanel(panel) {
+    if (!panel || signal.aborted) return;
+    const target = panel.element.querySelector('[role="tab"][aria-selected="true"]')
+      || panel.element.querySelector('[role="tab"]')
+      || panel.element;
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      // Focus can fail in detached iframes/windows; the panel stays usable.
+    }
+  }
+
+  function savedReturnFocus(which) {
+    const fallback = which === 'nav' ? navBtn : settingsBtn;
+    const saved = panelReturnFocus.get(which);
+    panelReturnFocus.delete(which);
+    if (saved && saved.isConnected && saved.getClientRects().length > 0
+      && !panels[which].element.contains(saved)) return saved;
+    return fallback;
+  }
+
+  function handlePanelPhaseChange(_name, nextPhase) {
+    if (signal.aborted) return;
+    updateTriggers();
+    syncScrim();
+    syncStageIsolation();
+    if (nextPhase === 'closed' && !activePanelName()) {
+      scheduleChromeHide();
+    }
+  }
+
   function syncPanelLayout() {
-    const mode = layoutModeFor(window.innerWidth);
-    root.dataset.panelLayout = mode;
-    const anyModal = mode !== 'docked' && (navPanel.isOpen || settingsPanel.isOpen);
-    scrim.hidden = !anyModal;
-    navBtn.setAttribute('aria-expanded', String(navPanel.isOpen));
-    settingsBtn.setAttribute('aria-expanded', String(settingsPanel.isOpen));
+    const navPres = panelPresentation('nav');
+    const settingsPres = panelPresentation('settings');
+    root.dataset.panelLayout = navPres.mode;
+    for (const [name, panel, pres] of [
+      ['nav', navPanel, navPres],
+      ['settings', settingsPanel, settingsPres],
+    ]) {
+      panel.element.dataset.drawerEdge = pres.edge;
+      panel.element.dataset.panelMode = pres.mode;
+      panel.element.dataset.safeArea = pres.safeArea;
+      if (pres.role === 'dialog') {
+        panel.element.setAttribute('role', 'dialog');
+        panel.element.setAttribute('aria-modal', 'true');
+      } else {
+        panel.element.removeAttribute('aria-modal');
+        panel.element.setAttribute('role', 'complementary');
+      }
+      panel.configure({
+        role: pres.modal ? 'modal' : 'nonModal',
+        style: appearance.style,
+      });
+    }
+    updateTriggers();
+    syncScrim();
+    syncStageIsolation();
   }
 
   function openPanel(which, tab) {
-    const mode = layoutModeFor(window.innerWidth);
-    const panel = which === 'nav' ? navPanel : settingsPanel;
-    const other = which === 'nav' ? settingsPanel : navPanel;
-    if (mode !== 'docked' || !other.pinned) other.close();
+    const panel = panels[which];
+    if (!panel) return;
+    syncPanelLayout();
+    const otherName = which === 'nav' ? 'settings' : 'nav';
+    const other = panels[otherName];
+    const pres = panelPresentation(which);
+    const wasClosed = panel.phase === 'closed';
+    if (wasClosed || !panelReturnFocus.has(which)) {
+      const active = document.activeElement;
+      const saveActive = active && active !== document.body && active !== document.documentElement
+        && root.contains(active) && !panel.element.contains(active);
+      panelReturnFocus.set(which, saveActive ? active : (which === 'nav' ? navBtn : settingsBtn));
+    }
+    if (other.isMounted && (pres.mode !== 'docked' || !other.pinned || panelPresentation(otherName).mode !== 'docked')) {
+      closePanel(otherName, { restoreFocus: false, keepScrim: true });
+    }
+    hideSelectionMenu();
+    clearHideTimer();
+    pushPanelOrder(which);
     panel.open(tab);
+    updateTriggers();
+    syncScrim();
+    syncStageIsolation();
     setChromeVisible(true);
     clearHideTimer();
-    syncPanelLayout();
+    requestAnimationFrame(() => {
+      if (!signal.aborted && activePanelName() === which && panel.isOpen) focusPanel(panel);
+    });
   }
 
-  function closePanel(which) {
-    const panel = which === 'nav' ? navPanel : settingsPanel;
+  function closePanel(which, { restoreFocus = true, keepScrim = false } = {}) {
+    const panel = panels[which];
+    if (!panel) return;
+    const wasActive = activePanelName() === which;
+    const focusWasInside = panel.element.contains(document.activeElement);
+    removePanelOrder(which);
+    const policy = panelPolicy(which);
     panel.close();
     if (which === 'nav' && searchActive) {
       searchActive = false;
       engine.clearSearch();
       rebuildNavTabs();
     }
-    syncPanelLayout();
-    scheduleChromeHide();
+    updateTriggers();
+    syncScrim();
+    syncStageIsolation();
+    if (wasActive) {
+      const next = activePanelName();
+      if (next && panels[next].isOpen) {
+        requestAnimationFrame(() => {
+          if (!signal.aborted && activePanelName() === next) focusPanel(panels[next]);
+        });
+      } else if (restoreFocus) {
+        const decision = focusReturnTarget(
+          policy.restoreFocus === 'always' ? 'modal' : 'nonModal',
+          focusWasInside,
+        );
+        if (decision === 'trigger') {
+          const target = savedReturnFocus(which);
+          if (target?.isConnected) {
+            try {
+              target.focus({ preventScroll: true });
+            } catch {
+              // focus return is best-effort inside embedded views
+            }
+          }
+        }
+      }
+    }
+    if (!panelOrder.length && !keepScrim) scheduleChromeHide();
   }
 
-  function closeAllPanels({ forcePinned = false } = {}) {
-    const mode = layoutModeFor(window.innerWidth);
-    if (forcePinned || mode !== 'docked' || !navPanel.pinned) navPanel.close();
-    if (forcePinned || mode !== 'docked' || !settingsPanel.pinned) settingsPanel.close();
-    syncPanelLayout();
-    scheduleChromeHide();
+  function closeAllPanels({ forcePinned = false, restoreFocus = true, keepScrim = false } = {}) {
+    const names = [...panelOrder].reverse();
+    let restored = false;
+    for (const name of names) {
+      const panel = panels[name];
+      const dockedPinned = panel.pinned && panelPresentation(name).mode === 'docked';
+      if (forcePinned || !dockedPinned) {
+        closePanel(name, { restoreFocus: false, keepScrim: true });
+      }
+    }
+    if (restoreFocus && !panelOrder.length && names.length) {
+      for (const name of names) {
+        if (!panelReturnFocus.has(name)) continue;
+        const target = savedReturnFocus(name);
+        if (target?.isConnected) {
+          try {
+            target.focus({ preventScroll: true });
+          } catch {
+            // ignore focus failures
+          }
+        }
+        restored = true;
+        break;
+      }
+    }
+    if (!restored && !keepScrim) {
+      updateTriggers();
+      syncScrim();
+      syncStageIsolation();
+    }
+    if (!panelOrder.length) scheduleChromeHide();
   }
 
   function applyRootAppearance() {
     root.dataset.style = appearance.style;
     root.dataset.theme = appearance.theme;
+    root.dataset.motion = appearance.reducedMotion ? 'reduced' : 'standard';
     root.dataset.reducedMotion = String(appearance.reducedMotion);
+    const turn = readerPageTurnMotion(
+      preferences.pageAnimation,
+      appearance.reducedMotion ? 'reduced' : 'standard',
+    );
+    root.dataset.pageAnimation = turn.mode;
+    root.dataset.pageAnimationReason = turn.reason;
+    syncPanelLayout();
     engine.refreshPreferences();
     engine.refreshAnnotations();
+    syncSettingsControls();
   }
 
   function persistPrefs(patch) {
@@ -890,7 +1605,30 @@ export function mount(root, file, source, opts = {}) {
     persistPrefs({ scope: 'resourcePdf', sourceId: source.id, pdfSettings });
   }
 
+  function closeNoteOverlay({ restoreFocus = true } = {}) {
+    if (noteOverlay.hidden) return;
+    noteOverlay.hidden = true;
+    noteOverlay.replaceChildren();
+    syncStageIsolation();
+    scheduleChromeHide();
+    if (restoreFocus) {
+      const target = noteReturnFocus;
+      noteReturnFocus = null;
+      if (target && target.isConnected && typeof target.focus === 'function') {
+        try {
+          target.focus({ preventScroll: true });
+        } catch {
+          // Return to the reading stage if the original selection target vanished.
+        }
+      } else {
+        try { stage.focus({ preventScroll: true }); } catch { /* ignore */ }
+      }
+    }
+  }
+
   function openNoteDialog({ quote = '', existing = null, onSubmit }) {
+    const active = document.activeElement;
+    noteReturnFocus = active && active !== document.body && root.contains(active) ? active : stage;
     noteOverlay.replaceChildren();
     const card = el('form', 'reader-note-card');
     card.append(el('h3', '', existing ? '编辑笔记' : '添加笔记'));
@@ -911,12 +1649,15 @@ export function mount(root, file, source, opts = {}) {
     const saveBtn = btn('保存', 'primary');
     saveBtn.type = 'submit';
     row.append(cancelBtn, saveBtn);
-    card.append(textarea, row);
+    const errorNode = el('p', 'reader-note-error', '');
+    errorNode.hidden = true;
+    errorNode.setAttribute('role', 'alert');
+    textarea.setAttribute('aria-describedby', 'reader-note-error');
+    errorNode.id = 'reader-note-error';
+    card.append(textarea, errorNode, row);
 
     const close = () => {
-      noteOverlay.hidden = true;
-      noteOverlay.replaceChildren();
-      scheduleChromeHide();
+      closeNoteOverlay();
     };
     cancelBtn.addEventListener('click', close);
     card.addEventListener('submit', async (event) => {
@@ -927,18 +1668,26 @@ export function mount(root, file, source, opts = {}) {
         return;
       }
       saveBtn.disabled = true;
+      errorNode.hidden = true;
+      errorNode.textContent = '';
       try {
         await onSubmit(noteText);
         close();
       } catch (err) {
-        showToast(err?.message || '保存笔记失败', true);
+        const message = err?.message || '保存笔记失败';
+        errorNode.textContent = `保存失败：${message}`;
+        errorNode.hidden = false;
+        flashFeedback(textarea, 'error');
+        showToast(message, true);
         saveBtn.disabled = false;
+        textarea.focus();
       }
     });
 
     noteOverlay.append(card);
     noteOverlay.hidden = false;
     clearHideTimer();
+    syncStageIsolation();
     requestAnimationFrame(() => textarea.focus());
   }
 
@@ -990,32 +1739,64 @@ export function mount(root, file, source, opts = {}) {
       && selectionSnapshot.rect.left === snapshot.rect.left && selectionSnapshot.rect.top === snapshot.rect.top) return;
     selectionSnapshot = snapshot;
     selectionMenu.replaceChildren();
+    selectionMenu.classList.toggle('is-sheet', window.innerWidth < 700);
+    const keepSelection = (node) => {
+      node.addEventListener('pointerdown', (event) => event.preventDefault());
+      node.addEventListener('mousedown', (event) => event.preventDefault());
+    };
+    const clearError = () => {
+      selectionMenu.querySelector('.reader-selection-feedback')?.remove();
+    };
+    const setError = (message) => {
+      let node = selectionMenu.querySelector('.reader-selection-feedback');
+      if (!node) {
+        node = el('span', 'reader-selection-feedback');
+        node.setAttribute('role', 'alert');
+        selectionMenu.append(node);
+      }
+      node.textContent = `保存失败：${message}`;
+    };
     for (const color of HIGHLIGHT_COLORS) {
       const b = btn('', '', { 'aria-label': `高亮${color.label}` });
       const dot = el('span', 'reader-color-dot');
       dot.style.background = color.light;
       b.append(dot, document.createTextNode(color.label));
-      b.addEventListener('click', () => {
+      keepSelection(b);
+      b.addEventListener('click', async () => {
         const snap = selectionSnapshot;
-        hideSelectionMenu();
         if (!snap) return;
-        saveAnnotationRecord({
-          kind: 'highlight',
-          cfi: snap.cfi || '',
-          page: snap.page ?? null,
-          rects: snap.rects || [],
-          chapter: snap.chapter || engine.getCurrentChapter(),
-          quote: clean(snap.text, 500),
-          color: color.id,
-          percent: snap.percent ?? 0,
-        })
-          .then(() => showToast('已添加高亮'))
-          .catch((e) => showToast(e?.message || '高亮失败', true));
+        if (b.disabled) return;
+        clearError();
+        b.disabled = true;
+        b.setAttribute('aria-busy', 'true');
+        try {
+          await saveAnnotationRecord({
+            kind: 'highlight',
+            cfi: snap.cfi || '',
+            page: snap.page ?? null,
+            rects: snap.rects || [],
+            chapter: snap.chapter || engine.getCurrentChapter(),
+            quote: clean(snap.text, 500),
+            color: color.id,
+            percent: snap.percent ?? 0,
+          });
+          flashFeedback(b, 'saved');
+          showToast('已添加高亮');
+          if (selectionSnapshot === snap) hideSelectionMenu();
+        } catch (error) {
+          const message = error?.message || '高亮失败';
+          b.disabled = false;
+          b.removeAttribute('aria-busy');
+          flashFeedback(b, 'error');
+          setError(message);
+          showToast(message, true);
+        }
       });
       selectionMenu.append(b);
     }
 
     const noteBtn = btn('笔记', '', { 'aria-label': '添加笔记' });
+    keepSelection(noteBtn);
     noteBtn.addEventListener('click', () => {
       const snap = selectionSnapshot;
       hideSelectionMenu();
@@ -1039,6 +1820,7 @@ export function mount(root, file, source, opts = {}) {
     });
 
     const copyBtn = btn('复制', '', { 'aria-label': '复制选中文字' });
+    keepSelection(copyBtn);
     copyBtn.addEventListener('click', async () => {
       const text = selectionSnapshot?.text || '';
       hideSelectionMenu();
@@ -1052,6 +1834,7 @@ export function mount(root, file, source, opts = {}) {
     });
 
     const findBtn = btn('搜全文', '', { 'aria-label': '搜索选中文字' });
+    keepSelection(findBtn);
     findBtn.addEventListener('click', () => {
       const text = clean(selectionSnapshot?.text || '', 120);
       hideSelectionMenu();
@@ -1063,7 +1846,7 @@ export function mount(root, file, source, opts = {}) {
 
     if (onAssistantExcerpt) {
       const aiBtn = btn('AI 学习');
-      aiBtn.addEventListener('pointerdown', (event) => event.preventDefault());
+      keepSelection(aiBtn);
       aiBtn.addEventListener('click', async () => {
         const snap = selectionSnapshot;
         hideSelectionMenu();
@@ -1078,6 +1861,12 @@ export function mount(root, file, source, opts = {}) {
     }
     selectionMenu.append(noteBtn, copyBtn, findBtn);
     selectionMenu.hidden = false;
+    if (selectionMenu.classList.contains('is-sheet')) {
+      selectionMenu.style.removeProperty('top');
+      selectionMenu.style.removeProperty('left');
+      clearHideTimer();
+      return;
+    }
     const rect = snapshot.rect;
     const menuRect = selectionMenu.getBoundingClientRect();
     const top = Math.max(56, rect.top - menuRect.height - 8);
@@ -1093,7 +1882,7 @@ export function mount(root, file, source, opts = {}) {
     const jump = btn(label, 'reader-annotation-jump', { 'aria-label': `跳转到标注：${label}` });
     jump.addEventListener('click', () => {
       void engine.jumpAnnotation(record);
-      if (layoutModeFor(window.innerWidth) !== 'docked' || !navPanel.pinned) closePanel('nav');
+      if (panelPresentation('nav').mode !== 'docked' || !navPanel.pinned) closePanel('nav');
     });
     card.append(jump);
 
@@ -1116,9 +1905,22 @@ export function mount(root, file, source, opts = {}) {
         colorSel.add(opt);
       }
       colorSel.addEventListener('change', () => {
-        void saveAnnotationRecord({ ...record, color: colorSel.value })
-          .then(() => showToast('已更新颜色'))
-          .catch((e) => showToast(e?.message || '更新颜色失败', true));
+        if (colorSel.disabled) return;
+        const previous = record.color;
+        const next = colorSel.value;
+        colorSel.disabled = true;
+        void saveAnnotationRecord({ ...record, color: next })
+          .then(() => {
+            colorSel.disabled = false;
+            flashFeedback(colorSel, 'saved');
+            showToast('已更新颜色');
+          })
+          .catch((e) => {
+            colorSel.disabled = false;
+            colorSel.value = previous;
+            flashFeedback(colorSel, 'error');
+            showToast(e?.message || '更新颜色失败', true);
+          });
       });
       actions.append(colorSel);
     }
@@ -1140,9 +1942,19 @@ export function mount(root, file, source, opts = {}) {
 
     const delBtn = btn('删除', 'danger', { 'aria-label': `删除标注 ${label.slice(0, 20)}` });
     delBtn.addEventListener('click', () => {
+      if (delBtn.disabled) return;
+      delBtn.disabled = true;
       void deleteAnnotationRecord(record.id)
-        .then(() => showToast('已删除标注'))
-        .catch((e) => showToast(e?.message || '删除失败', true));
+        .then(() => {
+          delBtn.disabled = false;
+          flashFeedback(delBtn, 'saved');
+          showToast('已删除标注');
+        })
+        .catch((e) => {
+          delBtn.disabled = false;
+          flashFeedback(delBtn, 'error');
+          showToast(e?.message || '删除失败', true);
+        });
     });
     actions.append(delBtn);
     card.append(actions);
@@ -1177,12 +1989,12 @@ export function mount(root, file, source, opts = {}) {
     const ul = el('ul', 'reader-toc-list');
     items.forEach((item, index) => {
       const li = document.createElement('li');
-      li.style.paddingInlineStart = `${Math.min(item.depth || 0, 5) * 14}px`;
+      li.style.paddingInlineStart = `calc(var(--space-sm) * ${Math.min(item.depth || 0, 5)})`;
       const b = btn(item.label, 'reader-toc-btn', { 'aria-label': item.label });
       if (item.current) b.setAttribute('aria-current', 'location');
       b.addEventListener('click', () => {
         void engine.jumpTocIndex(index);
-        if (layoutModeFor(window.innerWidth) !== 'docked' || !navPanel.pinned) closePanel('nav');
+        if (panelPresentation('nav').mode !== 'docked' || !navPanel.pinned) closePanel('nav');
       });
       li.append(b);
       ul.append(li);
@@ -1231,7 +2043,7 @@ export function mount(root, file, source, opts = {}) {
           const itemBtn = btn(item.snippet || '（匹配位置）', 'reader-search-item');
           itemBtn.addEventListener('click', () => {
             void item.jump();
-            if (layoutModeFor(window.innerWidth) !== 'docked' || !navPanel.pinned) closePanel('nav');
+            if (panelPresentation('nav').mode !== 'docked' || !navPanel.pinned) closePanel('nav');
           });
           details.append(itemBtn);
         }
@@ -1261,8 +2073,13 @@ export function mount(root, file, source, opts = {}) {
 
   let settingsRefs = {};
   function syncSettingsControls() {
+    const turn = readerPageTurnMotion(
+      preferences.pageAnimation,
+      appearance.reducedMotion ? 'reduced' : 'standard',
+    );
+    root.dataset.pageAnimation = turn.mode;
+    root.dataset.pageAnimationReason = turn.reason;
     if (!settingsRefs.ready) return;
-    const effectiveAnim = resolveReaderPageAnimation(preferences, { reducedMotion: appearance.reducedMotion });
     for (const [id, b] of settingsRefs.themeBtns || []) b.setAttribute('aria-pressed', String(preferences.theme === id));
     for (const [id, b] of settingsRefs.layoutBtns || []) b.setAttribute('aria-pressed', String(preferences.layout === id));
     for (const [id, b] of settingsRefs.animBtns || []) b.setAttribute('aria-pressed', String(preferences.pageAnimation === id));
@@ -1299,9 +2116,11 @@ export function mount(root, file, source, opts = {}) {
       settingsRefs.columnGap.out.textContent = `${preferences.columnGap}%`;
     }
     if (settingsRefs.animHint) {
-      settingsRefs.animHint.textContent = appearance.reducedMotion
-        ? '已开启全局减弱动效，当前自动降级为无动画。'
-        : `当前生效：${effectiveAnim === 'slide' ? '平滑滑动' : '无动画'}`;
+      settingsRefs.animHint.textContent = turn.reason === 'disabled'
+        ? '当前资料已选择无动画。'
+        : turn.reason === 'appearance-reduced'
+          ? '已开启全局减弱动效，当前自动降级为无动画。'
+          : '当前生效：平滑滑动';
     }
     if (settingsRefs.scopeNode) {
       settingsRefs.scopeNode.textContent = customized ? '当前资料使用独立阅读偏好。' : '当前资料跟随全局阅读偏好。';
@@ -1473,7 +2292,18 @@ export function mount(root, file, source, opts = {}) {
     requestAnimationFrame(() => searchInput?.focus());
   }, { signal });
   bookmarkBtn.addEventListener('click', () => {
-    void engine.toggleBookmark().catch((e) => showToast(e?.message || '操作书签失败', true));
+    if (bookmarkBtn.disabled) return;
+    bookmarkBtn.disabled = true;
+    void engine.toggleBookmark()
+      .then(() => {
+        bookmarkBtn.disabled = false;
+        flashFeedback(bookmarkBtn, 'saved');
+      })
+      .catch((e) => {
+        bookmarkBtn.disabled = false;
+        flashFeedback(bookmarkBtn, 'error');
+        showToast(e?.message || '操作书签失败', true);
+      });
   }, { signal });
   scrim.addEventListener('click', () => closeAllPanels(), { signal });
 
@@ -1502,44 +2332,116 @@ export function mount(root, file, source, opts = {}) {
     if (idx >= 0) void engine.jumpTocIndex(idx);
   }, { signal });
 
+  const fullscreen = createReaderFullscreen({
+    root,
+    toggleButton: fullscreenBtn,
+    exitButton: fullscreenExitBtn,
+    signal,
+    showError: (message) => showToast(message, true),
+    enterImmersive: opts.enterImmersiveFullscreen,
+    exitImmersive: opts.exitImmersiveFullscreen,
+    onActiveChange: (active, mode) => {
+      if (active && mode === 'pseudo') {
+        setChromeVisible(false);
+      } else if (active) {
+        clearHideTimer();
+      } else {
+        setChromeVisible(true);
+      }
+      syncPanelLayout();
+    },
+  });
+
+  function handleBack() {
+    if (signal.aborted) return false;
+    if (!noteOverlay.hidden) {
+      closeNoteOverlay();
+      return true;
+    }
+    if (!selectionMenu.hidden) {
+      hideSelectionMenu();
+      return true;
+    }
+    const active = activePanelName();
+    if (active) {
+      closePanel(active);
+      return true;
+    }
+    if (fullscreen.active()) {
+      void fullscreen.exit();
+      return true;
+    }
+    onExit();
+    return false;
+  }
+
   function handleKeydown(event) {
-    if (signal.aborted) return;
+    if (signal.aborted || event.defaultPrevented || event.isComposing) return;
     const target = event.target;
     const isInput = target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+    if (event.key === 'Tab') {
+      if (!noteOverlay.hidden) {
+        trapFocusIn(event, noteOverlay.querySelector('.reader-note-card') || noteOverlay);
+      } else {
+        const active = activePanelName();
+        if (active && panelPolicy(active).trapFocus) trapFocusIn(event, panels[active].element);
+      }
+      setChromeVisible(true);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!isInput || !noteOverlay.hidden || !selectionMenu.hidden || activePanelName() || fullscreen.active()) {
+        handleBack();
+      }
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
       openPanel('nav', searchActive ? 'search' : 'toc');
       requestAnimationFrame(() => { searchInput?.focus(); searchInput?.select(); });
       return;
     }
-    if (event.key === 'Escape') {
-      if (!noteOverlay.hidden) {
-        noteOverlay.hidden = true;
-        noteOverlay.replaceChildren();
-        return;
-      }
-      if (!selectionMenu.hidden) {
-        hideSelectionMenu();
-        return;
-      }
-      if ((navPanel.isOpen && !navPanel.pinned) || (settingsPanel.isOpen && !settingsPanel.pinned)) {
-        closeAllPanels();
-        return;
-      }
-      onExit();
+    if (event.key === 'F11') {
+      event.preventDefault();
+      void fullscreen.toggle();
       return;
     }
     if (isInput) return;
+    if (activePanelName() || !noteOverlay.hidden) return;
     if (event.key === 'ArrowLeft' || event.key === 'PageUp') void engine.stepPage(-1);
     else if (event.key === 'ArrowRight' || event.key === 'PageDown') void engine.stepPage(1);
   }
 
   document.addEventListener('keydown', handleKeydown, { signal });
+  document.addEventListener('focusin', (event) => {
+    if (signal.aborted || root.contains(event.target)) return;
+    if (!noteOverlay.hidden) {
+      noteOverlay.querySelector('textarea')?.focus({ preventScroll: true });
+      return;
+    }
+    const active = activePanelName();
+    if (active && panelPolicy(active).trapFocus) {
+      focusPanel(panels[active]);
+      return;
+    }
+    if (!active) stage.focus({ preventScroll: true });
+  }, { signal });
+  root.addEventListener('pointerdown', (event) => {
+    const active = activePanelName();
+    if (!active) return;
+    const panel = panels[active];
+    if (panel.element.contains(event.target)) return;
+    if (event.target.closest?.('.reader-topbar, .reader-bottombar, .reader-fullscreen-exit')) return;
+    if (panelPolicy(active).isolateBackground) closePanel(active);
+  }, { capture: true, signal });
   window.addEventListener('resize', syncPanelLayout, { signal });
 
   // Auto-hide chrome interactions
   root.addEventListener('pointermove', (event) => {
-    if (event.clientY <= 56 || event.clientY >= window.innerHeight - 68) {
+    const topEdge = topbar.getBoundingClientRect().bottom;
+    const bottomEdge = bottombar.getBoundingClientRect().top;
+    if (event.clientY <= topEdge || event.clientY >= bottomEdge) {
       setChromeVisible(true);
     }
   }, { signal });
@@ -1565,11 +2467,12 @@ export function mount(root, file, source, opts = {}) {
   buildSearchToolbar();
   rebuildNavTabs();
   buildSettingsPanel();
-  if (uiState.navPinned && layoutModeFor(window.innerWidth) === 'docked') {
+  syncPanelLayout();
+  if (uiState.navPinned && panelPresentation('nav').mode === 'docked') {
     navPanel.setPinned(true);
     openPanel('nav', uiState.navTab || 'toc');
   }
-  if (uiState.settingsPinned && layoutModeFor(window.innerWidth) === 'docked') {
+  if (uiState.settingsPinned && panelPresentation('settings').mode === 'docked') {
     settingsPanel.setPinned(true);
     openPanel('settings', uiState.settingsTab || (kind === 'pdf' ? 'page' : 'theme'));
   }
@@ -1587,6 +2490,10 @@ export function mount(root, file, source, opts = {}) {
     console.error(error);
     const detail = error?.message ? `（${error.message.slice(0, 160)}）` : '';
     statusOutput.textContent = `无法阅读，请检查文件是否完整或受 DRM 保护${detail}`;
+    if (onLoadError) {
+      onLoadError(statusOutput.textContent);
+      return;
+    }
     showToast(statusOutput.textContent, true);
   }
 
@@ -1804,8 +2711,7 @@ export function mount(root, file, source, opts = {}) {
       statusOutput.textContent = `第 ${page} / ${numPages} 页`;
       percentOutput.textContent = `${Math.round(percent)}%`;
       progressSlider.value = String(Math.round(percent * 10) / 10);
-      bookmarkBtn.setAttribute('aria-pressed', String(Boolean(findBookmark(annotations, { page }))));
-      bookmarkBtn.textContent = findBookmark(annotations, { page }) ? '已书签' : '书签';
+      syncBookmarkButton(Boolean(findBookmark(annotations, { page })));
       if (save) onProgress(page, percent);
     }
 
@@ -1824,7 +2730,11 @@ export function mount(root, file, source, opts = {}) {
         const sz = pageSizes[p] || pageSizes[1];
         node.style.width = `${Math.floor(sz.width * scale)}px`;
         node.style.height = `${Math.floor(sz.height * scale)}px`;
-        if (animateTurn && pdfSettings.mode === 'single' && resolveReaderPageAnimation(preferences, { reducedMotion: appearance.reducedMotion }) === 'slide') {
+        if (animateTurn && pdfSettings.mode === 'single'
+          && readerPageTurnMotion(
+            preferences.pageAnimation,
+            appearance.reducedMotion ? 'reduced' : 'standard',
+          ).mode === 'slide') {
           node.classList.add('is-turning');
         }
         pagesWrap.append(node);
@@ -2130,8 +3040,11 @@ export function mount(root, file, source, opts = {}) {
         view.renderer.setAttribute('gap', `${preferences.columnGap}%`);
       }
       if (typeof view.renderer.toggleAttribute === 'function') {
-        const anim = resolveReaderPageAnimation(preferences, { reducedMotion: appearance.reducedMotion });
-        view.renderer.toggleAttribute('animated', anim === 'slide');
+        const anim = readerPageTurnMotion(
+          preferences.pageAnimation,
+          appearance.reducedMotion ? 'reduced' : 'standard',
+        );
+        view.renderer.toggleAttribute('animated', anim.mode === 'slide');
       }
     }
 
@@ -2260,8 +3173,7 @@ export function mount(root, file, source, opts = {}) {
       percentOutput.textContent = `${Math.round(percent)}%`;
       progressSlider.value = String(Math.round(percent * 10) / 10);
       const bookmarked = Boolean(findBookmark(annotations, { cfi: lastCfi }));
-      bookmarkBtn.setAttribute('aria-pressed', String(bookmarked));
-      bookmarkBtn.textContent = bookmarked ? '已书签' : '书签';
+      syncBookmarkButton(bookmarked);
       hideSelectionMenu();
       onProgress(chapter, percent, { cfi, starts, titles });
     }, { signal });
@@ -2283,8 +3195,7 @@ export function mount(root, file, source, opts = {}) {
           if (item?.index !== undefined) seedSection(item.index);
         }
         const bookmarked = Boolean(findBookmark(annotations, { cfi: lastCfi }));
-        bookmarkBtn.setAttribute('aria-pressed', String(bookmarked));
-        bookmarkBtn.textContent = bookmarked ? '已书签' : '书签';
+        syncBookmarkButton(bookmarked);
       },
       removeAnnotation: (record) => {
         if (!record?.cfi || record.kind === 'bookmark') return;
@@ -2372,10 +3283,22 @@ export function mount(root, file, source, opts = {}) {
 
   (kind === 'pdf' ? pdf() : book()).catch(failed);
 
+  let cleaned = false;
   function cleanup() {
+    if (cleaned) return;
+    cleaned = true;
+    fullscreen.dispose();
     abort.abort();
     clearHideTimer();
     clearTimeout(toastTimer);
+    selectionMenu.hidden = true;
+    selectionMenu.replaceChildren();
+    selectionSnapshot = null;
+    noteOverlay.hidden = true;
+    noteOverlay.replaceChildren();
+    navPanel.dispose();
+    settingsPanel.dispose();
+    restoreBackground();
     disposeInner?.();
     root.replaceChildren();
   }
@@ -2394,7 +3317,6 @@ export function mount(root, file, source, opts = {}) {
       reducedMotion: Boolean(next.reducedMotion),
     };
     applyRootAppearance();
-    syncSettingsControls();
   };
   cleanup.setPreferences = (next) => {
     if (signal.aborted || !next) return;
@@ -2402,7 +3324,7 @@ export function mount(root, file, source, opts = {}) {
     if (typeof next.customized === 'boolean') customized = next.customized;
     if (next.pdfSettings) pdfSettings = { ...pdfSettings, ...next.pdfSettings };
     applyRootAppearance();
-    syncSettingsControls();
   };
+  cleanup.handleBack = handleBack;
   return cleanup;
 }

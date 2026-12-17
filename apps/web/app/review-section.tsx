@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   deckCards,
   dueCards,
@@ -16,176 +16,401 @@ import {
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import { Button } from './ui/button';
+
+type Commit = <T>(
+  action: (repo: ProjectRepository) => Promise<T>,
+  refresh?: 'wait' | 'background',
+) => Promise<T>;
+
+type SwapState = {
+  from: Card;
+  nonce: number;
+};
+
+function durationMs(value: string) {
+  const text = value.trim();
+  if (text.endsWith('ms')) return Number.parseFloat(text) || 0;
+  if (text.endsWith('s')) return (Number.parseFloat(text) || 0) * 1000;
+  return Number.parseFloat(text) || 0;
+}
+
+function motionEnterDuration() {
+  if (typeof window === 'undefined') return 0;
+  if (document.documentElement.dataset.motion === 'reduced') return 0;
+  const value = getComputedStyle(document.documentElement).getPropertyValue(
+    '--motion-duration-enter',
+  );
+  return Math.max(0, durationMs(value));
+}
 
 export function ReviewSection({
   project,
   data,
   deckId,
-  run,
+  commit,
   onBackToCards,
 }: {
   project: Project;
   data: Workspace;
   deckId?: string;
-  run: (action?: (repo: ProjectRepository) => Promise<unknown>) => Promise<void>;
+  commit: Commit;
   onBackToCards: () => void;
 }) {
   const decks = sortDecks(data.decks);
-  const deck = deckId ? decks.find((d) => d.id === deckId) ?? null : null;
-  const deckTitleById = useMemo(() => new Map(decks.map((d) => [d.id, d.title])), [decks]);
-
-  const [snapshot] = useState<Card[]>(() => {
-    const scope = deck ? deckCards(data.cards, deck.id) : data.cards;
-    return dueCards(scope);
-  });
+  const deck = deckId ? decks.find((item) => item.id === deckId) ?? null : null;
+  const deckTitleById = useMemo(() => new Map(decks.map((item) => [item.id, item.title])), [decks]);
+  const scopeCards = useMemo(
+    () => (deck ? deckCards(data.cards, deck.id) : data.cards),
+    [data.cards, deck],
+  );
+  const [snapshot] = useState<Card[]>(() => dueCards(scopeCards));
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [swap, setSwap] = useState<SwapState | null>(null);
+  const [swapNonce, setSwapNonce] = useState(0);
+  const swapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [error, setError] = useState('');
+  const [failedRating, setFailedRating] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const [completedNotice, setCompletedNotice] = useState('');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const observer = new MutationObserver(() => {
+      if (document.documentElement.dataset.motion !== 'reduced') return;
+      if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
+      swapTimerRef.current = null;
+      if (mountedRef.current) setSwap(null);
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-motion'],
+    });
+    return () => {
+      mountedRef.current = false;
+      observer.disconnect();
+      if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
+      swapTimerRef.current = null;
+    };
+  }, []);
+
+  function clearSwap() {
+    if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
+    swapTimerRef.current = null;
+    if (mountedRef.current) setSwap(null);
+  }
+
+  function moveTo(from: Card, nextCursor: number, message: string) {
+    if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
+    swapTimerRef.current = null;
+    const duration = motionEnterDuration();
+    const nextNonce = swapNonce + 1;
+    setSwapNonce(nextNonce);
+    setCursor(nextCursor);
+    setShown(false);
+    setError('');
+    setAnnouncement(message);
+    if (duration <= 0 || nextCursor >= snapshot.length) {
+      setSwap(null);
+      return;
+    }
+    setSwap({ from, nonce: nextNonce });
+    swapTimerRef.current = setTimeout(() => {
+      swapTimerRef.current = null;
+      if (mountedRef.current) setSwap(null);
+    }, duration);
+  }
+
+  function showAnswer() {
+    if (busyRef.current) return;
+    clearSwap();
+    setShown(true);
+    setError('');
+    setAnnouncement('答案和评分已显示');
+  }
+
+  async function handleRate(rating: number) {
+    const current = snapshot[cursor];
+    if (!current || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    setFailedRating(null);
+    let taskPointTitle = '';
+    try {
+      const result = await commit(
+        (repo) => repo.reviewCard(project.id, current.id, rating),
+        'background',
+      );
+      if (!mountedRef.current) return;
+      if (result.taskPointCompleted) {
+        taskPointTitle = result.deck?.title || deck?.title || '牌组';
+        setCompletedNotice(`「${taskPointTitle}」牌组任务点已完成`);
+      }
+      const nextCursor = cursor + 1;
+      const nextMessage =
+        nextCursor >= snapshot.length
+          ? `本轮复习完成，共 ${snapshot.length} 张卡片`
+          : `第 ${nextCursor + 1} / ${snapshot.length} 张卡片已就绪`;
+      moveTo(current, nextCursor, nextMessage);
+    } catch (cause) {
+      if (mountedRef.current) {
+        const reason = cause instanceof Error && cause.message.trim()
+          ? cause.message.trim()
+          : '无法保存评分';
+        setError(`${reason}。当前卡片和答案已保留，请重试。`);
+        setFailedRating(rating);
+        setAnnouncement('评分保存失败，请重试');
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  }
 
   if (deckId && !deck) {
     return (
-      <article className="surface">
-        <h2>找不到牌组</h2>
-        <p className="muted smaller">该牌组可能已被删除或链接无效。</p>
-        <button type="button" className="button primary" onClick={onBackToCards}>
-          返回卡片
-        </button>
-      </article>
+      <section className="review-focus review-empty" aria-labelledby="review-focus-title">
+        <header className="review-focus-header">
+          <Button variant="text" onClick={onBackToCards}>
+            返回卡片
+          </Button>
+        </header>
+        <div className="review-empty-body">
+          <p className="review-eyebrow">专注复习</p>
+          <h2 id="review-focus-title" tabIndex={-1}>
+            找不到这个牌组
+          </h2>
+          <p>该牌组可能已被删除，或这个复习链接已经失效。</p>
+          <Button variant="primary" onClick={onBackToCards}>
+            查看项目牌组
+          </Button>
+        </div>
+      </section>
     );
   }
 
   const total = snapshot.length;
-  const title = deck ? deck.title : '复习到期卡片';
-  const taskPoint = deck ? data.tasks.find((t) => t.id === deck.taskPointId) : null;
+  const title = deck ? deck.title : project.title;
+  const scopeLabel = deck ? '牌组专注复习' : '整个项目的到期卡片';
+  const taskPoint = deck ? data.tasks.find((task) => task.id === deck.taskPointId) : null;
+  const progressDone = Math.min(cursor, total);
+  const progressPercent = total ? Math.round((progressDone / total) * 100) : 0;
 
   if (total === 0) {
-    const scoped = deck ? deckCards(data.cards, deck.id) : data.cards;
     const next = nextDueCard(data.cards, deck?.id);
-    const { title: emptyTitle, description } = reviewEmptySummary(scoped, deck, next);
-
+    const { title: emptyTitle, description } = reviewEmptySummary(scopeCards, deck, next);
+    const suspendedUnreviewed = scopeCards.filter(
+      (card) => card.suspended && card.reviews.length === 0,
+    ).length;
+    const actionLabel = scopeCards.length === 0
+      ? deck
+        ? '返回牌组添加卡片'
+        : '返回卡片页新增卡片'
+      : suspendedUnreviewed > 0
+        ? '返回卡片恢复暂停卡片'
+        : '返回卡片查看下次到期';
     return (
-      <article className="surface">
-        <div className="bar">
-          <h2>{title}</h2>
-          <button type="button" className="button" onClick={onBackToCards}>
+      <section className="review-focus review-empty" aria-labelledby="review-focus-title">
+        <header className="review-focus-header">
+          <Button variant="text" onClick={onBackToCards}>
             返回卡片
-          </button>
+          </Button>
+          <div className="review-focus-identity">
+            <p>{scopeLabel}</p>
+            <h2 id="review-focus-title" tabIndex={-1}>
+              {title}
+            </h2>
+          </div>
+          <span className="review-count tabular">0 / 0</span>
+        </header>
+        <div className="review-empty-body">
+          <p className="review-eyebrow">现在没有需要评分的卡片</p>
+          <h3>{emptyTitle}</h3>
+          <p>{description}</p>
+          {suspendedUnreviewed > 0 && (
+            <p>还有 {suspendedUnreviewed} 张卡片处于暂停状态，恢复后会重新进入到期队列。</p>
+          )}
+          <Button variant="primary" onClick={onBackToCards}>
+            {actionLabel}
+          </Button>
         </div>
-        <h3>{emptyTitle}</h3>
-        <p className="muted smaller">{description}</p>
-      </article>
+      </section>
+    );
+  }
+
+  if (cursor >= total) {
+    const next = nextDueCard(data.cards, deck?.id);
+    const taskCompleted = Boolean(taskPoint?.completed || completedNotice);
+    const summary = reviewDoneSummary(total, deck, taskCompleted, next);
+    return (
+      <section className="review-focus review-complete" aria-labelledby="review-focus-title">
+        <header className="review-focus-header">
+          <Button variant="text" onClick={onBackToCards}>
+            返回卡片
+          </Button>
+          <div className="review-focus-identity">
+            <p>{scopeLabel}</p>
+            <h2 id="review-focus-title" tabIndex={-1}>
+              {title}
+            </h2>
+          </div>
+          <span className="review-count tabular">{total} / {total}</span>
+        </header>
+        <div
+          className="review-progress"
+          role="progressbar"
+          aria-label="本轮复习进度"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={total}
+          aria-valuetext={`已完成 ${total} / ${total} 张，100%`}
+        >
+          <span className="review-progress-fill" style={{ width: '100%' }} />
+        </div>
+        <div className="review-complete-body">
+          <span className="review-complete-mark" aria-hidden="true">✓</span>
+          <p className="review-eyebrow">本轮结束</p>
+          <h3>本轮复习完成</h3>
+          <p className="review-summary">{summary}</p>
+          {completedNotice && <p className="review-task-complete">{completedNotice}</p>}
+          <Button variant="primary" onClick={onBackToCards}>
+            返回卡片页
+          </Button>
+          <div className="sr-only" role="status" aria-live="polite">
+            {announcement}
+          </div>
+        </div>
+      </section>
     );
   }
 
   const current = snapshot[cursor];
-  const doneCount = Math.min(cursor, total);
-
-  async function handleRate(rating: number) {
-    if (!current || busy) return;
-    setBusy(true);
-    try {
-      let completedTitle = '';
-      await run(async (repo) => {
-        const res = await repo.reviewCard(project.id, current.id, rating);
-        if (res.taskPointCompleted) {
-          completedTitle = res.deck?.title || deck?.title || '牌组';
-        }
-      });
-      if (completedTitle) {
-        setNotice(`「${completedTitle}」牌组任务点已完成`);
-      }
-      setCursor((c) => c + 1);
-      setShown(false);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!current) {
-    const next = nextDueCard(data.cards, deck?.id);
-    const doneText = reviewDoneSummary(total, deck, Boolean(taskPoint?.completed), next);
-
-    return (
-      <article className="surface">
-        <div className="bar">
-          <div>
-            <h2>{title}</h2>
-            <p className="muted smaller">已完成 {total} / {total}</p>
-          </div>
-        </div>
-        {notice && (
-          <p role="status" className="status-banner">
-            {notice}
-          </p>
-        )}
-        <h3>本轮复习完成</h3>
-        <p className="muted smaller">{doneText}</p>
-        <div>
-          <button type="button" className="button primary" onClick={onBackToCards}>
-            返回卡片
-          </button>
-        </div>
-      </article>
-    );
-  }
-
   const now = new Date();
   const choices = shown ? reviewChoices(current, now) : null;
 
   return (
-    <section className="review-stage">
-      <article className="surface">
-        <div className="bar">
-          <div>
-            <h2>{title}</h2>
-            <p className="muted smaller">
-              {deck ? `牌组任务点${taskPoint?.completed ? ' · 已完成' : ''} · ` : ''}
-              已完成 {doneCount} / {total}
-            </p>
-          </div>
-          <button type="button" className="button" onClick={onBackToCards}>
-            返回卡片
-          </button>
+    <section className="review-focus" aria-labelledby="review-focus-title">
+      <header className="review-focus-header">
+        <Button variant="text" onClick={onBackToCards}>
+          返回卡片
+        </Button>
+        <div className="review-focus-identity">
+          <p>{scopeLabel}</p>
+          <h2 id="review-focus-title" tabIndex={-1}>
+            {title}
+          </h2>
         </div>
-        <progress value={doneCount} max={total} aria-label="本轮复习进度" />
-        {notice && (
-          <p role="status" className="status-banner">
-            {notice}
-          </p>
-        )}
-      </article>
+        <span className="review-count tabular">
+          已完成 {progressDone} / {total}
+        </span>
+      </header>
 
-      <article className="surface flashcard">
-        <span className="muted smaller">{deckTitleById.get(current.deckId) || '牌组'}</span>
-        <p className="flashcard-question">{current.front}</p>
-        {shown && (
-          <div className="flashcard-answer">
-            <p>{current.back}</p>
-            {current.basis && <small className="card-basis">依据：{current.basis}</small>}
-          </div>
+      <div
+        className="review-progress"
+        role="progressbar"
+        aria-label="本轮复习进度"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={progressDone}
+        aria-valuetext={`已完成 ${progressDone} / ${total} 张，${progressPercent}%`}
+      >
+        <span
+          className="review-progress-fill"
+          style={{ width: `${progressPercent}%` }}
+        />
+      </div>
+
+      <div className="review-card-stage" data-swapping={swap ? 'true' : 'false'}>
+        {swap && (
+          <article
+            key={`out-${swap.nonce}`}
+            className="review-card review-card-outgoing"
+            aria-hidden="true"
+          >
+            <p className="review-card-deck">{deckTitleById.get(swap.from.deckId) || '牌组'}</p>
+            <p className="review-card-question">{swap.from.front}</p>
+            <div className="review-card-answer">
+              <p>{swap.from.back}</p>
+              {swap.from.basis && <p className="review-card-basis">依据：{swap.from.basis}</p>}
+            </div>
+          </article>
         )}
-        <div className="review-actions">
-          {!shown ? (
-            <button type="button" className="button primary" onClick={() => setShown(true)}>
-              显示答案
-            </button>
-          ) : (
-            FSRS_GRADES.map(([grade, label]) => (
-              <button
-                key={grade}
-                type="button"
-                className={grade === 3 ? 'button primary' : 'button'}
-                disabled={busy}
-                onClick={() => void handleRate(grade)}
-              >
-                <span>{label}</span>
-                <small>{choices ? intervalLabel(choices[grade].card.due, now) : ''}</small>
-              </button>
-            ))
+
+        <article
+          key={current.id}
+          className={`review-card${swap ? ' review-card-entering' : ''}`}
+          aria-labelledby="review-current-question"
+        >
+          <header className="review-card-meta">
+            <span>{deckTitleById.get(current.deckId) || '牌组'}</span>
+            <span className="tabular">第 {cursor + 1} / {total} 张</span>
+          </header>
+
+          <p id="review-current-question" className="review-card-question">
+            {current.front}
+          </p>
+
+          {shown && (
+            <div className="review-card-answer review-answer-visible">
+              <p>{current.back}</p>
+              {current.basis && <p className="review-card-basis">依据：{current.basis}</p>}
+            </div>
           )}
-        </div>
-      </article>
+
+          <div className="review-actions">
+            {!shown ? (
+              <Button variant="primary" onClick={showAnswer}>
+                显示答案
+              </Button>
+            ) : (
+              <div className="review-rating-grid" role="group" aria-label="选择评分">
+                {FSRS_GRADES.map(([grade, label]) => (
+                  <Button
+                    key={grade}
+                    variant={grade === 3 ? 'primary' : 'secondary'}
+                    disabled={busy}
+                    aria-label={`${label}，${choices ? intervalLabel(choices[grade].card.due, now) : ''}`}
+                    onClick={() => void handleRate(grade)}
+                  >
+                    <span className="review-rating-copy">
+                      <strong>{label}</strong>
+                      <small>{choices ? intervalLabel(choices[grade].card.due, now) : ''}</small>
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <div className="review-save-error" role="alert">
+              <p>{error}</p>
+              {shown && (
+                <Button
+                  variant="secondary"
+                  busy={busy}
+                  busyLabel="正在重试…"
+                  disabled={failedRating === null}
+                  onClick={() => {
+                    if (failedRating !== null) void handleRate(failedRating);
+                  }}
+                >
+                  重试保存
+                </Button>
+              )}
+            </div>
+          )}
+        </article>
+      </div>
+
+      <div className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </div>
     </section>
   );
 }

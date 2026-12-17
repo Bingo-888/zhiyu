@@ -16,7 +16,7 @@ jobs:
   web:
     name: Web · Next.js
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -28,15 +28,17 @@ jobs:
       - run: pnpm test
       - run: pnpm build:web
       - run: pnpm exec playwright-core install --with-deps chromium
-      - name: Web 冒烟
-        run: |
-          pnpm --filter @zhiyu/web start &
-          server=$!
-          trap 'kill "$server"' EXIT
-          curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ -o /dev/null
-          node apps/web/scripts/smoke.mjs
-          ZHIYU_BROWSER_CHANNEL=chromium ZHIYU_URL=http://127.0.0.1:3000 node scripts/workspace-smoke.mjs
-          ZHIYU_BROWSER_CHANNEL=chromium ZHIYU_URL=http://127.0.0.1:3000 node apps/web/scripts/ai-smoke.mjs
+      - name: Web 验收基线与全部冒烟
+        env:
+          ZHIYU_BROWSER_CHANNEL: chromium
+        run: pnpm acceptance:web
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: zhiyu-web-acceptance
+          path: .artifacts/acceptance/
+          if-no-files-found: warn
+          retention-days: 14
 
   android:
     name: Android · React Native
@@ -74,8 +76,15 @@ jobs:
           api-level: 36
           arch: x86_64
           target: google_apis
-          disable-animations: true
+          disable-animations: false
           script: python3 scripts/smoke-native-android.py apps/native/android/app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: zhiyu-android-acceptance
+          path: .artifacts/native-android/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: zhiyu-android
@@ -96,9 +105,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: pnpm build:windows
+      - name: 设置宽窗口验收显示分辨率
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Windows 冒烟
         shell: pwsh
-        run: ./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe
+        run: ./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe -ArtifactDir .artifacts/native-windows
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: zhiyu-windows-acceptance
+          path: .artifacts/native-windows/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: zhiyu-windows

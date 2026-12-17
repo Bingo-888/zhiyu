@@ -6,7 +6,7 @@
 - [开源许可证](LICENSE)
 - [第三方组件](THIRD-PARTY.md)
 
-## 0.6.0 开发与构建
+## 0.6.1 开发与构建
 
 安装 Node.js 24 和 `package.json` 中固定的 pnpm 版本，然后在仓库根目录运行：
 
@@ -14,10 +14,13 @@
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
-pnpm dev:web
+pnpm build:web
+pnpm acceptance:web
 ```
 
-`apps/web` 是 Next.js 应用，`apps/native` 共用 Android 和 Windows 的 React Native 界面，`packages/appearance` 提供共享外观设置。`tsrs` 检查工作区的 TypeScript 并发射共享包，Turborepo 在打包前运行相应任务。
+`apps/web` 是 Next.js 应用，`apps/native` 共用 Android 和 Windows 的 React Native 界面，`packages/design` 提供共享设计令牌/动效原语，`packages/appearance` 提供共享外观设置。`tsrs` 检查工作区的 TypeScript 并发射共享包，Turborepo 在打包前运行相应任务。
+
+`pnpm acceptance:web`（亦可通过 `pnpm audit:ui` 调用）在**已构建的生产包**上启动生产 Next 服务，执行 #69 验收矩阵（11 个宽度 × 圆润/紧凑 × 明暗 × 标准/减弱 × 100%/200% 文本 × 各页面状态）并依次复跑 12 个 Web 冒烟。结果写入 `.artifacts/acceptance/summary.json`、`matrix.json`、`logs/` 与 `screenshots/`；失败项会记录具体屏幕、状态、宽度、风格、主题、动效、文本放大与失败类型，并保存失败截图。也可设置 `ZHIYU_URL=http://127.0.0.1:3000` 复用已启动的生产服务。
 
 | 平台 | 构建 | 启动或产物 |
 | --- | --- | --- |
@@ -31,6 +34,8 @@ Windows x64 还需要 Rust stable（`x86_64-pc-windows-msvc`）和 PATH 中的 C
 
 构建后在 PowerShell 7 运行 `./scripts/smoke-native-windows.ps1 -Executable apps/native/windows/bin/x64/Release/Zhiyu.exe`。脚本在独立的 `smoke\<随机 ID>` 目录运行共享仓储契约并检查项目与设置重启后的状态。
 
+原生验收脚本同时验证 100%/放大系统字号、圆润/紧凑、明暗、标准/减弱、手机底栏/平板导轨或 Windows 工具轨/展开侧栏、真实点击/校验错误/返回或键盘路径，并把截图、界面树与 `results.json` 写入 `.artifacts/native-android` 或 `.artifacts/native-windows`；CI 的 `zhiyu-*-acceptance` artifacts 留存这些结果。
+
 在 Windows 上构建 Android 时，请通过仅含 ASCII 字符的路径访问仓库、SDK 和 Gradle 缓存。Android NDK 的 Prefab 会通过批处理调用原生工具。
 
 ### 项目资料与学习目录
@@ -43,19 +48,21 @@ Web 直接读取 OPFS 文件。原生构建会运行 `scripts/build-reader.mjs`�
 
 在「目录」添加章节，最多三级。编辑时可重新选择父章节或任务所属章节。PDF 使用含首尾的页码范围（如 `1-5`），电子书填写从 1 开始的章节序号，视频填写起止秒数（如 `0-60`）或完成百分比（如 `80%`），视频留空按 90% 计算。
 
-运行 `pnpm --filter @zhiyu/web dev --port 3219` 后，在另一终端执行 `node scripts/workspace-smoke.mjs`。默认使用 Edge，可通过 `ZHIYU_URL` 和 `ZHIYU_BROWSER_CHANNEL` 指定本地服务地址与浏览器通道。
+单个 Web 冒烟可在 `pnpm build:web` 与 `pnpm --filter @zhiyu/web start` 后运行，例如 `node apps/web/scripts/workspace-smoke.mjs`；`ZHIYU_URL` 与 `ZHIYU_BROWSER_CHANNEL` 可指定本地服务地址与浏览器通道。完整验收入口是 `pnpm acceptance:web`。
 
 ### AI 模型与项目助手
 
-在「设置 → AI 模型」添加 OpenAI 兼容、Anthropic 或 Google 入口，填写基础地址、模型与密钥。地址只接受 HTTPS，本机服务可使用 HTTP 回环地址；Web 默认经同源 `/api/ai-proxy` 转发（服务端重复校验目标且不跟随重定向），也可切换为浏览器直连，Android 与 Windows 始终直接请求。
+在「设置 → 模型接口」添加 OpenAI 兼容、Anthropic 或 Google 入口，填写基础地址、模型与密钥。地址只接受 HTTPS，本机服务可使用 HTTP 回环地址；Web 默认经同源 `/api/ai-proxy` 转发（服务端重复校验目标且不跟随重定向），也可切换为浏览器直连，Android 与 Windows 始终直接请求。
 
 在项目内点击「AI 助手」打开右侧栏或窄屏全屏面板，可新建、切换、改名、删除对话。勾选资料后点击「按资料生成目录」，模型先通过 `source.read` 读取 PDF 页码、电子书章节/CFI 或已导入的视频字幕，再创建最多三级的章节与资料任务点；没有文字层或字幕的资料会被跳过，同一轮不能为它创建任务点。模型返回的 JSON 与项目操作先做不写入的校验，非法 JSON 会要求修复一次，超出单轮操作上限会要求分批，执行结果回填后继续下一轮。
 
 AI 还可以创建牌组任务点（自动生成同名牌组）并用 `card.createMany` 批量写入抽认卡：每张卡片必须写明依据（资料页码、电子书章节或视频时间点，没有可读文本时写章节标题或任务点名称），同一牌组内正反面重复的卡片会被跳过，执行结果会回报新增与跳过数量；也可以创建测验任务点（自动生成空测验）并用 `quiz.createMany` 批量写入单选、多选、判断题，题干、选项、答案与解析缺一不可，任一题不合规整批拒绝入库，执行结果会回报题目数量与题型分布。生成的卡片与题目可在卡片页、复习页与测验页正常编辑、复习和作答。权限模式（逐次确认、自动审核、完全信任）与一步撤销对这些操作同样适用，新增操作在逐次确认模式下直接执行、不出确认卡。
 
-启动 Web 生产服务后可运行 `ZHIYU_BROWSER_CHANNEL=chromium node apps/web/scripts/ai-smoke.mjs`：脚本启动进程内 Mock OpenAI 服务，覆盖多厂商设置、受控代理与直连、对话持久化、资料分块读取、非法 JSON 修复、按资料生成目录、AI 批量生成牌组/测验与三档权限及一步撤销。代理路由的安全拒绝行为另有 `node --test tests/ai-proxy.test.js` 覆盖。0.6.0 的全仓验收由 GitHub Actions 的三端构建工作流执行：Web 依次运行全仓测试、生产构建与三组 Playwright 冒烟（含双主题多断点视觉审计），Android 与 Windows 分别构建发布产物并运行模拟器/桌面冒烟。
+启动 Web 生产服务后可运行 `ZHIYU_BROWSER_CHANNEL=chromium node apps/web/scripts/ai-smoke.mjs`：脚本启动进程内 Mock OpenAI 服务，覆盖多厂商设置、受控代理与直连、对话持久化、资料分块读取、非法 JSON 修复、按资料生成目录、AI 批量生成牌组/测验与三档权限及一步撤销。代理路由的安全拒绝行为另有 `node --test tests/ai-proxy.test.js` 覆盖。0.6.1 的全仓验收由 GitHub Actions 三端工作流执行：Web 运行全仓测试、生产构建和 `pnpm acceptance:web`（矩阵 + 12 个既有冒烟）并上传 `.artifacts/acceptance`；Android 与 Windows 构建发布产物、运行原生验收脚本并上传截图/界面树/结果。
 
-## 0.5.2 旧版开发与打包
+## 0.5.2 旧版归档（仅历史源码）
+
+以下命令对应仓库保留的 0.5.2 Vanilla JS/Electron/Capacitor 源码；0.6.1 的 Web 与原生发布、验收请使用上一节的 pnpm 命令。
 
 - **基础：Node.js 24 & npm**
 - Android 构建：Java 17 & Android SDK Platform 34 & Build Tools 34.0.0。
@@ -92,6 +99,6 @@ npm run package:android
 ```powershell
 npm run build
 npm run test:ui        # 浏览器完整冒烟（Edge + FFmpeg）
-npm run audit:ui       # 视觉审计矩阵（自行构建）
+npm run audit:ui:legacy # 0.5.2 Vite 视觉审计矩阵（自行构建历史源码）
 npm run test:ui:electron  # 针对 release/win-unpacked 的冒烟
 ```

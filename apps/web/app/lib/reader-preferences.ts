@@ -50,12 +50,16 @@ export function resolveWebAppearance() {
     return { style: 'winui' as const, theme: 'light' as const, reducedMotion: false };
   }
   const { style, theme, motion } = document.documentElement.dataset;
+  // `data-theme` / `data-motion` hold the effective values resolved by the
+  // shared appearance truth table. Only fall back to the media queries when
+  // the inline bootstrap has not run at all.
   const darkMedia = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const motionMedia = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const effectiveTheme = theme === 'dark' || (theme !== 'light' && darkMedia) ? 'dark' : 'light';
+  const effectiveTheme = theme === 'dark' || theme === 'light' ? theme : darkMedia ? 'dark' : 'light';
+  const effectiveMotion = motion === 'reduced' || motion === 'standard' ? motion : motionMedia ? 'reduced' : 'standard';
   return {
     style: style === 'md3' ? ('md3' as const) : ('winui' as const),
     theme: effectiveTheme as 'light' | 'dark',
-    reducedMotion: motion === 'reduced' || motionMedia,
+    reducedMotion: effectiveMotion === 'reduced',
   };
 }

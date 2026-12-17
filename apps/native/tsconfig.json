@@ -4,6 +4,7 @@
     "lib": ["ES2022"],
     "types": ["react", "react-native"],
     "jsx": "react-jsx",
+    "resolveJsonModule": true,
     "noEmit": true,
     "customConditions": ["react-native"]
   },

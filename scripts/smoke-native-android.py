@@ -1,3 +1,5 @@
+import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -8,10 +10,93 @@ import xml.etree.ElementTree as ET
 
 
 APP = 'org.zhiyu.study'
+MORE_PAGE_DESCRIPTION = '资料、抽认卡和测验各自保存真实内容，也可以从当前进度继续下一步。'
+APPEARANCE_READY = '主题'
+SCRIPT_ROOT = Path(__file__).resolve().parent.parent
+ARTIFACT_DIR = Path(
+    next(
+        (
+            arg.split('=', 1)[1]
+            for arg in sys.argv[2:]
+            if arg.startswith('--artifact-dir=')
+        ),
+        os.environ.get('ZHIYU_ARTIFACT_DIR', str(SCRIPT_ROOT / '.artifacts/native-android')),
+    )
+).resolve()
+ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+RESULTS = []
+MATRIX = {
+    'platform': 'android',
+    'modes': [],
+    'checks': RESULTS,
+}
+CURRENT_MODE = {'id': 'setup', 'width_dp': None, 'style': None, 'theme': None, 'motion': None, 'font_scale': None}
 
 
 def adb(*args):
     return subprocess.check_output(['adb', *args], text=True, encoding='utf-8', timeout=40)
+
+
+def write_results():
+    (ARTIFACT_DIR / 'results.json').write_text(
+        json.dumps(MATRIX, ensure_ascii=False, indent=2) + '\n',
+        encoding='utf-8',
+    )
+
+
+def record(name, passed, detail=''):
+    entry = {'name': name, 'passed': bool(passed), 'detail': detail, 'context': dict(CURRENT_MODE)}
+    RESULTS.append(entry)
+    write_results()
+    if not passed:
+        raise AssertionError(detail or name)
+
+
+def save_xml(name):
+    try:
+        adb('shell', 'uiautomator', 'dump', '/sdcard/zhiyu-smoke.xml')
+        xml = adb('exec-out', 'cat', '/sdcard/zhiyu-smoke.xml')
+        (ARTIFACT_DIR / f'{name}.xml').write_text(xml, encoding='utf-8')
+    except Exception as error:
+        record('保存界面树', False, f'{name}: {error}')
+
+
+def screenshot(name):
+    path = ARTIFACT_DIR / f'{name}.png'
+    path.write_bytes(subprocess.check_output(['adb', 'exec-out', 'screencap', '-p'], timeout=40))
+    save_xml(name)
+    return str(path)
+
+
+def dpi_to_scale(density_dpi):
+    if density_dpi <= 0:
+        raise ValueError(f'无效的屏幕密度：{density_dpi}')
+    return density_dpi / 160
+
+
+def px_to_dp(pixels, density_scale):
+    if density_scale <= 0:
+        raise ValueError(f'无效的密度倍率：{density_scale}')
+    return round(pixels / density_scale)
+
+
+def remember_mode(mode_id, width, height, density, style, theme, motion, font_scale):
+    width_dp = px_to_dp(width, dpi_to_scale(density))
+    mode = {
+        'id': mode_id,
+        'width_px': width,
+        'height_px': height,
+        'density': density,
+        'width_dp': width_dp,
+        'style': style,
+        'theme': theme,
+        'motion': motion,
+        'font_scale': font_scale,
+        'screenshot': screenshot(mode_id),
+    }
+    MATRIX['modes'].append(mode)
+    CURRENT_MODE.update({key: mode[key] for key in ('id', 'width_dp', 'style', 'theme', 'motion', 'font_scale')})
+    write_results()
 
 
 def dump_tree():
@@ -46,6 +131,204 @@ def find(label, checked=False, control=False, timeout=40, package=APP):
     raise AssertionError(f'找不到控件 {label}（要求选中：{checked}）；当前界面文本：{seen[:25]}')
 
 
+def find_contains(fragment, timeout=25, package=APP):
+    deadline = time.monotonic() + timeout
+    seen = []
+    while time.monotonic() < deadline:
+        xml = dump_tree()
+        seen = [
+            value for node in xml.iter('node')
+            for value in (node.attrib.get('text'), node.attrib.get('content-desc'))
+            if value and node.attrib.get('package') == package
+        ]
+        for node in xml.iter('node'):
+            attrs = node.attrib
+            if package and attrs.get('package') != package:
+                continue
+            for value in (attrs.get('text'), attrs.get('content-desc')):
+                if value and fragment in value:
+                    return attrs
+        time.sleep(0.3)
+    raise AssertionError(f'找不到包含「{fragment}」的控件；当前界面文本：{seen[:25]}')
+
+
+def wait_focused(label, timeout=10):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        for node in dump_tree().iter('node'):
+            attrs = node.attrib
+            if (
+                attrs.get('package') == APP
+                and label in (attrs.get('text'), attrs.get('content-desc'))
+                and attrs.get('focused') == 'true'
+            ):
+                return attrs
+            if attrs.get('package') == APP and label in (attrs.get('text'), attrs.get('content-desc')):
+                last = attrs
+        time.sleep(0.25)
+    raise AssertionError(f'控件未获得焦点：{label}；最后状态：{last}')
+
+
+def nav_nodes():
+    xml = dump_tree()
+    result = {}
+    for label in ('项目', '设置'):
+        candidates = []
+        for node in xml.iter('node'):
+            attrs = node.attrib
+            if attrs.get('package') != APP:
+                continue
+            if label not in (attrs.get('text'), attrs.get('content-desc')):
+                continue
+            matches = re.findall(r'\d+', attrs.get('bounds', ''))
+            if len(matches) != 4:
+                continue
+            bounds = tuple(map(int, matches))
+            if attrs.get('clickable') == 'true' or attrs.get('content-desc') == label:
+                candidates.append((bounds, attrs))
+        if not candidates:
+            raise AssertionError(f'找不到导航项 {label}')
+        result[label] = max(candidates, key=lambda item: item[0][3] - item[0][1])[0]
+    return result
+
+
+def assert_bottom_navigation():
+    width, height, density = screen_metrics()
+    nav = nav_nodes()
+    for label, (x1, y1, x2, y2) in nav.items():
+        if y2 < height - int(64 * density) or (y2 - y1) < int(44 * density):
+            raise AssertionError(f'底栏导航项 {label} 未贴底或高度不足：{nav[label]}')
+        if (x2 - x1) <= (y2 - y1):
+            raise AssertionError(f'底栏导航项 {label} 应为横向条目：{nav[label]}')
+    record(
+        'android-phone-bottom-bar',
+        True,
+        f'width_dp={px_to_dp(width, density)} bottom={height} bounds={nav}',
+    )
+
+
+def assert_rail_navigation():
+    width, height, density = screen_metrics()
+    nav = nav_nodes()
+    for label, (x1, y1, x2, y2) in nav.items():
+        if x1 > int(20 * density):
+            raise AssertionError(f'导轨导航项 {label} 未贴左：{nav[label]}')
+        if (x2 - x1) > int(104 * density):
+            raise AssertionError(f'导轨导航项 {label} 过宽：{nav[label]}')
+    record(
+        'android-tablet-rail',
+        True,
+        f'width_dp={px_to_dp(width, density)} rail_bounds={nav}',
+    )
+
+
+def configure_display(width, height, density):
+    adb('shell', 'wm', 'size', f'{width}x{height}')
+    adb('shell', 'wm', 'density', str(density))
+    adb('shell', 'am', 'force-stop', APP)
+    time.sleep(0.4)
+    return screen_metrics()
+
+
+def set_font_scale(scale):
+    adb('shell', 'settings', 'put', 'system', 'font_scale', str(scale))
+    adb('shell', 'am', 'force-stop', APP)
+    time.sleep(0.4)
+
+
+def assert_clickables_in_bounds(label):
+    width, height, density = screen_metrics()
+    xml = dump_tree()
+    outside = []
+    for node in xml.iter('node'):
+        attrs = node.attrib
+        if attrs.get('package') != APP or attrs.get('clickable') != 'true':
+            continue
+        matches = re.findall(r'\d+', attrs.get('bounds', ''))
+        if len(matches) != 4:
+            continue
+        x1, y1, x2, y2 = map(int, matches)
+        if x1 < -2 or y1 < -2 or x2 > width + 2 or y2 > height + 2:
+            outside.append((attrs.get('text') or attrs.get('content-desc'), attrs.get('bounds')))
+    record(
+        label,
+        len(outside) == 0,
+        f'可点击控件超出 {width}x{height}：{outside[:8]}',
+    )
+
+
+def scrollable_bounds(xml):
+    for node in xml.iter('node'):
+        attrs = node.attrib
+        if attrs.get('package') != APP or attrs.get('scrollable') != 'true':
+            continue
+        matches = re.findall(r'\d+', attrs.get('bounds', ''))
+        if len(matches) == 4:
+            bounds = tuple(map(int, matches))
+            if bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                return bounds
+    return None
+
+
+def scroll_screen(direction, xml=None):
+    if direction not in ('up', 'down'):
+        raise ValueError(f'无效的滚动方向：{direction}')
+    current = xml if xml is not None else dump_tree()
+    bounds = scrollable_bounds(current)
+    if bounds is None:
+        return False
+    x1, y1, x2, y2 = bounds
+    x = str((x1 + x2) // 2)
+    if direction == 'down':
+        start_y = y1 + (y2 - y1) * 4 // 5
+        end_y = y1 + (y2 - y1) // 5
+    else:
+        start_y = y1 + (y2 - y1) // 5
+        end_y = y1 + (y2 - y1) * 4 // 5
+    adb('shell', 'input', 'swipe', x, str(start_y), x, str(end_y), '350')
+    time.sleep(0.4)
+    return True
+
+
+def scroll_to_top(max_swipes=20, no_scroll_retries=6):
+    last_signature = None
+    unchanged = 0
+    missing_scroll = 0
+    swipes = 0
+    while swipes <= max_swipes:
+        xml = dump_tree()
+        if scrollable_bounds(xml) is None:
+            missing_scroll += 1
+            if missing_scroll >= no_scroll_retries:
+                return
+            time.sleep(0.25)
+            continue
+        missing_scroll = 0
+        signature = tuple(
+            (
+                node.attrib.get('text', ''),
+                node.attrib.get('content-desc', ''),
+                node.attrib.get('bounds', ''),
+            )
+            for node in xml.iter('node')
+            if node.attrib.get('package') == APP
+        )
+        if signature == last_signature:
+            unchanged += 1
+            if unchanged >= 2:
+                return
+        else:
+            unchanged = 0
+            last_signature = signature
+        if swipes >= max_swipes:
+            break
+        if not scroll_screen('up', xml):
+            return
+        swipes += 1
+    raise AssertionError('滚动后仍无法回到页面顶部')
+
+
 def find_with_scroll(label, max_swipes=20):
     seen = []
     last_seen = None
@@ -68,14 +351,40 @@ def find_with_scroll(label, max_swipes=20):
         else:
             unchanged = 0
             last_seen = seen
-        scrolling = next((n.attrib for n in xml.iter('node') if n.get('package') == APP and n.get('scrollable') == 'true'), None)
-        if not scrolling:
+        if not scroll_screen('down', xml):
             break
-        x1, y1, x2, y2 = map(int, re.findall(r'\d+', scrolling['bounds']))
-        x = str((x1 + x2) // 2)
-        adb('shell', 'input', 'swipe', x, str(y1 + (y2-y1)*4//5), x, str(y1 + (y2-y1)//5), '350')
-        time.sleep(0.4)
     raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
+
+
+def screen_metrics():
+    sizes = re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))
+    width, height = map(int, sizes[-1])
+    density = re.findall(r'(\d+)', adb('shell', 'wm', 'density'))
+    return width, height, dpi_to_scale(int(density[-1]))
+
+
+def find_edit(label, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for node in dump_tree().iter('node'):
+            attrs = node.attrib
+            if (
+                attrs.get('package') == APP
+                and attrs.get('class') == 'android.widget.EditText'
+                and label in (attrs.get('text'), attrs.get('content-desc'))
+            ):
+                return attrs
+        time.sleep(0.3)
+    raise AssertionError(f'找不到输入框 {label}')
+
+
+def assert_hit_target(label, timeout=20):
+    attrs = find(label, control=True, timeout=timeout)
+    x1, y1, x2, y2 = map(int, re.findall(r'\d+', attrs['bounds']))
+    _, _, density = screen_metrics()
+    minimum = int(44 * density) - 1
+    if (x2 - x1) < minimum or (y2 - y1) < minimum:
+        raise AssertionError(f'{label} 命中区不足 44dp：{x2 - x1}x{y2 - y1}px @ {density}x')
 
 
 def wait_gone(label, timeout=20):
@@ -115,7 +424,7 @@ def tap_expect(label, expected, attempts=3):
     # 模拟器上点击偶尔落在布局动画完成前的旧坐标上：点后短时确认目标出现，
     # 没有出现就重新定位再点，避免一次未命中的点击让后续查找空等 40 秒。
     for _ in range(attempts):
-        tap(label)
+        tap_stable(label)
         try:
             find(expected, timeout=6)
             return
@@ -154,8 +463,8 @@ def check_reader_excerpt():
         adb('push', str(file), f'/sdcard/Download/{fixture}')
     tap_bounds(find('项目')['bounds'])
     tap_bounds(find('ProjectA-v2')['bounds'])
-    tap('更多')
-    tap('资料')
+    tap_expect('更多', MORE_PAGE_DESCRIPTION)
+    tap('导入资料')
     tap('导入资料')
     try:
         picked = find(fixture, timeout=3, package=None)
@@ -164,8 +473,24 @@ def check_reader_excerpt():
         tap_bounds(find('Downloads', timeout=10, package=None)['bounds'])
         picked = find(fixture, timeout=15, package=None)
     tap_bounds(picked['bounds'])
-    find(f'{fixture} 1 页')
-    tap('阅读')
+    find(fixture)
+    tap(f'阅读《{fixture}》')
+    page = find('Linear Algebra Page 1')
+    # 面板由共享阅读器外壳接管；系统返回先关闭面板/全屏，再退出阅读器。
+    try:
+        nav = find('阅读导航', timeout=5)
+    except AssertionError:
+        nav = find('导航', timeout=5)
+    tap_bounds(nav['bounds'])
+    find('关闭阅读导航', timeout=15)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('关闭阅读导航', timeout=10)
+    page = find('Linear Algebra Page 1')
+    fullscreen = find('全屏', timeout=5)
+    tap_bounds(fullscreen['bounds'])
+    find('退出全屏', timeout=15)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('退出全屏', timeout=10)
     page = find('Linear Algebra Page 1')
     # Let the toolbar hide, reveal it to measure its bounds, then repeat the
     # reveal and click in one device command before the auto-hide timer expires.
@@ -200,10 +525,16 @@ def type_into(label, text, append=False):
 
 def tap_stable(label, timeout=5):
     # 输入法弹出或界面布局调整时对话框可能位移：等连续两次 dump 的按钮 bounds 一致再点。
-    bounds = find(label, control=True, timeout=timeout)['bounds']
+    try:
+        bounds = find(label, control=True, timeout=timeout)['bounds']
+    except AssertionError:
+        bounds = find(label, timeout=timeout)['bounds']
     for _ in range(6):
         time.sleep(0.25)
-        current = find(label, control=True, timeout=2)['bounds']
+        try:
+            current = find(label, control=True, timeout=2)['bounds']
+        except AssertionError:
+            current = find(label, timeout=2)['bounds']
         if current == bounds:
             break
         bounds = current
@@ -284,13 +615,76 @@ def start(expected='暂无项目'):
     find(expected)
 
 
+def wait_for_appearance_ready(timeout=15):
+    find(APPEARANCE_READY, timeout=timeout)
+
+
+def open_appearance_panel():
+    tap_expect('外观', APPEARANCE_READY)
+
+
+def choose_appearance(style, theme, motion, expected_outcome):
+    wait_for_appearance_ready()
+    scroll_to_top()
+    for option in (theme, style, motion):
+        find_with_scroll(option)
+        tap(option)
+        find(option, checked=True)
+    scroll_to_top()
+    find_contains(f'当前生效：{expected_outcome}')
+
+
+def assert_appearance_persisted(style, theme, motion, expected_outcome):
+    wait_for_appearance_ready()
+    scroll_to_top()
+    for option in (theme, style, motion):
+        find_with_scroll(option)
+        find(option, checked=True)
+    scroll_to_top()
+    find_contains(f'当前生效：{expected_outcome}')
+
+
+original_size = adb('shell', 'wm', 'size')
+original_density = adb('shell', 'wm', 'density')
+original_font_scale = adb('shell', 'settings', 'get', 'system', 'font_scale').strip()
+
 try:
     adb('install', '-r', sys.argv[1])
+    adb('shell', 'pm', 'clear', APP)
+    configure_display(720, 1600, 280)
+    set_font_scale(1.0)
     start('暂无项目')
+    remember_mode('android-phone-empty', 720, 1600, 280, 'md3', 'system', 'auto', 1.0)
+    assert_hit_target('新建项目')
+    assert_bottom_navigation()
 
-    # 1. 新建项目与改名
+    # 真实校验错误不得假成功或关闭弹窗。
+    tap_expect('新建项目', '项目名称')
+    wait_focused('项目名称')
+    record('dialog-initial-focus', True, '新建项目弹窗初始焦点进入项目名称输入框')
+    tap_expect('创建', '请输入项目名称')
+    find('请输入项目名称')
+    find('项目名称')
+    screenshot('android-phone-validation-error')
+    record('validation-error-keeps-dialog', True, '空项目名提交后保留弹窗并显示真实错误')
+    tap('取消')
+    wait_gone('项目名称')
+
+    # 1. 新建项目与改名（圆润窄屏底部表单）
+    tap_expect('新建项目', '项目名称')
+    _, height, _ = screen_metrics()
+    _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
+    if input_top < height * 0.55:
+        raise AssertionError(f'圆润窄屏的新建表单应贴近底部：input top={input_top}, screen={height}')
+    tap('取消')
+    wait_gone('项目名称')
+
     create_project('ProjectA')
     create_project('ProjectB')
+    find('已完成 0 / 0 个任务点')
+    find('资料 0')
+    find('章节 0')
+    find('到期卡片 0')
     rename_project('ProjectA', 'ProjectA-v2')
     wait_gone('ProjectA')
 
@@ -298,6 +692,10 @@ try:
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     find('ProjectB')
+    assert_hit_target('新建项目')
+    assert_hit_target('ProjectA-v2')
+    assert_hit_target('重命名 ProjectA-v2')
+    assert_hit_target('删除 ProjectB')
 
     # 3. 二次确认删除项目并校验重启后仍已级联清理
     tap_expect('删除 ProjectB', '确认删除')
@@ -313,28 +711,149 @@ try:
     start('ProjectA-v2')
     wait_gone('ProjectB')
 
-    # 4. 设置页：外观持久化与本地存储统计
+    # 4. 项目内子路由与 Android 返回栈、未配置模型状态
+    tap_bounds(find('ProjectA-v2')['bounds'])
+    find('从第一步开始搭建学习路径')
+    tap_expect('更多', MORE_PAGE_DESCRIPTION)
+    find_with_scroll('进入测验')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('从第一步开始搭建学习路径')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('新建项目')
+    record('android-back-route-stack', True, '更多→首页→项目列表逐级返回')
+
+    tap_bounds(find('ProjectA-v2')['bounds'])
+    tap_expect('AI 助手', '模型未配置')
+    screenshot('android-phone-ai-unconfigured')
+    record('assistant-model-unconfigured', True, '未配置模型时展现真实状态，不伪造回复或写入')
+    tap('关闭 AI 助手')
+    wait_gone('模型未配置')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('新建项目')
+
+    # 5. 手机外观矩阵：圆润/浅色/标准、紧凑/深色/减弱，并校验重启持久化
     tap_expect('设置', '外观')
-    find('外观')
-    for option in ('WinUI', '深色', '减弱动效'):
-        tap(option)
-        find(option, checked=True)
-
+    open_appearance_panel()
+    find_with_scroll('界面风格')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('界面风格')
     find_with_scroll('本地存储')
-    find_with_scroll('资料与封面：0 份资料 · 0 张封面 · 0 B')
-    find_with_scroll('学习记录：1 个项目 · 0 个章节 · 0 个任务点')
-    find_with_scroll('没有发现已删除项目遗留的数据。')
-
+    scroll_to_top()
+    record('settings-back-to-hub', True, '窄屏设置二级分类由系统返回键回到分类 Hub')
+    open_appearance_panel()
+    find_with_scroll('界面风格')
+    choose_appearance('圆润', '浅色', '标准动效', '圆润 · 浅色 · 标准动效')
+    remember_mode('android-phone-md3-light-standard', 720, 1600, 280, 'md3', 'light', 'standard', 1.0)
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     tap_expect('设置', '外观')
-    find('外观')
-    for option in ('WinUI', '深色', '减弱动效'):
-        find(option, checked=True)
+    open_appearance_panel()
+    assert_appearance_persisted('圆润', '浅色', '标准动效', '圆润 · 浅色 · 标准动效')
+    record('android-appearance-persist-light', True, '圆润/浅色/标准在强杀重启后保留')
+
+    choose_appearance('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
+    remember_mode('android-phone-winui-dark-reduced', 720, 1600, 280, 'winui', 'dark', 'reduced', 1.0)
+    adb('shell', 'am', 'force-stop', APP)
+    start('ProjectA-v2')
+    tap_expect('设置', '外观')
+    open_appearance_panel()
+    assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
+    record('android-appearance-persist-dark', True, '紧凑/深色/减弱在强杀重启后保留')
+
+    # 紧凑风格下同一表单改为居中对话框；同时验证返回键关闭与触发器仍可用。
+    tap_expect('项目', 'ProjectA-v2')
+    tap_expect('重命名 ProjectA-v2', '项目名称')
+    _, height, _ = screen_metrics()
+    _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
+    if input_top > height * 0.55:
+        raise AssertionError(f'紧凑风格的重命名表单应居中：input top={input_top}, screen={height}')
+    wait_focused('项目名称')
+    screenshot('android-phone-centered-dialog')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('项目名称')
+    find('重命名 ProjectA-v2')
+    record('android-compact-centered-dialog', True, f'紧凑窄屏居中弹窗 input top={input_top}/{height}')
+
+    # 本地存储统计与空残留状态。
+    tap_expect('设置', '外观')
+    find_with_scroll('本地存储')
+    tap('本地存储')
+    find_with_scroll('空间分解')
+    find_with_scroll('1 个项目 · 0 个章节 · 0 个任务点')
+    find_with_scroll('没有发现已删除项目遗留的数据。')
+    record('android-storage-summary', True, '本地存储真实计数与无残留状态')
+
+    # 6. 平板宽度（640dp）原生导轨、深色/减弱与居中弹窗
+    configure_display(1280, 1600, 320)
+    set_font_scale(1.0)
+    start('ProjectA-v2')
+    assert_rail_navigation()
+    tap_expect('设置', '外观')
+    open_appearance_panel()
+    choose_appearance('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
+    remember_mode('android-tablet-rail', 1280, 1600, 320, 'winui', 'dark', 'reduced', 1.0)
+    adb('shell', 'am', 'force-stop', APP)
+    start('ProjectA-v2')
+    tap_expect('设置', '外观')
+    open_appearance_panel()
+    assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
+    tap_expect('项目', 'ProjectA-v2')
+    tap_expect('重命名 ProjectA-v2', '项目名称')
+    _, height, _ = screen_metrics()
+    _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
+    if input_top > height * 0.55:
+        raise AssertionError(f'平板紧凑表单应居中：input top={input_top}, screen={height}')
+    tap('取消')
+    wait_gone('项目名称')
+    record('android-tablet-centered-dialog', True, '平板 640dp 使用原生导轨并保持居中弹窗')
+
+    # 7. 手机系统字号放大（150%）与圆润/深色/减弱
+    configure_display(720, 1600, 280)
+    set_font_scale(1.5)
+    start('ProjectA-v2')
+    assert_bottom_navigation()
+    tap_expect('设置', '外观')
+    open_appearance_panel()
+    choose_appearance('圆润', '深色', '减弱动效', '圆润 · 深色 · 减弱动效')
+    remember_mode('android-font-scale-150', 720, 1600, 280, 'md3', 'dark', 'reduced', 1.5)
+    assert_clickables_in_bounds('android-font-scale-clickables-in-bounds')
+    adb('shell', 'am', 'force-stop', APP)
+    start('ProjectA-v2')
+    find('新建项目')
+    find('ProjectA-v2')
+    assert_clickables_in_bounds('android-font-scale-relaunch-in-bounds')
+    record('android-font-scale-persist', True, '系统字号 1.5 与外观在强杀重启后保留')
+
+    # 恢复默认字号后复验可选阅读器流程。
+    set_font_scale(1.0)
+    start('ProjectA-v2')
     if '--reader-excerpt' in sys.argv[2:]:
         check_reader_excerpt()
-except Exception:
+
+    MATRIX['status'] = 'passed'
+    write_results()
+except Exception as error:
+    try:
+        screenshot('failure')
+        (ARTIFACT_DIR / 'logcat.txt').write_text(
+            adb('logcat', '-d', '-t', '250'),
+            encoding='utf-8',
+        )
+    except Exception:
+        pass
+    RESULTS.append({
+        'name': 'android-smoke',
+        'passed': False,
+        'detail': str(error),
+        'context': dict(CURRENT_MODE),
+    })
+    MATRIX['status'] = 'failed'
+    write_results()
     print(adb('logcat', '-d', '-t', '250'), file=sys.stderr)
     raise
 finally:
     adb('shell', 'am', 'force-stop', APP)
+    adb('shell', 'wm', 'size', 'reset')
+    adb('shell', 'wm', 'density', 'reset')
+    if original_font_scale and original_font_scale != 'null':
+        adb('shell', 'settings', 'put', 'system', 'font_scale', original_font_scale)

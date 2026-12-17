@@ -131,16 +131,24 @@ async function main() {
   const mockUrl = await mock.start();
   const browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL ?? 'msedge' });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on('pageerror', (error) => console.error('pageerror:', error));
     const button = (name) => page.getByRole('button', { name, exact: true });
+    const tab = (name) => page.getByRole('tab', { name, exact: true });
     const heading = (name) => page.getByRole('heading', { name, exact: true });
     const assistantVisible = () => heading('AI 助手').isVisible().catch(() => false);
+    const assistantPanel = page.locator('#project-assistant');
     async function openAssistant() {
       if (!(await assistantVisible())) await button('AI 助手').click();
       await heading('AI 助手').waitFor();
+    }
+    async function closeAssistantIfOpen() {
+      const open = await assistantPanel.evaluate((node) => node.open).catch(() => false);
+      if (!open) return;
+      await button('关闭 AI 助手').click();
+      await page.waitForFunction(() => !document.getElementById('project-assistant')?.open);
     }
 
     await page.goto(origin);
@@ -148,13 +156,20 @@ async function main() {
 
     // 1. 设置页：多厂商入口、连通性测试、代理/直连切换与代理 SSRF 拒绝
     await page.getByRole('link', { name: '设置', exact: true }).click();
-    await heading('AI 模型').waitFor();
-    await page.getByLabel('接口名称').fill('Mock 模型');
-    await page.getByLabel('厂商类型').selectOption('openai');
-    await page.getByLabel('基础地址').fill(`${mockUrl}/v1`);
-    await page.getByLabel('模型名称').fill('mock-model');
-    await page.getByLabel('API 密钥').fill('test-key');
+    await page.getByRole('navigation', { name: '设置分类' })
+      .getByRole('button', { name: '模型接口', exact: true }).click();
+    await page.waitForURL(/\/settings\/models$/);
+    await heading('模型接口').waitFor();
     await button('添加接口').click();
+    const addProviderDialog = page.getByRole('dialog', { name: '添加模型接口' });
+    await addProviderDialog.waitFor();
+    await addProviderDialog.getByLabel('接口名称').fill('Mock 模型');
+    await addProviderDialog.getByLabel('厂商类型').selectOption('openai');
+    await addProviderDialog.getByLabel('基础地址').fill(`${mockUrl}/v1`);
+    await addProviderDialog.getByLabel('模型名称').fill('mock-model');
+    await addProviderDialog.getByLabel('API 密钥').fill('test-key');
+    await addProviderDialog.getByRole('button', { name: '添加接口', exact: true }).click();
+    await addProviderDialog.waitFor({ state: 'hidden' });
     await page.getByText('模型接口已添加', { exact: true }).waitFor();
 
     mock.push('OK');
@@ -182,8 +197,8 @@ async function main() {
     assert.equal(ssrf.body.code, 'INSECURE_TARGET');
 
     await page.reload();
-    await heading('AI 模型').waitFor();
-    await page.getByText('Mock 模型', { exact: false }).waitFor();
+    await heading('模型接口').waitFor();
+    await page.getByRole('listitem', { name: '模型接口「Mock 模型」' }).waitFor();
     await page.getByRole('link', { name: '项目', exact: true }).click();
 
     // 2. 项目与资料：普通 PDF、超长 PDF、电子书
@@ -191,15 +206,15 @@ async function main() {
     await page.getByRole('textbox').fill('线性代数');
     await button('创建').click();
     await button('线性代数').click();
-    await button('更多').click();
-    await button('资料').click();
+    await tab('更多').click();
+    await button('导入资料').click();
     const fileInput = page.locator('input[type=file]');
     await fileInput.setInputFiles({
       name: '讲义.pdf',
       mimeType: 'application/pdf',
       buffer: buildPdf(['Eigenvalue Linear Algebra', 'Vector Basis Orthogonal']),
     });
-    await page.getByText('2 页', { exact: true }).waitFor();
+    await page.getByText(/2 页/).waitFor();
     await fileInput.setInputFiles({
       name: '长讲义.pdf',
       mimeType: 'application/pdf',
@@ -207,13 +222,13 @@ async function main() {
         Array.from({ length: 3 }, () => Array.from({ length: 30 }, () => 'A'.repeat(100))),
       ),
     });
-    await page.getByText('3 页', { exact: true }).waitFor();
+    await page.getByText(/3 页/).waitFor();
     await fileInput.setInputFiles({
       name: '读本.epub',
       mimeType: 'application/epub+zip',
       buffer: epubFixture(),
     });
-    await page.getByText('测试作者', { exact: true }).waitFor();
+    await page.getByText(/测试作者/).waitFor();
 
     // 3. 对话、非法 JSON 修复与目录生成闭环
     await openAssistant();
@@ -256,18 +271,27 @@ async function main() {
       });
     });
     mock.push(JSON.stringify({ reply: '目录已生成', operations: [] }));
-    await page.getByRole('checkbox', { name: '长讲义.pdf', exact: true }).uncheck();
-    await page.getByRole('checkbox', { name: '读本.epub', exact: true }).uncheck();
     await button('按资料生成目录').click();
+    const outlineDialog = page.getByRole('dialog', { name: '按资料生成目录' });
+    await outlineDialog.waitFor();
+    await outlineDialog.getByRole('checkbox', { name: '长讲义.pdf', exact: true }).uncheck();
+    await outlineDialog.getByRole('checkbox', { name: '读本.epub', exact: true }).uncheck();
+    await outlineDialog.getByRole('button', { name: '生成目录', exact: true }).click();
+    await outlineDialog.waitFor({ state: 'hidden' });
     await page.getByText('目录已生成', { exact: true }).first().waitFor();
     assert.ok(
       mock.requests.some((request) => allUserText(request).includes('创建章节成功')),
       '执行结果应回填给模型',
     );
-    await button('目录').click();
-    await page.locator('.workspace article .bar strong').filter({ hasText: '第一章 特征值' }).waitFor();
-    await page.locator('.workspace article .bar span').filter({ hasText: '阅读第 1–2 页' }).waitFor();
-    await button('首页').click();
+    await tab('目录').click();
+    await heading('第一章 特征值').waitFor();
+    const generatedTask = page
+      .locator('.outline-task')
+      .filter({ has: heading('阅读第 1–2 页') });
+    await generatedTask.getByText('资料', { exact: true }).waitFor();
+    await generatedTask.getByText('阅读《讲义.pdf》第 1–2 页', { exact: true }).waitFor();
+    await generatedTask.getByText('待学习', { exact: true }).waitFor();
+    await tab('首页').click();
 
     // 4. 分块读取：超长 PDF 第一次截断并回填 nextOffset，第二次续读
     await openAssistant();
@@ -303,18 +327,24 @@ async function main() {
 
     // 5. 对话改名与删除、刷新后持久化
     await button('重命名对话').click();
-    await page.getByLabel('对话名称').fill('讲义目录');
-    await button('保存').click();
+    const renameDialog = page.getByRole('dialog', { name: '重命名对话' });
+    await renameDialog.waitFor();
+    await renameDialog.getByLabel('对话名称').fill('讲义目录');
+    await renameDialog.getByRole('button', { name: '保存', exact: true }).click();
+    await renameDialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => {
       const select = document.querySelector('select[aria-label="当前对话"]');
       return select?.selectedOptions?.[0]?.textContent === '讲义目录';
     });
     await page.reload();
-    await button('线性代数').click();
+    await heading('线性代数').waitFor();
     await openAssistant();
     await page.getByText('长讲义已读完', { exact: true }).waitFor();
-    page.once('dialog', (dialog) => dialog.accept());
     await button('删除对话').click();
+    const deleteDialog = page.getByRole('dialog', { name: '删除对话' });
+    await deleteDialog.waitFor();
+    await deleteDialog.getByRole('button', { name: '确认删除对话', exact: true }).click();
+    await deleteDialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => {
       const options = [...document.querySelectorAll('select[aria-label="当前对话"] option')];
       return !options.some((option) => option.textContent === '讲义目录');
@@ -334,12 +364,13 @@ async function main() {
       await projectSettings.getByText('AI 权限模式已保存', { exact: true }).waitFor();
       await waitPermissionChecked(name);
       await projectSettings.getByRole('button', { name: '完成' }).click();
+      await projectSettings.waitFor({ state: 'hidden' });
     }
     await button('项目设置').click();
     await waitPermissionChecked('逐次确认');
     await setPermission('完全信任');
     await page.reload();
-    await button('线性代数').click();
+    await heading('线性代数').waitFor();
     await button('项目设置').click();
     await waitPermissionChecked('完全信任');
 
@@ -348,7 +379,7 @@ async function main() {
     await openAssistant();
     await page.getByLabel('AI 助手面板').getByText('逐次确认', { exact: true }).waitFor();
     const composer = page.getByLabel('给 AI 助手发消息');
-    const chapter = (title) => page.locator('.workspace .bar strong').filter({ hasText: title });
+    const chapter = (title) => heading(title);
     const pending = page.getByRole('group', { name: '待确认的项目操作' });
     mock.push((request) => JSON.stringify({
       reply: '提议删除定义章节',
@@ -362,16 +393,16 @@ async function main() {
     await button('发送').click();
     await pending.waitFor();
     await pending.getByText(/删除章节.*1\.1 定义/).waitFor();
-    await button('目录').click();
+    await tab('目录').click();
     await chapter('安全前缀章节').waitFor();
     await chapter('1.1 定义').waitFor();
     assert.equal(await chapter('待确认后缀章节').count(), 0);
     await page.reload();
-    await button('线性代数').click();
+    await heading('线性代数').waitFor();
     await openAssistant();
     await pending.getByRole('button', { name: '取消剩余操作' }).click();
     await pending.waitFor({ state: 'hidden' });
-    await button('目录').click();
+    await tab('目录').click();
     await chapter('安全前缀章节').waitFor();
     await chapter('1.1 定义').waitFor();
     assert.equal(await chapter('待确认后缀章节').count(), 0);
@@ -408,9 +439,32 @@ async function main() {
     mock.push(JSON.stringify({ reply: '提议新建被拒章节', operations: [{ type: 'chapter.create', title: '被拒章节' }] }));
     mock.push(review('无法解析的审核结果'));
     await composer.fill('请求审核无效的修改');
+    try {
+      await page.waitForFunction(
+        () => [...document.querySelectorAll('button')].some(
+          (button) => button.textContent?.trim() === '发送' && !button.disabled,
+        ),
+        null,
+        { timeout: 5000 },
+      );
+    } catch (error) {
+      const state = await page.evaluate(() => {
+        const send = [...document.querySelectorAll('button')]
+          .find((button) => button.textContent?.trim() === '发送');
+        const input = document.querySelector('textarea[aria-label="给 AI 助手发消息"]');
+        return {
+          buttonDisabled: send?.disabled,
+          inputDisabled: input?.disabled,
+          draft: input?.value,
+          panel: Boolean(document.querySelector('[aria-label="AI 助手面板"]')),
+          dialogOpen: Boolean(document.querySelector('dialog[open]')),
+        };
+      });
+      throw new Error(`自动审核发送按钮未恢复可用：${JSON.stringify(state)}`, { cause: error });
+    }
     await button('发送').click();
     await page.getByText(/自动审核拒绝/).first().waitFor();
-    await button('目录').click();
+    await tab('目录').click();
     assert.equal(await chapter('被拒章节').count(), 0);
 
     mock.push(JSON.stringify({ reply: '提议新建审核通过章节', operations: [{ type: 'chapter.create', title: '审核通过章节' }] }));
@@ -435,7 +489,7 @@ async function main() {
     await button('发送').click();
     await page.getByText('已直接删除章节', { exact: true }).waitFor();
     assert.equal(await pending.count(), 0);
-    await button('目录').click();
+    await tab('目录').click();
     await chapter('审核通过章节').waitFor({ state: 'hidden' });
     const undo = button('一步撤销');
     assert.equal(await undo.count(), 1);
@@ -444,7 +498,7 @@ async function main() {
     await chapter('审核通过章节').waitFor();
     assert.equal(await undo.count(), 0);
     await page.reload();
-    await button('线性代数').click();
+    await heading('线性代数').waitFor();
     await openAssistant();
     await page.getByText(/已撤销 · 恢复 1 项/).waitFor();
     assert.equal(await undo.count(), 0);
@@ -455,11 +509,21 @@ async function main() {
     await composer.fill('新建用于撤销测试的父章节');
     await button('发送').click();
     await page.getByText('父章节已添加', { exact: true }).waitFor();
-    await button('目录').click();
+    await tab('目录').click();
     await chapter('撤销保护父章节').waitFor();
-    await page.getByLabel('章节名称').fill('手动子章节');
-    await page.getByLabel('父章节').selectOption({ label: '撤销保护父章节' });
-    await button('添加章节').click();
+    await button('新建章节').click();
+    const chapterDialog = page.getByRole('dialog', { name: '新建章节' });
+    await chapterDialog.getByLabel('章节名称').fill('手动子章节');
+    const parentSelect = chapterDialog.getByLabel('父章节');
+    const parentId = await parentSelect
+      .locator('option')
+      .filter({ hasText: '撤销保护父章节' })
+      .getAttribute('value');
+    assert.ok(parentId, '应能在父章节选项中找到撤销保护父章节');
+    await parentSelect.selectOption(parentId);
+    const subchapterDialog = page.getByRole('dialog', { name: '新建子章节' });
+    await subchapterDialog.getByRole('button', { name: '创建', exact: true }).click();
+    await subchapterDialog.waitFor({ state: 'hidden' });
     await chapter('手动子章节').waitFor();
     await undo.click();
     await page.getByRole('alert').filter({ hasText: /孤儿/ }).waitFor();
@@ -505,27 +569,29 @@ async function main() {
     await page.getByText(/新增 2 张卡片，跳过 1 张重复卡片/).waitFor();
     await page.getByText(/新增 3 道题（单选 1 道、多选 1 道、判断 1 道）/).waitFor();
 
-    await button('更多').click();
-    await button('卡片').click();
+    await tab('更多').click();
+    await button('查看卡片').click();
     await page.getByRole('heading', { name: 'AI 特征值牌组', exact: true }).waitFor();
     await page.getByText('AI 生成：什么是特征值？', { exact: true }).waitFor();
-    await page.getByText('依据：第 1 页', { exact: true }).first().waitFor();
+    await page.locator('.cards-basis').getByText('第 1 页', { exact: true }).first().waitFor();
     await page.getByRole('button', { name: '编辑卡片「AI 生成：什么是特征值？」', exact: true }).click();
     await page.getByLabel('依据', { exact: true }).fill('第 1 页（已核对）');
     await button('保存').click();
-    await page.getByText('依据：第 1 页（已核对）', { exact: true }).waitFor();
-    await page.getByRole('button', { name: /复习 2 张/ }).click();
+    await page.locator('.cards-basis').getByText('第 1 页（已核对）', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /开始复习牌组「AI 特征值牌组」，2 张/ }).click();
     await button('显示答案').click();
     await page.getByRole('button', { name: /^良好/ }).click();
     await button('显示答案').click();
     await page.getByRole('button', { name: /^简单/ }).click();
     await page.getByText('本轮复习完成', { exact: true }).waitFor();
-    await button('返回卡片').click();
+    await button('返回卡片页').click();
 
-    await button('测验').click();
+    await tab('更多').click();
+    await button('查看测验').click();
     await heading('项目测验').waitFor();
     await page.getByText('AI 特征值测验', { exact: true }).waitFor();
     // 生成的题目可在界面内编辑：修改题干并保存。
+    await page.getByText('管理题目（3）', { exact: true }).click();
     await page.getByRole('button', { name: '编辑第 1 题', exact: true }).click();
     const quizEditor = page.getByRole('dialog', { name: '编辑题目' });
     await quizEditor.getByLabel('题干').fill('λ 是什么？（已核对）');
@@ -533,20 +599,25 @@ async function main() {
     await quizEditor.waitFor({ state: 'hidden' });
     await page.getByText('λ 是什么？（已核对）', { exact: true }).waitFor();
     await button('开始作答').click();
-    await page.getByLabel('特征值', { exact: true }).check();
-    await page.getByLabel('互换两行变号', { exact: true }).check();
-    await page.getByLabel('转置后不变', { exact: true }).check();
-    await page.getByLabel('错误', { exact: true }).check();
+    await page.getByRole('radio', { name: /：特征值$/ }).check();
+    await page.getByRole('checkbox', { name: /：互换两行变号$/ }).check();
+    await page.getByRole('checkbox', { name: /：转置后不变$/ }).check();
+    await page.getByRole('radio', { name: /：错误$/ }).check();
     await button('提交答案').click();
-    await heading('总分：3 / 3').waitFor();
+    await page
+      .locator('.quiz-result-score')
+      .getByText('3 / 3', { exact: false })
+      .waitFor();
     await button('返回测验').click();
     await heading('项目测验').waitFor();
 
     // 阅读器将原文置入所属项目的草稿，用户发送之前不发起模型请求。
-    await button('关闭 AI 助手').click();
-    await button('更多').click();
-    await button('资料').click();
-    const material = (name) => page.getByText(name, { exact: true }).locator('..');
+    // 专注作答会按设计关闭项目助手，因此只在它仍打开时才显式关闭。
+    await closeAssistantIfOpen();
+    await tab('更多').click();
+    await button('查看资料').click();
+    const material = (name) =>
+      page.locator('.source-row').filter({ has: page.getByText(name, { exact: true }) });
     const beforeExcerpt = mock.requests.length;
     await material('讲义.pdf').getByRole('button', { name: '阅读' }).click();
     const pdfText = page.getByText('Eigenvalue Linear Algebra', { exact: true });
@@ -567,14 +638,26 @@ async function main() {
     await pdfText.waitFor();
     await button('用 AI 学习本页').click();
     await heading('AI 助手').waitFor();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('textarea')].some((input) =>
+        /讲义\.pdf[\s\S]*第 1 页[\s\S]*Eigenvalue Linear Algebra/.test(input.value),
+      ),
+    );
     assert.match(await composer.inputValue(), /讲义\.pdf[\s\S]*第 1 页[\s\S]*Eigenvalue Linear Algebra/);
 
     await material('读本.epub').getByRole('button', { name: '阅读' }).click();
     await button('用 AI 学习本章').click();
     await heading('AI 助手').waitFor();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('textarea')].some((input) =>
+        /读本\.epub[\s\S]*第一章正文[\s\S]*间隔复习可以帮助记忆/.test(input.value),
+      ),
+    );
     assert.match(await composer.inputValue(), /读本\.epub[\s\S]*第一章正文[\s\S]*间隔复习可以帮助记忆/);
 
     assert.equal(mock.requests.length, beforeExcerpt);
+    await button('返回上一级').click();
+    await page.waitForURL(/\/more$/);
     await button('返回项目').click();
     await button('新建项目').click();
     await page.getByRole('textbox', { name: '项目名称' }).fill('摘录对照项目');
@@ -589,9 +672,15 @@ async function main() {
     for (const request of mock.requests.slice(-3)) console.error(JSON.stringify(request).slice(0, 3000));
     throw error;
   } finally {
-    await browser.close();
+    void browser.close().catch(() => {});
     await mock.close();
   }
 }
 
-await main();
+try {
+  await main();
+  process.exit(0);
+} catch (error) {
+  console.error(error);
+  process.exit(1);
+}

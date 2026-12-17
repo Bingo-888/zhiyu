@@ -1,5 +1,7 @@
-import { rowToCard, rowToDeck } from './decks.js';
+import { dueCards } from './cards.js';
+import { deckCards, deckProgress, rowToCard, rowToDeck } from './decks.js';
 import { deckOperations } from './decks-repo.js';
+import { formatRelativeTime } from './format.js';
 import { generateId } from './project.js';
 import { deleteQuizzesForTasks, quizOperations, readQuizzes } from './quizzes-repo.js';
 import { pruneSourcePreferences } from './reader-preferences.js';
@@ -96,16 +98,108 @@ async function read(tx: SqlQueryExecutor, project: string) {
 
 export type Workspace = Awaited<ReturnType<typeof read>>;
 
+export type ProjectHomeTask = {
+  id: string;
+  title: string;
+  chapterPath: string[];
+  kindLabel: '资料' | '牌组' | '测验';
+  detail: string;
+  action: {
+    label: string;
+    destination: 'reader' | 'review' | 'cards' | 'quiz' | 'quizzes';
+    targetId?: string;
+  };
+};
+
+export type ProjectHome = {
+  state: 'empty' | 'complete' | 'active';
+  progress: { done: number; total: number; percent: number };
+  dueCardCount: number;
+  next: ProjectHomeTask | null;
+};
+
+export type ProjectActivity = {
+  id: string;
+  title: string;
+  kind: 'source' | 'chapter' | 'material' | 'deck' | 'quiz';
+  typeLabel: string;
+  timestamp: number;
+  timeLabel: string;
+};
+
+export type ProjectMoreSummary = {
+  sourceCount: number;
+  cardCount: number;
+  dueCardCount: number;
+  quizCount: number;
+  questionCount: number;
+  pendingQuizCount: number;
+};
+
+export type ProjectOutlineTaskKind = 'material' | 'deck' | 'quiz';
+
+export type ProjectOutlineStatus =
+  | 'completed'
+  | 'pending'
+  | 'due'
+  | 'reviewed'
+  | 'suspended'
+  | 'error';
+
+export type ProjectOutlineAction = {
+  label: string;
+  destination: 'reader' | 'review' | 'cards' | 'quiz' | 'quizzes' | 'sources';
+  targetId?: string;
+};
+
+export type ProjectOutlineTask = {
+  id: string;
+  chapterId: string;
+  kind: ProjectOutlineTaskKind;
+  kindLabel: '资料' | '牌组' | '测验';
+  title: string;
+  summary: string;
+  completed: boolean;
+  status: ProjectOutlineStatus;
+  statusLabel: string;
+  action?: ProjectOutlineAction;
+};
+
+export type ProjectOutlineChapter = {
+  id: string;
+  parentId: string | null;
+  depth: number;
+  number: string;
+  title: string;
+  done: number;
+  total: number;
+  tasks: ProjectOutlineTask[];
+  children: ProjectOutlineChapter[];
+};
+
+export type ProjectOutline = {
+  chapters: ProjectOutlineChapter[];
+  taskCount: number;
+  completedTasks: number;
+};
+
 export function outlineDeletionMessage(view: Workspace | undefined, id: string) {
   const base = '删除此项及其全部下级内容？';
   if (!view) return base;
   const chapterIds = view.chapters.some(c => c.id === id) ? new Set(branch(view.chapters, id).map(c => c.id)) : new Set<string>();
-  const taskIds = new Set(view.tasks.filter(t => t.id === id || chapterIds.has(t.chapter_id)).map(t => t.id));
+  const descendants = chapterIds.size
+    ? branch(view.chapters, id).slice(1).map(chapter => chapter.title)
+    : [];
+  const removedTasks = view.tasks.filter(t => t.id === id || chapterIds.has(t.chapter_id));
+  const taskIds = new Set(removedTasks.map(t => t.id));
   const quizzes = view.quizzes.filter(q => taskIds.has(q.taskPointId));
-  if (!quizzes.length) return base;
   const questions = quizzes.reduce((count, q) => count + q.questions.length, 0);
   const attempts = quizzes.reduce((count, q) => count + q.attempts.length, 0);
-  return `${base}\n同时删除 ${quizzes.length} 个测验、${questions} 道题和 ${attempts} 条作答记录。`;
+  const details = [base];
+  if (descendants.length) details.push(`同时移除子章节：${descendants.join('、')}。`);
+  if (removedTasks.length) details.push(`同时移除任务点：${removedTasks.map(task => task.title).join('、')}。`);
+  if (quizzes.length) details.push(`同时删除 ${quizzes.length} 个测验、${questions} 道题和 ${attempts} 条作答记录。`);
+  return details.join('\n');
 }
 
 function branch(rows: Chapter[], id: string) {
@@ -411,4 +505,344 @@ export function goalText(task: Task) {
   const goal = JSON.parse(task.material_json || '{}');
   if (goal.kind === 'book') return String(goal.start);
   return goal.percent ? goal.percent + '%' : goal.end ? goal.start + '-' + goal.end : '';
+}
+
+function outlineTask(
+  view: Workspace,
+  task: Task,
+  nowMs: number,
+): ProjectOutlineTask {
+  const completed = Boolean(Number(task.completed));
+  const base = {
+    id: task.id,
+    chapterId: task.chapter_id,
+    title: task.title,
+    completed,
+  };
+  if (task.task_type === 'deck') {
+    const deck = view.decks.find(item => item.taskPointId === task.id);
+    if (!deck) {
+      return {
+        ...base,
+        kind: 'deck',
+        kindLabel: '牌组',
+        summary: '关联牌组已缺失，请编辑任务点重新创建',
+        status: 'error',
+        statusLabel: '牌组已缺失',
+      };
+    }
+    const cards = deckCards(view.cards, deck.id);
+    const due = dueCards(cards, new Date(nowMs)).length;
+    const reviewed = deckProgress(deck, cards).reviewed;
+    const suspended = cards.filter(card => card.suspended).length;
+    const allSuspended = cards.length > 0 && cards.every(card => card.suspended);
+    const status: ProjectOutlineStatus = completed
+      ? 'completed'
+      : allSuspended
+        ? 'suspended'
+        : due > 0
+          ? 'due'
+          : reviewed > 0
+            ? 'reviewed'
+            : 'pending';
+    const statusLabel = completed
+      ? '已完成'
+        : allSuspended
+        ? '已暂停'
+        : due > 0
+          ? '待复习'
+          : reviewed > 0
+            ? '已复习'
+            : suspended > 0
+              ? '部分已暂停'
+            : cards.length
+              ? '待学习'
+              : '待添加卡片';
+    return {
+      ...base,
+      kind: 'deck',
+      kindLabel: '牌组',
+      summary: `${cards.length} 张卡片 · ${due} 张待复习 · ${reviewed} 张已复习${suspended ? ` · ${suspended} 张已暂停` : ''}`,
+      status,
+      statusLabel,
+      action: { label: cards.length ? '前往复习' : '管理牌组', destination: cards.length ? 'review' : 'cards', targetId: deck.id },
+    };
+  }
+  if (task.task_type === 'quiz') {
+    const quiz = view.quizzes.find(item => item.taskPointId === task.id);
+    if (!quiz) {
+      return {
+        ...base,
+        kind: 'quiz',
+        kindLabel: '测验',
+        summary: '关联测验已缺失，请编辑任务点重新创建',
+        status: 'error',
+        statusLabel: '测验已缺失',
+      };
+    }
+    const latest = quiz.attempts[0];
+    return {
+      ...base,
+      kind: 'quiz',
+      kindLabel: '测验',
+      summary: `${quiz.questions.length} 道题${latest ? ` · 最近成绩 ${latest.score} / ${latest.total}` : ''}`,
+      status: completed ? 'completed' : 'pending',
+      statusLabel: completed ? '已完成' : quiz.questions.length ? '待作答' : '待添加题目',
+      action: {
+        label: quiz.questions.length ? '开始作答' : '添加题目',
+        destination: quiz.questions.length ? 'quiz' : 'quizzes',
+        targetId: quiz.id,
+      },
+    };
+  }
+  const source = view.sources.find(item => item.id === task.source_id);
+  if (!source) {
+    return {
+      ...base,
+      kind: 'material',
+      kindLabel: '资料',
+      summary: '引用资料已缺失，请回到目录更新任务点',
+      status: 'error',
+      statusLabel: '资料已缺失',
+    };
+  }
+  let detail = '';
+  try {
+    detail = materialDetail(view, task);
+  } catch {
+    detail = `学习《${source.title}》中的指定范围`;
+  }
+  return {
+    ...base,
+    kind: 'material',
+    kindLabel: '资料',
+    summary: detail,
+    status: completed ? 'completed' : 'pending',
+    statusLabel: completed ? '已完成' : '待学习',
+    action: { label: '打开资料', destination: 'reader', targetId: source.id },
+  };
+}
+
+/**
+ * 学习目录的读取模型。层级编号来自同一父章节内的顺序，折叠与界面菜单不属于模型。
+ */
+export function buildProjectOutline(
+  view: Workspace,
+  nowMs: number = Date.now(),
+): ProjectOutline {
+  const byParent = new Map<string | null, Workspace['chapters']>();
+  for (const chapter of view.chapters) {
+    const siblings = byParent.get(chapter.parent_id) ?? [];
+    siblings.push(chapter);
+    byParent.set(chapter.parent_id, siblings);
+  }
+  function children(parentId: string | null, prefix = ''): ProjectOutlineChapter[] {
+    return (byParent.get(parentId) ?? []).map((chapter, index) => {
+      const number = prefix ? `${prefix}.${index + 1}` : String(index + 1);
+      return {
+        id: chapter.id,
+        parentId: chapter.parent_id,
+        depth: chapter.depth,
+        number,
+        title: chapter.title,
+        done: Math.max(0, Number(chapter.done) || 0),
+        total: Math.max(0, Number(chapter.total) || 0),
+        tasks: view.tasks
+          .filter(task => task.chapter_id === chapter.id)
+          .map(task => outlineTask(view, task, nowMs)),
+        children: children(chapter.id, number),
+      };
+    });
+  }
+  const chapters = children(null);
+  return {
+    chapters,
+    taskCount: view.tasks.length,
+    completedTasks: view.tasks.filter(task => Boolean(Number(task.completed))).length,
+  };
+}
+
+function chapterTrail(view: Workspace, chapterId: string) {
+  const trail: string[] = [];
+  const seen = new Set<string>();
+  let current = view.chapters.find((chapter) => chapter.id === chapterId);
+  while (current && !seen.has(current.id)) {
+    trail.unshift(current.title);
+    seen.add(current.id);
+    current = view.chapters.find((chapter) => chapter.id === current?.parent_id);
+  }
+  return trail;
+}
+
+function pageRange(goal: { start?: number; end?: number }, unit: string) {
+  const start = Number(goal.start);
+  const end = Number(goal.end);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return `指定的${unit}`;
+  return start === end ? `第 ${start} ${unit}` : `第 ${start}–${end} ${unit}`;
+}
+
+function videoClock(seconds: number) {
+  const safe = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safe / 60);
+  return `${minutes}:${String(safe % 60).padStart(2, '0')}`;
+}
+
+function materialDetail(view: Workspace, task: Task) {
+  const source = view.sources.find((item) => item.id === task.source_id);
+  const goal = JSON.parse(task.material_json || '{}') as {
+    start?: number;
+    end?: number;
+    percent?: number;
+  };
+  if (!source) return '资料已不存在，请回到目录更新任务点';
+  if (source.kind === 'video') {
+    const percent = Number(goal.percent);
+    if (Number.isFinite(percent) && percent > 0) return `观看《${source.title}》至 ${percent}%`;
+    const start = Number(goal.start);
+    const end = Number(goal.end);
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      return `观看《${source.title}》${videoClock(start)}–${videoClock(end)}`;
+    }
+    return `观看《${source.title}》中的指定片段`;
+  }
+  if (source.kind === 'book') return `阅读《${source.title}》${pageRange(goal, '章')}`;
+  return `阅读《${source.title}》${pageRange(goal, '页')}`;
+}
+
+export function buildProjectHome(view: Workspace, nowMs: number = Date.now()): ProjectHome {
+  const total = view.tasks.length;
+  const done = view.tasks.filter((task) => Number(task.completed)).length;
+  const percent = total ? Math.round((done / total) * 100) : 0;
+  const dueCardCount = dueCards(view.cards, new Date(nowMs)).length;
+  const task = view.next;
+  if (!task) {
+    return {
+      state: total ? 'complete' : 'empty',
+      progress: { done, total, percent },
+      dueCardCount,
+      next: null,
+    };
+  }
+  const chapterPath = chapterTrail(view, task.chapter_id);
+  if (task.task_type === 'deck') {
+    const deck = view.decks.find((item) => item.taskPointId === task.id);
+    const cards = deck ? deckCards(view.cards, deck.id) : [];
+    const due = dueCards(cards, new Date(nowMs)).length;
+    return {
+      progress: { done, total, percent },
+      dueCardCount,
+      state: 'active',
+      next: {
+        id: task.id,
+        title: task.title,
+        chapterPath,
+        kindLabel: '牌组',
+        detail: cards.length ? `牌组共 ${cards.length} 张卡片，${due} 张到期` : '牌组尚未添加卡片',
+        action: {
+          label: due > 0 ? '前往复习' : '前往卡片',
+          destination: due > 0 ? 'review' : 'cards',
+          targetId: deck?.id,
+        },
+      },
+    };
+  }
+  if (task.task_type === 'quiz') {
+    const quiz = view.quizzes.find((item) => item.taskPointId === task.id);
+    const questions = quiz?.questions.length ?? 0;
+    const latest = quiz?.attempts[0];
+    return {
+      progress: { done, total, percent },
+      dueCardCount,
+      state: 'active',
+      next: {
+        id: task.id,
+        title: task.title,
+        chapterPath,
+        kindLabel: '测验',
+        detail: questions
+          ? `共 ${questions} 道题${latest ? `，最近成绩 ${latest.score} / ${latest.total}` : ''}`
+          : '尚未添加题目',
+        action: {
+          label: questions ? '开始作答' : '添加题目',
+          destination: questions ? 'quiz' : 'quizzes',
+          targetId: quiz?.id,
+        },
+      },
+    };
+  }
+  const source = view.sources.find((item) => item.id === task.source_id);
+  const started = Number(source?.percent) > 0 || Number(source?.position) > 0;
+  const playing = source?.kind === 'video';
+  return {
+    progress: { done, total, percent },
+    dueCardCount,
+    state: 'active',
+    next: {
+      id: task.id,
+      title: task.title,
+      chapterPath,
+      kindLabel: '资料',
+      detail: materialDetail(view, task),
+      action: {
+        label: `${started ? '继续' : '开始'}${playing ? '播放' : '阅读'}`,
+        destination: 'reader',
+        targetId: source?.id,
+      },
+    },
+  };
+}
+
+export function buildProjectActivity(
+  view: Workspace,
+  nowMs: number = Date.now(),
+): ProjectActivity[] {
+  return view.recent.map((row) => {
+    const chapter = view.chapters.find((item) => item.id === row.id);
+    const source = view.sources.find((item) => item.id === row.id);
+    const task = view.tasks.find((item) => item.id === row.id);
+    const kind: ProjectActivity['kind'] = source
+      ? 'source'
+      : chapter
+        ? 'chapter'
+        : task?.task_type === 'deck'
+          ? 'deck'
+          : task?.task_type === 'quiz'
+            ? 'quiz'
+            : 'material';
+    const typeLabel =
+      kind === 'source'
+        ? '资料'
+        : kind === 'chapter'
+          ? '章节'
+          : kind === 'deck'
+            ? '牌组任务'
+            : kind === 'quiz'
+              ? '测验任务'
+              : '资料任务';
+    const timestamp = Number(row.updated_at);
+    return {
+      id: row.id,
+      title: row.title,
+      kind,
+      typeLabel,
+      timestamp,
+      timeLabel: formatRelativeTime(timestamp, nowMs) || '时间未知',
+    };
+  });
+}
+
+export function buildProjectMoreSummary(
+  view: Workspace,
+  nowMs: number = Date.now(),
+): ProjectMoreSummary {
+  return {
+    sourceCount: view.sources.length,
+    cardCount: view.cards.length,
+    dueCardCount: dueCards(view.cards, new Date(nowMs)).length,
+    quizCount: view.quizzes.length,
+    questionCount: view.quizzes.reduce((total, quiz) => total + quiz.questions.length, 0),
+    pendingQuizCount: view.tasks.filter(
+      (task) => task.task_type === 'quiz' && !Number(task.completed),
+    ).length,
+  };
 }

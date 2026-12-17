@@ -35,19 +35,75 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
 
   private fun filesRoot(): File = File(reactApplicationContext.filesDir, FILES_ROOT)
   private fun ankiTempDir(): File = File(reactApplicationContext.cacheDir, "anki-temp").apply { mkdirs() }
+  private data class PendingSelection(
+    val requestCode: Int,
+    val target: File,
+    val promise: Promise,
+    val multiple: Boolean = false,
+    val stageBase: String = "",
+  )
 
   private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
-  private var selection: Triple<Int, File, Promise>? = null
+  private var selection: PendingSelection? = null
 
   init {
     context.addActivityEventListener(object : com.facebook.react.bridge.BaseActivityEventListener() {
       override fun onActivityResult(activity: android.app.Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        if (requestCode !in 4501..4503) return
+        if (requestCode !in 4501..4504) return
         val pending = selection ?: return
-        if (pending.first != requestCode) return
+        if (pending.requestCode != requestCode) return
         selection = null
-        val file = pending.second
-        val promise = pending.third
+        val file = pending.target
+        val promise = pending.promise
+        if (pending.multiple && requestCode == 4501) {
+          if (resultCode != android.app.Activity.RESULT_OK) {
+            promise.resolve("")
+            return
+          }
+          val uris = mutableListOf<android.net.Uri>()
+          val clip = data?.clipData
+          if (clip != null && clip.itemCount > 0) {
+            for (index in 0 until clip.itemCount) {
+              val uri = clip.getItemAt(index).uri
+              if (uri != null) uris.add(uri)
+            }
+          } else {
+            val uri = data?.data
+            if (uri != null) uris.add(uri)
+          }
+          if (uris.isEmpty()) {
+            promise.resolve("")
+            return
+          }
+          worker.execute {
+            try {
+              val resolver = context.contentResolver
+              val items = org.json.JSONArray()
+              uris.forEachIndexed { index, uri ->
+                val stage = "${pending.stageBase}-$index"
+                val staged = File(ankiTempDir(), stage)
+                val column = android.provider.OpenableColumns.DISPLAY_NAME
+                val name = resolver.query(uri, arrayOf(column), null, null, null)?.use {
+                  if (it.moveToFirst()) it.getString(0) else null
+                } ?: uri.lastPathSegment ?: "material-$index"
+                requireNotNull(resolver.openInputStream(uri)).use { input ->
+                  staged.outputStream().use { output -> input.copyTo(output) }
+                }
+                File(ankiTempDir(), "$stage.json").writeText(name)
+                items.put(
+                  JSONObject()
+                    .put("filename", name)
+                    .put("size", staged.length())
+                    .put("stage", stage)
+                )
+              }
+              promise.resolve(items.toString())
+            } catch (e: Exception) {
+              promise.reject("IMPORT", "无法读取所选资料", e)
+            }
+          }
+          return
+        }
         val uri = data?.data
         if (uri == null || resultCode != android.app.Activity.RESULT_OK) {
           promise.resolve("")
@@ -56,7 +112,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
         worker.execute {
           try {
             val resolver = context.contentResolver
-            if (requestCode == 4503) {
+            if (requestCode == 4503 || requestCode == 4504) {
               requireNotNull(resolver.openOutputStream(uri)).use { output ->
                 file.inputStream().use { input -> input.copyTo(output) }
               }
@@ -88,7 +144,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
     val source = File(File(filesRoot(), SOURCES_DIR).apply { mkdirs() }, id)
     val cover = File(File(filesRoot(), COVERS_DIR).apply { mkdirs() }, id)
     val temp = File(ankiTempDir(), id)
-    if (op == "pick" || op == "pickAnki" || op == "pickTemp" || op == "saveAnki") {
+    if (op == "pick" || op == "pickAnki" || op == "pickTemp" || op == "saveAnki" || op == "saveFile") {
       reactApplicationContext.runOnUiQueueThread {
         if (selection != null) {
           promise.reject("BUSY", "正在处理文件选择")
@@ -98,19 +154,37 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
           val reqCode = when (op) {
             "pickAnki", "pickTemp" -> 4502
             "saveAnki" -> 4503
+            "saveFile" -> 4504
             else -> 4501
           }
-          selection = Triple(reqCode, if (op == "pick") source else temp, promise)
-          val intent = if (op == "saveAnki") {
-            val isApkg = argument.endsWith(".apkg", ignoreCase = true)
+          val multiple = op == "pick" && argument == "multiple"
+          selection = PendingSelection(
+            reqCode,
+            if (op == "pick") source else temp,
+            promise,
+            multiple,
+            if (multiple) id else "",
+          )
+          val intent = if (op == "saveAnki" || op == "saveFile") {
+            val isApkg = op == "saveAnki" && argument.endsWith(".apkg", ignoreCase = true)
             android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
               .addCategory(android.content.Intent.CATEGORY_OPENABLE)
-              .setType(if (isApkg) "application/zip" else "text/tab-separated-values")
-              .putExtra(android.content.Intent.EXTRA_TITLE, argument.ifEmpty { "zhiyu-export.apkg" })
+              .setType(
+                when {
+                  op == "saveFile" -> "text/plain"
+                  isApkg -> "application/zip"
+                  else -> "text/tab-separated-values"
+                }
+              )
+              .putExtra(
+                android.content.Intent.EXTRA_TITLE,
+                argument.ifEmpty { if (op == "saveFile") "zhiyu-export.txt" else "zhiyu-export.apkg" }
+              )
           } else {
             android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
               .addCategory(android.content.Intent.CATEGORY_OPENABLE)
               .setType("*/*")
+              .putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, multiple)
           }
           requireNotNull(reactApplicationContext.currentActivity).startActivityForResult(intent, reqCode)
         } catch (e: Exception) {
@@ -123,6 +197,15 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
     worker.execute {
       try {
         when (op) {
+          "copyPicked" -> {
+            require(argument.matches(Regex("[a-zA-Z0-9_-]+")))
+            val staged = File(ankiTempDir(), argument)
+            val metadata = File(ankiTempDir(), "$argument.json")
+            require(staged.isFile && metadata.isFile)
+            val filename = metadata.readText()
+            staged.copyTo(source, overwrite = true)
+            promise.resolve(JSONObject().put("filename", filename).put("size", source.length()).toString())
+          }
           "read", "readTemp" -> {
             val target = if (op == "readTemp") temp else source
             val fields = argument.split(",")
@@ -147,6 +230,7 @@ private class FilesModule(context: ReactApplicationContext) : NativeZhiyuFilesSp
             for (suffix in listOf("", "-wal", "-shm")) {
               File(ankiTempDir(), "$id$suffix").delete()
             }
+            File(ankiTempDir(), "$id.json").delete()
             promise.resolve("ok")
           }
           "tempDbPath" -> promise.resolve(temp.absolutePath)

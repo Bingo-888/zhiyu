@@ -1,32 +1,44 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { appearanceKeys, appearanceOptions, appearanceStorageKey, defaultAppearance } from '@zhiyu/appearance';
+import { appearanceBootstrapScript, defaultAppearance, resolveAppearance } from '@zhiyu/appearance';
+import { designTokenCss } from '@zhiyu/design';
 import { Navigation } from './navigation';
+import { AppProviders } from './providers';
 import './shell.css';
+import './workspace.css';
+import './settings/settings.css';
 
 export const metadata: Metadata = { title: { default: '知屿', template: '%s · 知屿' } };
 
 const defaults = defaultAppearance('winui');
-const values = Object.fromEntries(appearanceKeys.map((key) => [key, Object.keys(appearanceOptions[key].values)]));
-
-// Run in <head> before the page is painted, including when hydration is delayed.
-const bootstrap = `try {
-  const saved = JSON.parse(localStorage.getItem(${JSON.stringify(appearanceStorageKey)}) || 'null');
-  const values = ${JSON.stringify(values)};
-  for (const key of Object.keys(values)) {
-    if (values[key].includes(saved?.[key])) document.documentElement.dataset[key] = saved[key];
-  }
-} catch {}`;
+const initial = resolveAppearance(defaults, { colorScheme: 'light', reducedMotion: false });
+const bootstrap = appearanceBootstrapScript({ defaults });
+const tokens = designTokenCss();
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="zh-CN" data-style={defaults.style} data-theme={defaults.theme} data-motion={defaults.motion} suppressHydrationWarning>
-      <head><script dangerouslySetInnerHTML={{ __html: bootstrap }} /></head>
+    <html
+      lang="zh-CN"
+      data-style={initial.style}
+      data-theme={initial.theme}
+      data-theme-preference={initial.themePreference}
+      data-motion={initial.motion}
+      data-motion-preference={initial.motionPreference}
+      style={{ colorScheme: initial.theme }}
+      suppressHydrationWarning
+    >
+      <head>
+        <style id="zhiyu-design-tokens" dangerouslySetInnerHTML={{ __html: tokens }} />
+        <script dangerouslySetInnerHTML={{ __html: bootstrap }} />
+      </head>
       <body>
-        <div className="shell">
-          <Navigation />
-          <main className="page">{children}</main>
-        </div>
+        <a className="skip-link" href="#main-content">跳到主要内容</a>
+        <AppProviders>
+          <div className="shell">
+            <Navigation />
+            <main id="main-content" className="page" tabIndex={-1}>{children}</main>
+          </div>
+        </AppProviders>
       </body>
     </html>
   );

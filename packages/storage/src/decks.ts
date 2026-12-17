@@ -207,7 +207,10 @@ export function deckProgress(
   if (!deck) return { total: 0, reviewed: 0, percent: 0 };
   const list = deckCards(cards, deck.id);
   const total = list.length;
-  const reviewed = list.filter(isCardReviewed).length;
+  // Progress is the learning the user completed here. Imported Anki history
+  // still drives scheduling, but it must not claim a task is complete before
+  // the user actually reviews in this app.
+  const reviewed = list.filter(isCardReviewedInApp).length;
   return {
     total,
     reviewed,

@@ -145,6 +145,46 @@ function createOpfsFileStore(): FileStoreAdapter {
 
 let cachedContext: Promise<{ db: SqlDatabase; repo: ProjectRepository }> | null = null;
 
+/**
+ * Test seam for automated failure/delay scenarios. The production build has
+ * no hooks installed, so `getWebRepository` returns the real repository
+ * unwrapped. E2E scripts can install hooks before the app boots via
+ * `page.addInitScript`, for example to make one write reject or a write slow
+ * enough to observe busy/disabled feedback.
+ */
+export type RepositoryHooks = {
+  before?: (operation: string, args: readonly unknown[]) => Promise<void> | void;
+  after?: (operation: string, args: readonly unknown[], result: unknown) => Promise<void> | void;
+};
+
+declare global {
+  interface Window {
+    __zhiyuRepositoryHooks?: RepositoryHooks;
+  }
+}
+
+function readHooks(): RepositoryHooks | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return window.__zhiyuRepositoryHooks;
+}
+
+function withHooks(repo: ProjectRepository, hooks: RepositoryHooks): ProjectRepository {
+  return new Proxy(repo, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function') return value;
+      return async (...args: unknown[]) => {
+        const operation = String(property);
+        const current = readHooks() ?? hooks;
+        await current.before?.(operation, args);
+        const result = await (value as (...params: unknown[]) => unknown).apply(target, args);
+        await current.after?.(operation, args, result);
+        return result;
+      };
+    },
+  }) as ProjectRepository;
+}
+
 export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectRepository }> {
   if (typeof window === 'undefined') {
     return Promise.reject(new Error('仅可在浏览器环境访问本地数据库'));
@@ -171,5 +211,6 @@ export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectReposit
 
 export async function getWebRepository(): Promise<ProjectRepository> {
   const { repo } = await getWebStorage();
-  return repo;
+  const hooks = readHooks();
+  return hooks ? withHooks(repo, hooks) : repo;
 }
