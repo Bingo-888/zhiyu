@@ -37,6 +37,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          package-manager-cache: false
 
       - name: 解析版本号与 Release Tag
         id: meta
