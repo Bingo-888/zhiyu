@@ -753,8 +753,11 @@ try {
     Invoke-Control (Wait-Control $app '线性代数' ([System.Windows.Automation.ControlType]::Button))
     Write-Host '[smoke] opening sources tab'
     Invoke-Control (Wait-Control $app '更多' ([System.Windows.Automation.ControlType]::Button))
+    # 首页、更多和资料页都有同名按钮；先确认新页面已挂载，避免调用刚卸载的控件。
+    $null = Wait-Control $app '查看牌组' ([System.Windows.Automation.ControlType]::Button)
     Invoke-Control (Wait-Control $app '导入资料' ([System.Windows.Automation.ControlType]::Button))
     Write-Host '[smoke] clicking import'
+    $null = Wait-Control $app '导入第一份资料' ([System.Windows.Automation.ControlType]::Button)
     Invoke-Control (Wait-Control $app '导入资料' ([System.Windows.Automation.ControlType]::Button))
 
     $appScope = [System.Windows.Automation.AutomationElement]::RootElement
@@ -823,8 +826,9 @@ try {
 
     Write-Host '[smoke] opening reader window'
     Invoke-Control (Wait-Control $app '首页' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $app '已完成 0 / 1'
-    Invoke-Control (Wait-Control $app '阅读' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '最近活动'
+    $null = Wait-Control $app '已完成 0 / 1 个任务点'
+    Invoke-Control (Wait-Control $app '开始阅读' ([System.Windows.Automation.ControlType]::Button))
 
     $readerWin = Wait-ProcessWindow $app '知屿阅读' 30
     $mainUiWin = Get-MainWindow $app
@@ -879,7 +883,7 @@ try {
     # 同步依赖主窗口重载：先把主窗口带到前台触发焦点同步，慢速 runner 上给足等待。
     Write-Host '[smoke] checking live sync on main window'
     try { $mainUiWin.SetFocus() } catch {}
-    $null = Wait-Control $app '已完成 1 / 1' $null 90
+    $null = Wait-Control $app '已完成 1 / 1 个任务点' $null 90
 
     # 从独立阅读窗口把当前页送入所属项目助手，不配置模型也应显示草稿。
     Write-Host '[smoke] sending PDF page to project assistant'
@@ -898,7 +902,7 @@ try {
     $null = Wait-Control $app '模型未配置'
     Record-Mode $app 'windows-ai-unconfigured' 800 '圆润' '深色' '减弱动效' 1.0
     Invoke-Control (Wait-Control $app '关闭 AI 助手' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $app '已完成 1 / 1' $null 90
+    $null = Wait-Control $app '已完成 1 / 1 个任务点' $null 90
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
 
     $app = Restart-SmokeApp $app '已完成 1 / 1 个任务点'
