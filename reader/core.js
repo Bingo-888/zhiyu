@@ -1211,6 +1211,35 @@ export function mount(root, file, source, opts = {}) {
     jumpTocIndex: async () => {},
     getCurrentChapter: () => '',
   };
+  let engineReady = false;
+  let annotationsReady = Array.isArray(opts.annotations);
+  let pendingInitialAnnotationId = typeof opts.initialAnnotationId === 'string'
+    ? opts.initialAnnotationId.trim()
+    : '';
+
+  // 「回到原文」只携带一次性标注 id：等真实引擎与宿主权威标注都就绪后再跳，
+  // 不写回 source.position，也不因重排/改外观再次触发。
+  async function tryJumpInitialTarget() {
+    if (signal.aborted || engineReady !== true || !annotationsReady || !pendingInitialAnnotationId) return;
+    const targetId = pendingInitialAnnotationId;
+    pendingInitialAnnotationId = '';
+    const record = annotations.find((item) => item.id === targetId);
+    if (!record) {
+      showToast('未找到这条摘录，已回到上次阅读位置', true);
+      return;
+    }
+    try {
+      const jumped = await engine.jumpAnnotation(record);
+      if (signal.aborted) return;
+      if (jumped === false) {
+        showToast('无法定位到这条摘录，已回到上次阅读位置', true);
+        return;
+      }
+      showToast('已定位到摘录');
+    } catch {
+      if (!signal.aborted) showToast('无法定位到这条摘录，已回到上次阅读位置', true);
+    }
+  }
 
   async function deliverExcerpt(text, locator) {
     if (signal.aborted) return;
@@ -1251,6 +1280,17 @@ export function mount(root, file, source, opts = {}) {
     statusToast.setAttribute('role', isError ? 'alert' : 'status');
     statusToast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
     statusToast.classList.toggle('is-error', isError);
+    // 底栏在窄屏可能换行变高：有可见底栏时把提示抬到它的上方，不遮住翻页/进度。
+    const bottomBar = root.querySelector('.reader-bottombar');
+    const spaceSm = Number.parseFloat(getComputedStyle(root).getPropertyValue('--space-sm'));
+    const barRect = bottomBar?.getBoundingClientRect();
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (root.dataset.chrome !== 'hidden' && barRect && barRect.height > 0 && barRect.top > 0 && viewportHeight > 0) {
+      const gap = Number.isFinite(spaceSm) ? spaceSm : 0;
+      statusToast.style.bottom = `${Math.ceil(Math.max(0, viewportHeight - barRect.top) + gap)}px`;
+    } else {
+      statusToast.style.bottom = '';
+    }
     statusToast.hidden = false;
     if (!isError) {
       toastTimer = setTimeout(() => {
@@ -2852,11 +2892,24 @@ export function mount(root, file, source, opts = {}) {
       },
       jumpPercent: async (pct) => goToPage(Math.max(1, Math.round((clamp(pct, 0, 100) / 100) * numPages))),
       jumpAnnotation: async (record) => {
-        if (!record.page) return;
-        await goToPage(record.page);
-        const node = pageNodes.get(record.page);
-        node?.classList.add('is-search-hit');
-        setTimeout(() => node?.classList.remove('is-search-hit'), 1600);
+        const targetPage = Number(record?.page);
+        if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage > numPages) return false;
+        await goToPage(targetPage);
+        const node = pageNodes.get(targetPage);
+        if (node) {
+          const rect = Array.isArray(record.rects) ? record.rects[0] : null;
+          if (rect) {
+            const nodeTop = node.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
+            const targetTop = nodeTop + (Number(rect.y) || 0) * node.offsetHeight - scroll.clientHeight * 0.32;
+            scroll.scrollTo({
+              top: Math.max(0, Math.min(targetTop, scroll.scrollHeight)),
+              behavior: appearance.reducedMotion ? 'auto' : 'smooth',
+            });
+          }
+          node.classList.add('is-search-hit');
+          setTimeout(() => node.classList.remove('is-search-hit'), 1600);
+        }
+        return true;
       },
       refreshAnnotations: () => {
         for (const p of pageNodes.keys()) drawPageAnnotations(p);
@@ -2959,6 +3012,8 @@ export function mount(root, file, source, opts = {}) {
     updateStatus(true);
     learnBtn.disabled = false;
     scheduleChromeHide(2500);
+    engineReady = true;
+    void tryJumpInitialTarget();
   }
 
   async function book() {
@@ -3186,7 +3241,21 @@ export function mount(root, file, source, opts = {}) {
       },
       jumpPercent: async (pct) => view.goToFraction(clamp(pct / 100, 0, 1)),
       jumpAnnotation: async (record) => {
-        if (record.cfi) await view.goTo(record.cfi);
+        const cfi = typeof record?.cfi === 'string' ? record.cfi.trim() : '';
+        if (!cfi) return false;
+        try {
+          // Foliate 的 view.goTo 会吞掉解析/渲染异常并返回 undefined；仅当它
+          // 真正解析出所在 section 才视为已定位，不能对坏 CFI 虚报成功。
+          const resolved = await view.goTo(cfi);
+          return Boolean(
+            resolved &&
+            typeof resolved === 'object' &&
+            Number.isInteger(resolved.index) &&
+            resolved.index >= 0,
+          );
+        } catch {
+          return false;
+        }
       },
       refreshAnnotations: () => {
         rebuildSectionMap();
@@ -3279,6 +3348,8 @@ export function mount(root, file, source, opts = {}) {
     }
     await view.init({ lastLocation: resumeCfi, showTextStart: true });
     scheduleChromeHide(2500);
+    engineReady = true;
+    void tryJumpInitialTarget();
   }
 
   (kind === 'pdf' ? pdf() : book()).catch(failed);
@@ -3306,8 +3377,10 @@ export function mount(root, file, source, opts = {}) {
   cleanup.setAnnotations = (list) => {
     if (signal.aborted) return;
     annotations = sortAnnotations((Array.isArray(list) ? list : []).map((it) => normalizeAnnotation(it)).filter(Boolean));
+    annotationsReady = true;
     renderAnnotationTabs();
     engine.refreshAnnotations();
+    void tryJumpInitialTarget();
   };
   cleanup.setAppearance = (next) => {
     if (signal.aborted || !next) return;
