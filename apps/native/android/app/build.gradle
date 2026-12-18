@@ -32,7 +32,7 @@ android {
         applicationId "org.zhiyu.study"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
+        versionCode 13
         versionName releaseVersion
     }
 

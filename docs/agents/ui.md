@@ -1,6 +1,6 @@
-# 知屿 0.6.1 视觉与动效（#59–#69 as-built）
+# 知屿 0.6.2 视觉与动效（0.6.1 底座 + 0.6.2 精修）
 
-> 状态：0.6.1 已落地共享底座（#59）、项目总览/通用控件/真实反馈（#60）、可恢复的项目工作区/首页/更多入口（#61）、学习目录（#62）、资料清单（#63）、牌组卡片/专注复习（#64）、测验作答/漏答引导/结果揭晓（#65）、AI 助手工作栏/对话层级/无障碍（#66）、五类设置中心/实时预览/存储可视化（#67）、阅读器/视频外壳的视觉、面板、全屏、反馈与实时外观同步（#68），以及三端视觉/动效验收基线与发布收口（#69）。0.5.x 的 Vanilla JS/旧版双平台记录已由 Git 历史与 [ADR 0007](./adr/0007-motion-architecture-and-shell-reuse.md)（历史标注）保留；当前架构取舍见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md) 与 [ADR 0013](./adr/0013-visual-motion-acceptance-baseline.md)，跨端动效探针与实测记录见 [docs/agents/motion-probe.md](./motion-probe.md)，最终验收结论见 [docs/agents/release-0.6.1.md](./release-0.6.1.md)。
+> 状态：0.6.1 已落地共享底座（#59）、项目总览/通用控件/真实反馈（#60）、可恢复的项目工作区/首页/更多入口（#61）、学习目录（#62）、资料清单（#63）、牌组卡片/专注复习（#64）、测验作答/漏答引导与结果揭晓（#65）、AI 助手工作栏/对话层级与无障碍（#66）、五类设置中心/实时预览与存储可视化（#67）、阅读器/视频外壳的视觉和动效一致性（#68），以及三端视觉/动效验收基线与发布收口（#69）。0.6.2 在此基础上精修设置分类行和原生导航图标，并完成版本收口。0.5.x 的 Vanilla JS/旧版双平台记录已由 Git 历史与 [ADR 0007](./adr/0007-motion-architecture-and-shell-reuse.md)（历史标注）保留；当前架构取舍见 [ADR 0012](./adr/0012-shared-design-tokens-and-native-motion-primitives.md) 与 [ADR 0013](./adr/0013-visual-motion-acceptance-baseline.md)，跨端动效探针与实测记录见 [docs/agents/motion-probe.md](./motion-probe.md)，当前验收结论见 [docs/agents/release-0.6.2.md](./release-0.6.2.md)，0.6.1 历史记录见 [docs/agents/release-0.6.1.md](./release-0.6.1.md)。
 
 ## 屿线令牌：单一来源
 

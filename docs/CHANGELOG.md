@@ -1,3 +1,12 @@
+## 0.6.2
+
+0.6.2 收口设置分类与原生导航在紧凑、圆润两种界面风格下的细节，并补齐发布版本元数据（详见 [docs/agents/release-0.6.2.md](./agents/release-0.6.2.md)）。
+
+- 设置分类：原生移除紧凑模式的双行分类行内强调条，统一使用有界控件圆角（圆润 14、紧凑 6）、16/12 留白和 4 的标题摘要间隔；Web 设置同步使用控件圆角与完整描边，紧凑选中态不再出现行首竖条。主导航原有胶囊与强调条保留。
+- 原生导航图标：「项目 / 设置」改为直接绘制语义色的线形图标，未选中使用主墨色、选中使用行动色，不再依赖运行时给白色透明位图着色；品牌彩色图标不受影响。
+- 验收：新增分类行表现与对比度契约、Web 计算样式断言，以及 Android/Windows 宽布局两风格两主题和 150% 字号截图流程；Android release APK 完整冒烟与 Windows Actions 冒烟通过。
+- 版本收口：根包、各 workspace 包、Android `versionName`（`0.6.2`）/`versionCode`（13）与 Windows Turso crate 统一为 `0.6.2`；合并到 `master` 后由发布工作流生成正式 `v0.6.2` 标签与三端产物。
+
 ## 0.6.1
 
 0.6.1 以「屿线」语义令牌与平台化动效原语重建三端界面，并把视觉、动效、失败与发布验收收成一条可重复执行的门禁（详见 [docs/agents/ui.md](./agents/ui.md)、[docs/agents/release-0.6.1.md](./agents/release-0.6.1.md) 与 [ADR 0013](./agents/adr/0013-visual-motion-acceptance-baseline.md)）。
