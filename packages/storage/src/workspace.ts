@@ -79,6 +79,13 @@ async function read(tx: SqlQueryExecutor, project: string) {
   const recent = [...sources, ...chapters, ...tasks]
     .sort((a, b) => Number(b.updated_at) - Number(a.updated_at))
     .slice(0, 5);
+  const excerptRow = await tx.get<{ total: number }>(
+    `SELECT COUNT(*) AS total
+       FROM annotations a
+       JOIN sources s ON s.id = a.source_id AND s.project_id = a.project_id
+      WHERE a.project_id = ? AND a.kind IN ('highlight', 'note')`,
+    [project],
+  );
   return {
     chapters: chapters.map(c => {
       const ids = new Set(branch(chapters, c.id).map(row => row.id));
@@ -90,6 +97,7 @@ async function read(tx: SqlQueryExecutor, project: string) {
     decks,
     cards,
     quizzes: await readQuizzes(tx, project),
+    excerptCount: Number(excerptRow?.total) || 0,
     recent,
     done: tasks.filter((t) => Number(t.completed)).length,
     next: tasks.find((t) => !Number(t.completed)),
@@ -129,6 +137,7 @@ export type ProjectActivity = {
 
 export type ProjectMoreSummary = {
   sourceCount: number;
+  excerptCount: number;
   cardCount: number;
   dueCardCount: number;
   quizCount: number;
@@ -301,6 +310,13 @@ export function learning(
         throw new Error('本地文件未能全部删除，请关闭占用文件的程序后重试移除');
       }
       await db.transaction(async (tx) => {
+        await tx.run(
+          `UPDATE cards SET source_annotation_id = NULL
+            WHERE project_id = ? AND source_annotation_id IN (
+              SELECT id FROM annotations WHERE project_id = ? AND source_id = ?
+            )`,
+          [project, project, id],
+        );
         await tx.run('DELETE FROM annotations WHERE source_id=?', [id]);
         await tx.run('DELETE FROM task_points WHERE project_id=? AND source_id=?', [project, id]);
         await tx.run('DELETE FROM sources WHERE id=? AND project_id=?', [id, project]);
@@ -837,6 +853,7 @@ export function buildProjectMoreSummary(
 ): ProjectMoreSummary {
   return {
     sourceCount: view.sources.length,
+    excerptCount: view.excerptCount,
     cardCount: view.cards.length,
     dueCardCount: dueCards(view.cards, new Date(nowMs)).length,
     quizCount: view.quizzes.length,

@@ -25,6 +25,8 @@ export interface Card {
   front: string;
   back: string;
   basis?: string;
+  /** 由项目摘录转为卡片时的真实来源标注 id；导入、AI 与普通建卡没有此关系。 */
+  sourceAnnotationId?: string;
   suspended: boolean;
   schedule: CardSchedule;
   reviews: CardReviewLog[];
@@ -275,6 +277,10 @@ export function rowToCard(row: Record<string, unknown>): Card {
     : undefined;
   const basis = typeof row.basis === 'string' && row.basis.trim() ? row.basis.trim() : undefined;
   const ankiKey = typeof row.anki_key === 'string' && row.anki_key.trim() ? row.anki_key.trim() : undefined;
+  const sourceAnnotationId =
+    typeof row.source_annotation_id === 'string' && row.source_annotation_id.trim()
+      ? row.source_annotation_id.trim()
+      : undefined;
 
   return {
     id: String(row.id),
@@ -283,6 +289,7 @@ export function rowToCard(row: Record<string, unknown>): Card {
     front: String(row.front),
     back: String(row.back),
     ...(basis ? { basis } : {}),
+    ...(sourceAnnotationId ? { sourceAnnotationId } : {}),
     suspended: Number(row.suspended) === 1,
     schedule,
     reviews,

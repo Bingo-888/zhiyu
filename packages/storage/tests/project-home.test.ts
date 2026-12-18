@@ -73,6 +73,7 @@ test('更多入口摘要统一派生资料、卡片、到期数与待完成测�
       buildProjectMoreSummary(await repo.workspace(project.id), now),
       {
         sourceCount: 1,
+        excerptCount: 0,
         cardCount: 1,
         dueCardCount: 1,
         quizCount: 1,

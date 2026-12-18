@@ -256,6 +256,14 @@ export async function inspectOrphans(
 
 export async function deleteOrphanRecords(executor: SqlQueryExecutor): Promise<void> {
   await executor.run(
+    `UPDATE cards SET source_annotation_id = NULL
+      WHERE source_annotation_id IN (
+        SELECT id FROM annotations
+         WHERE project_id NOT IN (SELECT id FROM projects)
+            OR source_id NOT IN (SELECT id FROM sources WHERE project_id IN (SELECT id FROM projects))
+      )`,
+  );
+  await executor.run(
     `DELETE FROM annotations
      WHERE project_id NOT IN (SELECT id FROM projects)
         OR source_id NOT IN (SELECT id FROM sources WHERE project_id IN (SELECT id FROM projects))`,

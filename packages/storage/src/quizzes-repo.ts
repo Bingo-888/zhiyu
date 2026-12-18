@@ -2,7 +2,7 @@ import { insertCardRow } from './decks-repo.js';
 import { emptyCardSchedule } from './decks.js';
 import { qaSignature } from './project-anki.js';
 import { generateId, StorageError } from './project.js';
-import { bestQuizAttempt, gradeQuiz, normalizeQuizQuestion, type Quiz, type QuizAttempt, type QuizQuestion, type QuizQuestionInput } from './quizzes.js';
+import { bestQuizAttempt, gradeQuiz, MAX_QUIZ_ATTEMPTS, normalizeQuizQuestion, type Quiz, type QuizAttempt, type QuizQuestion, type QuizQuestionInput } from './quizzes.js';
 import type { SqlDatabase, SqlQueryExecutor } from './types.js';
 
 type QuizRow = { id: string; task_point_id: string; title: string; attempt_count: number };
@@ -23,8 +23,6 @@ type AttemptRow = {
   total_questions: number;
   answers_json: string;
 };
-
-const MAX_QUIZ_ATTEMPTS = 20;
 
 function rowToQuestion(row: QuestionRow): QuizQuestion {
   return {
