@@ -1822,7 +1822,12 @@ export function mount(root, file, source, opts = {}) {
           });
           flashFeedback(b, 'saved');
           showToast('已添加高亮');
-          if (selectionSnapshot === snap) hideSelectionMenu();
+          if (selectionSnapshot === snap) {
+            // 保持选区的辅助操作栏可能让延迟的 selectionchange 在关闭后又把它打开。
+            // 保存成功后先真的清掉文档选区，再收起菜单；窄屏“连续换色”由用户重新选择文本触发。
+            document.getSelection?.()?.removeAllRanges();
+            hideSelectionMenu();
+          }
         } catch (error) {
           const message = error?.message || '高亮失败';
           b.disabled = false;
