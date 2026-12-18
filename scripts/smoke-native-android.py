@@ -330,7 +330,7 @@ def scroll_to_top(max_swipes=20, no_scroll_retries=6):
     raise AssertionError('滚动后仍无法回到页面顶部')
 
 
-def find_with_scroll(label, max_swipes=20, exact=False, control=False):
+def find_with_scroll(label, max_swipes=20, exact=False, control=False, checked=False):
     seen = []
     last_seen = None
     unchanged = 0
@@ -347,7 +347,11 @@ def find_with_scroll(label, max_swipes=20, exact=False, control=False):
                 continue
             values = (attrs.get('text'), attrs.get('content-desc'))
             matches = label in values if exact else any(label in value for value in values if value)
-            if matches and (not control or attrs.get('clickable') == 'true'):
+            if (
+                matches
+                and (not control or attrs.get('clickable') == 'true')
+                and (not checked or attrs.get('checked') == 'true')
+            ):
                 return attrs
         if seen == last_seen:
             unchanged += 1
@@ -647,7 +651,8 @@ def choose_appearance(style, theme, motion, expected_outcome):
     wait_for_appearance_ready()
     scroll_to_top()
     for option in (theme, style, motion):
-        find_with_scroll(option)
+        # “当前生效”摘要也包含选项名；必须滚到真正的可点击选项，不能命中文案。
+        find_with_scroll(option, exact=True, control=True)
         tap(option)
         find(option, checked=True)
     scroll_to_top()
@@ -679,7 +684,7 @@ def assert_appearance_persisted(style, theme, motion, expected_outcome):
     wait_for_appearance_ready()
     scroll_to_top()
     for option in (theme, style, motion):
-        find_with_scroll(option)
+        find_with_scroll(option, exact=True, checked=True)
         find(option, checked=True)
     scroll_to_top()
     find_contains(f'当前生效：{expected_outcome}')
@@ -819,7 +824,7 @@ try:
 
     # 本地存储统计与空残留状态。
     tap_expect('设置', '外观')
-    find_with_scroll('本地存储')
+    reveal_control('本地存储')
     tap('本地存储')
     find_with_scroll('空间分解')
     find_with_scroll('1 个项目 · 0 个章节 · 0 个任务点')
