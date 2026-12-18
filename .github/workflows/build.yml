@@ -1,7 +1,11 @@
 name: Build
 
 on:
+  # 功能分支由同一提交的 pull_request 事件验证一次即可，避免 push 与 PR 双份重跑。
+  # master 保留 push 构建，发布 PR 关闭后再由 Release 工作流产出正式产物。
   push:
+    branches:
+      - master
   pull_request:
   workflow_dispatch:
 
