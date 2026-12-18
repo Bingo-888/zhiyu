@@ -357,6 +357,12 @@ def find_with_scroll(label, max_swipes=20):
     raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
 
 
+def reveal(label, max_swipes=20):
+    """从项目列表顶部向下找到目标，适配 Today/复盘/检索入口新增后的滚动位置。"""
+    scroll_to_top()
+    return find_with_scroll(label, max_swipes=max_swipes)
+
+
 def screen_metrics():
     sizes = re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))
     width, height = map(int, sizes[-1])
@@ -601,6 +607,7 @@ def create_project(name):
 def rename_project(old, new):
     close_dialog_if_open()
     for _ in range(3):
+        reveal(f'重命名 {old}')
         tap_expect(f'重命名 {old}', '项目名称')
         type_into('项目名称', new[len(old):], append=True)
         try:
@@ -613,7 +620,9 @@ def rename_project(old, new):
 
 def start(expected='暂无项目'):
     adb('shell', 'am', 'start', '-W', '-n', f'{APP}/.MainActivity')
-    find(expected)
+    # 0.7 起项目列表顶部有 Today/复盘/检索入口；较小屏幕或放大字号时，
+    # 首张项目卡的标题可能位于初始视口下方，重启断言应允许滚动到真实内容。
+    find_with_scroll(expected)
 
 
 def wait_for_appearance_ready(timeout=15):
@@ -713,13 +722,14 @@ try:
     # 2. 强杀重启校验本地 Turso JSI 持久化
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
-    find('ProjectB')
     assert_hit_target('新建项目')
     assert_hit_target('ProjectA-v2')
     assert_hit_target('重命名 ProjectA-v2')
+    reveal('ProjectB')
     assert_hit_target('删除 ProjectB')
 
     # 3. 二次确认删除项目并校验重启后仍已级联清理
+    reveal('删除 ProjectB')
     tap_expect('删除 ProjectB', '确认删除')
     confirm_attrs = find('确认删除')
     if confirm_attrs.get('enabled') != 'false':
@@ -784,6 +794,7 @@ try:
 
     # 紧凑风格下同一表单改为居中对话框；同时验证返回键关闭与触发器仍可用。
     tap_expect('项目', 'ProjectA-v2')
+    reveal('重命名 ProjectA-v2')
     tap_expect('重命名 ProjectA-v2', '项目名称')
     _, height, _ = screen_metrics()
     _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
@@ -820,6 +831,7 @@ try:
     open_appearance_panel()
     assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
     tap_expect('项目', 'ProjectA-v2')
+    reveal('重命名 ProjectA-v2')
     tap_expect('重命名 ProjectA-v2', '项目名称')
     _, height, _ = screen_metrics()
     _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
@@ -841,8 +853,9 @@ try:
     assert_clickables_in_bounds('android-font-scale-clickables-in-bounds')
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
+    scroll_to_top()
     find('新建项目')
-    find('ProjectA-v2')
+    find_with_scroll('ProjectA-v2')
     assert_clickables_in_bounds('android-font-scale-relaunch-in-bounds')
     record('android-font-scale-persist', True, '系统字号 1.5 与外观在强杀重启后保留')
 
