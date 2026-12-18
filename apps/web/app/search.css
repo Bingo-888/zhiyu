@@ -1,0 +1,421 @@
+/* 跨项目统一检索：一个本地只读的查找页。仅使用共享语义、间距、圆角与字体令牌；
+   搜索控件、状态与结果在标准/减弱动效下都保持静态，不声明任何动画或过渡。 */
+
+.search-page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-lg);
+  width: 100%;
+  max-width: 900px;
+  min-width: 0;
+  margin-inline: auto;
+  padding-block: var(--space-sm) var(--space-xl);
+  overflow-wrap: anywhere;
+}
+
+/* 页面内所有共享控件与结果行都不播放自动动画、过渡、错峰或涟漪。 */
+.search-page *,
+.search-page *::before,
+.search-page *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.search-page .ripple {
+  display: none !important;
+}
+
+.search-page .ui-button:active:not(:disabled) {
+  transform: none;
+}
+
+/* 独立全局页页首：DOM 中 h1 位于返回按钮之前，视觉上返回按钮居右上。 */
+.search-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-sm);
+  row-gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.search-header .search-eyebrow {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.search-header h1 {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+/* 程序聚焦标题时用与文字同宽的下划焦点线，避免整栏轮廓看起来像输入框。 */
+.search-header h1:focus {
+  outline: none;
+  text-decoration-line: underline;
+  text-decoration-color: var(--color-focus);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.24em;
+}
+
+.search-eyebrow {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+}
+
+.search-back {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  flex: 0 0 auto;
+  min-width: var(--min-target);
+  min-height: var(--control-height);
+}
+
+/* 搜索表单：一个轻量的本地查询表面，关键词与范围在窄屏自然换行。 */
+.search-form {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.search-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-sm) var(--space-md);
+  min-width: 0;
+}
+
+.search-query-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: 999 1 320px;
+  column-gap: var(--space-xs);
+  row-gap: var(--space-xs);
+  min-width: 0;
+}
+
+.search-query-group:has(.search-clear-toolbar) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* 让标签、输入、提示沿用共享 TextField，同时把清空按钮放进输入框同行的右侧。 */
+.search-query-group > .ui-field {
+  display: contents;
+}
+
+.search-query-group .ui-field-label {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.search-query-group .ui-input {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.search-query-group .search-clear-toolbar {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+  min-width: var(--min-target);
+  min-height: var(--min-target);
+  padding: var(--space-xxs) var(--space-sm);
+  white-space: normal;
+}
+
+.search-query-group .ui-field-hint {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  max-width: 72ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.search-scope-field {
+  flex: 1 1 210px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.search-scope-field .ui-field {
+  min-width: 0;
+}
+
+.search-scope-field .ui-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.search-form-tip {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  overflow-wrap: anywhere;
+}
+
+/* 范围失效提示是非错误事实说明，只占一条轻量的内嵌说明。 */
+.search-scope-notice {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-control-border);
+  border-inline-start: 3px solid var(--color-accent);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+  color: var(--color-ink);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  overflow-wrap: anywhere;
+}
+
+.search-results-area {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.search-empty-wrap {
+  min-width: 0;
+}
+
+.search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-xs);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.search-empty-actions .ui-button {
+  max-width: 100%;
+}
+
+.search-summary {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--font-size-card-title);
+  line-height: var(--line-height-card-title);
+  font-weight: var(--font-weight-label);
+  overflow-wrap: anywhere;
+}
+
+/* 结果是一张平面的账页：固定分组、细线分隔、整行真实链接，不做独立结果卡。 */
+.search-ledger {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.search-group {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-lg);
+}
+
+.search-group + .search-group {
+  border-top: 1px solid var(--color-line);
+}
+
+.search-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xxs) var(--space-sm);
+  min-width: 0;
+}
+
+.search-group-head h2 {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.search-group-count {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+  overflow-wrap: anywhere;
+}
+
+.search-results {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-result-item {
+  min-width: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.search-result-item:last-child {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.search-result-link {
+  display: grid;
+  gap: var(--space-xxs);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--min-target);
+  padding: var(--space-sm) var(--space-xs);
+  border-radius: var(--radius-inset);
+  color: var(--color-ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  scroll-margin-top: calc(
+    var(--nav-brand-bar-height) + env(safe-area-inset-top) + var(--space-sm)
+  );
+  scroll-margin-bottom: calc(
+    var(--nav-web-bottom-height) + env(safe-area-inset-bottom) + var(--space-sm)
+  );
+}
+
+.search-result-link:hover {
+  background: var(--color-hover);
+}
+
+.search-result-link:hover .search-result-title {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.search-result-link:focus {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.search-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xxs) var(--space-xs);
+  min-width: 0;
+}
+
+.search-result-kind {
+  flex: 0 1 auto;
+  align-self: flex-start;
+  white-space: normal;
+}
+
+.search-result-title {
+  flex: 1 1 14ch;
+  min-width: 0;
+  color: var(--color-ink);
+  font-size: var(--font-size-card-title);
+  line-height: var(--line-height-card-title);
+  font-weight: var(--font-weight-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.search-result-time {
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin-inline-start: auto;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-meta);
+  overflow-wrap: anywhere;
+}
+
+.search-result-context,
+.search-result-snippet {
+  min-width: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  overflow-wrap: anywhere;
+}
+
+.search-result-snippet[data-snippet-matched='true'] {
+  color: var(--color-ink);
+}
+
+.search-group-more {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  overflow-wrap: anywhere;
+}
+
+/* 共享状态与骨架在搜索页内保持静态，并保证命中区至少 44px。 */
+.search-loading-wrap,
+.search-error-wrap {
+  min-width: 0;
+}
+
+.search-loading-wrap .projects-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.search-page .ui-state {
+  min-width: 0;
+}
+
+.search-page .ui-state-loading-label {
+  overflow-wrap: anywhere;
+}
+
+.search-page .ui-state-action .ui-button {
+  min-width: var(--min-target);
+  min-height: var(--control-height);
+}
+
+.search-page .ui-state-action {
+  max-width: 100%;
+}
+
+.search-page .ui-error-state {
+  min-width: 0;
+}
+
+@media (max-width: 599.98px) {
+  .search-page {
+    gap: var(--space-md);
+    padding-block: var(--space-xxs) var(--space-lg);
+  }
+
+  .search-form {
+    padding: var(--space-sm);
+  }
+
+  .search-group {
+    padding: var(--space-md) var(--space-sm);
+  }
+
+  .search-result-link {
+    padding: var(--space-sm) var(--space-xxs);
+  }
+}

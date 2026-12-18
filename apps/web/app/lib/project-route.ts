@@ -5,6 +5,7 @@ export type ProjectDestination =
   | 'sources'
   | 'cards'
   | 'quizzes'
+  | 'excerpts'
   | 'review'
   | 'quiz';
 
@@ -25,6 +26,7 @@ const segmentsByDestination: Partial<Record<ProjectDestination, readonly string[
   sources: ['sources'],
   cards: ['cards'],
   quizzes: ['quizzes'],
+  excerpts: ['excerpts'],
   review: ['review'],
   quiz: ['quizzes'],
 };
@@ -71,6 +73,7 @@ export function parseProjectPath(pathname: string): ProjectRoute | null {
   else if (rest.length === 1 && rest[0] === 'sources') destination = 'sources';
   else if (rest.length === 1 && rest[0] === 'cards') destination = 'cards';
   else if (rest.length === 1 && rest[0] === 'quizzes') destination = 'quizzes';
+  else if (rest.length === 1 && rest[0] === 'excerpts') destination = 'excerpts';
   else if (rest.length === 1 && rest[0] === 'review') destination = 'review';
   else if (rest[0] === 'review' && rest.length === 2) {
     destination = 'review';
@@ -98,7 +101,7 @@ export function parseProjectPath(pathname: string): ProjectRoute | null {
   const depth =
     destination === 'quiz' || (destination === 'review' && targetId)
       ? 3
-      : ['sources', 'cards', 'quizzes', 'review'].includes(destination)
+      : ['sources', 'cards', 'quizzes', 'excerpts', 'review'].includes(destination)
         ? 2
         : 1;
   const parentPath =
@@ -106,7 +109,7 @@ export function parseProjectPath(pathname: string): ProjectRoute | null {
       ? projectPath(projectId, 'quizzes')
       : destination === 'review'
         ? projectPath(projectId, 'cards')
-        : ['sources', 'cards', 'quizzes'].includes(destination)
+        : ['sources', 'cards', 'quizzes', 'excerpts'].includes(destination)
           ? projectPath(projectId, 'more')
           : null;
   return { projectId, destination, targetId, tab, depth, parentPath };
