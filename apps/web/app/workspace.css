@@ -1779,6 +1779,11 @@
   box-shadow: var(--shadow-raised);
 }
 
+/* 作者样式给菜单设了 display:grid，关闭的 details 仍需明确不生成布局盒/可访问控件。 */
+.cards-overflow:not([open]) > .cards-overflow-menu {
+  display: none;
+}
+
 .cards-overflow-menu .ui-button {
   justify-content: flex-start;
   text-align: start;
