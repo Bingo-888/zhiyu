@@ -115,9 +115,9 @@ try {
     true,
     '切换页签不重建项目页头',
   );
-  assert.equal(await page.locator('.more-entry-card').count(), 3, '更多页有三张真实入口卡');
+  assert.equal(await page.locator('.more-entry-card').count(), 4, '更多页有四张真实入口卡');
   const moreText = await page.locator('.project-more').innerText();
-  for (const expected of ['资料', '卡片', '测验', '导入 PDF', '抽认卡属于任务点的牌组', '创建测验任务点']) {
+  for (const expected of ['资料', '卡片', '测验', '摘录本', '导入 PDF', '抽认卡属于任务点的牌组', '创建测验任务点']) {
     assert.ok(moreText.includes(expected), `更多页缺少「${expected}」`);
   }
 

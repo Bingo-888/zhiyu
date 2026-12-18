@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   emptyProjectOverview,
+  formatUpcomingDue,
   formatProjectDeletionLines,
   formatRelativeTime,
   MAX_PROJECT_TITLE_LENGTH,
@@ -11,13 +13,21 @@ import {
   type Project,
   type ProjectDeletionSummary,
   type ProjectOverview,
+  type TodayReviewQueue,
 } from '@zhiyu/storage';
 import { getWebRepository } from './lib/storage';
+import { waitForPendingReviewWrites } from './lib/pending-reviews';
 import { projectPath } from './lib/project-route';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { TextField } from './ui/field';
-import { AlertCircleIcon, PlusIcon } from './ui/icons';
+import {
+  AlertCircleIcon,
+  ArrowRightIcon,
+  CardsIcon,
+  CheckCircleIcon,
+  PlusIcon,
+} from './ui/icons';
 import { Badge, Card, TideProgress } from './ui/primitives';
 import { EmptyState, ErrorState, LoadingState } from './ui/states';
 import { ToastRegion, useToast } from './ui/toast';
@@ -29,6 +39,8 @@ type DialogState =
   | { kind: 'delete'; summary: ProjectDeletionSummary; acknowledged: boolean; error: string };
 
 type LoadMode = 'initial' | 'refresh';
+
+const SEARCH_RETURN_FOCUS_KEY = 'zhiyu:search-return-focus';
 
 function ProjectCard({
   overview,
@@ -121,6 +133,8 @@ export function ProjectsPanel() {
   const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [loadError, setLoadError] = useState('');
+  const [todayQueue, setTodayQueue] = useState<TodayReviewQueue | null>(null);
+  const [todayError, setTodayError] = useState('');
   const [pageError, setPageError] = useState('');
   const [failedDelete, setFailedDelete] = useState<Project | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: 'closed' });
@@ -135,6 +149,7 @@ export function ProjectsPanel() {
   const dialogOpenRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const searchFocusPendingRef = useRef(false);
   const { toast, show: showToast } = useToast();
 
   const loadOverviews = useCallback(async (mode: LoadMode) => {
@@ -144,9 +159,35 @@ export function ProjectsPanel() {
       setLoadError('');
     }
     try {
-      const repo = await getWebRepository();
-      const list = await repo.listProjectOverviews();
+      // 浏览器后退可能在评分事务落盘前挂载项目页；等同文档内的写入结束后再读取真实计数。
+      await waitForPendingReviewWrites();
       if (!mountedRef.current || request !== requestRef.current) return;
+      const repo = await getWebRepository();
+      const current = () => mountedRef.current && request === requestRef.current;
+      // 项目列表先落定就先展示项目、新建与复盘入口；Today 的读取/失败/延迟
+      // 只影响它自己的 cue，不能把已成功的整页继续扣在项目 loading 里。
+      let todayRequest: Promise<TodayReviewQueue>;
+      try {
+        todayRequest = Promise.resolve(repo.getTodayReviewQueue());
+      } catch (error) {
+        todayRequest = Promise.reject(error);
+      }
+      void todayRequest.then(
+        (queue) => {
+          if (!current()) return;
+          setTodayQueue(queue);
+          setTodayError('');
+        },
+        (reason) => {
+          if (!current()) return;
+          setTodayQueue(null);
+          setTodayError(
+            reason instanceof Error ? reason.message : '无法汇总今日复习',
+          );
+        },
+      );
+      const list = await repo.listProjectOverviews();
+      if (!current()) return;
       setOverviews(list);
       setLoadError('');
       setStatus('ready');
@@ -164,6 +205,26 @@ export function ProjectsPanel() {
     return () => {
       mountedRef.current = false;
     };
+  }, [loadOverviews]);
+
+  useEffect(() => {
+    try {
+      // 在项目页加载期间就把「从查找返回」的标记收进内存，若未就绪便离开也不会遗留陈旧标记。
+      if (window.sessionStorage.getItem(SEARCH_RETURN_FOCUS_KEY) === '1') {
+        window.sessionStorage.removeItem(SEARCH_RETURN_FOCUS_KEY);
+        searchFocusPendingRef.current = true;
+      }
+    } catch {
+      // 省略返回焦点增强不影响项目页。
+    }
+  }, []);
+
+  useEffect(() => {
+    const refreshAfterReview = () => {
+      if (mountedRef.current) void loadOverviews('refresh');
+    };
+    window.addEventListener('zhiyu:reviews-updated', refreshAfterReview);
+    return () => window.removeEventListener('zhiyu:reviews-updated', refreshAfterReview);
   }, [loadOverviews]);
 
   useEffect(() => {
@@ -193,6 +254,97 @@ export function ProjectsPanel() {
       }
     });
     return () => cancelAnimationFrame(frame);
+  }, [status]);
+
+  useEffect(() => {
+    if (status !== 'ready') return;
+    let pending = false;
+    try {
+      pending = window.sessionStorage.getItem('zhiyu:today-return-focus') === '1';
+      if (pending) window.sessionStorage.removeItem('zhiyu:today-return-focus');
+    } catch {
+      pending = false;
+    }
+    if (!pending) return;
+    const frame = requestAnimationFrame(() => {
+      const todayAction = document.querySelector<HTMLElement>(
+        '[data-today-cue] .ui-button-primary',
+      );
+      (todayAction ?? headingRef.current)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [status, todayQueue]);
+
+  useEffect(() => {
+    if (status !== 'ready') return undefined;
+    let frame: number | null = null;
+    const restoreInsightsFocus = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        let pending = false;
+        try {
+          pending =
+            window.sessionStorage.getItem('zhiyu:insights-return-focus') === '1';
+          if (pending) {
+            window.sessionStorage.removeItem('zhiyu:insights-return-focus');
+          }
+        } catch {
+          pending = false;
+        }
+        if (!pending) return;
+        const entry = document.querySelector<HTMLElement>('[data-insights-entry]');
+        if (entry) entry.focus();
+        else headingRef.current?.focus({ preventScroll: true });
+        setRestoreNotice('已返回项目列表');
+      });
+    };
+    restoreInsightsFocus();
+    window.addEventListener('pageshow', restoreInsightsFocus);
+    window.addEventListener('popstate', restoreInsightsFocus);
+    window.addEventListener('focus', restoreInsightsFocus);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      window.removeEventListener('pageshow', restoreInsightsFocus);
+      window.removeEventListener('popstate', restoreInsightsFocus);
+      window.removeEventListener('focus', restoreInsightsFocus);
+    };
+  }, [status]);
+
+  useEffect(() => {
+    if (status !== 'ready') return undefined;
+    let frame: number | null = null;
+    const restoreSearchFocus = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (!mountedRef.current) return;
+        let pending = searchFocusPendingRef.current;
+        searchFocusPendingRef.current = false;
+        if (!pending) {
+          try {
+            pending = window.sessionStorage.getItem(SEARCH_RETURN_FOCUS_KEY) === '1';
+            if (pending) window.sessionStorage.removeItem(SEARCH_RETURN_FOCUS_KEY);
+          } catch {
+            pending = false;
+          }
+        }
+        if (!pending) return;
+        const entry = document.querySelector<HTMLElement>('[data-search-entry]');
+        if (entry) entry.focus();
+        else headingRef.current?.focus();
+      });
+    };
+    restoreSearchFocus();
+    window.addEventListener('pageshow', restoreSearchFocus);
+    window.addEventListener('popstate', restoreSearchFocus);
+    window.addEventListener('focus', restoreSearchFocus);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      window.removeEventListener('pageshow', restoreSearchFocus);
+      window.removeEventListener('popstate', restoreSearchFocus);
+      window.removeEventListener('focus', restoreSearchFocus);
+    };
   }, [status]);
 
   const closeDialog = useCallback(() => {
@@ -363,6 +515,30 @@ export function ProjectsPanel() {
     status === 'ready' && overviews.length > 0
       ? `共 ${overviews.length} 个项目，全部保存在本机。`
       : '围绕一个学习目标组织资料、学习目录、抽认卡与测验。';
+  const hasTodayDue = Boolean(todayQueue && todayQueue.totalDue > 0);
+  const todayDetail = (() => {
+    if (!todayQueue) return '';
+    if (todayQueue.totalDue > 0) {
+      const counts: string[] = [];
+      if (todayQueue.reviewCount > 0) counts.push(`待复习 ${todayQueue.reviewCount} 张`);
+      if (todayQueue.newCount > 0) counts.push(`新卡片 ${todayQueue.newCount} 张`);
+      counts.push(`来自 ${todayQueue.projectCount} 个项目`);
+      return counts.join(' · ');
+    }
+    if (todayQueue.cardCount === 0) {
+      return '项目里还没有抽认卡。创建牌组任务点并添加卡片后，到期的卡片会汇总到这里。';
+    }
+    if (todayQueue.nextDue) {
+      const paused = todayQueue.pausedCount > 0
+        ? `；另有 ${todayQueue.pausedCount} 张卡片已暂停`
+        : '';
+      return `下一次到期：${todayQueue.nextDue.projectTitle} · ${formatUpcomingDue(todayQueue.nextDue.at, todayQueue.now)}${paused}。`;
+    }
+    if (todayQueue.pausedCount > 0) {
+      return `当前 ${todayQueue.pausedCount} 张卡片都处于暂停状态；恢复后会重新进入今日复习。`;
+    }
+    return '所有卡片都已安排下次复习，到期的卡片会出现在这里。';
+  })();
 
   return (
     <>
@@ -373,7 +549,7 @@ export function ProjectsPanel() {
         </div>
         {status === 'ready' && overviews.length > 0 && (
           <Button
-            variant="primary"
+            variant={hasTodayDue ? 'secondary' : 'primary'}
             icon={<PlusIcon width={20} height={20} />}
             onClick={(event) => openCreateDialog(event.currentTarget)}
           >
@@ -415,6 +591,62 @@ export function ProjectsPanel() {
 
       {status === 'ready' && (
         <>
+          {overviews.length > 0 && todayError && (
+            <div className="ui-inline-error" role="alert">
+              <span className="ui-inline-error-copy">
+                <AlertCircleIcon width={18} height={18} />
+                无法读取今日复习：{todayError}
+              </span>
+              <Button variant="secondary" onClick={() => void loadOverviews('refresh')}>
+                重试今日复习
+              </Button>
+            </div>
+          )}
+          {overviews.length > 0 && !todayError && todayQueue && (
+            <section
+              className={`today-cue${hasTodayDue ? ' today-cue-active' : ' today-cue-clear'}`}
+              aria-labelledby="today-cue-title"
+              data-today-cue={hasTodayDue ? 'due' : 'clear'}
+            >
+              <span className="today-cue-icon" aria-hidden="true">
+                {hasTodayDue
+                  ? <CardsIcon width={28} height={28} />
+                  : <CheckCircleIcon width={28} height={28} />}
+              </span>
+              <div className="today-cue-copy">
+                <p className="today-cue-eyebrow">今日复习</p>
+                <h2 id="today-cue-title">
+                  {hasTodayDue
+                    ? `有 ${todayQueue.totalDue} 张卡片等你复习`
+                    : '今天没有到期卡片'}
+                </h2>
+                <p className="today-cue-detail">{todayDetail}</p>
+                {hasTodayDue && (
+                  <ul className="today-cue-projects" aria-label="到期卡片所属项目">
+                    {todayQueue.projects.map((row) => (
+                      <li key={row.projectId}>
+                        <Badge>
+                          {row.projectTitle}{' '}
+                          <strong className="tabular">{row.dueCount}</strong> 张
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {hasTodayDue && (
+                <div className="today-cue-action">
+                  <Button
+                    variant="primary"
+                    icon={<ArrowRightIcon width={18} height={18} aria-hidden="true" />}
+                    onClick={() => router.push('/today')}
+                  >
+                    开始今日复习
+                  </Button>
+                </div>
+              )}
+            </section>
+          )}
           {loadError && (
             <div className="ui-inline-error" role="alert">
               <span className="ui-inline-error-copy">
@@ -424,6 +656,30 @@ export function ProjectsPanel() {
               <Button variant="secondary" onClick={() => void loadOverviews('initial')}>
                 重试
               </Button>
+            </div>
+          )}
+          {overviews.length > 0 && (
+            <div className="insights-entry-row">
+              <Link
+                href="/search"
+                prefetch={false}
+                className="insights-entry search-entry"
+                data-search-entry
+                data-no-ripple
+              >
+                <span>查找学习内容</span>
+                <ArrowRightIcon width={18} height={18} aria-hidden="true" />
+              </Link>
+              <Link
+                href="/insights"
+                prefetch={false}
+                className="insights-entry"
+                data-insights-entry
+                data-no-ripple
+              >
+                <span>学习复盘 · 本周至今</span>
+                <ArrowRightIcon width={18} height={18} aria-hidden="true" />
+              </Link>
             </div>
           )}
           {overviews.length === 0 ? (

@@ -34,6 +34,10 @@ const SMOKES = [
   ['outline-smoke', 'apps/web/scripts/outline-smoke.mjs'],
   ['sources-smoke', 'apps/web/scripts/sources-smoke.mjs'],
   ['cards-smoke', 'apps/web/scripts/cards-smoke.mjs'],
+  ['today-review-smoke', 'apps/web/scripts/today-review-smoke.mjs'],
+  ['excerpts-smoke', 'apps/web/scripts/excerpts-smoke.mjs'],
+  ['insights-smoke', 'apps/web/scripts/insights-smoke.mjs'],
+  ['search-smoke', 'apps/web/scripts/search-smoke.mjs'],
   ['quizzes-smoke', 'apps/web/scripts/quizzes-smoke.mjs'],
   ['assistant-smoke', 'apps/web/scripts/assistant-smoke.mjs'],
   ['settings-smoke', 'apps/web/scripts/settings-smoke.mjs'],
@@ -253,7 +257,7 @@ async function main() {
         }
       }
     } else {
-      console.log('[acceptance] 按环境变量跳过既有 12 个冒烟复跑。');
+      console.log(`[acceptance] 按环境变量跳过既有 ${SMOKES.length} 个冒烟复跑。`);
     }
 
     const failed = summary.steps.filter((step) => step.status !== 'passed');

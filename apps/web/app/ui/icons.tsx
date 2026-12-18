@@ -140,6 +140,17 @@ export function QuizIcon(props: IconProps) {
   );
 }
 
+/** 摘录本：翻开的笔记本与左侧装订线。 */
+export function ExcerptIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v16.5H7.5A2.5 2.5 0 0 0 5 22V5.5Z" />
+      <path d="M8 7.5h7M8 11.5h5.5M8 15.5h7" />
+      <path d="M5 19A2.5 2.5 0 0 1 7.5 16.5H19" />
+    </IconBase>
+  );
+}
+
 export function ChapterIcon(props: IconProps) {
   return (
     <IconBase {...props}>
