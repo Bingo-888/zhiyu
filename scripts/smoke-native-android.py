@@ -29,6 +29,7 @@ MATRIX = {
     'platform': 'android',
     'modes': [],
     'checks': RESULTS,
+    'settings_wide': [],
 }
 CURRENT_MODE = {'id': 'setup', 'width_dp': None, 'style': None, 'theme': None, 'motion': None, 'font_scale': None}
 
@@ -634,6 +635,27 @@ def choose_appearance(style, theme, motion, expected_outcome):
     find_contains(f'当前生效：{expected_outcome}')
 
 
+def assert_selected_settings_category(label):
+    attrs = find(label, control=True)
+    if attrs.get('selected') != 'true':
+        raise AssertionError(f'设置分类 {label} 未暴露选中状态：{attrs}')
+    return attrs
+
+
+def capture_settings_wide(name, style, theme, font_scale, category):
+    screenshot(name)
+    MATRIX['settings_wide'].append(
+        {
+            'id': name,
+            'style': style,
+            'theme': theme,
+            'font_scale': font_scale,
+            'category': category,
+        }
+    )
+    write_results()
+
+
 def assert_appearance_persisted(style, theme, motion, expected_outcome):
     wait_for_appearance_ready()
     scroll_to_top()
@@ -823,6 +845,82 @@ try:
     find('ProjectA-v2')
     assert_clickables_in_bounds('android-font-scale-relaunch-in-bounds')
     record('android-font-scale-persist', True, '系统字号 1.5 与外观在强杀重启后保留')
+
+    # 8. 宽布局（>=960dp）的真实 master-detail：两种风格、明暗主题和选中分类。
+    configure_display(1600, 1200, 240)
+    set_font_scale(1.0)
+    start('ProjectA-v2')
+    tap_expect('设置', '设置分类')
+    width, _, density = screen_metrics()
+    if px_to_dp(width, density) < 960:
+        raise AssertionError(f'设置宽布局验收至少需要 960dp，当前 {px_to_dp(width, density)}dp')
+    find('设置分类')
+    record(
+        'android-settings-master-detail',
+        True,
+        f'width_dp={px_to_dp(width, density)} 使用设置分类与详情并排布局',
+    )
+    for style_label, style_key, theme_label, theme_key in (
+        ('圆润', 'md3', '浅色', 'light'),
+        ('圆润', 'md3', '深色', 'dark'),
+        ('紧凑', 'winui', '浅色', 'light'),
+        ('紧凑', 'winui', '深色', 'dark'),
+    ):
+        choose_appearance(style_label, theme_label, '标准动效', f'{style_label} · {theme_label} · 标准动效')
+        assert_selected_settings_category('外观')
+        capture_settings_wide(
+            f'android-settings-wide-{style_key}-{theme_key}-appearance',
+            style_key,
+            theme_key,
+            1.0,
+            'appearance',
+        )
+        tap('模型接口')
+        find_contains('尚未配置模型接口')
+        assert_selected_settings_category('模型接口')
+        capture_settings_wide(
+            f'android-settings-wide-{style_key}-{theme_key}-models',
+            style_key,
+            theme_key,
+            1.0,
+            'models',
+        )
+        tap('外观')
+        find('当前生效结果')
+        assert_selected_settings_category('外观')
+    record('android-settings-wide-matrix', True, '圆润/紧凑 × 浅/深 × 外观/模型接口共 8 张宽布局截图')
+
+    # 150% 系统字号下，两种风格的分类标题与摘要都随内容增长而不贴边。
+    # 先在正常字号选好外观再放大重启，避免放大后的选项落在系统手势条下方。
+    for style_label, style_key in (('圆润', 'md3'), ('紧凑', 'winui')):
+        set_font_scale(1.0)
+        start('ProjectA-v2')
+        tap_expect('设置', '设置分类')
+        choose_appearance(style_label, '浅色', '标准动效', f'{style_label} · 浅色 · 标准动效')
+        set_font_scale(1.5)
+        start('ProjectA-v2')
+        tap_expect('设置', '设置分类')
+        assert_selected_settings_category('外观')
+        capture_settings_wide(
+            f'android-settings-wide-{style_key}-light-font150-appearance',
+            style_key,
+            'light',
+            1.5,
+            'appearance',
+        )
+        tap('模型接口')
+        find_contains('尚未配置模型接口')
+        assert_selected_settings_category('模型接口')
+        capture_settings_wide(
+            f'android-settings-wide-{style_key}-light-font150-models',
+            style_key,
+            'light',
+            1.5,
+            'models',
+        )
+        tap('外观')
+        find('当前生效结果')
+    record('android-settings-wide-font150', True, '两种风格在 150% 系统字号下保留完整分类文字并随内容增高')
 
     # 恢复默认字号后复验可选阅读器流程。
     set_font_scale(1.0)

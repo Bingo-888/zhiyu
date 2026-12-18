@@ -84,6 +84,35 @@ async function assertNoOverflow(page, label) {
   }
 }
 
+async function assertSettingsCategorySurface(page, expectedRadius, label) {
+  const state = await page.evaluate(() => {
+    const item = document.querySelector('.settings-nav-item[aria-current]');
+    const marker = document.querySelector('.settings-nav-marker');
+    const copy = item?.querySelector('.settings-category-copy');
+    if (!item || !marker || !copy) return null;
+    const itemStyle = getComputedStyle(item);
+    const markerStyle = getComputedStyle(marker);
+    const copyStyle = getComputedStyle(copy);
+    return {
+      itemRadius: itemStyle.borderTopLeftRadius,
+      markerRadius: markerStyle.borderTopLeftRadius,
+      paddingLeft: itemStyle.paddingLeft,
+      paddingTop: itemStyle.paddingTop,
+      markerBorderLeft: markerStyle.borderLeftWidth,
+      markerBorderTop: markerStyle.borderTopWidth,
+      copyGap: copyStyle.rowGap,
+    };
+  });
+  assert.ok(state, `${label}: 找不到当前设置分类及其选中标记`);
+  assert.equal(state.itemRadius, `${expectedRadius}px`, `${label}: 分类行应使用控件圆角`);
+  assert.equal(state.markerRadius, `${expectedRadius}px`, `${label}: 选中标记应与分类行同圆角`);
+  assert.equal(state.paddingLeft, '16px', `${label}: 分类行横向留白应大于圆角`);
+  assert.equal(state.paddingTop, '12px', `${label}: 分类行纵向留白应给双行文字留出空间`);
+  assert.equal(state.markerBorderLeft, '1px', `${label}: 紧凑选中标记不应改成行首竖条`);
+  assert.equal(state.markerBorderTop, '1px', `${label}: 选中标记应保持完整描边`);
+  assert.equal(state.copyGap, '4px', `${label}: 标题与摘要之间应有明确间隔`);
+}
+
 async function phaseNavigationAndAppearance(browser) {
   const context = await browser.newContext({
     colorScheme: 'light',
@@ -120,6 +149,7 @@ async function phaseNavigationAndAppearance(browser) {
       true,
       '宽屏设置根默认展示外观',
     );
+    await assertSettingsCategorySurface(page, 6, '紧凑设置分类');
 
     await page.locator('.settings-center').evaluate((node) => {
       window.__settingsShell = node;
@@ -300,6 +330,8 @@ async function phaseNavigationAndAppearance(browser) {
     await themeGroup.getByRole('radio', { name: '深色', exact: true }).check();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     await styleGroup.getByRole('radio', { name: '圆润', exact: true }).check();
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'md3');
+    await assertSettingsCategorySurface(page, 14, '圆润设置分类');
     await motionGroup.getByRole('radio', { name: '减弱动效', exact: true }).check();
     const outcome = await page.locator('[data-appearance-outcome]').innerText();
     assert.match(outcome, /圆润/);

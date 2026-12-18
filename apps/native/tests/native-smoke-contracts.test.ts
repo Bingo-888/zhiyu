@@ -55,7 +55,7 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.match(appearance, /scroll_to_top\(\)/);
   assert.match(appearance, /for option in \(theme, style, motion\):/);
   assert.match(appearance, /find_with_scroll\(option\)/);
-  assert.doesNotMatch(android, /\n\s*tap\('外观'\)/);
+  assert.doesNotMatch(appearance, /\n\s*tap\('外观'\)/);
   assert.equal(
     [...android.matchAll(/^\s+open_appearance_panel\(\)$/gm)].length,
     7,
@@ -66,6 +66,12 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
     [...android.matchAll(/tap_expect\('更多', MORE_PAGE_DESCRIPTION\)/g)].length,
     2,
   );
+  assert.match(android, /'settings_wide': \[\]/);
+  assert.match(android, /def capture_settings_wide\(/);
+  assert.match(android, /configure_display\(1600, 1200, 240\)/);
+  assert.match(android, /assert_selected_settings_category\('模型接口'\)/);
+  assert.match(android, /android-settings-wide-\{style_key\}-\{theme_key\}-models/);
+  assert.match(android, /android-settings-wide-\{style_key\}-light-font150-appearance/);
 });
 
 test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断控件消失', () => {
@@ -88,6 +94,12 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(windows, /public const int SW_RESTORE = 9/);
   assert.match(windows, /ShowWindow\(IntPtr hWnd, int nCmdShow\)/);
   assert.match(windows, /IsZoomed\(IntPtr hWnd\)/);
+  const waitHelpers = windows.slice(
+    windows.indexOf('function Wait-Control('),
+    windows.indexOf('function Wait-ProcessWindow('),
+  );
+  assert.match(waitHelpers, /try \{ \$element = \$window\.FindFirst[\s\S]*?\} catch \{ \$element = \$null \}/);
+  assert.match(waitHelpers, /try \{[\s\S]*?\$controls = \$window\.FindAll[\s\S]*?\} catch \{ \$match = \$null \}/);
   const sendKeys = windows.slice(
     windows.indexOf('function Send-AppKeys'),
     windows.indexOf('function Wait-ElementFocused'),
@@ -135,7 +147,21 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.doesNotMatch(windows, /Resize-AppWindow \$app 800 820/);
   assert.equal(
     [...windows.matchAll(/^\s+Set-CompactAppWindow \$app$/gm)].length,
-    5,
+    6,
+  );
+  assert.match(windows, /function Capture-SettingsCategorySurface\(/);
+  assert.match(windows, /\$prefix = "windows-settings-wide-\$StyleKey-\$ThemeKey\$Suffix"/);
+  assert.match(windows, /Capture-SettingsCategorySurface \$app \$combo\.StyleKey \$combo\.ThemeKey/);
+  assert.match(windows, /Capture-SettingsCategorySurface \$app 'md3' 'light' '-font150'/);
+  assert.match(windows, /Capture-SettingsCategorySurface \$app 'winui' 'light' '-font150'/);
+  const wideCapture = windows.slice(
+    windows.indexOf("Write-Host '[smoke] capturing wide settings categories'"),
+    windows.indexOf("Write-Host '[smoke] opening project'"),
+  );
+  assert.match(
+    wideCapture,
+    /Capture-SettingsCategorySurface \$app 'winui' 'light' '-font150'[\s\S]*?Select-Appearance \$app @\('圆润', '深色', '减弱动效'\)[\s\S]*?Set-SystemTextScale \$previousTextScale/,
+    '宽布局取证后必须恢复既有后续断言所依赖的初始外观',
   );
   const fontScale = windows.slice(
     windows.indexOf('系统字号放大'),
