@@ -54,7 +54,14 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.match(appearance, /def assert_appearance_persisted[\s\S]*?wait_for_appearance_ready\(\)/);
   assert.match(appearance, /scroll_to_top\(\)/);
   assert.match(appearance, /for option in \(theme, style, motion\):/);
-  assert.match(appearance, /find_with_scroll\(option\)/);
+  assert.match(
+    appearance,
+    /def choose_appearance[\s\S]*?find_with_scroll\(option, exact=True, control=True\)/,
+  );
+  assert.match(
+    appearance,
+    /def assert_appearance_persisted[\s\S]*?find_with_scroll\(option, exact=True, checked=True\)/,
+  );
   assert.doesNotMatch(appearance, /\n\s*tap\('外观'\)/);
   assert.equal(
     [...android.matchAll(/^\s+open_appearance_panel\(\)$/gm)].length,
