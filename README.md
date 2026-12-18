@@ -8,7 +8,7 @@
 
 > 注：以下部分为AI生成并整合
 
-## 0.6.1 开发与构建
+## 0.6.2 开发与构建
 
 安装 Node.js 24 和 `package.json` 中固定的 pnpm 版本，然后在仓库根目录运行：
 
@@ -60,11 +60,11 @@ Web 直接读取 OPFS 文件。原生构建会运行 `scripts/build-reader.mjs`�
 
 AI 还可以创建牌组任务点（自动生成同名牌组）并用 `card.createMany` 批量写入抽认卡：每张卡片必须写明依据（资料页码、电子书章节或视频时间点，没有可读文本时写章节标题或任务点名称），同一牌组内正反面重复的卡片会被跳过，执行结果会回报新增与跳过数量；也可以创建测验任务点（自动生成空测验）并用 `quiz.createMany` 批量写入单选、多选、判断题，题干、选项、答案与解析缺一不可，任一题不合规整批拒绝入库，执行结果会回报题目数量与题型分布。生成的卡片与题目可在卡片页、复习页与测验页正常编辑、复习和作答。权限模式（逐次确认、自动审核、完全信任）与一步撤销对这些操作同样适用，新增操作在逐次确认模式下直接执行、不出确认卡。
 
-启动 Web 生产服务后可运行 `ZHIYU_BROWSER_CHANNEL=chromium node apps/web/scripts/ai-smoke.mjs`：脚本启动进程内 Mock OpenAI 服务，覆盖多厂商设置、受控代理与直连、对话持久化、资料分块读取、非法 JSON 修复、按资料生成目录、AI 批量生成牌组/测验与三档权限及一步撤销。代理路由的安全拒绝行为另有 `node --test tests/ai-proxy.test.js` 覆盖。0.6.1 的全仓验收由 GitHub Actions 三端工作流执行：Web 运行全仓测试、生产构建和 `pnpm acceptance:web`（矩阵 + 12 个既有冒烟）并上传 `.artifacts/acceptance`；Android 与 Windows 构建发布产物、运行原生验收脚本并上传截图/界面树/结果。
+启动 Web 生产服务后可运行 `ZHIYU_BROWSER_CHANNEL=chromium node apps/web/scripts/ai-smoke.mjs`：脚本启动进程内 Mock OpenAI 服务，覆盖多厂商设置、受控代理与直连、对话持久化、资料分块读取、非法 JSON 修复、按资料生成目录、AI 批量生成牌组/测验与三档权限及一步撤销。代理路由的安全拒绝行为另有 `node --test tests/ai-proxy.test.js` 覆盖。0.6.2 的全仓验收由 GitHub Actions 三端工作流执行：Web 运行全仓测试、生产构建和 `pnpm acceptance:web`（矩阵 + 12 个既有冒烟）并上传 `.artifacts/acceptance`；Android 与 Windows 构建发布产物、运行原生验收脚本并上传截图/界面树/结果。
 
 ## 0.5.2 旧版归档（仅历史源码）
 
-以下命令对应仓库保留的 0.5.2 Vanilla JS/Electron/Capacitor 源码；0.6.1 的 Web 与原生发布、验收请使用上一节的 pnpm 命令。
+以下命令对应仓库保留的 0.5.2 Vanilla JS/Electron/Capacitor 源码；0.6.2 的 Web 与原生发布、验收请使用上一节的 pnpm 命令。
 
 - **基础：Node.js 24 & npm**
 - Android 构建：Java 17 & Android SDK Platform 34 & Build Tools 34.0.0。
