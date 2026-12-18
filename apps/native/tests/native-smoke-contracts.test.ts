@@ -94,6 +94,12 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(windows, /public const int SW_RESTORE = 9/);
   assert.match(windows, /ShowWindow\(IntPtr hWnd, int nCmdShow\)/);
   assert.match(windows, /IsZoomed\(IntPtr hWnd\)/);
+  const waitHelpers = windows.slice(
+    windows.indexOf('function Wait-Control('),
+    windows.indexOf('function Wait-ProcessWindow('),
+  );
+  assert.match(waitHelpers, /try \{ \$element = \$window\.FindFirst[\s\S]*?\} catch \{ \$element = \$null \}/);
+  assert.match(waitHelpers, /try \{[\s\S]*?\$controls = \$window\.FindAll[\s\S]*?\} catch \{ \$match = \$null \}/);
   const sendKeys = windows.slice(
     windows.indexOf('function Send-AppKeys'),
     windows.indexOf('function Wait-ElementFocused'),

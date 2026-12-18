@@ -72,7 +72,8 @@ function Wait-Control($Process, $Name, $ControlType = $null, [int]$TimeoutSecond
         if ($Process.HasExited) { throw "知屿提前退出（$($Process.ExitCode)）" }
         $window = Get-MainWindow $Process
         if ($null -ne $window) {
-            $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            $element = $null
+            try { $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition) } catch { $element = $null }
             if ($null -ne $element) { return $element }
         }
         Start-Sleep -Milliseconds 350
@@ -92,10 +93,13 @@ function Wait-ControlLike($Process, $Pattern, [int]$TimeoutSeconds = 45) {
         if ($Process.HasExited) { throw "知屿提前退出（$($Process.ExitCode)）" }
         $window = Get-MainWindow $Process
         if ($null -ne $window) {
-            $controls = $window.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition)
-            $match = $controls | Where-Object { $_.Current.Name -like $Pattern } | Select-Object -First 1
+            $match = $null
+            try {
+                $controls = $window.FindAll(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.Condition]::TrueCondition)
+                $match = $controls | Where-Object { $_.Current.Name -like $Pattern } | Select-Object -First 1
+            } catch { $match = $null }
             if ($null -ne $match) { return $match }
         }
         Start-Sleep -Milliseconds 350
