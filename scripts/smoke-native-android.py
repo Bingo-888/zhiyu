@@ -330,7 +330,7 @@ def scroll_to_top(max_swipes=20, no_scroll_retries=6):
     raise AssertionError('滚动后仍无法回到页面顶部')
 
 
-def find_with_scroll(label, max_swipes=20):
+def find_with_scroll(label, max_swipes=20, exact=False, control=False):
     seen = []
     last_seen = None
     unchanged = 0
@@ -343,7 +343,11 @@ def find_with_scroll(label, max_swipes=20):
         ]
         for node in xml.iter('node'):
             attrs = node.attrib
-            if attrs.get('package') == APP and label in (attrs.get('text'), attrs.get('content-desc')):
+            if attrs.get('package') != APP:
+                continue
+            values = (attrs.get('text'), attrs.get('content-desc'))
+            matches = label in values if exact else any(label in value for value in values if value)
+            if matches and (not control or attrs.get('clickable') == 'true'):
                 return attrs
         if seen == last_seen:
             unchanged += 1
@@ -361,6 +365,12 @@ def reveal(label, max_swipes=20):
     """从项目列表顶部向下找到目标，适配 Today/复盘/检索入口新增后的滚动位置。"""
     scroll_to_top()
     return find_with_scroll(label, max_swipes=max_swipes)
+
+
+def reveal_control(label, max_swipes=20):
+    """找到真实可点击控件，而不是只露出卡片标题或同名前缀就停止滚动。"""
+    scroll_to_top()
+    return find_with_scroll(label, max_swipes=max_swipes, exact=True, control=True)
 
 
 def screen_metrics():
@@ -607,7 +617,7 @@ def create_project(name):
 def rename_project(old, new):
     close_dialog_if_open()
     for _ in range(3):
-        reveal(f'重命名 {old}')
+        reveal_control(f'重命名 {old}')
         tap_expect(f'重命名 {old}', '项目名称')
         type_into('项目名称', new[len(old):], append=True)
         try:
@@ -725,11 +735,11 @@ try:
     assert_hit_target('新建项目')
     assert_hit_target('ProjectA-v2')
     assert_hit_target('重命名 ProjectA-v2')
-    reveal('ProjectB')
+    reveal_control('删除 ProjectB')
     assert_hit_target('删除 ProjectB')
 
     # 3. 二次确认删除项目并校验重启后仍已级联清理
-    reveal('删除 ProjectB')
+    reveal_control('删除 ProjectB')
     tap_expect('删除 ProjectB', '确认删除')
     confirm_attrs = find('确认删除')
     if confirm_attrs.get('enabled') != 'false':
@@ -794,7 +804,7 @@ try:
 
     # 紧凑风格下同一表单改为居中对话框；同时验证返回键关闭与触发器仍可用。
     tap_expect('项目', 'ProjectA-v2')
-    reveal('重命名 ProjectA-v2')
+    reveal_control('重命名 ProjectA-v2')
     tap_expect('重命名 ProjectA-v2', '项目名称')
     _, height, _ = screen_metrics()
     _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
@@ -831,7 +841,7 @@ try:
     open_appearance_panel()
     assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
     tap_expect('项目', 'ProjectA-v2')
-    reveal('重命名 ProjectA-v2')
+    reveal_control('重命名 ProjectA-v2')
     tap_expect('重命名 ProjectA-v2', '项目名称')
     _, height, _ = screen_metrics()
     _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
