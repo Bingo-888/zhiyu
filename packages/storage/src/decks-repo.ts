@@ -35,8 +35,8 @@ export type WorkspaceReader = (
 
 export async function insertCardRow(tx: SqlQueryExecutor, card: Card): Promise<void> {
   await tx.run(
-    `INSERT INTO cards (id,project_id,deck_id,front,back,basis,suspended,due_at,reps,lapses,state_json,logs_json,anki_key,tags_json,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO cards (id,project_id,deck_id,front,back,basis,suspended,due_at,reps,lapses,state_json,logs_json,anki_key,tags_json,created_at,updated_at,source_annotation_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       card.id,
       card.projectId,
@@ -54,6 +54,7 @@ export async function insertCardRow(tx: SqlQueryExecutor, card: Card): Promise<v
       card.tags && card.tags.length > 0 ? JSON.stringify(card.tags) : null,
       card.createdAt,
       card.updatedAt,
+      card.sourceAnnotationId ?? null,
     ],
   );
 }

@@ -1,3 +1,5 @@
+import type { UnifiedSearchDestination } from '@zhiyu/storage';
+
 export type NativeWorkspaceDestination =
   | 'home'
   | 'outline'
@@ -6,7 +8,8 @@ export type NativeWorkspaceDestination =
   | 'cards'
   | 'quizzes'
   | 'review'
-  | 'quiz';
+  | 'quiz'
+  | 'excerpts';
 
 export type NativeWorkspaceRoute = {
   destination: NativeWorkspaceDestination;
@@ -14,6 +17,28 @@ export type NativeWorkspaceRoute = {
 };
 
 export type NativeWorkspaceStack = NativeWorkspaceRoute[];
+
+export type NativeWorkspaceLanding = {
+  projectId: string;
+  destination: UnifiedSearchDestination;
+};
+
+const LANDING_STACKS: Record<UnifiedSearchDestination, readonly NativeWorkspaceRoute[]> = {
+  home: [{ destination: 'home' }],
+  outline: [{ destination: 'home' }, { destination: 'outline' }],
+  cards: [{ destination: 'home' }, { destination: 'more' }, { destination: 'cards' }],
+  quizzes: [{ destination: 'home' }, { destination: 'more' }, { destination: 'quizzes' }],
+  sources: [{ destination: 'home' }, { destination: 'more' }, { destination: 'sources' }],
+  excerpts: [{ destination: 'home' }, { destination: 'more' }, { destination: 'excerpts' }],
+};
+
+/** 统一检索结果只落到已有项目页：沿既有父链生成一次性初始路由栈，不新建路由。 */
+export function workspaceLandingStack(
+  destination: UnifiedSearchDestination,
+): NativeWorkspaceStack {
+  const routes = LANDING_STACKS[destination] ?? LANDING_STACKS.home;
+  return routes.map((route) => ({ ...route }));
+}
 
 function sameRoute(left: NativeWorkspaceRoute, right: NativeWorkspaceRoute) {
   return left.destination === right.destination && left.targetId === right.targetId;
@@ -42,5 +67,6 @@ export function parentWorkspaceRoute(
   }
   if (route.destination === 'quiz') return { destination: 'quizzes' };
   if (route.destination === 'review') return { destination: 'cards' };
+  if (route.destination === 'excerpts') return { destination: 'more' };
   return { destination: 'more' };
 }

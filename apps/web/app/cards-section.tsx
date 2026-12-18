@@ -591,7 +591,13 @@ export function CardsSection({
                         '未命名卡片';
                       const pending = pendingCards.has(card.id);
                       return (
-                        <li className="cards-row" key={card.id} data-status={card.status}>
+                        <li
+                          className="cards-row"
+                          key={card.id}
+                          data-card-id={card.id}
+                          data-status={card.status}
+                          tabIndex={-1}
+                        >
                           <div className="cards-row-copy">
                             <p className="cards-front">{card.front}</p>
                             <dl>

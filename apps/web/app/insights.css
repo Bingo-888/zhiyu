@@ -1,0 +1,609 @@
+/* 学习复盘：一本设备本地的只读周账。仅使用共享语义、间距、圆角与字体令牌；
+   内容区在标准与减弱动效下保持静态，不声明任何过渡或关键帧。 */
+
+.insights-page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-lg);
+  width: 100%;
+  max-width: 880px;
+  min-width: 0;
+  margin-inline: auto;
+  padding-block: var(--space-sm) var(--space-xl);
+  overflow-wrap: anywhere;
+}
+
+/* 复盘内容不播放入场、错峰、骨架微光、数字滚动或条形生长；
+   共享控件也保持静态，标准与减弱模式呈现相同的阅读节奏。 */
+.insights-page *,
+.insights-page *::before,
+.insights-page *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.insights-page .ripple {
+  display: none;
+}
+
+/* 根项目页的低权重文字入口。 */
+.insights-entry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-xxs) var(--space-sm);
+  min-width: 0;
+}
+
+.insights-entry {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xxs) var(--space-xs);
+  width: fit-content;
+  max-width: 100%;
+  min-width: var(--min-target);
+  min-height: var(--min-target);
+  padding: var(--space-xxs) var(--space-xs);
+  border-radius: var(--radius-control);
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+  text-decoration: underline;
+  text-decoration-color: var(--color-control-border);
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+
+.insights-entry:hover {
+  color: var(--color-accent);
+  text-decoration-color: var(--color-accent);
+}
+
+.insights-entry:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.insights-entry svg {
+  flex: none;
+}
+
+/* 独立全局页页首。 */
+.insights-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-sm);
+  row-gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.insights-header .insights-eyebrow {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.insights-header h1 {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+/* 返回按钮在 DOM 中位于 h1 之后，视觉上仍居右上；h1 聚焦后正向 Tab 直接到返回。
+   tabIndex=-1 的标题只由程序聚焦，用 :focus 保证加载重试（指针激活后）也有可见线；
+   与文字同宽的下划焦点线，避免整栏绿色方框像输入框。 */
+.insights-header h1:focus {
+  outline: none;
+  text-decoration-line: underline;
+  text-decoration-color: var(--color-focus);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.24em;
+}
+
+.insights-header .insights-range,
+.insights-header .insights-scope {
+  grid-column: 1 / -1;
+}
+
+.insights-eyebrow {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+  letter-spacing: 0.08em;
+}
+
+.insights-back {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  flex: 0 0 auto;
+  min-width: var(--min-target);
+  min-height: var(--control-height);
+  margin-inline-end: calc(var(--space-xxs) * -1);
+}
+
+.insights-range {
+  max-width: 68ch;
+  color: var(--color-ink);
+  font-size: var(--font-size-card-title);
+  line-height: var(--line-height-card-title);
+  font-weight: var(--font-weight-label);
+}
+
+.insights-scope {
+  max-width: 68ch;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+/* 一个平面的账本表面，分区之间只用细线、留白和内嵌说明。 */
+.insights-ledger {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.insights-section {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-lg);
+}
+
+.insights-section + .insights-section {
+  border-top: 1px solid var(--color-line);
+}
+
+.insights-section-head {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.insights-section h2 {
+  margin: 0;
+  color: var(--color-ink);
+}
+
+.insights-section-intro {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+.insights-fact,
+.insights-narrative {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.insights-narrative {
+  font-weight: var(--font-weight-label);
+}
+
+.insights-note {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+/* 无项目与零活动分别给出事实说明，不画空图。 */
+.insights-empty {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-md);
+  border-inline-start: 3px solid var(--color-accent);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+}
+
+.insights-empty > p {
+  max-width: 68ch;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.insights-empty .insights-empty-title {
+  color: var(--color-ink);
+  font-size: var(--font-size-card-title);
+  line-height: var(--line-height-card-title);
+  font-weight: var(--font-weight-label);
+}
+
+.insights-empty-quiet {
+  border-inline-start-color: var(--color-control-border);
+}
+
+/* 四档复习评分：同一中性色系靠纹理区分，不用红绿判断好坏。 */
+.insights-rating-bar {
+  display: flex;
+  width: 100%;
+  height: var(--space-md);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-inset);
+}
+
+.insights-rating-fill {
+  display: block;
+  flex: 0 0 auto;
+  height: 100%;
+  min-width: 0;
+}
+
+.insights-rating-swatch {
+  display: inline-block;
+  flex: none;
+  width: var(--space-sm);
+  height: var(--space-sm);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+}
+
+.insights-rating-fill[data-rating='again'],
+.insights-rating-swatch[data-rating='again'] {
+  background-color: var(--color-ink-secondary);
+  background-image: none;
+}
+
+.insights-rating-fill[data-rating='hard'],
+.insights-rating-swatch[data-rating='hard'] {
+  background-color: var(--color-control-border);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--color-surface) 0,
+    var(--color-surface) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.insights-rating-fill[data-rating='good'],
+.insights-rating-swatch[data-rating='good'] {
+  background-color: var(--color-control-border);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--color-surface) 0,
+    var(--color-surface) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.insights-rating-fill[data-rating='easy'],
+.insights-rating-swatch[data-rating='easy'] {
+  background-color: var(--color-inset);
+  background-image: radial-gradient(
+    var(--color-ink-tertiary) 1.3px,
+    transparent 1.6px
+  );
+  background-size: 6px 6px;
+}
+
+.insights-rating-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  gap: var(--space-sm) var(--space-md);
+  min-width: 0;
+  margin: 0;
+}
+
+.insights-rating-legend-item {
+  display: grid;
+  align-content: start;
+  gap: var(--space-xxs);
+  min-width: 0;
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--color-line);
+}
+
+.insights-rating-legend dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xxs) var(--space-xs);
+  color: var(--color-ink);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+}
+
+.insights-rating-legend dd {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+/* 平铺的账目清单，不用指标卡。 */
+.insights-list {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insights-list > li {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.insights-list > li:last-child {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.insights-numbered-list {
+  counter-reset: insights-list-item;
+}
+
+.insights-numbered-list > li {
+  position: relative;
+  padding-inline-start: var(--space-lg);
+  counter-increment: insights-list-item;
+}
+
+.insights-numbered-list > li::before {
+  content: counter(insights-list-item) '.';
+  position: absolute;
+  inset-inline-start: 0;
+  top: var(--space-sm);
+  min-width: var(--space-md);
+  color: var(--color-ink-tertiary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.insights-card-front,
+.insights-error-prompt {
+  color: var(--color-ink);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-weight: var(--font-weight-label);
+}
+
+.insights-card-origin,
+.insights-error-origin,
+.insights-error-counts,
+.insights-error-selection,
+.insights-error-correct,
+.insights-quiz-origin {
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+.insights-card-facts {
+  color: var(--color-ink);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+.insights-error-origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xxs) var(--space-xs);
+}
+
+.insights-error-counts {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-label);
+}
+
+/* 测验记录：最近与保留最高分成两行语义，仍平铺在账页上。 */
+.insights-accuracy {
+  font-weight: var(--font-weight-label);
+}
+
+.insights-quiz-list {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.insights-quiz-record {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-md) 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.insights-quiz-record:last-child {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.insights-quiz-head {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.insights-quiz-title {
+  color: var(--color-ink);
+}
+
+.insights-quiz-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-sm) var(--space-md);
+  min-width: 0;
+  margin: 0;
+}
+
+.insights-quiz-result-row {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.insights-quiz-result-row dt {
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-label);
+}
+
+.insights-quiz-result-row dd {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.insights-quiz-score {
+  font-weight: var(--font-weight-label);
+}
+
+.insights-quiz-retention {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+}
+
+.insights-errors {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  margin-top: var(--space-xs);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-line);
+}
+
+.insights-errors-title {
+  color: var(--color-ink);
+}
+
+/* 接下来：只列有到期卡片的日历日。 */
+.insights-upcoming-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 0 var(--space-md);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insights-upcoming-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xxs) var(--space-xs);
+  min-width: 0;
+  padding-block: var(--space-xs);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.insights-upcoming-list time {
+  color: var(--color-ink);
+}
+
+.insights-upcoming-count {
+  color: var(--color-ink-secondary);
+}
+
+.insights-upcoming-count strong {
+  color: var(--color-ink);
+}
+
+/* 始终可见的口径小字。 */
+.insights-methodology {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.insights-methodology-title {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+}
+
+.insights-methodology-list {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+  margin: 0;
+  padding-inline-start: var(--space-md);
+}
+
+.insights-methodology-list li {
+  max-width: 96ch;
+}
+
+/* 加载、错误与重试仍使用共享状态控件，并保证至少 44px 命中区。 */
+.insights-page .ui-state {
+  min-width: 0;
+}
+
+.insights-page .ui-state-loading-label {
+  overflow-wrap: anywhere;
+}
+
+.insights-page .ui-state-action .ui-button {
+  min-width: var(--min-target);
+  min-height: var(--control-height);
+}
+
+.insights-page .ui-error-state {
+  min-width: 0;
+}
+
+@media (max-width: 599.98px) {
+  .insights-section {
+    padding: var(--space-md);
+  }
+}
+
+@media (max-width: 479px) {
+  .insights-page {
+    gap: var(--space-md);
+    padding-block: var(--space-xxs) var(--space-lg);
+  }
+
+  .insights-section {
+    padding: var(--space-md) var(--space-sm);
+  }
+
+  .insights-empty {
+    padding: var(--space-sm);
+  }
+
+}

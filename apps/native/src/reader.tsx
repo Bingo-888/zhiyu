@@ -19,6 +19,7 @@ export function Reader({
   appearance,
   preferencesStore,
   playlist,
+  focusAnnotationId,
   windowWidth,
   windowHeight,
   onOpenSource,
@@ -33,6 +34,7 @@ export function Reader({
   appearance: NativeReaderAppearance;
   preferencesStore?: ReaderPreferencesStore | null;
   playlist?: VideoPlaylistItem[];
+  focusAnnotationId?: string;
   windowWidth: number;
   windowHeight: number;
   onOpenSource?: (id: string) => void;
@@ -70,9 +72,11 @@ export function Reader({
     if (!resolvedStore || initialUri) return;
     setInitialUri(
       `https://reader.invalid/index.html?open=${session}#`
-      + encodeURIComponent(buildReaderHashPayload(source, resolvedStore, appearanceRef.current, playlist)),
+      + encodeURIComponent(
+        buildReaderHashPayload(source, resolvedStore, appearanceRef.current, playlist, focusAnnotationId),
+      ),
     );
-  }, [resolvedStore, initialUri, source, playlist, session]);
+  }, [resolvedStore, initialUri, source, playlist, focusAnnotationId, session]);
 
   // Windows independent native reader window path
   useEffect(() => {

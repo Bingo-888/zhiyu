@@ -6,6 +6,7 @@ import {
   ArrowRightIcon,
   BookIcon,
   CardsIcon,
+  ExcerptIcon,
   PlusIcon,
   QuizIcon,
 } from './ui/icons';
@@ -16,6 +17,7 @@ type ProjectMoreProps = {
   onSources: () => void;
   onCards: () => void;
   onQuizzes: () => void;
+  onExcerpts: () => void;
   onQuickCreate: (kind: 'deck' | 'quiz') => void;
 };
 
@@ -24,6 +26,7 @@ export function ProjectMore({
   onSources,
   onCards,
   onQuizzes,
+  onExcerpts,
   onQuickCreate,
 }: ProjectMoreProps) {
   const summary = buildProjectMoreSummary(workspace);
@@ -33,7 +36,7 @@ export function ProjectMore({
       <header className="workspace-page-heading">
         <p className="workspace-eyebrow">学习内容</p>
         <h2>更多</h2>
-        <p>资料、抽认卡和测验各自保存真实内容，也可以从当前进度继续下一步。</p>
+        <p>资料、抽认卡、测验和摘录本各自保存真实内容，也可以从当前进度继续下一步。</p>
       </header>
 
       <div className="more-entry-grid">
@@ -139,6 +142,34 @@ export function ProjectMore({
               </Button>
             )}
           </div>
+        </Card>
+
+        <Card className="more-entry-card" labelledBy="more-excerpts-title">
+          <span className="more-entry-icon" aria-hidden="true">
+            <ExcerptIcon width={26} height={26} />
+          </span>
+          <div className="more-entry-copy">
+            <div className="more-entry-title-row">
+              <h3 id="more-excerpts-title">摘录本</h3>
+              <Badge tone={summary.excerptCount > 0 ? 'accent' : 'neutral'}>
+                {summary.excerptCount} 条
+              </Badge>
+            </div>
+            <p>
+              {summary.excerptCount
+                ? `已汇集 ${summary.excerptCount} 条高亮与笔记，可回看原文，并把值得记住的内容转成抽认卡。`
+                : '阅读资料时留下高亮或笔记，它们会按来源汇集在这里，之后可回看并转成抽认卡。'}
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            data-focus-key="more:excerpts"
+            data-entry="excerpts"
+            icon={<ArrowRightIcon width={18} height={18} />}
+            onClick={onExcerpts}
+          >
+            {summary.excerptCount ? '查看摘录' : '去收集摘录'}
+          </Button>
         </Card>
       </div>
     </div>

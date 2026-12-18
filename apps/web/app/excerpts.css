@@ -1,0 +1,547 @@
+/* 项目摘录本：高亮与笔记回看、筛选和人工改写制卡。仅使用共享设计令牌。 */
+
+.excerpts-panel {
+  display: grid;
+  gap: var(--space-lg);
+  min-width: 0;
+}
+
+.excerpts-heading {
+  gap: var(--space-xs);
+  max-width: var(--reading-max-width);
+}
+
+.excerpts-heading > p:last-child {
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-eyebrow {
+  color: var(--color-accent);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+}
+
+.excerpts-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--space-xs);
+  min-width: 0;
+  margin: 0;
+}
+
+.excerpts-summary > div {
+  display: grid;
+  align-content: start;
+  gap: var(--space-xxs);
+  min-width: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-summary dt {
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-meta);
+}
+
+.excerpts-summary dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xxs) var(--space-xs);
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-summary strong {
+  flex: none;
+  min-width: 0;
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-section);
+  font-weight: var(--font-weight-section);
+}
+
+.excerpts-summary-note {
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.excerpts-status,
+.excerpts-notice {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-inset);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-status {
+  border: 1px solid var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.excerpts-notice {
+  border: 1px solid var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.excerpts-refresh-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-inset);
+  background: var(--color-danger-soft);
+  color: var(--color-ink);
+}
+
+.excerpts-refresh-error p {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.excerpts-toolbar {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.excerpts-toolbar-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.excerpts-toolbar-fields .ui-field,
+.excerpts-toolbar-fields .ui-input {
+  min-width: 0;
+}
+
+.excerpts-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  min-width: 0;
+}
+
+.excerpts-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.workspace .excerpts-kinds .excerpts-chip {
+  min-height: var(--min-target);
+  padding: var(--space-xxs) var(--space-md);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.workspace .excerpts-kinds .excerpts-chip:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-ink);
+}
+
+.workspace .excerpts-kinds .excerpts-chip[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.workspace .excerpts-kinds .excerpts-chip[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.excerpts-result-count {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-meta);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-list {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.excerpts-item {
+  min-width: 0;
+}
+
+.workspace .excerpts-card {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+  margin: 0;
+  padding: var(--card-padding);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  min-width: 0;
+}
+
+.excerpts-badges {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xxs);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.excerpts-meta-copy {
+  display: flex;
+  flex: 1 1 15rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-xxs) var(--space-sm);
+  min-width: 0;
+}
+
+.excerpts-source-line {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xxs);
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-source-title {
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-time {
+  flex: 0 0 auto;
+  max-width: 100%;
+  color: var(--color-ink-tertiary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-meta);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-quote {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-inline-start: 3px solid var(--color-accent);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+  color: var(--color-ink);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-weight: var(--font-weight-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.excerpts-quote-empty {
+  color: var(--color-ink-secondary);
+  font-weight: var(--font-weight-body);
+}
+
+.excerpts-note {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-line);
+}
+
+.excerpts-note-label {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+}
+
+.excerpts-note-text {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.excerpts-note-toggle {
+  justify-self: start;
+}
+
+.excerpts-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  min-width: 0;
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-line);
+}
+
+.excerpts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.excerpts-linked-copy {
+  flex: 1 1 15rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-linked-copy strong {
+  flex: none;
+  min-width: 0;
+  color: var(--color-ink);
+  font-weight: var(--font-weight-label);
+}
+
+/* The legacy `.workspace form` rule makes every form a wrapping flex row.
+   Restore the shared dialog's vertical rhythm for this panel's convert modal. */
+.excerpts-panel .ui-dialog-form {
+  display: grid;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: var(--space-md);
+}
+
+.excerpts-convert {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.excerpts-convert-context {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+}
+
+.excerpts-convert-meta {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-meta);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-convert-block {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.excerpts-convert-label {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+}
+
+.excerpts-convert-quote {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.excerpts-convert-quote p {
+  margin: 0;
+}
+
+.excerpts-convert-note {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.excerpts-convert-empty {
+  margin: 0;
+  padding: var(--space-md);
+  border: 1px dashed var(--color-control-border);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-convert-form {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.excerpts-convert-form .ui-input {
+  min-width: 0;
+}
+
+.excerpts-field-note {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  overflow-wrap: anywhere;
+}
+
+.excerpts-convert-error {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-inset);
+  background: var(--color-danger-soft);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 719px) {
+  .excerpts-toolbar-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .excerpts-meta-copy {
+    justify-content: flex-start;
+  }
+
+  .excerpts-card-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .excerpts-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .excerpts-linked-copy {
+    flex: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .excerpts-toolbar {
+    padding: var(--space-sm);
+  }
+
+  .workspace .excerpts-card {
+    padding: var(--space-md);
+  }
+
+  .excerpts-summary > div {
+    padding: var(--space-sm);
+  }
+
+  .excerpts-quote {
+    padding: var(--space-sm);
+  }
+
+  .excerpts-convert-context {
+    padding: var(--space-sm);
+  }
+}
+
+/* 制卡内容可能带着数百字笔记：让标题与操作栏留在视口内，只滚动中间内容。 */
+.ui-dialog:has(.excerpts-convert) {
+  overflow: hidden;
+}
+
+.ui-dialog:has(.excerpts-convert) .ui-dialog-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px);
+  overflow: hidden;
+}
+
+.ui-dialog:has(.excerpts-convert) .ui-dialog-header,
+.ui-dialog:has(.excerpts-convert) .ui-dialog-actions {
+  flex: none;
+}
+
+.ui-dialog:has(.excerpts-convert) .ui-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: var(--space-xxs);
+}
+
+@media (max-width: 599.98px) {
+  :root[data-style='md3'] .ui-dialog:has(.excerpts-convert) .ui-dialog-form {
+    max-height: calc(100dvh - 26px - env(safe-area-inset-bottom, 0px));
+  }
+}

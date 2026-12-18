@@ -1,0 +1,814 @@
+import { useEffect, useRef, useState, type Ref } from 'react';
+import {
+  Animated,
+  BackHandler,
+  Easing,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import {
+  motionTokens,
+  space,
+  styleTokens,
+  typography,
+  type DesignMotion,
+  type DesignStyle,
+} from '@zhiyu/design';
+import {
+  FSRS_GRADES as STORED_FSRS_GRADES,
+  intervalLabel as storedIntervalLabel,
+  reviewChoices as storedReviewChoices,
+  type ProjectRepository,
+  type TodayReviewItem,
+  type TodayReviewQueue,
+} from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
+import { animationFallbackDelayMs } from './motion-fallback';
+import type { ThemeColors } from './theme';
+import { todayEmptyCopy, todayReviewSummary } from './today-cue';
+import { AppButton, Badge, SurfaceCard } from './ui';
+
+/**
+ * 跨项目「今日复习」专注会话。
+ * 父页把已经读取好的今日队列快照交给这里，会话期间不回查仓储；
+ * 每张卡的评分写回它所属的项目，退出后由父页统一刷新项目与今日计数。
+ */
+export function NativeTodayReview({
+  queue,
+  repo,
+  colors,
+  appearanceStyle,
+  motion,
+  theme,
+  onExit,
+  onReviewPersisted,
+  onPendingChange,
+}: {
+  queue: TodayReviewQueue;
+  repo: ProjectRepository;
+  colors: ThemeColors;
+  appearanceStyle: DesignStyle;
+  motion: DesignMotion;
+  theme: 'light' | 'dark';
+  onExit: () => void;
+  /** 评分已落盘的通知；若用户已在写入途中离开会话，父页据此补一次刷新。 */
+  onReviewPersisted?: () => void;
+  /** 评分事务开始/结束通知，宿主据此在落盘前阻止切换页或重新进入旧队列。 */
+  onPendingChange?: (pending: boolean) => void;
+}) {
+  const [snapshot] = useState<TodayReviewItem[]>(() => queue.items);
+  const [cursor, setCursor] = useState(0);
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [error, setError] = useState('');
+  const [failedRating, setFailedRating] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState(() =>
+    queue.totalDue > 0
+      ? `今日复习已就绪，共 ${queue.totalDue} 张卡片，来自 ${queue.projectCount} 个项目`
+      : '今天没有到期卡片',
+  );
+  const [completedDecks, setCompletedDecks] = useState<{ id: string; title: string }[]>([]);
+  const [swapFrom, setSwapFrom] = useState<TodayReviewItem | null>(null);
+  const [progressWidth, setProgressWidth] = useState(0);
+  const progressAnim = useRef(new Animated.Value(0)).current;
+  const incomingOpacity = useRef(new Animated.Value(1)).current;
+  const outgoingOpacity = useRef(new Animated.Value(0)).current;
+  const animationRef = useRef<Animated.CompositeAnimation | null>(null);
+  const swapFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const titleRef = useRef<View>(null);
+  const completeHeadingRef = useRef<View>(null);
+  const emptyHeadingRef = useRef<View>(null);
+  const showAnswerButtonRef = useRef<View>(null);
+  const goodButtonRef = useRef<View>(null);
+  const effective = motionTokens(appearanceStyle, motion);
+  const tokens = styleTokens[appearanceStyle];
+  const total = snapshot.length;
+
+  function clearSwapFallback() {
+    if (swapFallbackRef.current) {
+      clearTimeout(swapFallbackRef.current);
+      swapFallbackRef.current = null;
+    }
+  }
+
+  function resetSwapVisual() {
+    incomingOpacity.setValue(1);
+    outgoingOpacity.setValue(0);
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearSwapFallback();
+      animationRef.current?.stop();
+      animationRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      focusNativeView(titleRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // 评分写入途中先不退出，避免父页在写入落盘前刷新出旧计数。
+      if (busyRef.current) return true;
+      onExit();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onExit]);
+
+  useEffect(() => {
+    if (total === 0 || cursor < total) return undefined;
+    const frame = requestAnimationFrame(() => {
+      focusNativeView(completeHeadingRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cursor, total]);
+
+  useEffect(() => {
+    if (total !== 0) return undefined;
+    const frame = requestAnimationFrame(() => {
+      focusNativeView(emptyHeadingRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [total]);
+
+  // 换到下一张后评分按钮已卸载：把无障碍焦点交给新卡的「显示答案」。
+  useEffect(() => {
+    if (cursor === 0 || cursor >= total || shown) return undefined;
+    const frame = requestAnimationFrame(() => {
+      focusNativeView(showAnswerButtonRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cursor, shown, total]);
+
+  // 揭晓答案后「显示答案」卸载：焦点进入评分区的默认主操作「良好」。
+  useEffect(() => {
+    if (!shown || cursor >= total) return undefined;
+    const frame = requestAnimationFrame(() => {
+      focusNativeView(goodButtonRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cursor, shown, total]);
+
+  useEffect(() => {
+    if (!effective.reduced) return;
+    clearSwapFallback();
+    animationRef.current?.stop();
+    animationRef.current = null;
+    resetSwapVisual();
+    setSwapFrom(null);
+  }, [effective.reduced, incomingOpacity, outgoingOpacity]);
+
+  useEffect(() => {
+    const target = Math.min(cursor, snapshot.length);
+    if (effective.reduced || effective.durations.enter <= 0) {
+      progressAnim.stopAnimation();
+      progressAnim.setValue(target);
+      return undefined;
+    }
+    const animation = Animated.timing(progressAnim, {
+      toValue: target,
+      duration: effective.durations.enter,
+      easing: Easing.bezier(...effective.curves.decelerate),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [
+    cursor,
+    snapshot.length,
+    effective.reduced,
+    effective.durations.enter,
+    effective.curves.decelerate[0],
+    effective.curves.decelerate[1],
+    effective.curves.decelerate[2],
+    effective.curves.decelerate[3],
+    progressAnim,
+  ]);
+
+  function stopSwap() {
+    clearSwapFallback();
+    animationRef.current?.stop();
+    animationRef.current = null;
+    resetSwapVisual();
+    if (mountedRef.current) setSwapFrom(null);
+  }
+
+  function moveTo(from: TodayReviewItem, nextCursor: number, nextAnnouncement: string) {
+    clearSwapFallback();
+    animationRef.current?.stop();
+    animationRef.current = null;
+    setCursor(nextCursor);
+    setShown(false);
+    setError('');
+    setFailedRating(null);
+    setAnnouncement(nextAnnouncement);
+    if (effective.reduced || effective.durations.enter <= 0 || nextCursor >= snapshot.length) {
+      setSwapFrom(null);
+      resetSwapVisual();
+      return;
+    }
+    setSwapFrom(from);
+    incomingOpacity.setValue(0);
+    outgoingOpacity.setValue(1);
+    swapFallbackRef.current = setTimeout(() => {
+      swapFallbackRef.current = null;
+      if (!mountedRef.current) return;
+      animationRef.current?.stop();
+      animationRef.current = null;
+      resetSwapVisual();
+      setSwapFrom(null);
+    }, animationFallbackDelayMs(effective.durations.enter));
+    const animation = Animated.parallel([
+      Animated.timing(incomingOpacity, {
+        toValue: 1,
+        duration: effective.durations.enter,
+        easing: Easing.bezier(...effective.curves.decelerate),
+        useNativeDriver: true,
+      }),
+      Animated.timing(outgoingOpacity, {
+        toValue: 0,
+        duration: effective.durations.enter,
+        easing: Easing.bezier(...effective.curves.accelerate),
+        useNativeDriver: true,
+      }),
+    ]);
+    animationRef.current = animation;
+    animation.start(({ finished }) => {
+      if (!finished || !mountedRef.current) return;
+      clearSwapFallback();
+      animationRef.current = null;
+      resetSwapVisual();
+      setSwapFrom(null);
+    });
+  }
+
+  function showAnswer() {
+    if (busyRef.current) return;
+    stopSwap();
+    setShown(true);
+    setError('');
+    setAnnouncement('答案和评分已显示');
+  }
+
+  async function handleRate(rating: number) {
+    const current = snapshot[cursor];
+    if (!current || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    onPendingChange?.(true);
+    setError('');
+    setFailedRating(null);
+    try {
+      const result = await repo.reviewCard(current.projectId, current.id, rating);
+      try {
+        onReviewPersisted?.();
+      } catch {
+        // 评分已经落盘；父页补刷失败不能误报为评分保存失败。
+      }
+      if (!mountedRef.current) return;
+      if (result.taskPointCompleted) {
+        const title = result.deck?.title || current.deckTitle || '牌组';
+        const completedId = result.taskPointCompleted.id;
+        setCompletedDecks((list) =>
+          list.some((item) => item.id === completedId)
+            ? list
+            : [...list, { id: completedId, title }],
+        );
+      }
+      const nextCursor = cursor + 1;
+      const next = snapshot[nextCursor];
+      const nextAnnouncement = next
+        ? `第 ${nextCursor + 1} / ${total} 张卡片已就绪：${next.projectTitle}，${next.deckTitle}`
+        : `今日复习完成，共复习 ${total} 张卡片`;
+      moveTo(current, nextCursor, nextAnnouncement);
+    } catch (cause) {
+      if (mountedRef.current) {
+        const reason =
+          cause instanceof Error && cause.message.trim()
+            ? cause.message.trim()
+            : '无法保存评分';
+        setError(`${reason}。当前卡片和答案已保留，请重试。`);
+        setFailedRating(rating);
+        setAnnouncement('评分保存失败，请重试');
+      }
+    } finally {
+      busyRef.current = false;
+      onPendingChange?.(false);
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  function action(
+    label: string,
+    onPress: () => void,
+    options: {
+      variant?: 'primary' | 'secondary' | 'text';
+      busy?: boolean;
+      busyLabel?: string;
+      disabled?: boolean;
+      style?: object;
+      ref?: Ref<View>;
+    } = {},
+  ) {
+    return (
+      <AppButton
+        label={label}
+        variant={options.variant}
+        busy={options.busy}
+        busyLabel={options.busyLabel}
+        disabled={options.disabled}
+      onPress={onPress}
+      ref={options.ref}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        colors={colors}
+        style={options.style}
+      />
+    );
+  }
+
+  const progressDone = Math.min(cursor, total);
+
+  function header(done: number, count: number) {
+    return (
+      <View style={{ gap: space.xs }}>
+        <View style={todayStyles.headerRow}>
+          {action('返回项目', onExit, { variant: 'text', disabled: busy })}
+          <View
+            ref={titleRef}
+            accessible
+            accessibilityRole="header"
+            accessibilityLabel="今日复习"
+            style={todayStyles.headerTitle}
+          >
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={[todayStyles.headerEyebrow, { color: colors.inkTertiary }]}
+            >
+              跨项目专注复习
+            </Text>
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={[todayStyles.headerHeading, { color: colors.ink }]}
+            >
+              今日复习
+            </Text>
+          </View>
+          <Text style={[todayStyles.count, { color: colors.inkSecondary }]}>
+            已完成 {done} / {count}
+          </Text>
+        </View>
+        <View
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={`本轮复习进度，已完成 ${done} / ${total} 张，${total ? Math.round((done / total) * 100) : 0}%`}
+          accessibilityValue={{ min: 0, max: total, now: Math.min(done, total) }}
+          style={[
+            todayStyles.progressTrack,
+            { borderRadius: tokens.radii.pill, backgroundColor: colors.inset },
+          ]}
+          onLayout={(event) => setProgressWidth(event.nativeEvent.layout.width)}
+        >
+          <Animated.View
+            style={[
+              todayStyles.progressFill,
+              {
+                width:
+                  progressWidth > 0
+                    ? progressAnim.interpolate({
+                        inputRange: [0, Math.max(1, total)],
+                        outputRange: [0, progressWidth],
+                        extrapolate: 'clamp',
+                      })
+                    : 0,
+                backgroundColor: colors.accent,
+              },
+            ]}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  if (total === 0) {
+    const copy = todayEmptyCopy(queue);
+    return (
+      <View style={{ gap: tokens.density.pageGap }}>
+        {header(0, 0)}
+        <SurfaceCard
+          appearanceStyle={appearanceStyle}
+          theme={theme}
+          colors={colors}
+          style={{ gap: space.md }}
+        >
+          <Text style={[todayStyles.eyebrow, { color: colors.accent }]}>
+            现在没有需要评分的卡片
+          </Text>
+          <View
+            ref={emptyHeadingRef}
+            accessible
+            accessibilityRole="header"
+            accessibilityLabel={copy.title}
+          >
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={[todayStyles.sectionTitle, { color: colors.ink }]}
+            >
+              {copy.title}
+            </Text>
+          </View>
+          <Text style={[todayStyles.body, { color: colors.inkSecondary }]}>
+            {copy.description}
+          </Text>
+          <View style={todayStyles.actionStart}>
+            {action('返回项目', onExit, { variant: 'primary', disabled: busy })}
+          </View>
+        </SurfaceCard>
+        <Text accessibilityLiveRegion="polite" style={todayStyles.liveRegion}>
+          {announcement}
+        </Text>
+      </View>
+    );
+  }
+
+  if (cursor >= total) {
+    const summary = todayReviewSummary(snapshot);
+    const countParts: string[] = [];
+    if (summary.reviewCount > 0) countParts.push(`待复习 ${summary.reviewCount} 张`);
+    if (summary.newCount > 0) countParts.push(`新卡片 ${summary.newCount} 张`);
+    return (
+      <View style={{ gap: tokens.density.pageGap }}>
+        {header(total, total)}
+        <SurfaceCard
+          appearanceStyle={appearanceStyle}
+          theme={theme}
+          colors={colors}
+          style={{ gap: space.md }}
+        >
+          <Text style={[todayStyles.eyebrow, { color: colors.accent }]}>
+            今日复习 · 本轮结束
+          </Text>
+          <View
+            ref={completeHeadingRef}
+            accessible
+            accessibilityRole="header"
+            accessibilityLabel="本轮今日复习完成"
+          >
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={[todayStyles.sectionTitle, { color: colors.ink }]}
+            >
+              本轮今日复习完成
+            </Text>
+          </View>
+          <Text style={[todayStyles.body, { color: colors.inkSecondary }]}>
+            本轮完成 {summary.total} 张卡片：{countParts.join('，')}，来自 {summary.origins.length}{' '}
+            个项目。评分已保存，下次复习已排好。
+          </Text>
+          <Text style={[todayStyles.snapshotHint, { color: colors.inkTertiary }]}>
+            新到期或需要再次巩固的卡片，会在下次进入时重新汇总。
+          </Text>
+          <View style={todayStyles.distribution}>
+            <Text style={[todayStyles.distributionLabel, { color: colors.inkSecondary }]}>
+              本轮复习分布
+            </Text>
+            {summary.origins.map((origin) => (
+              <View
+                key={origin.projectId}
+                style={[
+                  todayStyles.originItem,
+                  { borderRadius: tokens.radii.inset, backgroundColor: colors.inset },
+                ]}
+              >
+                <Text style={[todayStyles.originTitle, { color: colors.ink }]}>
+                  {origin.projectTitle}
+                </Text>
+                <Text style={[todayStyles.originCount, { color: colors.inkSecondary }]}>
+                  {origin.count} 张
+                </Text>
+              </View>
+            ))}
+          </View>
+          {completedDecks.length > 0 && (
+            <Text style={[todayStyles.body, { color: colors.ink }]}>
+              已完成牌组任务点：
+              {completedDecks.map((item) => `「${item.title}」`).join('、')}
+            </Text>
+          )}
+          <View style={todayStyles.actionStart}>
+            {action('返回项目', onExit, { variant: 'primary', disabled: busy })}
+          </View>
+        </SurfaceCard>
+        <Text accessibilityLiveRegion="polite" style={todayStyles.liveRegion}>
+          {announcement}
+        </Text>
+      </View>
+    );
+  }
+
+  const current = snapshot[cursor];
+  const now = new Date();
+  const choices = shown ? storedReviewChoices(current, now) : null;
+  const cardPanel = {
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: tokens.radii.card,
+    padding: space.lg,
+    gap: space.md,
+  } as const;
+
+  return (
+    <View style={{ gap: tokens.density.pageGap }}>
+      {header(progressDone, total)}
+      <View style={{ position: 'relative' }}>
+        {swapFrom && (
+          <Animated.View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              cardPanel,
+              StyleSheet.absoluteFill,
+              { opacity: outgoingOpacity, zIndex: 0 },
+            ]}
+          >
+            <Text style={[todayStyles.originText, { color: colors.inkSecondary }]}>
+              来自项目「{swapFrom.projectTitle}」· 牌组「{swapFrom.deckTitle}」
+            </Text>
+            <Text style={[todayStyles.front, { color: colors.ink }]}>{swapFrom.front}</Text>
+            <View
+              style={[
+                todayStyles.answerBox,
+                { borderRadius: tokens.radii.inset, backgroundColor: colors.inset },
+              ]}
+            >
+              <Text style={[todayStyles.backText, { color: colors.ink }]}>{swapFrom.back}</Text>
+              {!!swapFrom.basis && (
+                <Text style={[todayStyles.basisText, { color: colors.inkTertiary }]}>
+                  依据：{swapFrom.basis}
+                </Text>
+              )}
+            </View>
+          </Animated.View>
+        )}
+        <Animated.View
+          style={[
+            cardPanel,
+            todayStyles.card,
+            {
+              opacity: swapFrom ? incomingOpacity : 1,
+              zIndex: 1,
+            },
+          ]}
+        >
+          <View style={todayStyles.cardMetaRow}>
+            <View style={todayStyles.originRow}>
+              <Badge
+                label={current.bucketLabel}
+                tone={current.bucket === 'review' ? 'accent' : 'neutral'}
+                appearanceStyle={appearanceStyle}
+                colors={colors}
+              />
+              <Text style={[todayStyles.originText, { color: colors.inkSecondary }]}>
+                来自项目「{current.projectTitle}」· 牌组「{current.deckTitle}」
+              </Text>
+            </View>
+            <Text style={[todayStyles.stepText, { color: colors.inkTertiary }]}>
+              第 {cursor + 1} / {total} 张
+            </Text>
+          </View>
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[todayStyles.front, { color: colors.ink }]}
+          >
+            {current.front}
+          </Text>
+          {shown && (
+            <View
+              style={[
+                todayStyles.answerBox,
+                { borderRadius: tokens.radii.inset, backgroundColor: colors.inset },
+              ]}
+            >
+              <Text style={[todayStyles.backText, { color: colors.ink }]}>
+                {current.back}
+              </Text>
+              {!!current.basis && (
+                <Text style={[todayStyles.basisText, { color: colors.inkTertiary }]}>
+                  依据：{current.basis}
+                </Text>
+              )}
+            </View>
+          )}
+          {!shown ? (
+            <View style={todayStyles.actionStart}>
+              {action('显示答案', showAnswer, {
+                variant: 'primary',
+                disabled: busy,
+                ref: showAnswerButtonRef,
+              })}
+            </View>
+          ) : (
+            <View style={todayStyles.actionRow}>
+              {STORED_FSRS_GRADES.map(([grade, label]) => (
+                <View key={grade} style={todayStyles.ratingCell}>
+                  {action(
+                    `${label}（${choices ? storedIntervalLabel(choices[grade].card.due, now) : ''}）`,
+                    () => void handleRate(grade),
+                    {
+                      variant: grade === 3 ? 'primary' : 'secondary',
+                      disabled: busy,
+                      ref: grade === 3 ? goodButtonRef : undefined,
+                    },
+                  )}
+                </View>
+              ))}
+            </View>
+          )}
+          {!!error && (
+            <View
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+              style={[
+                todayStyles.errorBox,
+                {
+                  borderRadius: tokens.radii.inset,
+                  borderColor: colors.danger,
+                  backgroundColor: colors.dangerSoft,
+                },
+              ]}
+            >
+              <Text style={[todayStyles.errorText, { color: colors.ink }]}>{error}</Text>
+              {shown && (
+                <View style={todayStyles.actionStart}>
+                  {action(
+                    '重试保存',
+                    () => {
+                      if (failedRating !== null) void handleRate(failedRating);
+                    },
+                    {
+                      variant: 'secondary',
+                      busy,
+                      busyLabel: '正在重试…',
+                      disabled: failedRating === null,
+                    },
+                  )}
+                </View>
+              )}
+            </View>
+          )}
+        </Animated.View>
+      </View>
+      <Text accessibilityLiveRegion="polite" style={todayStyles.liveRegion}>
+        {announcement}
+      </Text>
+    </View>
+  );
+}
+
+const todayStyles = StyleSheet.create({
+  headerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  headerTitle: { flexGrow: 1, flexShrink: 1, minWidth: 140, alignItems: 'center' },
+  headerEyebrow: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  headerHeading: {
+    fontSize: typography.section.size,
+    lineHeight: typography.section.lineHeight,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  count: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  progressTrack: { width: '100%', height: 8, overflow: 'hidden' },
+  progressFill: { height: '100%' },
+  card: { gap: space.md, minHeight: 360 },
+  cardMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  originRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.xs,
+    flexShrink: 1,
+  },
+  originText: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  stepText: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+  },
+  front: {
+    fontSize: typography.section.size,
+    lineHeight: typography.section.lineHeight,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  answerBox: { gap: space.sm, padding: space.md },
+  backText: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+    flexShrink: 1,
+  },
+  basisText: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  actionStart: { alignSelf: 'flex-start', maxWidth: '100%' },
+  ratingCell: { flexGrow: 1, minWidth: '45%' },
+  errorBox: { gap: space.sm, padding: space.sm, borderWidth: 1 },
+  errorText: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+    flexShrink: 1,
+  },
+  eyebrow: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  sectionTitle: {
+    fontSize: typography.section.size,
+    lineHeight: typography.section.lineHeight,
+    fontWeight: '600',
+  },
+  body: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+  },
+  snapshotHint: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+  },
+  distribution: { gap: space.xs },
+  distributionLabel: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  originItem: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
+  },
+  originTitle: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  originCount: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  liveRegion: { opacity: 0, height: 1 },
+});

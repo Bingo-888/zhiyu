@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.6.2 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.7.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.6.2');
+  assert.equal(version, '0.7.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,19 +32,20 @@ test('0.6.2 发布版本在 workspace 包与原生发布元数据中保持一致
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 13, `Android versionCode 未随 0.6.2 递增：${versionCode}`);
+  assert.equal(versionCode, 14, `Android versionCode 未随 0.7.0 递增：${versionCode}`);
 });
 
-test('发布说明、README、ADR 与 CI 都指向 0.6.2 验收入口', () => {
+test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
   const readme = text('README.md');
   assert.match(readme, /0\.6\.2/);
+  assert.match(readme, /0\.7\.0/);
   assert.doesNotMatch(readme, /^## 0\.6\.1/m, 'README 当前开发入口仍停留在 0.6.1');
   assert.match(readme, /pnpm acceptance:web/);
   const changelog = text('docs/CHANGELOG.md');
   assert.match(changelog, /^## 0\.6\.2/m);
   assert.match(changelog, /^## 0\.6\.1/m, '0.6.1 应作为历史版本保留');
   const ui = text('docs/agents/ui.md');
-  assert.match(ui, /知屿 0\.6\.2/);
+  assert.match(ui, /知屿 0\.7\.0/);
   assert.match(ui, /#69/);
   assert.match(ui, /acceptance:web/);
   const adrFiles = readdirSync(join(root, 'docs/agents/adr')).filter((file) =>
@@ -64,5 +65,11 @@ test('发布说明、README、ADR 与 CI 都指向 0.6.2 验收入口', () => {
   assert.match(releaseNotes, /验收记录/);
   assert.match(releaseNotes, /发布流程/);
   assert.match(releaseNotes, /v0\.6\.2/);
+  const currentReleaseNotes = text('docs/agents/release-0.7.0.md');
+  assert.match(currentReleaseNotes, /0\.7\.0/);
+  assert.match(currentReleaseNotes, /验收记录/);
+  assert.match(currentReleaseNotes, /切片 4/);
+  assert.doesNotMatch(readme, /^## 0\.7\.0 开发中/m, 'README 当前发布入口不应仍标为开发中');
+  assert.match(changelog, /^## 0\.7\.0$/m);
   assert.match(text('docs/agents/release-0.6.1.md'), /0\.6\.1 发布前验收结论/);
 });

@@ -26,6 +26,7 @@ import {
 } from '@zhiyu/storage';
 import { AssistantPanel } from './assistant-panel';
 import { CardsSection } from './cards-section';
+import { ExcerptsSection } from './excerpts-panel';
 import { OutlinePanel } from './outline-panel';
 import { ProjectHomeView } from './project-home';
 import { ProjectMore } from './project-more';
@@ -71,6 +72,14 @@ import { ToastRegion, useToast } from './ui/toast';
 
 type Source = Workspace['sources'][number];
 type FocusSnapshot = { selector?: string; text?: string; tag?: string };
+type ReaderOrigin = 'excerpts' | 'sources';
+type ReaderReturnState = {
+  sourceId: string;
+  title: string;
+  focusKey?: string;
+  scrollY: number;
+  origin: ReaderOrigin;
+};
 
 const PERMISSION_MODE_HELP: Record<PermissionMode, string> = {
   confirm: '删除或跨父章节移动需要确认；其他操作直接执行。',
@@ -205,27 +214,16 @@ export function Center({
   restoreRef.current = restore;
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
-  const [readerLaunch, setReaderLaunch] = useState<{ source: Source; attempt: number }>();
+  const [readerLaunch, setReaderLaunch] = useState<{
+    source: Source;
+    attempt: number;
+    annotationId?: string;
+  }>();
+  const [readerCloseTick, setReaderCloseTick] = useState(0);
   const readerLaunchRef = useRef(readerLaunch);
   readerLaunchRef.current = readerLaunch;
-  const readerReturnRef = useRef<
-    | {
-        sourceId: string;
-        title: string;
-        focusKey?: string;
-        scrollY: number;
-      }
-    | undefined
-  >(undefined);
-  const [readerReturn, setReaderReturn] = useState<
-    | {
-        sourceId: string;
-        title: string;
-        focusKey?: string;
-        scrollY: number;
-      }
-    | undefined
-  >(undefined);
+  const readerReturnRef = useRef<ReaderReturnState | undefined>(undefined);
+  const [readerReturn, setReaderReturn] = useState<ReaderReturnState | undefined>(undefined);
   const playlist = useMemo(
     () => data?.sources.filter((source) => source.kind === 'video').map((source) => ({
       id: source.id,
@@ -234,6 +232,8 @@ export function Center({
     [data],
   );
   const [outlineIntent, setOutlineIntent] = useState<'chapter' | 'deck' | 'quiz' | null>(null);
+  const [cardFocusIntent, setCardFocusIntent] = useState<string | null>(null);
+  const cardFocusIntentRef = useRef<string | null>(null);
   const [collapsedOutline, setCollapsedOutline] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -281,11 +281,13 @@ export function Center({
             ? '卡片'
             : route.destination === 'quizzes'
               ? '测验'
-              : route.destination === 'review'
-                ? '复习'
-                : route.destination === 'quiz'
-                  ? '作答'
-                  : '更多';
+              : route.destination === 'excerpts'
+                ? '摘录'
+                : route.destination === 'review'
+                  ? '复习'
+                  : route.destination === 'quiz'
+                    ? '作答'
+                    : '更多';
   const reviewDeckId = route.destination === 'review' ? route.targetId : undefined;
   const quizId = route.destination === 'quiz' ? route.targetId ?? '' : '';
 
@@ -420,6 +422,10 @@ export function Center({
     targetId?: string,
     options: { replace?: boolean } = {},
   ) {
+    if (destination !== 'cards') {
+      cardFocusIntentRef.current = null;
+      setCardFocusIntent(null);
+    }
     if (destination === 'review' || destination === 'quiz') {
       setAssistantOpen(false);
     }
@@ -471,6 +477,7 @@ export function Center({
       sources: '资料',
       cards: '卡片',
       quizzes: '测验',
+      excerpts: '摘录本',
       review: '复习',
       quiz: '测验作答',
     }[destination];
@@ -749,11 +756,51 @@ export function Center({
     }
     if (transition !== 'forward' && transition !== 'back') return;
     if (restoreRef.current?.routeKey === routeKey) return;
+    if (cardFocusIntentRef.current) return;
     const frame = requestAnimationFrame(() => {
       document.getElementById('workspace-page-title')?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [routeKey, transition]);
+
+  // One-shot intent from an excerpt's「查看卡片」: wait for the cards route
+  // and workspace data to commit, then center the real card row. If that card
+  // has since disappeared, land on the cards page heading with a clear status.
+  useEffect(() => {
+    const intent = cardFocusIntent;
+    if (!intent) return;
+    if (!data || route.destination !== 'cards') {
+      cardFocusIntentRef.current = null;
+      setCardFocusIntent(null);
+      return;
+    }
+    let cancelled = false;
+    let frame = 0;
+    frame = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const target = document.querySelector<HTMLElement>(
+        `[data-card-id="${CSS.escape(intent)}"]`,
+      );
+      if (target) {
+        target.scrollIntoView({ block: 'center', inline: 'nearest' });
+        target.focus({ preventScroll: true });
+        setAnnouncement('已定位到卡片');
+      } else {
+        const fallback =
+          document.getElementById('cards-page-title') ??
+          document.getElementById('workspace-route-heading') ??
+          document.getElementById('workspace-page-title');
+        fallback?.focus({ preventScroll: true });
+        setAnnouncement('这张卡片已不存在，可能已被删除');
+      }
+      cardFocusIntentRef.current = null;
+      setCardFocusIntent(null);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [cardFocusIntent, data, route.destination, routeKey]);
 
   function openSettings() {
     settingsBusyRef.current = false;
@@ -880,21 +927,29 @@ export function Center({
 
   const dataRef = useRef(data);
   dataRef.current = data;
-  const openSource = useCallback((source: Source, trigger?: HTMLElement) => {
-    if (!readerLaunchRef.current) {
-      const focused =
-        trigger ??
-        (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
-      readerReturnRef.current = {
-        sourceId: source.id,
-        title: source.title,
-        focusKey: focused?.dataset.focusKey,
-        scrollY: window.scrollY,
-      };
-    }
-    setReaderLaunch((current) => ({ source, attempt: (current?.attempt ?? 0) + 1 }));
-    setAnnouncement(`正在打开《${source.title}》`);
-  }, []);
+  const openSource = useCallback(
+    (source: Source, trigger?: HTMLElement, annotationId?: string) => {
+      if (!readerLaunchRef.current) {
+        const focused =
+          trigger ??
+          (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+        readerReturnRef.current = {
+          sourceId: source.id,
+          title: source.title,
+          focusKey: focused?.dataset.focusKey,
+          scrollY: window.scrollY,
+          origin: routeRef.current.destination === 'excerpts' ? 'excerpts' : 'sources',
+        };
+      }
+      setReaderLaunch((current) => ({
+        source,
+        attempt: (current?.attempt ?? 0) + 1,
+        annotationId,
+      }));
+      setAnnouncement(`正在打开《${source.title}》`);
+    },
+    [],
+  );
   const openSourceById = useCallback((id: string) => {
     const target = dataRef.current?.sources.find((s) => s.id === id);
     if (target) openSource(target);
@@ -903,6 +958,8 @@ export function Center({
     const saved = readerReturnRef.current;
     readerReturnRef.current = undefined;
     setReaderLaunch(undefined);
+    // 阅读器里的标注增删不保证会走到 Workspace 刷新成功；关闭即通知摘录本重新读取。
+    setReaderCloseTick((tick) => tick + 1);
     void (async () => {
       try {
         const repo = await getWebRepository();
@@ -915,8 +972,10 @@ export function Center({
           return;
         }
         await refreshWorkspace();
-      } catch {
-        // The saved workspace remains visible and can still restore focus.
+      } catch (cause) {
+        fail(
+          `返回项目后刷新内容失败：${cause instanceof Error ? cause.message : '请稍后重试'}`,
+        );
       }
       if (saved) setReaderReturn(saved);
     })();
@@ -932,7 +991,16 @@ export function Center({
   }, [finishReading]);
   useEffect(() => {
     if (!readerReturn || readerLaunch || !data) return;
+    // 从摘录本回到原文时，由摘录列表等最近一次重读落定后再恢复焦点或落标题；
+    // 否则会在异步列表返回前聚焦一条即将被移除的旧摘录，或静默聚焦陈旧入口。
+    if (readerReturn.origin === 'excerpts') {
+      if (route.destination !== 'excerpts') setReaderReturn(undefined);
+      return;
+    }
     const frame = requestAnimationFrame(() => {
+      const origin = readerReturn.origin;
+      const originLabel = origin === 'excerpts' ? '已返回摘录本' : '已返回资料列表';
+      const originTitleId = origin === 'excerpts' ? 'excerpts-page-title' : 'sources-page-title';
       const sourceStillExists = data.sources.some((source) => source.id === readerReturn.sourceId);
       window.scrollTo(0, sourceStillExists ? readerReturn.scrollY : 0);
       const target =
@@ -943,17 +1011,17 @@ export function Center({
           : null;
       if (target) {
         target.focus({ preventScroll: true });
-        setAnnouncement('已返回资料列表');
+        setAnnouncement(originLabel);
       } else {
         const fallback =
-          document.getElementById('sources-page-title') ??
+          document.getElementById(originTitleId) ??
           document.getElementById('workspace-route-heading') ??
           document.getElementById('workspace-page-title');
         fallback?.focus({ preventScroll: true });
         setAnnouncement(
           sourceStillExists
-            ? '已返回资料列表'
-            : `资料《${readerReturn.title}》已不存在，已返回资料列表`,
+            ? originLabel
+            : `资料《${readerReturn.title}》已不存在，${originLabel}`,
         );
       }
       setReaderReturn(undefined);
@@ -985,6 +1053,11 @@ export function Center({
   const home = data ? buildProjectHome(data, Date.now()) : undefined;
   function openQuiz(id: string) {
     navigateTo('quiz', id);
+  }
+  function viewCard(cardId: string) {
+    cardFocusIntentRef.current = cardId;
+    setCardFocusIntent(cardId);
+    navigateTo('cards');
   }
   function openTask(task: ProjectHomeTask) {
     if (task.action.destination === 'reader') {
@@ -1437,6 +1510,7 @@ export function Center({
                   onSources={() => navigateTo('sources')}
                   onCards={() => navigateTo('cards')}
                   onQuizzes={() => navigateTo('quizzes')}
+                  onExcerpts={() => navigateTo('excerpts')}
                   onQuickCreate={(kind) => openOutlineFor(kind)}
                 />
               )}
@@ -1457,6 +1531,22 @@ export function Center({
                   onStart={openQuiz}
                   onGoOutline={() => openOutlineFor('quiz')}
                   onCreateDeck={() => openOutlineFor('deck')}
+                />
+              )}
+              {route.destination === 'excerpts' && (
+                <ExcerptsSection
+                  projectId={id}
+                  data={data}
+                  commit={commit}
+                  onOpenSources={() => navigateTo('sources')}
+                  onOpenSource={openSource}
+                  onViewCards={viewCard}
+                  onCreateDeck={() => openOutlineFor('deck')}
+                  onToast={showToast}
+                  onAnnounce={setAnnouncement}
+                  reloadTick={readerCloseTick}
+                  readerReturn={readerReturn?.origin === 'excerpts' ? readerReturn : null}
+                  onReaderReturnHandled={() => setReaderReturn(undefined)}
                 />
               )}
           {tab === '资料' && (
@@ -1509,6 +1599,7 @@ export function Center({
           project={id}
           attempt={readerLaunch.attempt}
           playlist={playlist}
+          openAnnotationId={readerLaunch.annotationId}
           onClose={finishReading}
           onRetry={() =>
             setReaderLaunch((current) =>

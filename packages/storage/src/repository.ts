@@ -1,5 +1,11 @@
 import { learning } from './workspace.js';
 import { readProjectOverview, readProjectOverviews } from './overview.js';
+import { readTodayReviewQueue } from './today-query.js';
+import { resolveInsightRange, type InsightRangePreset } from './insights.js';
+import { readLearningInsights } from './insights-query.js';
+import type { UnifiedSearchFacts } from './search.js';
+import { readSearchCorpus } from './search-query.js';
+import { excerptOperations } from './excerpts-repo.js';
 import { applyAiUndo } from './ai-undo.js';
 import { DEFAULT_MIGRATIONS, runMigrations } from './migrations.js';
 import {
@@ -240,6 +246,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
 
   return {
     ...learning(db, now, importing, fileStore),
+    ...excerptOperations(db, now),
     executeAiChange<T>(change: (tx: SqlQueryExecutor, actions: ReturnType<typeof learning>) => Promise<T>, tx?: SqlQueryExecutor): Promise<T> {
       const run = (executor: SqlQueryExecutor) => change(executor, learning({
         ...executor,
@@ -264,6 +271,24 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
 
     async getProjectOverview(rawId: string): Promise<ProjectOverview | null> {
       return readProjectOverview(db, rawId, now);
+    },
+
+    async getTodayReviewQueue() {
+      return readTodayReviewQueue(db, now);
+    },
+
+    async getLearningInsights(preset: InsightRangePreset = 'thisWeek') {
+      return readLearningInsights(db, resolveInsightRange(now(), preset));
+    },
+
+    /** 只读结构化检索语料；后续内存过滤由共享纯模型完成，不写搜索历史或缓存。 */
+    async getSearchCorpus(): Promise<UnifiedSearchFacts> {
+      try {
+        return await readSearchCorpus(db);
+      } catch (error) {
+        if (error instanceof StorageError) throw error;
+        throw new StorageError('SEARCH_FAILED', '搜索暂时不可用，请重试');
+      }
     },
 
     async getProject(rawId: string): Promise<Project | null> {
@@ -465,10 +490,17 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
     },
 
     async deleteAnnotation(rawProjectId: string, rawId: string): Promise<void> {
-      const project = await requireProject(db, rawProjectId);
       const id = typeof rawId === 'string' ? rawId.trim() : '';
       if (!id) return;
-      await db.run('DELETE FROM annotations WHERE id = ? AND project_id = ?', [id, project.id]);
+      await db.transaction(async (tx) => {
+        const project = await requireProject(tx, rawProjectId);
+        // 删标注不删除用户复习资产：关联卡只解除来源关系，保留正文、依据与 FSRS 状态。
+        await tx.run(
+          'UPDATE cards SET source_annotation_id = NULL WHERE project_id = ? AND source_annotation_id = ?',
+          [project.id, id],
+        );
+        await tx.run('DELETE FROM annotations WHERE id = ? AND project_id = ?', [id, project.id]);
+      });
     },
 
     getReaderPreferences(): Promise<ReaderPreferencesStore> {

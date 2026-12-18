@@ -178,6 +178,14 @@ export const DEFAULT_MIGRATIONS: readonly Migration[] = [
     name: 'add_latest_ai_undo_message',
     statements: ['ALTER TABLE projects ADD COLUMN ai_undo_message_id TEXT'],
   },
+  {
+    version: 5,
+    name: 'link_cards_to_source_annotations',
+    statements: [
+      'ALTER TABLE cards ADD COLUMN source_annotation_id TEXT',
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_source_annotation ON cards(project_id, source_annotation_id)',
+    ],
+  },
 ];
 
 /**

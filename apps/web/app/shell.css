@@ -1006,7 +1006,12 @@ legend {
   min-width: 0;
 }
 
-.workspace :is(button, input, select, textarea) {
+/*
+ * Legacy form styling for the 0.5 workspace editors. Shared @/ui controls
+ * already carry their own surface, padding and variant colors; excluding
+ * them here keeps their lower-specificity .ui-button-* classes in charge.
+ */
+.workspace :is(button:not(.ui-button):not(.ui-icon-button), input, select, textarea) {
   max-width: 100%;
   min-height: var(--control-height);
   padding: var(--space-xs) var(--space-sm);
@@ -1025,8 +1030,8 @@ legend {
   cursor: pointer;
 }
 
-.workspace button:hover,
-.workspace [aria-pressed='true'] {
+.workspace button:not(.ui-button):not(.ui-icon-button):hover,
+.workspace [aria-pressed='true']:not(.ui-button):not(.ui-icon-button) {
   background: var(--color-accent-soft);
   color: var(--color-accent);
 }

@@ -18,7 +18,7 @@ function invokeHost(type, payload) {
 }
 
 const controller = mount(document.querySelector('#reader'), file, source, {
-  annotations: source.annotations || [],
+  initialAnnotationId: source.openAnnotationId,
   preferences: source.preferences,
   customized: source.customized,
   pdfSettings: source.pdfSettings,

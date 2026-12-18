@@ -8,10 +8,14 @@ import {
   type ProjectDeletionSummary,
   type ProjectOverview,
   type ProjectRepository,
+  type LearningInsights,
+  type TodayReviewQueue,
 } from '@zhiyu/storage';
 import { shape, space, styleTokens, typography, type DesignMotion, type DesignStyle } from '@zhiyu/design';
 import { FeedbackPressable } from './feedback';
+import { insightsEntryCopy } from './insights-copy';
 import type { ThemeColors } from './theme';
+import { todayCueCopy } from './today-cue';
 import {
   AppButton,
   AppModal,
@@ -147,6 +151,158 @@ function ProjectCard({
   );
 }
 
+function TodayCue({
+  queue,
+  appearanceStyle,
+  motion,
+  theme,
+  colors,
+  onStart,
+}: {
+  queue: TodayReviewQueue;
+  appearanceStyle: DesignStyle;
+  motion: DesignMotion;
+  theme: 'light' | 'dark';
+  colors: ThemeColors;
+  onStart: () => void;
+}) {
+  const copy = todayCueCopy(queue);
+  if (copy.due) {
+    return (
+      <SurfaceCard
+        appearanceStyle={appearanceStyle}
+        theme={theme}
+        colors={colors}
+        style={[
+          projectStyles.todayCue,
+          { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+        ]}
+      >
+        <Text style={[projectStyles.todayEyebrow, { color: colors.accent }]}>
+          {copy.eyebrow}
+        </Text>
+        <Text
+          accessibilityRole="header"
+          style={[projectStyles.todayTitle, { color: colors.ink }]}
+        >
+          {copy.title}
+        </Text>
+        <Text style={[projectStyles.todayDetail, { color: colors.inkSecondary }]}>
+          {copy.detail}
+        </Text>
+        <View style={projectStyles.todayProjects}>
+          {queue.projects.map((row) => (
+            <Badge
+              key={row.projectId}
+              label={`${row.projectTitle} ${row.dueCount} 张`}
+              appearanceStyle={appearanceStyle}
+              colors={colors}
+            />
+          ))}
+        </View>
+        <View style={projectStyles.todayAction}>
+          <AppButton
+            label="开始今日复习"
+            variant="primary"
+            onPress={onStart}
+            appearanceStyle={appearanceStyle}
+            motion={motion}
+            colors={colors}
+          />
+        </View>
+      </SurfaceCard>
+    );
+  }
+  return (
+    <SurfaceCard
+      appearanceStyle={appearanceStyle}
+      theme={theme}
+      colors={colors}
+      style={projectStyles.todayCue}
+    >
+      <Text style={[projectStyles.todayEyebrow, { color: colors.inkSecondary }]}>
+        {copy.eyebrow}
+      </Text>
+      <Text
+        accessibilityRole="header"
+        style={[projectStyles.todayClearTitle, { color: colors.ink }]}
+      >
+        {copy.title}
+      </Text>
+      <Text style={[projectStyles.todayDetail, { color: colors.inkSecondary }]}>
+        {copy.detail}
+      </Text>
+    </SurfaceCard>
+  );
+}
+
+function InsightsCue({
+  data,
+  loading,
+  error,
+  onOpen,
+  onRetry,
+  appearanceStyle,
+  motion,
+  colors,
+}: {
+  data: LearningInsights | null;
+  loading: boolean;
+  error: string;
+  onOpen: () => void;
+  onRetry: () => void;
+  appearanceStyle: DesignStyle;
+  motion: DesignMotion;
+  colors: ThemeColors;
+}) {
+  const copy = insightsEntryCopy(data, loading, error);
+  return (
+    <View style={projectStyles.insightsCue}>
+      <AppButton
+        label={copy.label}
+        variant="text"
+        onPress={onOpen}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        colors={colors}
+        style={projectStyles.insightsEntryButton}
+      />
+      {copy.state === 'loading' ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[projectStyles.insightsMeta, { color: colors.inkSecondary }]}
+        >
+          {copy.message}
+        </Text>
+      ) : copy.state === 'error' ? (
+        <View style={projectStyles.insightsErrorRow}>
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={[projectStyles.insightsErrorText, { color: colors.ink }]}
+          >
+            {copy.errorMessage}
+          </Text>
+          <AppButton
+            label="重试本周复盘"
+            onPress={onRetry}
+            appearanceStyle={appearanceStyle}
+            motion={motion}
+            colors={colors}
+          />
+        </View>
+      ) : (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[projectStyles.insightsMeta, { color: colors.inkSecondary }]}
+        >
+          {copy.message}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 interface ProjectsSectionProps {
   repo: ProjectRepository | null;
   unavailableReason: string;
@@ -154,6 +310,17 @@ interface ProjectsSectionProps {
   overviews: ProjectOverview[];
   loadError: string;
   onRetryLoad: () => void;
+  todayQueue: TodayReviewQueue | null;
+  todayLoading: boolean;
+  todayError: string;
+  onRetryToday: () => void;
+  onStartToday: () => void;
+  insightsData: LearningInsights | null;
+  insightsLoading: boolean;
+  insightsError: string;
+  onOpenInsights: () => void;
+  onRetryInsights: () => void;
+  onOpenSearch: () => void;
   dialog: ProjectDialogState;
   dialogOpen: boolean;
   busy: boolean;
@@ -181,6 +348,17 @@ export function ProjectsSection({
   overviews,
   loadError,
   onRetryLoad,
+  todayQueue,
+  todayLoading,
+  todayError,
+  onRetryToday,
+  onStartToday,
+  insightsData,
+  insightsLoading,
+  insightsError,
+  onOpenInsights,
+  onRetryInsights,
+  onOpenSearch,
   dialog,
   dialogOpen,
   busy,
@@ -321,9 +499,87 @@ export function ProjectsSection({
       </View>
     ) : null;
 
+  const showToday = status === 'ready' && overviews.length > 0;
+  const todayRegion = showToday ? (
+    todayError ? (
+      <View
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        style={[
+          projectStyles.inlineError,
+          {
+            borderColor: colors.danger,
+            backgroundColor: colors.dangerSoft,
+            borderRadius: styleTokens[appearanceStyle].radii.inset,
+          },
+        ]}
+      >
+        <Text style={[projectStyles.inlineErrorText, { color: colors.ink }]}>
+          无法读取今日复习：{todayError}
+        </Text>
+        <AppButton
+          label="重试今日复习"
+          onPress={onRetryToday}
+          appearanceStyle={appearanceStyle}
+          motion={motion}
+          colors={colors}
+        />
+      </View>
+    ) : todayQueue ? (
+      <TodayCue
+        queue={todayQueue}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        theme={theme}
+        colors={colors}
+        onStart={onStartToday}
+      />
+    ) : todayLoading ? (
+      <Text
+        accessibilityLiveRegion="polite"
+        style={[projectStyles.todayLoading, { color: colors.inkSecondary }]}
+      >
+        正在汇总今日复习…
+      </Text>
+    ) : null
+  ) : null;
+
+  const showInsights = status === 'ready' && overviews.length > 0;
+  const insightsRegion = showInsights ? (
+    <InsightsCue
+      data={insightsData}
+      loading={insightsLoading}
+      error={insightsError}
+      onOpen={onOpenInsights}
+      onRetry={onRetryInsights}
+      appearanceStyle={appearanceStyle}
+      motion={motion}
+      colors={colors}
+    />
+  ) : null;
+
+  const showSearch = status === 'ready' && overviews.length > 0;
+  const searchRegion = showSearch ? (
+    <View style={projectStyles.searchCue}>
+      <AppButton
+        label="查找学习内容"
+        accessibilityHint="搜索项目、卡片、测验、资料和摘录"
+        variant="text"
+        onPress={onOpenSearch}
+        appearanceStyle={appearanceStyle}
+        motion={motion}
+        colors={colors}
+        style={projectStyles.searchEntryButton}
+      />
+    </View>
+  ) : null;
+
   return (
     <>
       {errorBanner}
+      {todayRegion}
+      {insightsRegion}
+      {searchRegion}
       {content}
       <AppModal
         visible={dialogOpen}
@@ -498,6 +754,68 @@ const projectStyles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   inlineErrorText: {
+    flexShrink: 1,
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  todayCue: { gap: space.xs, minWidth: 0 },
+  todayEyebrow: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '600',
+  },
+  todayTitle: {
+    fontSize: typography.section.size,
+    lineHeight: typography.section.lineHeight,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  todayClearTitle: {
+    fontSize: typography.cardTitle.size,
+    lineHeight: typography.cardTitle.lineHeight,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  todayDetail: {
+    fontSize: typography.body.size,
+    lineHeight: typography.body.lineHeight,
+    flexShrink: 1,
+  },
+  todayProjects: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.xs,
+    marginTop: space.xxs,
+  },
+  todayAction: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    marginTop: space.xs,
+  },
+  todayLoading: {
+    fontSize: typography.label.size,
+    lineHeight: typography.label.lineHeight,
+    fontWeight: '500',
+  },
+  insightsCue: { gap: space.xxs, alignItems: 'flex-start', minWidth: 0 },
+  insightsEntryButton: { alignSelf: 'flex-start' },
+  searchCue: { alignItems: 'flex-start', minWidth: 0 },
+  searchEntryButton: { alignSelf: 'flex-start' },
+  insightsMeta: {
+    fontSize: typography.meta.size,
+    lineHeight: typography.meta.lineHeight,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  insightsErrorRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.xs,
+    minWidth: 0,
+  },
+  insightsErrorText: {
     flexShrink: 1,
     fontSize: typography.label.size,
     lineHeight: typography.label.lineHeight,

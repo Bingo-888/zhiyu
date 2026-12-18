@@ -56,3 +56,19 @@ test('原生学习目录计入工作区历史，返回仍停在目录页面且�
   assert.equal(parentWorkspaceRoute(outline), null);
   assert.equal('chapterId' in outline, false);
 });
+
+test('原生摘录本是「更多」的二级页面：父级兜底 more，入栈/返回不携带目标 id', () => {
+  const home: NativeWorkspaceRoute = { destination: 'home' };
+  const more: NativeWorkspaceRoute = { destination: 'more' };
+  const excerpts: NativeWorkspaceRoute = { destination: 'excerpts' };
+  assert.equal('targetId' in excerpts, false);
+  assert.deepEqual(parentWorkspaceRoute(excerpts), { destination: 'more' });
+  let stack = pushWorkspaceStack([home], more);
+  stack = pushWorkspaceStack(stack, excerpts);
+  assert.deepEqual(stack, [home, more, excerpts]);
+  assert.equal(pushWorkspaceStack(stack, excerpts), stack, '重复进入摘录本不追加空记录');
+  assert.deepEqual(backWorkspaceStack(stack), {
+    route: more,
+    stack: [home, more],
+  });
+});

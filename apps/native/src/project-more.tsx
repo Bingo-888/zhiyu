@@ -32,6 +32,7 @@ export function NativeProjectMore({
   onSources,
   onCards,
   onQuizzes,
+  onExcerpts,
   onQuickCreate,
   onNavigateTrigger,
   restoreFocusKey,
@@ -45,6 +46,7 @@ export function NativeProjectMore({
   onSources: () => void;
   onCards: () => void;
   onQuizzes: () => void;
+  onExcerpts: () => void;
   onQuickCreate: (kind: 'deck' | 'quiz') => void;
   onNavigateTrigger?: (key: string) => void;
   restoreFocusKey?: string | null;
@@ -88,6 +90,16 @@ export function NativeProjectMore({
         : '为章节创建测验任务点，再添加题目、作答并查看解析。',
       action: summary.quizCount ? '查看测验' : '进入测验',
       onPress: onQuizzes,
+    },
+    {
+      key: 'excerpts',
+      title: '摘录本',
+      badge: `${summary.excerptCount} 条`,
+      detail: summary.excerptCount
+        ? `共 ${summary.excerptCount} 条摘录，可搜索回看、回到原文并转为卡片。`
+        : '阅读时留下的高亮与笔记会汇总到这里，可搜索回看、回到原文并转为卡片。',
+      action: summary.excerptCount ? '查看摘录' : '去收集摘录',
+      onPress: onExcerpts,
     },
   ] as const;
 

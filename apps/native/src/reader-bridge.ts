@@ -22,12 +22,13 @@ export function buildReaderHashPayload(
   store: ReaderPreferencesStore,
   appearance: NativeReaderAppearance,
   playlist?: VideoPlaylistItem[],
+  focusAnnotationId?: string,
 ) {
   const resume = source.kind === 'book' && source.position
     ? JSON.stringify({ cfi: JSON.parse(source.position).cfi })
     : source.position;
   const resolved = resolveReaderStateForSource(store, source.id);
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     id: source.id,
     title: source.title,
     filename: source.filename,
@@ -40,7 +41,11 @@ export function buildReaderHashPayload(
     ui: resolved.ui,
     appearance,
     playlist: playlist ?? [],
-  });
+  };
+  // 一次性「回到原文」目标：仅本次打开传给阅读器，不写回 source.position。
+  const openAnnotationId = typeof focusAnnotationId === 'string' ? focusAnnotationId.trim() : '';
+  if (openAnnotationId) payload.openAnnotationId = openAnnotationId;
+  return JSON.stringify(payload);
 }
 
 export function createReaderMessageHandler(options: {

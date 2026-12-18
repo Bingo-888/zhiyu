@@ -1,6 +1,6 @@
 {
   "name": "zhiyu",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "知屿 · 本地学习平台",
   "author": "知屿贡献者",
   "private": true,
@@ -27,6 +27,10 @@
     "test:web:sources": "node apps/web/scripts/sources-smoke.mjs",
     "test:web:reader-shell": "node apps/web/scripts/reader-shell-smoke.mjs",
     "test:web:cards": "node apps/web/scripts/cards-smoke.mjs",
+    "test:web:today": "node apps/web/scripts/today-review-smoke.mjs",
+    "test:web:excerpts": "node apps/web/scripts/excerpts-smoke.mjs",
+    "test:web:insights": "node apps/web/scripts/insights-smoke.mjs",
+    "test:web:search": "node apps/web/scripts/search-smoke.mjs",
     "test:web:quizzes": "node apps/web/scripts/quizzes-smoke.mjs",
     "test:web:assistant": "node apps/web/scripts/assistant-smoke.mjs",
     "test:web:smoke": "node apps/web/scripts/smoke.mjs",

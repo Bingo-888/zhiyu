@@ -1779,6 +1779,11 @@
   box-shadow: var(--shadow-raised);
 }
 
+/* 作者样式给菜单设了 display:grid，关闭的 details 仍需明确不生成布局盒/可访问控件。 */
+.cards-overflow:not([open]) > .cards-overflow-menu {
+  display: none;
+}
+
 .cards-overflow-menu .ui-button {
   justify-content: flex-start;
   text-align: start;
@@ -4336,5 +4341,232 @@
 
   .workspace .assistant-toolbar-actions .ui-button {
     flex: 1 1 auto;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 今日复习：跨项目节奏层                                              */
+/* ------------------------------------------------------------------ */
+
+.today-cue {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+  padding: var(--space-lg);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.today-cue-active {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-line));
+  background: color-mix(in srgb, var(--color-surface) 88%, var(--color-accent-soft));
+}
+
+.today-cue-clear {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.today-cue-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-inset);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.today-cue-clear .today-cue-icon {
+  background: var(--color-inset);
+  color: var(--color-ink-secondary);
+}
+
+.today-cue-copy {
+  display: grid;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.today-cue-eyebrow {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-label);
+}
+
+.today-cue-clear .today-cue-eyebrow {
+  color: var(--color-ink-secondary);
+}
+
+.today-cue-copy h2 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-section);
+  font-weight: var(--font-weight-section);
+  overflow-wrap: anywhere;
+}
+
+.today-cue-detail {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.today-cue-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: var(--space-xxs) 0 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.today-cue-projects li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.today-cue-projects .ui-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.today-cue-action {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.today-review-page {
+  width: 100%;
+  min-width: 0;
+}
+
+.today-review-page .workspace-review-focus {
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
+  padding-block: var(--space-md) var(--space-xl);
+}
+
+.today-review-standalone-back {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.today-review-focus .review-card-meta {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.today-card-origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.today-review-origins {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: var(--space-xs);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today-review-hint {
+  margin: 0;
+  color: var(--color-ink-tertiary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  overflow-wrap: anywhere;
+}
+
+.today-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.today-review-origins li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inset);
+  background: var(--color-inset);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.today-review-origins span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.today-review-origins strong {
+  color: var(--color-accent);
+}
+
+@media (max-width: 760px) {
+  .today-cue {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .today-cue-clear {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .today-cue-action {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 479px) {
+  .today-cue,
+  .today-cue-clear {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-md);
+  }
+
+  .today-cue-icon {
+    width: 48px;
+    height: 48px;
+  }
+
+  .today-cue-action .ui-button {
+    width: 100%;
+  }
+
+  .today-review-page .workspace-review-focus {
+    padding-block: var(--space-xs) var(--space-lg);
+  }
+
+  .today-save-actions {
+    justify-content: flex-start;
   }
 }

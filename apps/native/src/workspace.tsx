@@ -28,6 +28,7 @@ import {
   validateProjectTitle,
   type PermissionMode,
   type ProjectDeletionSummary,
+  type ProjectExcerpt,
   type ProjectHomeTask,
   type ProjectOutlineAction,
   type ProjectRepository,
@@ -35,7 +36,13 @@ import {
   type Workspace,
   type Project,
 } from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
 import { NativeCardsSection } from './cards-section';
+import { NativeExcerptsSection } from './excerpts-section';
+import {
+  excerptSourceFocusKey,
+  type ExcerptFocusRequest,
+} from './excerpts-native';
 import { FeedbackPressable } from './feedback';
 import { NativeProjectHome } from './project-home';
 import { NativeProjectMore } from './project-more';
@@ -48,6 +55,7 @@ import { VideoPlayer } from './video';
 import type { NativeReaderAppearance } from './reader-bridge';
 import { generate } from './materials';
 import { animationFallbackDelayMs } from './motion-fallback';
+import { searchLandingAnnouncement } from './search-copy';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -59,6 +67,8 @@ import {
   backWorkspaceStack,
   parentWorkspaceRoute,
   pushWorkspaceStack,
+  workspaceLandingStack,
+  type NativeWorkspaceLanding,
   type NativeWorkspaceDestination,
   type NativeWorkspaceRoute,
   type NativeWorkspaceStack,
@@ -90,6 +100,8 @@ export function Center({
   readWorkspaceScroll,
   restoreWorkspaceScroll,
   refreshToken,
+  initialLanding,
+  onInitialLandingConsumed,
 }: {
   repo: ProjectRepository;
   project: Project;
@@ -110,8 +122,20 @@ export function Center({
   readWorkspaceScroll: () => number;
   restoreWorkspaceScroll: (offset: number) => void;
   refreshToken: number;
+  initialLanding?: NativeWorkspaceLanding | null;
+  onInitialLandingConsumed?: () => void;
 }) {
-  const [routeStack, setRouteStack] = useState<NativeWorkspaceStack>([{ destination: 'home' }]);
+  const initialLandingRef = useRef<NativeWorkspaceLanding | null>(
+    initialLanding && initialLanding.projectId === project.id ? initialLanding : null,
+  );
+  const [initialRouteStack] = useState<NativeWorkspaceStack>(() =>
+    initialLandingRef.current
+      ? workspaceLandingStack(initialLandingRef.current.destination)
+      : [{ destination: 'home' }],
+  );
+  const initialLandingApplied = useRef(Boolean(initialLandingRef.current));
+  const landingConsumedRef = useRef(false);
+  const [routeStack, setRouteStack] = useState<NativeWorkspaceStack>(initialRouteStack);
   const routeStackRef = useRef<NativeWorkspaceStack>(routeStack);
   const routeScroll = useRef<Record<string, number>>({});
   const routeFocusKeys = useRef<Record<string, string>>({});
@@ -126,6 +150,14 @@ export function Center({
   const tabPosition = useRef(new Animated.Value(0)).current;
   const [tabWidth, setTabWidth] = useState(0);
   const [readingOpen, setReadingOpen] = useState(false);
+  const [readerCloseTick, setReaderCloseTick] = useState(0);
+  const [excerptFocusRequest, setExcerptFocusRequest] = useState<ExcerptFocusRequest | null>(null);
+  const excerptReturnFocusRef = useRef<string | null>(null);
+  const excerptFocusSeq = useRef(0);
+  const excerptsHeadingRef = useRef<View>(null);
+  const registerExcerptsHeading = useCallback((node: View | null) => {
+    excerptsHeadingRef.current = node;
+  }, []);
   const [name, rename] = useState(project.title);
   const [data, set] = useState<Workspace>();
   const [error, fail] = useState('');
@@ -148,6 +180,21 @@ export function Center({
   const settingsNameRef = useRef<TextInput>(null);
   const deleteNavigationRef = useRef(false);
   const projectHeadingRef = useRef<Text>(null);
+  useEffect(() => {
+    if (!initialLandingApplied.current || landingConsumedRef.current) return;
+    landingConsumedRef.current = true;
+    const destination = initialLandingRef.current?.destination ?? 'home';
+    setLiveMessage(searchLandingAnnouncement(destination));
+    onInitialLandingConsumed?.();
+  }, []);
+  useEffect(() => {
+    if (!initialLandingApplied.current) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const handle = findNodeHandle(projectHeadingRef.current);
+      if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const settingsBusyMessage = settingsBusy ? '正在保存，请稍候…' : '';
   const readerOpen = useRef(0);
   const id = project.id;
@@ -198,6 +245,7 @@ export function Center({
       quizzes: '测验',
       review: '复习',
       quiz: '测验作答',
+      excerpts: '摘录本',
     }[destination];
   }
 
@@ -217,10 +265,23 @@ export function Center({
     focusWorkspaceHeading();
   }
 
+  function handleExcerptFocusResult(found: boolean) {
+    setExcerptFocusRequest(null);
+    if (found) {
+      setLiveMessage('已回到摘录本，可继续查看摘录');
+      return;
+    }
+    setLiveMessage('原来的摘录已不存在，已落到摘录本标题');
+    requestAnimationFrame(() => {
+      if (!focusNativeView(excerptsHeadingRef.current)) focusWorkspaceHeading();
+    });
+  }
+
   function navigateTo(
     destination: NativeWorkspaceDestination,
     targetId?: string,
   ) {
+    setExcerptFocusRequest(null);
     if (destination === 'review' && assistantOpen) onToggleAssistant();
     const nextRoute: NativeWorkspaceRoute = {
       destination,
@@ -245,12 +306,13 @@ export function Center({
   function currentRouteDepth(current: NativeWorkspaceRoute) {
     return current.destination === 'quiz' || (current.destination === 'review' && current.targetId)
       ? 3
-      : ['sources', 'cards', 'quizzes', 'review'].includes(current.destination)
+      : ['sources', 'cards', 'quizzes', 'review', 'excerpts'].includes(current.destination)
         ? 2
         : 1;
   }
 
   function navigateBack() {
+    setExcerptFocusRequest(null);
     routeScroll.current[routeKey] = readWorkspaceScroll();
     const previous = backWorkspaceStack(routeStackRef.current);
     if (!previous) {
@@ -273,6 +335,7 @@ export function Center({
   }
 
   function navigateHierarchy() {
+    setExcerptFocusRequest(null);
     const current = routeStackRef.current.at(-1) as NativeWorkspaceRoute;
     const parent = parentWorkspaceRoute(current);
     if (!parent) {
@@ -602,18 +665,35 @@ export function Center({
     );
   }
   const syncWorkspace = useCallback(() => { void run(); }, [run]);
-  function setReading(source: Workspace['sources'][number]) {
+  function setReading(source: Workspace['sources'][number], focusAnnotationId?: string) {
     setReadingOpen(true);
+    setExcerptFocusRequest(null);
+    // 仅由摘录本「回到原文」打开时记录行内触发键；普通打开阅读器清空，避免误恢复。
+    excerptReturnFocusRef.current = focusAnnotationId
+      ? excerptSourceFocusKey(focusAnnotationId)
+      : null;
     const readerKey = `${source.id}:${++readerOpen.current}`;
     const videos = data?.sources.filter((s) => s.kind === 'video') ?? [];
     const playlist = videos.map((s) => ({ id: s.id, title: s.title }));
     const openById = (targetId: string) => {
       const target = data?.sources.find((s) => s.id === targetId);
-      if (target) setReading(target);
+      if (target) {
+        // 在阅读器内跳转资料仍属于这次「回到原文」，保留待恢复的触发键。
+        const pendingReturn = excerptReturnFocusRef.current;
+        setReading(target);
+        excerptReturnFocusRef.current = pendingReturn;
+      }
     };
     const close = () => {
       setReadingOpen(false);
       showReader();
+      const returnKey = excerptReturnFocusRef.current;
+      excerptReturnFocusRef.current = null;
+      if (returnKey) {
+        setExcerptFocusRequest({ key: returnKey, seq: ++excerptFocusSeq.current });
+      }
+      // 无论从何处打开，关闭 Reader 后都通知摘录页重读；摘录页未挂载时无副作用。
+      setReaderCloseTick((tick) => tick + 1);
       void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
     };
     if (source.kind === 'video' && Platform.OS === 'android') {
@@ -629,6 +709,7 @@ export function Center({
       appearance={appearance}
       preferencesStore={readerPreferences}
       playlist={playlist}
+      focusAnnotationId={focusAnnotationId}
       windowWidth={windowWidth}
       windowHeight={windowHeight}
       onOpenSource={openById}
@@ -636,6 +717,17 @@ export function Center({
       onPreferencesSynced={onPreferencesSynced}
       onAssistantExcerpt={(draft) => onAssistantExcerpt(id, draft)}
       close={close} />);
+  }
+  function openExcerptSource(item: ProjectExcerpt) {
+    const source = data?.sources.find((entry) => entry.id === item.sourceId);
+    if (!source) {
+      // 资料记录本身已不在项目里；资料存在但本地文件缺失仍交给 Reader 的既有错误态。
+      setLiveMessage('这份摘录的来源资料已不存在，请刷新后再试');
+      onNotify('来源资料已不存在');
+      void run();
+      return;
+    }
+    setReading(source, item.id);
   }
   if (data && route.destination === 'review') {
     return (
@@ -932,6 +1024,7 @@ export function Center({
               onSources={() => navigateTo('sources')}
               onCards={() => navigateTo('cards')}
               onQuizzes={() => navigateTo('quizzes')}
+              onExcerpts={() => navigateTo('excerpts')}
               onQuickCreate={(kind) => openOutlineIntent(kind)}
               onNavigateTrigger={rememberNavigationTrigger}
               restoreFocusKey={restoreFocusKey}
@@ -975,6 +1068,34 @@ export function Center({
               }}
               onGoCreateDeck={() => openOutlineIntent('deck')}
               onStart={(quizId) => navigateTo('quiz', quizId)}
+              onNavigateTrigger={rememberNavigationTrigger}
+              restoreFocusKey={restoreFocusKey}
+              onFocusUnavailable={navigationTargetMissing}
+            />
+          )}
+          {route.destination === 'excerpts' && (
+            <NativeExcerptsSection
+              projectId={id}
+              data={data}
+              repo={repo}
+              colors={colors}
+              appearanceStyle={appearanceStyle}
+              motion={motion}
+              theme={theme}
+              windowWidth={windowWidth}
+              windowHeight={windowHeight}
+              refreshTick={readerCloseTick}
+              focusRequest={excerptFocusRequest}
+              onHeadingNode={registerExcerptsHeading}
+              onFocusRequestResult={handleExcerptFocusResult}
+              onReturnToSource={openExcerptSource}
+              onViewCards={() => navigateTo('cards')}
+              onCreateDeck={() => openOutlineIntent('deck')}
+              onGoSources={() => navigateTo('sources')}
+              onWorkspaceRefresh={async () => {
+                await run();
+              }}
+              onNotify={onNotify}
               onNavigateTrigger={rememberNavigationTrigger}
               restoreFocusKey={restoreFocusKey}
               onFocusUnavailable={navigationTargetMissing}

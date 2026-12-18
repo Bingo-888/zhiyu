@@ -72,11 +72,13 @@ function MountedReader({
   onStarted,
   onOpenSource,
   onAssistantExcerpt,
+  openAnnotationId,
 }: {
   payload: ReaderPayload;
   source: Source;
   project: string;
   playlist?: VideoPlaylistItem[];
+  openAnnotationId?: string;
   onClose: () => void;
   onFailure: (message: string) => void;
   onStarted: () => void;
@@ -126,6 +128,7 @@ function MountedReader({
     const resolved = resolveReaderStateForSource(payload.preferences, source.id);
     controller = payload.reader.mount(root, payload.file, source, {
       annotations: payload.annotations,
+      initialAnnotationId: openAnnotationId,
       preferences: resolved.preferences,
       customized: resolved.customized,
       pdfSettings: resolved.pdfSettings,
@@ -179,7 +182,7 @@ function MountedReader({
       stopPreferences();
       dispose();
     };
-  }, [payload, source, project, playlist, onClose, onFailure, onStarted, onOpenSource, onAssistantExcerpt]);
+  }, [payload, source, project, playlist, onClose, onFailure, onStarted, onOpenSource, onAssistantExcerpt, openAnnotationId]);
 
   return <div ref={mountRef} className="reader-host-mount" />;
 }
@@ -194,11 +197,13 @@ export function SourceReaderHost({
   onOpenSource,
   onAssistantExcerpt,
   onAnnounce,
+  openAnnotationId,
 }: {
   source: Source;
   project: string;
   attempt: number;
   playlist?: VideoPlaylistItem[];
+  openAnnotationId?: string;
   onClose: () => void;
   onRetry: () => void;
   onOpenSource?: (id: string) => void;
@@ -210,6 +215,7 @@ export function SourceReaderHost({
   const [step, setStep] = useState<(typeof STEPS)[number]>('准备阅读器');
   const [error, setError] = useState('');
   const [payload, setPayload] = useState<ReaderPayload>();
+  const missingAnnotationRef = useRef(false);
   const title = source.title.trim() || source.filename.trim() || '未命名资料';
   const { phase: presencePhase } = usePresence('modal', status !== 'ready');
 
@@ -219,7 +225,11 @@ export function SourceReaderHost({
     onAnnounce(`无法打开《${title}》：${message}`);
   }, [title, onAnnounce]);
   const started = useCallback(() => {
-    onAnnounce(`已打开《${title}》`);
+    onAnnounce(
+      missingAnnotationRef.current
+        ? '未找到这条摘录，已打开资料并回到上次阅读位置'
+        : `已打开《${title}》`,
+    );
   }, [title, onAnnounce]);
 
   useEffect(() => {
@@ -229,6 +239,7 @@ export function SourceReaderHost({
     setStep('准备阅读器');
     setError('');
     setPayload(undefined);
+    missingAnnotationRef.current = false;
     onAnnounce(`正在打开《${title}》`);
     const updateStep = (next: (typeof STEPS)[number]) => {
       currentStep = next;
@@ -248,6 +259,10 @@ export function SourceReaderHost({
         repo.getReaderPreferences(),
       ]);
       if (!active) return;
+      if (openAnnotationId && !annotations.some((item) => item.id === openAnnotationId)) {
+        missingAnnotationRef.current = true;
+        onAnnounce('未找到这条摘录，仍将打开资料并回到上次阅读位置');
+      }
       updateStep('打开资料');
       setPayload({ reader, file, repo, annotations, preferences });
       setStatus('ready');
@@ -259,7 +274,7 @@ export function SourceReaderHost({
     return () => {
       active = false;
     };
-  }, [source.id, project, attempt, title, onAnnounce, showFailure]);
+  }, [source.id, project, attempt, title, onAnnounce, showFailure, openAnnotationId]);
 
   useEffect(() => {
     const node = dialogRef.current;
@@ -355,6 +370,7 @@ export function SourceReaderHost({
           source={source}
           project={project}
           playlist={playlist}
+          openAnnotationId={openAnnotationId}
           onClose={onClose}
           onFailure={showFailure}
           onStarted={started}

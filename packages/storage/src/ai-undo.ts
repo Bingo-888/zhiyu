@@ -1,11 +1,13 @@
 import { StorageError } from './project.js';
 import type { SqlQueryExecutor, SqlValue } from './types.js';
 
+const CARD_COLUMNS = ['deck_id', 'front', 'back', 'basis', 'suspended', 'due_at', 'reps', 'lapses', 'state_json', 'logs_json', 'created_at', 'updated_at', 'anki_key', 'tags_json', 'source_annotation_id'] as const;
+
 const TABLES = {
   chapters: ['parent_id', 'title', 'sort_order', 'created_at', 'updated_at'],
   task_points: ['chapter_id', 'title', 'task_type', 'source_id', 'material_json', 'completed', 'completed_at', 'sort_order', 'created_at', 'updated_at'],
   decks: ['task_point_id', 'title', 'created_at', 'updated_at'],
-  cards: ['deck_id', 'front', 'back', 'basis', 'suspended', 'due_at', 'reps', 'lapses', 'state_json', 'logs_json', 'created_at', 'updated_at', 'anki_key', 'tags_json'],
+  cards: CARD_COLUMNS,
   quizzes: ['task_point_id', 'title', 'attempt_count', 'created_at', 'updated_at'],
   quiz_questions: ['quiz_id', 'sort_order', 'question_type', 'prompt', 'options_json', 'answer_json', 'explanation', 'created_at', 'updated_at'],
   quiz_submissions: ['quiz_id', 'submitted_at', 'score', 'total_questions', 'answers_json'],
@@ -73,6 +75,30 @@ export async function applyAiUndo(tx: SqlQueryExecutor, projectId: string, steps
         if (value === null || typeof value === 'string' || typeof value === 'number') return value;
         return undoConflict();
       });
+      if (table === 'cards' && before.source_annotation_id !== null) {
+        const annotationId = String(before.source_annotation_id || '').trim();
+        const linkIndex = CARD_COLUMNS.indexOf('source_annotation_id');
+        if (annotationId && linkIndex >= 0) {
+          // 撤销期间标注可能已被用户删除：卡片仍恢复，但绝不复活指向不存在摘录的关联。
+          const annotation = await tx.get(
+            `SELECT a.id FROM annotations a
+               JOIN sources s ON s.id = a.source_id AND s.project_id = a.project_id
+              WHERE a.project_id = ? AND a.id = ?`,
+            [projectId, annotationId],
+          );
+          if (!annotation) {
+            values[linkIndex] = null;
+          } else {
+            // 标注仍在但用户已重新转卡：唯一索引会冲突，按撤销冲突整体回滚而不是
+            // 静默覆盖新卡或泄露底层约束错误。
+            const holder = await tx.get<{ id: string }>(
+              'SELECT id FROM cards WHERE project_id = ? AND source_annotation_id = ? AND id <> ? LIMIT 1',
+              [projectId, annotationId, id],
+            );
+            if (holder) undoConflict();
+          }
+        }
+      }
       if (after) {
         await tx.run(`UPDATE ${table} SET ${columns.map((column) => `${column}=?`).join(', ')} WHERE project_id=? AND id=?`, [...values, projectId, id]);
       } else {
