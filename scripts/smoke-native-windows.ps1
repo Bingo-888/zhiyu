@@ -798,6 +798,8 @@ try {
     Capture-SettingsCategorySurface $app 'md3' 'light' '-font150'
     Select-Appearance $app @('紧凑', '浅色', '标准动效')
     Capture-SettingsCategorySurface $app 'winui' 'light' '-font150'
+    # 宽布局取证临时切换了外观，恢复后续既有断言使用的初始组合。
+    Select-Appearance $app @('圆润', '深色', '减弱动效')
     Set-SystemTextScale $previousTextScale
     $app = Restart-SmokeApp $app '新建项目'
     Set-CompactAppWindow $app

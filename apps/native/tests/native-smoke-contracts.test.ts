@@ -148,6 +148,15 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
   assert.match(windows, /Capture-SettingsCategorySurface \$app \$combo\.StyleKey \$combo\.ThemeKey/);
   assert.match(windows, /Capture-SettingsCategorySurface \$app 'md3' 'light' '-font150'/);
   assert.match(windows, /Capture-SettingsCategorySurface \$app 'winui' 'light' '-font150'/);
+  const wideCapture = windows.slice(
+    windows.indexOf("Write-Host '[smoke] capturing wide settings categories'"),
+    windows.indexOf("Write-Host '[smoke] opening project'"),
+  );
+  assert.match(
+    wideCapture,
+    /Capture-SettingsCategorySurface \$app 'winui' 'light' '-font150'[\s\S]*?Select-Appearance \$app @\('圆润', '深色', '减弱动效'\)[\s\S]*?Set-SystemTextScale \$previousTextScale/,
+    '宽布局取证后必须恢复既有后续断言所依赖的初始外观',
+  );
   const fontScale = windows.slice(
     windows.indexOf('系统字号放大'),
     windows.indexOf('Set-SystemTextScale $previousTextScale'),
