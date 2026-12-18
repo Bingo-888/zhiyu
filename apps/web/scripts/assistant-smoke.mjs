@@ -558,7 +558,12 @@ async function main() {
     });
     await composer.fill('等待延迟回复');
     await button('发送').click();
-    await panel.getByText('等待延迟回复', { exact: true }).waitFor();
+    // 发送中的草稿文本与对话消息同名；只在消息日志内确认用户消息已入列，
+    // 避免 Playwright strict 模式把禁用输入框的文本值也算成第二个节点。
+    await panel
+      .getByRole('log', { name: '对话消息' })
+      .getByText('等待延迟回复', { exact: true })
+      .waitFor();
     // 先等待用户自己这条消息的程序性回底完成，再模拟真实用户向上阅读。
     await page.waitForFunction(
       () => {

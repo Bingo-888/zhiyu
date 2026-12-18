@@ -475,7 +475,7 @@ try {
   await page.locator('[data-search-action="all-projects"]').click();
   await page.waitForFunction(() => document.querySelector('[data-search-summary]')?.textContent?.includes('14 条'));
   assert.equal(await scopeSelect().inputValue(), '');
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'search-query', '改为全部项目后回输入');
+  await page.waitForFunction(() => document.activeElement?.id === 'search-query', null, { timeout: 2500 });
   await page.waitForFunction(() => new URL(location.href).searchParams.get('project') === null);
 
   // Scope to real project, wait URL, then hard-refresh: query/scope/results restored with fresh corpus read.
