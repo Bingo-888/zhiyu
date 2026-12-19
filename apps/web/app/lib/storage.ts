@@ -2,12 +2,17 @@
 
 import {
   adaptTursoDatabase,
+  createBackupService,
   createProjectRepository,
+  StorageError,
+  type BackupService,
   type FileEntry,
   type FileStoreAdapter,
   type ProjectRepository,
   type SqlDatabase,
 } from '@zhiyu/storage';
+import rootPackage from '../../../../package.json';
+import { cleanupStaleOpfsBackupExports, createWebBackupFileSystem } from './backup-files';
 
 const DB_FILENAME = 'zhiyu.db';
 const FILES_DIR = 'zhiyu-files';
@@ -73,7 +78,7 @@ async function collectDirFiles(
   }
 }
 
-function createOpfsFileStore(): FileStoreAdapter {
+export function createOpfsFileStore(): FileStoreAdapter {
   async function getFilesRoot(): Promise<FileSystemDirectoryHandle | null> {
     if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return null;
     const opfsRoot = await navigator.storage.getDirectory();
@@ -143,7 +148,16 @@ function createOpfsFileStore(): FileStoreAdapter {
   };
 }
 
-let cachedContext: Promise<{ db: SqlDatabase; repo: ProjectRepository }> | null = null;
+type WebStorageContext = {
+  db: SqlDatabase;
+  repo: ProjectRepository;
+  backup: BackupService;
+};
+
+export const BACKUP_RECOVERY_BLOCKED_MESSAGE =
+  '恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。';
+
+let cachedContext: Promise<WebStorageContext> | null = null;
 
 /**
  * Test seam for automated failure/delay scenarios. The production build has
@@ -168,8 +182,8 @@ function readHooks(): RepositoryHooks | undefined {
   return window.__zhiyuRepositoryHooks;
 }
 
-function withHooks(repo: ProjectRepository, hooks: RepositoryHooks): ProjectRepository {
-  return new Proxy(repo, {
+function withOperationHooks<T extends object>(target: T, hooks: RepositoryHooks): T {
+  return new Proxy(target, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
       if (typeof value !== 'function') return value;
@@ -182,12 +196,16 @@ function withHooks(repo: ProjectRepository, hooks: RepositoryHooks): ProjectRepo
         return result;
       };
     },
-  }) as ProjectRepository;
+  }) as T;
 }
 
-export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectRepository }> {
+function withHooks(repo: ProjectRepository, hooks: RepositoryHooks): ProjectRepository {
+  return withOperationHooks(repo, hooks);
+}
+
+async function getWebContext(): Promise<WebStorageContext> {
   if (typeof window === 'undefined') {
-    return Promise.reject(new Error('仅可在浏览器环境访问本地数据库'));
+    throw new Error('仅可在浏览器环境访问本地数据库');
   }
   if (!cachedContext) {
     cachedContext = (async () => {
@@ -198,9 +216,19 @@ export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectReposit
       const rawDb = await connect(DB_FILENAME);
       const db = adaptTursoDatabase(rawDb);
       const fileStore = createOpfsFileStore();
+      const backupFiles = createWebBackupFileSystem(fileStore);
+      const backup = createBackupService(db, backupFiles, { appVersion: rootPackage.version });
       const repo = createProjectRepository(db, { fileStore });
       await repo.migrate();
-      return { db, repo };
+      try {
+        const hooks = readHooks();
+        const recovery = hooks ? withOperationHooks(backup, hooks) : backup;
+        await recovery.recoverPendingRestore();
+      } catch {
+        throw new StorageError('BACKUP_RECOVERY_BLOCKED', BACKUP_RECOVERY_BLOCKED_MESSAGE);
+      }
+      await cleanupStaleOpfsBackupExports();
+      return { db, repo, backup };
     })().catch((error) => {
       cachedContext = null;
       throw error;
@@ -209,8 +237,19 @@ export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectReposit
   return cachedContext;
 }
 
+export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectRepository }> {
+  return getWebContext();
+}
+
 export async function getWebRepository(): Promise<ProjectRepository> {
   const { repo } = await getWebStorage();
   const hooks = readHooks();
   return hooks ? withHooks(repo, hooks) : repo;
+}
+
+/** Hook-aware backup service for the settings UI and deterministic failure injection tests. */
+export async function getWebBackupService(): Promise<BackupService> {
+  const { backup } = await getWebContext();
+  const hooks = readHooks();
+  return hooks ? withOperationHooks(backup, hooks) : backup;
 }
