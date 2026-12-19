@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.7.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.8.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.7.0');
+  assert.equal(version, '0.8.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.7.0 发布版本在 workspace 包与原生发布元数据中保持一致
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 14, `Android versionCode 未随 0.7.0 递增：${versionCode}`);
+  assert.equal(versionCode, 15, `Android versionCode 未随 0.8.0 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -72,4 +72,20 @@ test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
   assert.doesNotMatch(readme, /^## 0\.7\.0 开发中/m, 'README 当前发布入口不应仍标为开发中');
   assert.match(changelog, /^## 0\.7\.0$/m);
   assert.match(text('docs/agents/release-0.6.1.md'), /0\.6\.1 发布前验收结论/);
+});
+
+test('0.8.0 文档、备份专项冒烟与 CI 入口保持一致', () => {
+  const readme = text('README.md');
+  assert.match(readme, /^## 0\.8\.0：本地整库备份与向前恢复/m);
+  assert.match(readme, /ADR 0018/);
+  const changelog = text('docs/CHANGELOG.md');
+  assert.match(changelog, /^## 0\.8\.0/m);
+  const notes = text('docs/agents/release-0.8.0.md');
+  assert.match(notes, /0\.8\.0/);
+  assert.match(notes, /backup-smoke/);
+  assert.match(notes, /原生.*后续切片/);
+  assert.match(text('apps/web/scripts/acceptance.mjs'), /backup-smoke/);
+  assert.match(text('package.json'), /test:web:backup/);
+  assert.match(text('.github/workflows/build.yml'), /pnpm acceptance:web/);
+  assert.match(text('.github/workflows/release.yml'), /pnpm acceptance:web/);
 });

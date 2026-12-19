@@ -1,6 +1,6 @@
 {
   "name": "zhiyu",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "知屿 · 本地学习平台",
   "author": "知屿贡献者",
   "private": true,
@@ -35,6 +35,7 @@
     "test:web:assistant": "node apps/web/scripts/assistant-smoke.mjs",
     "test:web:smoke": "node apps/web/scripts/smoke.mjs",
     "test:web:ai": "node apps/web/scripts/ai-smoke.mjs",
+    "test:web:backup": "node apps/web/scripts/backup-smoke.mjs",
     "acceptance:web": "node apps/web/scripts/acceptance.mjs",
     "test:web:acceptance": "node apps/web/scripts/acceptance.mjs",
     "build": "vite build",
