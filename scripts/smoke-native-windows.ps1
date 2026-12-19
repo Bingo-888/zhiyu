@@ -448,32 +448,38 @@ function Set-CompactAppWindow($Process) {
 }
 
 function Assert-ClickablesInBounds($Process, [string]$Label) {
-    $window = Get-MainWindow $Process
-    $windowRect = $window.Current.BoundingRectangle
-    if (-not (Test-UiRectFinite $windowRect)) {
-        throw "无法检查可点击控件：窗口边界无效 $(Format-UiRect $windowRect)"
-    }
-    $controls = $window.FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        [System.Windows.Automation.Condition]::TrueCondition)
-    $outside = [System.Collections.Generic.List[string]]::new()
-    foreach ($control in $controls) {
-        $type = $control.Current.ControlType
-        if ($type -ne [System.Windows.Automation.ControlType]::Button -and
-            $type -ne [System.Windows.Automation.ControlType]::TabItem) {
-            continue
+    # 系统字号/窗口宽度切换后，UIA 的边框缓存可能短暂保留旧布局坐标。
+    # 在有界时间内重读真实控件矩形，直到布局稳定；超限仍逐控件失败，不放宽边界。
+    $deadline = [DateTime]::UtcNow.AddSeconds(6)
+    do {
+        Start-Sleep -Milliseconds 250
+        $window = Get-MainWindow $Process
+        $windowRect = $window.Current.BoundingRectangle
+        if (-not (Test-UiRectFinite $windowRect)) {
+            throw "无法检查可点击控件：窗口边界无效 $(Format-UiRect $windowRect)"
         }
-        if ($control.Current.IsOffscreen) { continue }
-        $rect = $control.Current.BoundingRectangle
-        if (-not (Test-UiRectFinite $rect)) { continue }
-        if ($rect.Width -le 0 -or $rect.Height -le 0) { continue }
-        if ($rect.Left -lt ($windowRect.Left - 2) -or
-            $rect.Right -gt ($windowRect.Right + 2) -or
-            $rect.Top -lt ($windowRect.Top - 2) -or
-            $rect.Bottom -gt ($windowRect.Bottom + 2)) {
-            $outside.Add("$($control.Current.Name)=$(Format-UiRect $rect)")
+        $controls = $window.FindAll(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        $outside = [System.Collections.Generic.List[string]]::new()
+        foreach ($control in $controls) {
+            $type = $control.Current.ControlType
+            if ($type -ne [System.Windows.Automation.ControlType]::Button -and
+                $type -ne [System.Windows.Automation.ControlType]::TabItem) {
+                continue
+            }
+            if ($control.Current.IsOffscreen) { continue }
+            $rect = $control.Current.BoundingRectangle
+            if (-not (Test-UiRectFinite $rect)) { continue }
+            if ($rect.Width -le 0 -or $rect.Height -le 0) { continue }
+            if ($rect.Left -lt ($windowRect.Left - 2) -or
+                $rect.Right -gt ($windowRect.Right + 2) -or
+                $rect.Top -lt ($windowRect.Top - 2) -or
+                $rect.Bottom -gt ($windowRect.Bottom + 2)) {
+                $outside.Add("$($control.Current.Name)=$(Format-UiRect $rect)")
+            }
         }
-    }
+    } while ($outside.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
     Assert-Check $Label ($outside.Count -eq 0) (
         "超出窗口 $(ConvertTo-SmokeMetric ([double]$windowRect.Width))x$(ConvertTo-SmokeMetric ([double]$windowRect.Height)) 的控件：$($outside -join '; ')"
     )
