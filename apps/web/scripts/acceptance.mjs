@@ -45,6 +45,7 @@ const SMOKES = [
   ['ai-smoke', 'apps/web/scripts/ai-smoke.mjs'],
   ['backup-smoke', 'apps/web/scripts/backup-smoke.mjs'],
   ['provenance-smoke', 'apps/web/scripts/provenance-smoke.mjs'],
+  ['review-undo-smoke', 'apps/web/scripts/review-undo-smoke.mjs'],
 ];
 
 const skipSmokes =
