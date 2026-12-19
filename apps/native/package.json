@@ -1,6 +1,6 @@
 {
   "name": "@zhiyu/native",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "scripts": {
     "start": "node ../../scripts/build-reader.mjs && pnpm --dir ../.. typecheck && react-native start",
