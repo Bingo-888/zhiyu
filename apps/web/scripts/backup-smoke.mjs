@@ -53,6 +53,7 @@ function installHooks() {
   window.__zhiyuRepositoryHooks = hooks;
   window.__zhiyuBackupTestHooks = {
     exportCleanupDelayMs: 1500,
+    exportStaleAgeMs: 500,
     beforeInstall() {
       let fail = false;
       try {
@@ -274,6 +275,110 @@ async function waitForNoExports(page) {
     await page.waitForTimeout(100);
   }
   assert.fail(`export temp files were not cleaned: ${JSON.stringify(await workState(page))}`);
+}
+
+async function assertRestoredNoticeInViewport(page, label) {
+  const notice = page.locator('[data-backup-restored-notice]');
+  await notice.waitFor({ state: 'visible', timeout: 25000 });
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-backup-restored-notice]');
+    if (!node) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.top >= 0
+      && rect.bottom <= window.innerHeight
+      && rect.left >= 0
+      && rect.right <= window.innerWidth
+      && document.activeElement === node;
+  }, null, { timeout: 10000 });
+  const measured = await notice.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const x = (rect.left + rect.right) / 2;
+    const y = (rect.top + rect.bottom) / 2;
+    const hit = document.elementFromPoint(x, y);
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      scrollY: window.scrollY,
+      active: document.activeElement === node,
+      hitInside: hit === node || Boolean(hit && node.contains(hit)),
+      role: node.getAttribute('role'),
+      text: node.textContent?.trim(),
+    };
+  });
+  assert.equal(measured.role, 'status', `${label}: restored notice role`);
+  assert.equal(measured.active, true, `${label}: restored notice receives focus`);
+  assert.equal(measured.hitInside, true, `${label}: restored notice is topmost at its center`);
+  assert.ok(measured.top >= 0 && measured.bottom <= measured.viewportHeight, `${label}: restored notice vertical viewport rect ${JSON.stringify(measured)}`);
+  assert.ok(measured.left >= 0 && measured.right <= measured.viewportWidth, `${label}: restored notice horizontal viewport rect ${JSON.stringify(measured)}`);
+  assert.equal(measured.text, '已从备份恢复，当前页面已重新加载。');
+  return measured;
+}
+
+async function agePendingStagingManifest(page, timestamp) {
+  await page.evaluate(async (oldTime) => {
+    const root = await navigator.storage.getDirectory();
+    const work = await root.getDirectoryHandle('zhiyu-backup-work');
+    for await (const [name, handle] of work) {
+      if (handle.kind !== 'directory' || name === 'exports') continue;
+      let sealedHandle;
+      try {
+        sealedHandle = await handle.getFileHandle('sealed.json');
+      } catch {
+        continue;
+      }
+      const parsed = JSON.parse(await (await sealedHandle.getFile()).text());
+      if (parsed?.format !== 'zhiyu-backup-staging' || !Array.isArray(parsed.entries)) continue;
+      const aged = {
+        format: 'zhiyu-backup-staging',
+        version: 2,
+        createdAt: oldTime,
+        sealedAt: oldTime,
+        entries: parsed.entries,
+      };
+      const writable = await sealedHandle.createWritable();
+      await writable.write(JSON.stringify(aged));
+      await writable.close();
+    }
+  }, timestamp);
+}
+
+async function installSyntheticWorkItems(page, items) {
+  await page.evaluate(async (specs) => {
+    const root = await navigator.storage.getDirectory();
+    const work = await root.getDirectoryHandle('zhiyu-backup-work', { create: true });
+    for (const spec of specs) {
+      let dir = work;
+      for (const segment of spec.path.slice(0, -1)) {
+        dir = await dir.getDirectoryHandle(segment, { create: true });
+      }
+      if (spec.directory) {
+        await dir.getDirectoryHandle(spec.path[spec.path.length - 1], { create: true });
+        continue;
+      }
+      const handle = await dir.getFileHandle(spec.path[spec.path.length - 1], { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(spec.content);
+      await writable.close();
+    }
+  }, items);
+}
+
+async function removeWorkEntries(page, names) {
+  await page.evaluate(async (targets) => {
+    const root = await navigator.storage.getDirectory();
+    const work = await root.getDirectoryHandle('zhiyu-backup-work');
+    for (const name of targets) {
+      try {
+        await work.removeEntry(name, { recursive: true });
+      } catch {
+        // Already swept.
+      }
+    }
+  }, names);
 }
 
 const browser = await chromium.launch({
@@ -584,6 +689,26 @@ try {
     await waitForNoTokens(page);
   }
 
+  // BWA-01: the audit's valid-footer zero-byte-source archive must be rejected at stage time.
+  const zeroSourcePath = join(artifactsDir, 'backup-web-audit', 'zero-source.zybk');
+  const beforeZeroStage = await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.stageBackupArchive || 0);
+  await backupInput().setInputFiles(zeroSourcePath);
+  await page.waitForFunction(
+    (before) => (window.__zhiyuRepositoryHooks.counts.stageBackupArchive || 0) > before
+      && !document.querySelector('[data-backup-card] .ui-button.is-busy'),
+    beforeZeroStage,
+  );
+  const zeroAlert = page.locator('[data-backup-stage-error]');
+  await zeroAlert.waitFor();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-backup-stage-error]')?.textContent?.includes('0 字节'));
+  assert.match(await zeroAlert.innerText(), /0 字节的受管文件.*不支持恢复|当前数据未改动/);
+  assert.equal(await page.locator('[data-backup-preview]').count(), 0, 'zero-byte archive never reaches preview');
+  assert.equal(await page.locator('dialog.ui-dialog[open]').count(), 0);
+  assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0);
+  assert.deepEqual(await liveManagedSnapshot(page), liveBeforeInvalid, 'zero-byte archive cannot alter live files');
+  await waitForNoTokens(page);
+
   // -------------------------------------------------------------------
   // 4. Valid import: staging busy, honest preview, dialog a11y/Tab,
   //    required acknowledgement, Escape cancel discards staging only.
@@ -709,9 +834,8 @@ try {
   assert.equal(await restoreDialog().isVisible(), true, 'Escape is ignored while restore is busy');
   assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.restoreBackup), 1);
 
-  const restoredNotice = page.locator('[data-backup-restored-notice]');
-  await restoredNotice.waitFor({ state: 'visible', timeout: 25000 });
-  assert.equal(await restoredNotice.innerText(), '已从备份恢复，当前页面已重新加载。');
+  const noticeMetrics1280 = await assertRestoredNoticeInViewport(page, '1280');
+  await page.screenshot({ path: join(artifactsDir, 'backup-smoke-restored-1280.png') });
   assert.equal(await page.evaluate(() => sessionStorage.getItem('zhiyu:backup-restore-complete')), null);
   assert.equal(await page.evaluate(() => localStorage.getItem('zhiyu:appearance')), INITIAL_APPEARANCE);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.style), 'winui');
@@ -761,6 +885,20 @@ try {
   await storageHeading().waitFor();
   assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0, 'success notice is one-shot');
 
+  // BWA-05: an export interrupted by SPA navigation settles and discards its sink; no download starts.
+  await page.evaluate(() => {
+    window.__zhiyuRepositoryHooks.delayOnce = { operation: 'exportBackup', ms: 800 };
+  });
+  await exportButton.click();
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+  await heading('备份恢复验收').waitFor();
+  await page.waitForTimeout(1200);
+  await waitForNoExports(page);
+  assert.deepEqual(await workState(page), { tokens: [], exports: [] }, 'navigated-away export leaves no .zybk or .crswap files');
+  assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.exportBackup), 1);
+  assert.equal(downloads.length, 1, 'SPA navigation prevents the abandoned export from downloading');
+
   // -------------------------------------------------------------------
   // 6. Pre-commit failure via repository hook: old live DB remains, dialog
   //    keeps preview, error is generic, direct retry succeeds and reloads.
@@ -793,8 +931,11 @@ try {
   assert.equal(await restoreDialog().locator('[data-backup-preview="dialog"]').count(), 1);
   assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0);
   assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.restoreBackup), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
   await confirmButton.click();
-  await page.locator('[data-backup-restored-notice]').waitFor({ state: 'visible', timeout: 25000 });
+  const noticeMetrics390 = await assertRestoredNoticeInViewport(page, '390');
+  await page.screenshot({ path: join(artifactsDir, 'backup-smoke-restored-390.png') });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expectRootTitles('备份恢复验收', ['失败注入保留', '导出后的改动']);
   assert.deepEqual(await liveManagedSnapshot(page), originalLive);
 
@@ -825,7 +966,40 @@ try {
   assert.equal(blockedWork.tokens.length, 1, 'staging journal retained after install failure');
   assert.equal(blockedWork.tokens[0].sealed, true);
   assert.equal(await blocked.getByRole('button', { name: /重新加载页面/ }).count(), 1);
-  await blocked.getByRole('button', { name: /重新加载页面/ }).click();
+  // Age the pending token beyond the orphan TTL: startup must recover the marker's token before any sweep.
+  await agePendingStagingManifest(page, Date.now() - 25 * 60 * 60 * 1000);
+
+  // BWA-02: SPA navigation off the storage card must not expose the half-restored database.
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+  const projectsBlocked = page.locator('.ui-error-state[role="alert"]');
+  await projectsBlocked.waitFor({ timeout: 15000 });
+  assert.match(await projectsBlocked.innerText(), /恢复尚未完成/);
+  assert.ok(
+    (await projectsBlocked.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'),
+    'SPA projects route is blocked by the module recovery gate',
+  );
+  assert.equal(await projectsBlocked.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await projectsBlocked.getByRole('button', { name: '重试', exact: true }).count(), 0);
+  assert.equal(await heading('备份恢复验收').count(), 0, 'half-restored project must not be rendered after SPA navigation');
+  assert.equal(await button('新建项目').count(), 0, 'blocked projects route exposes no write controls');
+
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/settings');
+  await page.getByRole('navigation', { name: '设置分类' })
+    .getByRole('button', { name: '本地存储', exact: true })
+    .click();
+  await page.waitForURL(/\/settings\/storage$/);
+  const blockedStorage = page.locator('.settings-center .ui-error-state[role="alert"]');
+  await blockedStorage.waitFor({ timeout: 15000 });
+  assert.match(await blockedStorage.innerText(), /恢复尚未完成/);
+  assert.ok((await blockedStorage.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
+  assert.equal(await backupCard().count(), 0, 'SPA return to storage keeps the normal backup controls unmounted');
+  assert.equal(await blockedStorage.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await blockedStorage.getByRole('button', { name: '重试统计', exact: true }).count(), 0);
+  assert.equal((await workState(page)).tokens.length, 1, 'pending token survives SPA navigation while blocked');
+
+  await blockedStorage.getByRole('button', { name: '重新加载页面', exact: true }).click();
   await storageHeading().waitFor({ timeout: 25000 });
   await exportButton.waitFor({ timeout: 25000 });
   assert.equal(await page.locator('[data-backup-recovery-blocked]').count(), 0);
@@ -840,8 +1014,8 @@ try {
   await heading('备份恢复验收').waitFor();
 
   // -------------------------------------------------------------------
-  // 7b. A second failure during startup recovery keeps the app blocked
-  //     with an actionable StorageError and remains retryable in place.
+  // 7b. A second failure during startup recovery blocks this whole document
+  //     until a full reload; SPA navigation cannot retry or bypass the gate.
   // -------------------------------------------------------------------
   await createProject('启动阻塞保留');
   await page.goto(`${origin}/settings/storage`);
@@ -858,19 +1032,97 @@ try {
   const blockedStartup = page.locator('.settings-center .ui-error-state[role="alert"]');
   await blockedStartup.waitFor({ timeout: 25000 });
   const blockedStartupText = await blockedStartup.innerText();
-  assert.match(blockedStartupText, /无法读取本地存储用量/);
+  assert.match(blockedStartupText, /恢复尚未完成/);
   assert.ok(blockedStartupText.includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
   assert.equal(await backupCard().count(), 0, 'blocked startup does not expose normal storage controls');
   const pendingStartupWork = await workState(page);
   assert.equal(pendingStartupWork.tokens.length, 1, 'blocked startup retains its sealed journal');
   assert.equal(pendingStartupWork.tokens[0].sealed, true);
-  await blockedStartup.getByRole('button', { name: '重试统计', exact: true }).click();
+  assert.equal(await blockedStartup.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await blockedStartup.getByRole('button', { name: '重试统计', exact: true }).count(), 0);
+
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+  const startupProjectsBlocked = page.locator('.ui-error-state[role="alert"]');
+  await startupProjectsBlocked.waitFor({ timeout: 15000 });
+  assert.match(await startupProjectsBlocked.innerText(), /恢复尚未完成/);
+  assert.ok((await startupProjectsBlocked.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
+  assert.equal(await startupProjectsBlocked.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await startupProjectsBlocked.getByRole('button', { name: '重试', exact: true }).count(), 0);
+  assert.equal(await heading('备份恢复验收').count(), 0);
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/settings');
+  await page.getByRole('navigation', { name: '设置分类' })
+    .getByRole('button', { name: '本地存储', exact: true })
+    .click();
+  await page.waitForURL(/\/settings\/storage$/);
+  const blockedStartupAgain = page.locator('.settings-center .ui-error-state[role="alert"]');
+  await blockedStartupAgain.waitFor({ timeout: 15000 });
+  assert.match(await blockedStartupAgain.innerText(), /恢复尚未完成/);
+  assert.ok((await blockedStartupAgain.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
+  assert.equal((await workState(page)).tokens.length, 1, 'gate blocks recovery retry without touching the pending token');
+  await blockedStartupAgain.getByRole('button', { name: '重新加载页面', exact: true }).click();
   await storageHeading().waitFor({ timeout: 25000 });
   await exportButton.waitFor({ timeout: 25000 });
   await waitForNoTokens(page);
   assert.deepEqual(await workState(page), { tokens: [], exports: [] });
-  assert.deepEqual(await liveManagedSnapshot(page), originalLive, 'in-place retry finishes forward recovery');
+  assert.deepEqual(await liveManagedSnapshot(page), originalLive, 'full reload finishes forward recovery');
   await expectRootTitles('备份恢复验收', ['启动阻塞保留', '向前恢复测试']);
+
+  // -------------------------------------------------------------------
+  // 7c. Startup sweep: stale orphan staging and stale exports are removed;
+  //     a fresh sealed preview and a recently begun draft are protected.
+  // -------------------------------------------------------------------
+  const expiredOrphanToken = 'expired_orphan_token_1234567890';
+  const freshPreviewToken = 'fresh_preview_token_1234567890';
+  const freshBegunToken = 'fresh_begun_token_1234567890';
+  const oldTimestamp = Date.now() - 25 * 60 * 60 * 1000;
+  await installSyntheticWorkItems(page, [
+    {
+      path: [expiredOrphanToken, 'sealed.json'],
+      content: JSON.stringify({
+        format: 'zhiyu-backup-staging',
+        version: 2,
+        createdAt: oldTimestamp,
+        sealedAt: oldTimestamp,
+        entries: [],
+      }),
+    },
+    { path: [expiredOrphanToken, 'sources', 'stale'], content: 'old-orphan' },
+    {
+      path: [freshPreviewToken, 'sealed.json'],
+      content: JSON.stringify({
+        format: 'zhiyu-backup-staging',
+        version: 2,
+        createdAt: Date.now(),
+        sealedAt: Date.now(),
+        entries: [],
+      }),
+    },
+    {
+      path: [freshBegunToken, 'begun.json'],
+      content: JSON.stringify({
+        format: 'zhiyu-backup-staging-begun',
+        version: 1,
+        createdAt: Date.now(),
+      }),
+    },
+    { path: [freshBegunToken, 'sources'], directory: true },
+    { path: ['exports', 'abandoned-old.zybk'], content: 'abandoned' },
+    { path: ['exports', 'abandoned-old.zybk.crswap'], content: 'abandoned-swap' },
+  ]);
+  await page.waitForTimeout(650);
+  await page.reload();
+  await heading('备份恢复验收').waitFor({ timeout: 25000 });
+  await page.waitForTimeout(150);
+  const sweptWork = await workState(page);
+  const survivingTokens = sweptWork.tokens.map((token) => token.name);
+  assert.equal(survivingTokens.includes(expiredOrphanToken), false, 'stale orphan staging is swept on startup');
+  assert.equal(survivingTokens.includes(freshPreviewToken), true, 'fresh sealed preview is never swept');
+  assert.equal(survivingTokens.includes(freshBegunToken), true, 'recently begun draft in another tab is never swept');
+  assert.deepEqual(sweptWork.exports, [], 'stale export files are swept on startup');
+  await removeWorkEntries(page, [freshPreviewToken, freshBegunToken]);
+  await waitForNoTokens(page);
 
   // -------------------------------------------------------------------
   // 8. 390/1280 x md3/winui x light/dark x standard/reduced + 390 200%
@@ -1065,8 +1317,22 @@ try {
     matrixBaseCells: matrixResults.length,
     matrixZoomCells: matrixResults.length / 2,
     dialogCells: 2,
+    restoredNotice: {
+      desktop: {
+        top: Math.round(noticeMetrics1280.top),
+        bottom: Math.round(noticeMetrics1280.bottom),
+        viewportHeight: noticeMetrics1280.viewportHeight,
+      },
+      mobile: {
+        top: Math.round(noticeMetrics390.top),
+        bottom: Math.round(noticeMetrics390.bottom),
+        viewportHeight: noticeMetrics390.viewportHeight,
+      },
+    },
     screenshots: [
       'backup-smoke-preview-1280.png',
+      'backup-smoke-restored-1280.png',
+      'backup-smoke-restored-390.png',
       'backup-smoke-1280.png',
       'backup-smoke-390.png',
       'backup-smoke-390-dark-reduced.png',

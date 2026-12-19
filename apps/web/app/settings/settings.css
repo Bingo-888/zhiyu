@@ -1218,6 +1218,18 @@
 }
 
 /* 0.8.0 整库备份与恢复：只消费共享语义令牌，不新增颜色或动画。 */
+.backup-restored-banner {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-block: var(--space-lg);
+}
+
+.backup-restored-banner:focus {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
 .backup-card {
   min-width: 0;
 }
