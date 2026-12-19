@@ -15,7 +15,7 @@ import {
   type ProjectOverview,
   type TodayReviewQueue,
 } from '@zhiyu/storage';
-import { getWebRepository } from './lib/storage';
+import { BACKUP_RECOVERY_BLOCKED_MESSAGE, getWebRepository } from './lib/storage';
 import { waitForPendingReviewWrites } from './lib/pending-reviews';
 import { projectPath } from './lib/project-route';
 import { Button } from './ui/button';
@@ -583,9 +583,13 @@ export function ProjectsPanel() {
 
       {status === 'error' && (
         <ErrorState
-          title="无法加载项目列表"
+          title={loadError === BACKUP_RECOVERY_BLOCKED_MESSAGE ? '恢复尚未完成' : '无法加载项目列表'}
           message={loadError || '读取本地项目时出现问题。'}
-          onRetry={() => void loadOverviews('initial')}
+          onRetry={() => {
+            if (loadError === BACKUP_RECOVERY_BLOCKED_MESSAGE) window.location.reload();
+            else void loadOverviews('initial');
+          }}
+          retryLabel={loadError === BACKUP_RECOVERY_BLOCKED_MESSAGE ? '重新加载页面' : '重试'}
         />
       )}
 

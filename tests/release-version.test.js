@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.8.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.8.1 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.8.0');
+  assert.equal(version, '0.8.1');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.8.0 发布版本在 workspace 包与原生发布元数据中保持一致
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 15, `Android versionCode 未随 0.8.0 递增：${versionCode}`);
+  assert.equal(versionCode, 16, `Android versionCode 未随 0.8.1 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -88,4 +88,16 @@ test('0.8.0 文档、备份专项冒烟与 CI 入口保持一致', () => {
   assert.match(text('package.json'), /test:web:backup/);
   assert.match(text('.github/workflows/build.yml'), /pnpm acceptance:web/);
   assert.match(text('.github/workflows/release.yml'), /pnpm acceptance:web/);
+});
+
+test('0.8.1 加固记录保留 0.8.0 边界并锁定对抗回归', () => {
+  const notes = text('docs/agents/release-0.8.1.md');
+  assert.match(notes, /BWA-01/);
+  assert.match(notes, /BWA-02/);
+  assert.match(notes, /零字节/);
+  assert.match(notes, /SPA/);
+  assert.match(text('docs/CHANGELOG.md'), /^## 0\.8\.1/m);
+  assert.match(text('README.md'), /^## 0\.8\.1：/m);
+  assert.match(text('packages/storage/tests/backup-empty-managed-file.test.ts'), /BACKUP_EMPTY_MANAGED_FILE/);
+  assert.match(text('apps/web/scripts/backup-smoke.mjs'), /zero-source\.zybk/);
 });

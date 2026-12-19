@@ -209,9 +209,11 @@ test('manifest 伪造版本/指纹/重复或非法 key/未引用文件/行数不
   );
   const unreferenced = makeManifest(snapshot, databaseBytes, [
     ...manifest.files,
-    { key: 'extra-source', size: 0, kind: 'source' },
+    { key: 'extra-source', size: 1, kind: 'source' },
   ]);
-  await rejectsWithCode(readBackupArchiveBytes(packArchive(unreferenced, databaseBytes, fileBytes)), 'BACKUP_FILE_LEDGER_MISMATCH');
+  const withExtra = new Map(fileBytes);
+  withExtra.set('extra-source', new Uint8Array([7]));
+  await rejectsWithCode(readBackupArchiveBytes(packArchive(unreferenced, databaseBytes, withExtra)), 'BACKUP_FILE_LEDGER_MISMATCH');
   const wrongCount = makeManifest(snapshot, databaseBytes, manifest.files);
   wrongCount.database.rowCounts.projects += 1;
   await rejectsWithCode(readBackupArchiveBytes(packArchive(wrongCount, databaseBytes, fileBytes)), 'BACKUP_ROW_COUNT_MISMATCH');

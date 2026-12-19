@@ -229,11 +229,12 @@ export function isCellRepresentableInColumn(table: string, column: string, cell:
     if (Array.isArray(cell) && cell[0] === 'int') return true;
     if (!Array.isArray(cell) || cell[0] !== 'real') return false;
     const value = cell[1];
-    // SQLite INTEGER affinity converts/clamps integer-valued REALs in the signed int64 range
-    // [-2^63, +2^63] to INTEGER. Integer-valued REALs outside that range (e.g. ±1e20) stay REAL.
+    // SQLite INTEGER affinity converts integer-valued REALs strictly inside (-2^63, +2^63) to
+    // INTEGER. Exact endpoints ±2^63 and values outside the range stay REAL (verified via SQL REAL
+    // literals on real Turso; note binding a JS number directly may instead hit driver integer clamp).
     const convertsToInteger = Number.isInteger(value)
-      && value >= -9223372036854775808
-      && value <= 9223372036854775808;
+      && value > -9223372036854775808
+      && value < 9223372036854775808;
     return !convertsToInteger;
   }
   return typeof cell === 'string';
@@ -262,9 +263,32 @@ export function cellReal(cell: BackupCell | undefined): number | null {
   return Array.isArray(cell) && cell[0] === 'real' ? (cell[1] as number) : null;
 }
 
+function normalizeBoundUtf8(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += value[i] + value[i + 1];
+        i += 1;
+      } else {
+        out += '\ufffd';
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out += '\ufffd';
+    } else {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 function cellIdentity(cell: BackupCell): string {
   if (cell === null) return 'null';
-  if (typeof cell === 'string') return JSON.stringify(['text', cell]);
+  // The driver encodes bound TEXT as UTF-8, replacing lone UTF-16 surrogates with U+FFFD.
+  // Compare unique keys using that persisted form so precheck matches the real UNIQUE index.
+  if (typeof cell === 'string') return JSON.stringify(['text', normalizeBoundUtf8(cell)]);
   return JSON.stringify([cell[0], cell[1]]);
 }
 
@@ -466,7 +490,15 @@ function validateDomainRows(snapshot: BackupDatabaseSnapshot): void {
     if (projectIds.has(projectId)) {
       if (!BACKUP_FILE_KEY_PATTERN.test(id)) fail('BACKUP_INVALID_FILE_KEY', '备份资料文件标识无效');
       if (thumbState === 'deleting') fail('BACKUP_SOURCE_DELETING', '备份包含正在移除的资料');
-      if (Number(size) < 0 || Number(thumbBytes) < 0) fail('BACKUP_INVALID_SOURCE', '备份资料大小无效');
+      const sourceSize = cellIntegerAsNumber(row.size_bytes);
+      const thumbSize = cellIntegerAsNumber(row.thumb_bytes);
+      if (sourceSize === null || thumbSize === null || sourceSize < 0 || thumbSize < 0) {
+        fail('BACKUP_INVALID_SOURCE_SIZE', '备份资料大小无效');
+      }
+      if (sourceSize === 0) fail('BACKUP_EMPTY_MANAGED_FILE', '受管资料原件大小必须大于 0');
+      if (thumbState === 'ready' && thumbSize === 0) {
+        fail('BACKUP_EMPTY_MANAGED_FILE', '就绪封面大小必须大于 0');
+      }
     }
   }
 
@@ -551,6 +583,10 @@ export function computeManagedFiles(
     const thumbSize = cellIntegerAsNumber(row.thumb_bytes);
     if (sourceSize === null || sourceSize < 0 || thumbSize === null || thumbSize < 0) {
       fail('BACKUP_INVALID_SOURCE_SIZE', '备份资料大小无效');
+    }
+    if (sourceSize === 0) fail('BACKUP_EMPTY_MANAGED_FILE', '受管资料原件大小必须大于 0');
+    if (thumbState === 'ready' && thumbSize === 0) {
+      fail('BACKUP_EMPTY_MANAGED_FILE', '就绪封面大小必须大于 0');
     }
     if (sourceSize > limits.maxFileBytes || thumbSize > limits.maxFileBytes) {
       fail('BACKUP_FILE_TOO_LARGE', '备份文件超过单文件大小上限');
@@ -670,9 +706,9 @@ export function validateBackupManifestShape(input: unknown, limits: BackupLimits
     }
     if (seen.has(key)) fail('BACKUP_DUPLICATE_FILE_KEY', '备份文件标识重复');
     seen.add(key);
-    if (!Number.isSafeInteger(size) || (size as number) < 0 || (size as number) > limits.maxFileBytes) {
-      fail('BACKUP_FILE_TOO_LARGE', '备份文件大小无效或超过上限');
-    }
+    if (!Number.isSafeInteger(size) || (size as number) < 0) fail('BACKUP_INVALID_MANIFEST', '备份文件大小无效');
+    if (size === 0) fail('BACKUP_EMPTY_MANAGED_FILE', '受管文件大小必须大于 0');
+    if ((size as number) > limits.maxFileBytes) fail('BACKUP_FILE_TOO_LARGE', '备份文件超过单文件大小上限');
     const nextTotal = fileBytes + (size as number);
     if (!Number.isSafeInteger(nextTotal) || nextTotal > limits.maxArchiveBytes) {
       fail('BACKUP_TOO_LARGE', '备份文件总大小超过上限');

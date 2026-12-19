@@ -19,11 +19,18 @@ const SOURCES_DIR = 'sources';
 const COVERS_DIR = 'covers';
 const THUMB_PREFIX = 'thumb:';
 const EXPORTS_DIR = 'exports';
+const STAGING_BEGUN_FILE = 'begun.json';
+const STAGING_BEGUN_FORMAT = 'zhiyu-backup-staging-begun';
+const STAGING_BEGUN_VERSION = 1;
 const STAGING_MANIFEST_FILE = 'sealed.json';
 const STAGING_MANIFEST_FORMAT = 'zhiyu-backup-staging';
-const STAGING_MANIFEST_VERSION = 1;
+const STAGING_MANIFEST_VERSION = 2;
+const STAGING_MANIFEST_VERSION_LEGACY = 1;
 const MAX_STAGING_MANIFEST_BYTES = 8 * 1024 * 1024;
 const COPY_CHUNK_BYTES = DEFAULT_BACKUP_LIMITS.chunkBytes;
+/** Abandoned staging and export temp files stay protected while recent, then are swept on startup. */
+export const BACKUP_ORPHAN_STAGING_TTL_MS = 24 * 60 * 60 * 1000;
+export const BACKUP_EXPORT_STALE_AGE_MS = 60_000;
 
 type ManagedKind = 'source' | 'cover';
 
@@ -51,6 +58,7 @@ type StagingState = {
   coversDir: FileSystemDirectoryHandle;
   entries: Map<string, StagingEntry>;
   totalBytes: number;
+  begunAt: number;
   sealed: boolean;
   discarded: boolean;
 };
@@ -71,6 +79,8 @@ export type BackupTestHooks = {
   beforeInstall?: (token: string) => void | Promise<void>;
   /** Optional shorter delayed cleanup for automated download tests; production defaults to 60s. */
   exportCleanupDelayMs?: number;
+  /** Optional shorter stale-export startup sweep for automated cleanup tests; production defaults to 60s. */
+  exportStaleAgeMs?: number;
 };
 
 declare global {
@@ -91,6 +101,27 @@ function isExactRecord(value: unknown, keys: readonly string[]): value is Record
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const own = Object.keys(value);
   return own.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+async function writeUtf8File(
+  dir: FileSystemDirectoryHandle,
+  name: string,
+  text: string,
+): Promise<void> {
+  const handle = await dir.getFileHandle(name, { create: true });
+  const writer = (await handle.createWritable()) as unknown as WritableLike;
+  try {
+    await writer.write(new TextEncoder().encode(text));
+    await writer.close();
+  } catch (error) {
+    try {
+      if (typeof writer.abort === 'function') await writer.abort();
+      else await writer.close();
+    } catch {
+      // Preserve the original write failure.
+    }
+    throw error;
+  }
 }
 
 function parseManagedKey(input: unknown): ParsedManagedKey {
@@ -257,22 +288,11 @@ function createStagingArea(state: StagingState): BackupStagingArea {
       const manifest = {
         format: STAGING_MANIFEST_FORMAT,
         version: STAGING_MANIFEST_VERSION,
+        createdAt: state.begunAt,
+        sealedAt: Date.now(),
         entries: entries.map(({ key, kind, size }) => ({ key, kind, size })),
       };
-      const manifestHandle = await state.tokenDir.getFileHandle(STAGING_MANIFEST_FILE, { create: true });
-      const writer = (await manifestHandle.createWritable()) as unknown as WritableLike;
-      try {
-        await writer.write(new TextEncoder().encode(JSON.stringify(manifest)));
-        await writer.close();
-      } catch (error) {
-        try {
-          if (typeof writer.abort === 'function') await writer.abort();
-          else await writer.close();
-        } catch {
-          // Preserve the seal failure.
-        }
-        throw error;
-      }
+      await writeUtf8File(state.tokenDir, STAGING_MANIFEST_FILE, JSON.stringify(manifest));
       state.sealed = true;
     } catch (error) {
       if (error instanceof StorageError) throw error;
@@ -396,27 +416,37 @@ async function copyIntoLivestreaming(
   await removeEntryIfExists(targetDir, tempName);
 }
 
-function parseStagingManifest(raw: string): { entries: Map<string, StagingEntry>; totalBytes: number } {
+function parseStagingManifest(raw: string): {
+  entries: Map<string, StagingEntry>;
+  totalBytes: number;
+  createdAt: number | null;
+} {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     fail('BACKUP_STAGING_CORRUPT', '恢复暂存清单损坏');
   }
-  if (!isExactRecord(parsed, ['format', 'version', 'entries'])) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     fail('BACKUP_STAGING_CORRUPT', '恢复暂存清单字段无效');
   }
-  if (
-    parsed.format !== STAGING_MANIFEST_FORMAT
-    || parsed.version !== STAGING_MANIFEST_VERSION
-    || !Array.isArray(parsed.entries)
-    || parsed.entries.length > DEFAULT_BACKUP_LIMITS.maxFiles
-  ) {
+  const record = parsed as Record<string, unknown>;
+  const legacy = isExactRecord(record, ['format', 'version', 'entries'])
+    && record.format === STAGING_MANIFEST_FORMAT
+    && record.version === STAGING_MANIFEST_VERSION_LEGACY;
+  const current = isExactRecord(record, ['format', 'version', 'createdAt', 'sealedAt', 'entries'])
+    && record.format === STAGING_MANIFEST_FORMAT
+    && record.version === STAGING_MANIFEST_VERSION
+    && Number.isSafeInteger(record.createdAt)
+    && (record.createdAt as number) >= 0
+    && Number.isSafeInteger(record.sealedAt)
+    && (record.sealedAt as number) >= 0;
+  if ((!legacy && !current) || !Array.isArray(record.entries) || record.entries.length > DEFAULT_BACKUP_LIMITS.maxFiles) {
     fail('BACKUP_STAGING_CORRUPT', '恢复暂存清单版本或文件数量无效');
   }
   const entries = new Map<string, StagingEntry>();
   let totalBytes = 0;
-  for (const rawEntry of parsed.entries) {
+  for (const rawEntry of record.entries) {
     if (!isExactRecord(rawEntry, ['key', 'kind', 'size'])) {
       fail('BACKUP_STAGING_CORRUPT', '恢复暂存条目无效');
     }
@@ -442,7 +472,11 @@ function parseStagingManifest(raw: string): { entries: Map<string, StagingEntry>
     }
     entries.set(parsedKey.key, { ...parsedKey, size: size as number });
   }
-  return { entries, totalBytes };
+  return {
+    entries,
+    totalBytes,
+    createdAt: current ? (record.createdAt as number) : null,
+  };
 }
 
 async function createStaging(token: string): Promise<BackupStagingArea> {
@@ -455,6 +489,25 @@ async function createStaging(token: string): Promise<BackupStagingArea> {
     fail('BACKUP_STAGING_CREATE_FAILED', '无法创建恢复暂存区');
   }
   if (!dirs?.sourcesDir || !dirs.coversDir) fail('BACKUP_STAGING_CREATE_FAILED', '无法创建恢复暂存区');
+  const begunAt = Date.now();
+  try {
+    await writeUtf8File(
+      dirs.tokenDir,
+      STAGING_BEGUN_FILE,
+      JSON.stringify({
+        format: STAGING_BEGUN_FORMAT,
+        version: STAGING_BEGUN_VERSION,
+        createdAt: begunAt,
+      }),
+    );
+  } catch {
+    try {
+      await removeEntryIfExists(dirs.workRoot, token, true);
+    } catch {
+      // Preserve the staging creation failure.
+    }
+    fail('BACKUP_STAGING_CREATE_FAILED', '无法创建恢复暂存区');
+  }
   const state: StagingState = {
     token,
     tokenDir: dirs.tokenDir,
@@ -462,6 +515,7 @@ async function createStaging(token: string): Promise<BackupStagingArea> {
     coversDir: dirs.coversDir,
     entries: new Map(),
     totalBytes: 0,
+    begunAt,
     sealed: false,
     discarded: false,
   };
@@ -499,6 +553,7 @@ async function openStaging(token: string): Promise<BackupStagingArea | null> {
       coversDir: dirs.coversDir,
       entries: parsed.entries,
       totalBytes: parsed.totalBytes,
+      begunAt: parsed.createdAt ?? 0,
       sealed: true,
       discarded: false,
     };
@@ -658,10 +713,12 @@ export function createOpfsBackupExportSink(): OpfsBackupExportSink {
       }
     }
     if (dir) {
-      try {
-        await removeEntryIfExists(dir, fileName);
-      } catch {
-        // The isolated work directory is never part of live data; a later cleanup can retry it.
+      for (const candidate of [fileName, `${fileName}.crswap`]) {
+        try {
+          await removeEntryIfExists(dir, candidate);
+        } catch {
+          // The isolated work directory is never part of live data; a later cleanup can retry it.
+        }
       }
     }
   }
@@ -669,8 +726,154 @@ export function createOpfsBackupExportSink(): OpfsBackupExportSink {
   return { sink, toFile, discard };
 }
 
+async function latestFileModifiedTime(dir: FileSystemDirectoryHandle): Promise<number | null> {
+  let latest: number | null = null;
+  const iterable = dir as unknown as AsyncIterable<[string, FileSystemHandle]>;
+  try {
+    for await (const [, handle] of iterable) {
+      if (handle.kind === 'file') {
+        try {
+          const modified = (await (handle as FileSystemFileHandle).getFile()).lastModified;
+          if (latest === null || modified > latest) latest = modified;
+        } catch {
+          // A file removed concurrently is simply not considered.
+        }
+      } else if (handle.kind === 'directory') {
+        const childLatest = await latestFileModifiedTime(handle as FileSystemDirectoryHandle);
+        if (childLatest !== null && (latest === null || childLatest > latest)) latest = childLatest;
+      }
+    }
+  } catch {
+    // Fall back to the best timestamp already observed.
+  }
+  return latest;
+}
+
+async function readBoundedMetadata(
+  dir: FileSystemDirectoryHandle,
+  name: string,
+  maxBytes: number,
+): Promise<{ text: string; lastModified: number } | null> {
+  try {
+    const handle = await dir.getFileHandle(name);
+    const file = await handle.getFile();
+    if (file.size > maxBytes) return { text: '', lastModified: file.lastModified };
+    return { text: await file.text(), lastModified: file.lastModified };
+  } catch {
+    return null;
+  }
+}
+
+function validTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * Logical age of a staging directory. Sealed manifests use their recorded seal time (sealed data is
+ * immutable); unsealed drafts also account for the latest file write so an active multi-chunk write
+ * in another tab is never mistaken for an abandoned directory.
+ */
+async function stagingActivityTime(dir: FileSystemDirectoryHandle): Promise<number | null> {
+  const sealed = await readBoundedMetadata(dir, STAGING_MANIFEST_FILE, MAX_STAGING_MANIFEST_BYTES);
+  if (sealed) {
+    try {
+      const parsed: unknown = JSON.parse(sealed.text);
+      if (
+        isExactRecord(parsed, ['format', 'version', 'createdAt', 'sealedAt', 'entries'])
+        && parsed.format === STAGING_MANIFEST_FORMAT
+        && parsed.version === STAGING_MANIFEST_VERSION
+        && validTimestamp(parsed.createdAt)
+        && validTimestamp(parsed.sealedAt)
+      ) {
+        return Math.max(parsed.createdAt, parsed.sealedAt);
+      }
+      if (
+        isExactRecord(parsed, ['format', 'version', 'entries'])
+        && parsed.format === STAGING_MANIFEST_FORMAT
+        && parsed.version === STAGING_MANIFEST_VERSION_LEGACY
+      ) {
+        const latest = await latestFileModifiedTime(dir);
+        return latest ?? sealed.lastModified;
+      }
+    } catch {
+      // Corrupt sealed metadata: use actual file times below.
+    }
+    const latest = await latestFileModifiedTime(dir);
+    return latest ?? sealed.lastModified;
+  }
+
+  let metadataTime: number | null = null;
+  const begun = await readBoundedMetadata(dir, STAGING_BEGUN_FILE, 4096);
+  if (begun) {
+    metadataTime = begun.lastModified;
+    try {
+      const parsed: unknown = JSON.parse(begun.text);
+      if (
+        isExactRecord(parsed, ['format', 'version', 'createdAt'])
+        && parsed.format === STAGING_BEGUN_FORMAT
+        && parsed.version === STAGING_BEGUN_VERSION
+        && validTimestamp(parsed.createdAt)
+      ) {
+        metadataTime = Math.max(metadataTime, parsed.createdAt);
+      }
+    } catch {
+      // Keep the begun file's lastModified timestamp.
+    }
+  }
+  const latest = await latestFileModifiedTime(dir);
+  const timestamps = [metadataTime, latest].filter((value): value is number => value !== null);
+  return timestamps.length > 0 ? Math.max(...timestamps) : null;
+}
+
+/**
+ * Startup-only sweep for staging directories that are not referenced by a pending-restore marker.
+ * Callers must finish recoverPendingRestore() first and skip this sweep when recovery is blocked.
+ */
+export async function cleanupOrphanedOpfsStaging(
+  ttlMs: number = BACKUP_ORPHAN_STAGING_TTL_MS,
+): Promise<void> {
+  const effectiveTtl = Number.isFinite(ttlMs) && ttlMs >= 0 ? ttlMs : BACKUP_ORPHAN_STAGING_TTL_MS;
+  try {
+    const opfsRoot = await getOpfsRoot();
+    const workRoot = await getSubdir(opfsRoot, BACKUP_WORKING_DIR, false);
+    if (!workRoot) return;
+    const candidates: Array<[string, FileSystemDirectoryHandle]> = [];
+    const iterable = workRoot as unknown as AsyncIterable<[string, FileSystemHandle]>;
+    for await (const [name, handle] of iterable) {
+      if (
+        handle.kind === 'directory'
+        && name !== EXPORTS_DIR
+        && RESTORE_TOKEN_PATTERN.test(name)
+      ) {
+        candidates.push([name, handle as FileSystemDirectoryHandle]);
+      }
+    }
+    const now = Date.now();
+    for (const [name, dir] of candidates) {
+      try {
+        const lastActivity = await stagingActivityTime(dir);
+        if (lastActivity !== null && now - lastActivity > effectiveTtl) {
+          await removeEntryIfExists(workRoot, name, true);
+        }
+      } catch {
+        // One unreadable directory must not block startup or other cleanup candidates.
+      }
+    }
+  } catch {
+    // Orphan cleanup is best effort and never touches live data or pending markers.
+  }
+}
+
 /** Best-effort startup cleanup for export temp files abandoned by an earlier page unload. */
-export async function cleanupStaleOpfsBackupExports(maxAgeMs = 60_000): Promise<void> {
+export async function cleanupStaleOpfsBackupExports(maxAgeMs?: number): Promise<void> {
+  const hook = typeof window !== 'undefined' ? window.__zhiyuBackupTestHooks : undefined;
+  const testAge = hook?.exportStaleAgeMs;
+  const fallbackAge = typeof testAge === 'number' && Number.isFinite(testAge) && testAge >= 0
+    ? testAge
+    : BACKUP_EXPORT_STALE_AGE_MS;
+  const effectiveAge = typeof maxAgeMs === 'number' && Number.isFinite(maxAgeMs) && maxAgeMs >= 0
+    ? maxAgeMs
+    : fallbackAge;
   try {
     const opfsRoot = await getOpfsRoot();
     const workRoot = await getSubdir(opfsRoot, BACKUP_WORKING_DIR, false);
@@ -683,7 +886,7 @@ export async function cleanupStaleOpfsBackupExports(maxAgeMs = 60_000): Promise<
       if (handle.kind !== 'file') continue;
       try {
         const file = await (handle as FileSystemFileHandle).getFile();
-        if (now - file.lastModified > maxAgeMs) await exportsDir.removeEntry(name);
+        if (now - file.lastModified > effectiveAge) await exportsDir.removeEntry(name);
       } catch {
         // An active export in another tab or a just-removed file is harmless here.
       }

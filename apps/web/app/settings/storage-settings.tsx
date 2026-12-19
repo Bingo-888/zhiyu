@@ -16,6 +16,7 @@ import {
   BACKUP_RECOVERY_BLOCKED_MESSAGE,
   getWebBackupService,
   getWebRepository,
+  isBackupForwardRecoveryError,
 } from '../lib/storage';
 import { Button } from '../ui/button';
 import { Dialog } from '../ui/dialog';
@@ -66,6 +67,9 @@ function describeStageFailure(error: unknown): string {
   if (code === 'BACKUP_TOO_LARGE') {
     return '这个备份文件超过 1 GiB 上限，无法导入；当前数据未改动。';
   }
+  if (code === 'BACKUP_EMPTY_MANAGED_FILE') {
+    return '这个备份包含 0 字节的受管文件，当前版本不支持恢复；当前数据未改动。';
+  }
   if (
     code === 'BACKUP_UNSUPPORTED_VERSION'
     || code === 'BACKUP_UNSUPPORTED_SCHEMA'
@@ -74,15 +78,6 @@ function describeStageFailure(error: unknown): string {
     return '这个备份来自不兼容的版本，当前版本无法恢复；当前数据未改动。';
   }
   return GENERIC_STAGE_ERROR;
-}
-
-function isForwardRecoveryError(error: unknown): boolean {
-  const code = backupErrorCode(error);
-  return (
-    code === 'BACKUP_RECOVERY_BLOCKED'
-    || code === 'BACKUP_RECOVERY_PENDING'
-    || code.startsWith('BACKUP_FILE_INSTALL')
-  );
 }
 
 function twoDigits(value: number): string {
@@ -214,6 +209,7 @@ export function StorageSettings({
   const backupBusyRef = useRef(false);
   const stagedRef = useRef<StagedBackupArchive | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const restoredNoticeRef = useRef<HTMLParagraphElement>(null);
   const backupBusy = backupBusyKind !== null;
   const restoreBusy = backupBusyKind === 'restore';
 
@@ -236,6 +232,19 @@ export function StorageSettings({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!restoreNotice || !summary) return;
+    const node = restoredNoticeRef.current;
+    if (!node) return;
+    const bringIntoView = () => {
+      node.scrollIntoView({ block: 'center', inline: 'nearest' });
+      node.focus({ preventScroll: true });
+    };
+    bringIntoView();
+    const frame = requestAnimationFrame(bringIntoView);
+    return () => cancelAnimationFrame(frame);
+  }, [restoreNotice, summary]);
 
   function endBackup() {
     backupBusyRef.current = false;
@@ -309,6 +318,7 @@ export function StorageSettings({
     let exportSink: OpfsBackupExportSink | null = null;
     try {
       const service = await getWebBackupService();
+      if (!mountedRef.current) return;
       exportSink = createOpfsBackupExportSink();
       const result = await service.exportBackup(exportSink.sink);
       if (!mountedRef.current) return;
@@ -340,17 +350,17 @@ export function StorageSettings({
         + `${result.manifest.files.length} 个受管文件）。请在浏览器下载中确认；应用不知道最终保存位置。`,
       );
     } catch {
-      if (exportSink) {
-        const broken = exportSink;
-        exportSink = null;
-        try {
-          await broken.discard();
-        } catch {
-          // Preserve the export error shown to the user.
-        }
-      }
       if (mountedRef.current) setExportError(GENERIC_EXPORT_ERROR);
     } finally {
+      if (exportSink) {
+        const abandoned = exportSink;
+        exportSink = null;
+        try {
+          await abandoned.discard();
+        } catch {
+          // The temp archive lives only in isolated work storage and can be swept on a later startup.
+        }
+      }
       endBackup();
     }
   }
@@ -434,7 +444,7 @@ export function StorageSettings({
       const service = await getWebBackupService();
       await service.restoreBackup(current);
     } catch (cause) {
-      if (isForwardRecoveryError(cause)) {
+      if (isBackupForwardRecoveryError(cause)) {
         // The database transaction may already be committed. Staging is the durable journal;
         // never treat cancel/discard as rollback in this branch.
         await settleForwardRecovery();
@@ -469,12 +479,16 @@ export function StorageSettings({
     return <LoadingState label="正在统计存储用量…" cards={1} />;
   }
   if (!summary && loadState === 'error') {
+    const recoveryBlockedOnLoad = loadError === BACKUP_RECOVERY_BLOCKED_MESSAGE;
     return (
       <ErrorState
-        title="无法读取本地存储用量"
+        title={recoveryBlockedOnLoad ? '恢复尚未完成' : '无法读取本地存储用量'}
         message={loadError}
-        onRetry={() => void refresh()}
-        retryLabel="重试统计"
+        onRetry={() => {
+          if (recoveryBlockedOnLoad) window.location.reload();
+          else void refresh();
+        }}
+        retryLabel={recoveryBlockedOnLoad ? '重新加载页面' : '重试统计'}
       />
     );
   }
@@ -490,6 +504,19 @@ export function StorageSettings({
 
   return (
     <div className="settings-stack storage-panel">
+      {restoreNotice && (
+        <p
+          ref={restoredNoticeRef}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          tabIndex={-1}
+          className="settings-banner settings-banner-success backup-restored-banner"
+          data-backup-restored-notice="true"
+        >
+          已从备份恢复，当前页面已重新加载。
+        </p>
+      )}
       <section className="settings-card" aria-labelledby="storage-overview-title">
         <div className="settings-card-head">
           <div>
@@ -654,17 +681,6 @@ export function StorageSettings({
           <li>不包含模型接口或密钥与本机外观；不备份来源之外顶层 extra 文件。</li>
         </ul>
 
-        {restoreNotice && (
-          <p
-            role="status"
-            aria-live="polite"
-            className="settings-banner settings-banner-success"
-            data-backup-restored-notice="true"
-          >
-            已从备份恢复，当前页面已重新加载。
-          </p>
-        )}
-
         {recoveryBlocked && (
           <div className="backup-blocked" data-backup-recovery-blocked="true">
             <div role="alert" className="backup-blocked-copy">
@@ -716,7 +732,8 @@ export function StorageSettings({
               />
             </div>
             <p className="backup-note">
-              导出只会发起浏览器下载，应用不知道最终保存位置。导入时会先完整校验并暂存，失败或取消都不改动当前数据。
+              导出只会发起浏览器下载，应用不知道最终保存位置。导入时会先完整校验并暂存，失败或取消都不改动当前数据；
+              无待恢复标记的孤立暂存超过 24 小时会在启动时清理。
             </p>
           </>
         )}

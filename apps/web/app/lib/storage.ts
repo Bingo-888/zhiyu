@@ -4,6 +4,7 @@ import {
   adaptTursoDatabase,
   createBackupService,
   createProjectRepository,
+  readPendingRestoreMarker,
   StorageError,
   type BackupService,
   type FileEntry,
@@ -12,7 +13,11 @@ import {
   type SqlDatabase,
 } from '@zhiyu/storage';
 import rootPackage from '../../../../package.json';
-import { cleanupStaleOpfsBackupExports, createWebBackupFileSystem } from './backup-files';
+import {
+  cleanupOrphanedOpfsStaging,
+  cleanupStaleOpfsBackupExports,
+  createWebBackupFileSystem,
+} from './backup-files';
 
 const DB_FILENAME = 'zhiyu.db';
 const FILES_DIR = 'zhiyu-files';
@@ -158,6 +163,29 @@ export const BACKUP_RECOVERY_BLOCKED_MESSAGE =
   '恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。';
 
 let cachedContext: Promise<WebStorageContext> | null = null;
+let recoveryBlockedError: StorageError | null = null;
+
+export function isBackupForwardRecoveryError(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && (
+    code === 'BACKUP_RECOVERY_BLOCKED'
+    || code === 'BACKUP_RECOVERY_PENDING'
+    || code.startsWith('BACKUP_FILE_INSTALL')
+  );
+}
+
+function blockRecoveryUntilReload(): StorageError {
+  if (!recoveryBlockedError) {
+    recoveryBlockedError = new StorageError('BACKUP_RECOVERY_BLOCKED', BACKUP_RECOVERY_BLOCKED_MESSAGE);
+  }
+  cachedContext = null;
+  return recoveryBlockedError;
+}
+
+function assertRecoveryNotBlocked(): void {
+  if (recoveryBlockedError) throw recoveryBlockedError;
+}
 
 /**
  * Test seam for automated failure/delay scenarios. The production build has
@@ -182,31 +210,51 @@ function readHooks(): RepositoryHooks | undefined {
   return window.__zhiyuRepositoryHooks;
 }
 
-function withOperationHooks<T extends object>(target: T, hooks: RepositoryHooks): T {
+function withRecoveryGate<T extends object>(target: T): T {
+  return new Proxy(target, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function') return value;
+      return async (...args: unknown[]) => {
+        assertRecoveryNotBlocked();
+        return await (value as (...params: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  }) as T;
+}
+
+function withOperationHooks<T extends object>(
+  target: T,
+  hooks: RepositoryHooks,
+  onOperationError?: (operation: string, error: unknown) => void,
+): T {
   return new Proxy(target, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
       if (typeof value !== 'function') return value;
       return async (...args: unknown[]) => {
         const operation = String(property);
+        assertRecoveryNotBlocked();
         const current = readHooks() ?? hooks;
         await current.before?.(operation, args);
-        const result = await (value as (...params: unknown[]) => unknown).apply(target, args);
-        await current.after?.(operation, args, result);
-        return result;
+        try {
+          const result = await (value as (...params: unknown[]) => unknown).apply(target, args);
+          await current.after?.(operation, args, result);
+          return result;
+        } catch (error) {
+          onOperationError?.(operation, error);
+          throw error;
+        }
       };
     },
   }) as T;
-}
-
-function withHooks(repo: ProjectRepository, hooks: RepositoryHooks): ProjectRepository {
-  return withOperationHooks(repo, hooks);
 }
 
 async function getWebContext(): Promise<WebStorageContext> {
   if (typeof window === 'undefined') {
     throw new Error('仅可在浏览器环境访问本地数据库');
   }
+  assertRecoveryNotBlocked();
   if (!cachedContext) {
     cachedContext = (async () => {
       if (!globalThis.crossOriginIsolated || !navigator.storage?.getDirectory) {
@@ -225,9 +273,18 @@ async function getWebContext(): Promise<WebStorageContext> {
         const recovery = hooks ? withOperationHooks(backup, hooks) : backup;
         await recovery.recoverPendingRestore();
       } catch {
-        throw new StorageError('BACKUP_RECOVERY_BLOCKED', BACKUP_RECOVERY_BLOCKED_MESSAGE);
+        throw blockRecoveryUntilReload();
       }
-      await cleanupStaleOpfsBackupExports();
+      let pendingMarker = null;
+      try {
+        pendingMarker = await readPendingRestoreMarker(db);
+      } catch {
+        throw blockRecoveryUntilReload();
+      }
+      if (!pendingMarker) {
+        await cleanupOrphanedOpfsStaging();
+        await cleanupStaleOpfsBackupExports();
+      }
       return { db, repo, backup };
     })().catch((error) => {
       cachedContext = null;
@@ -237,19 +294,27 @@ async function getWebContext(): Promise<WebStorageContext> {
   return cachedContext;
 }
 
-export function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectRepository }> {
-  return getWebContext();
+export async function getWebStorage(): Promise<{ db: SqlDatabase; repo: ProjectRepository }> {
+  const { db, repo } = await getWebContext();
+  return { db: withRecoveryGate(db), repo: withRecoveryGate(repo) };
 }
 
 export async function getWebRepository(): Promise<ProjectRepository> {
-  const { repo } = await getWebStorage();
+  const { repo } = await getWebContext();
   const hooks = readHooks();
-  return hooks ? withHooks(repo, hooks) : repo;
+  return withOperationHooks(repo, hooks ?? {});
 }
 
 /** Hook-aware backup service for the settings UI and deterministic failure injection tests. */
 export async function getWebBackupService(): Promise<BackupService> {
   const { backup } = await getWebContext();
   const hooks = readHooks();
-  return hooks ? withOperationHooks(backup, hooks) : backup;
+  return withOperationHooks(backup, hooks ?? {}, (operation, error) => {
+    if (
+      (operation === 'restoreBackup' && isBackupForwardRecoveryError(error))
+      || operation === 'recoverPendingRestore'
+    ) {
+      blockRecoveryUntilReload();
+    }
+  });
 }

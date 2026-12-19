@@ -5,6 +5,9 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
+// 独立审计夹具：合法封套与 SHA-256 检查通过，但数据库/台账伪造 0 字节受管来源；必须在 stage 前拒绝。
+const ZERO_SOURCE_BACKUP_BASE64 = 'WllCSwEAAACuAgAAeyJmb3JtYXQiOiJ6aGl5dS1iYWNrdXAiLCJ2ZXJzaW9uIjoxLCJjcmVhdGVkQXQiOjE3OTc2NjQwMzMxMjYsImFwcFZlcnNpb24iOiIwLjguMCIsInNjaGVtYVZlcnNpb24iOjUsInNjaGVtYUZpbmdlcnByaW50IjoiMjc1OTY1ZTNkOTE4ZmRkNmQ2OGZmMTIyYzU3ZTgwNjhmZWUyZDY2MzRlZWU1MzhhNWI1ZTUyM2E4MWRjMDEzNSIsInNjb3BlIjoiZnVsbCIsInNldHRpbmdzUG9saWN5IjoiZGV2aWNlLWxvY2FsLWFpLXYxIiwiY2hlY2tzdW0iOnsiYWxnb3JpdGhtIjoic2hhMjU2IiwiZm9vdGVyQnl0ZXMiOjMyfSwiZGF0YWJhc2UiOnsiZW5jb2RpbmciOiJ6aGl5dS1kYi1qc29uLXYxIiwiYnl0ZUxlbmd0aCI6NDczNiwicm93Q291bnRzIjp7InByb2plY3RzIjoxLCJjaGFwdGVycyI6MSwidGFza19wb2ludHMiOjIsInNvdXJjZXMiOjEsImRlY2tzIjoxLCJjYXJkcyI6MSwicXVpenplcyI6MSwicXVpel9xdWVzdGlvbnMiOjEsInF1aXpfc3VibWlzc2lvbnMiOjAsImNvbnZlcnNhdGlvbnMiOjAsIm1lc3NhZ2VzIjowLCJhbm5vdGF0aW9ucyI6MCwic2V0dGluZ3MiOjAsInNjaGVtYV9taWdyYXRpb25zIjo1fX0sImZpbGVzIjpbeyJrZXkiOiJjZDU1Y2E0Mi1mNDJkLTQwZDQtOTEwYS1lNjllMGFiYmM4NDgiLCJzaXplIjowLCJraW5kIjoic291cmNlIn1dLCJmaWxlQnl0ZXMiOjAsIndhcm5pbmdzIjpbXX17InNjaGVtYVZlcnNpb24iOjUsInNjaGVtYUZpbmdlcnByaW50IjoiMjc1OTY1ZTNkOTE4ZmRkNmQ2OGZmMTIyYzU3ZTgwNjhmZWUyZDY2MzRlZWU1MzhhNWI1ZTUyM2E4MWRjMDEzNSIsInRhYmxlcyI6W3sibmFtZSI6InByb2plY3RzIiwiY29sdW1ucyI6WyJpZCIsInRpdGxlIiwicGVybWlzc2lvbl9tb2RlIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiLCJhaV91bmRvX21lc3NhZ2VfaWQiXSwicm93cyI6W1siYWU5Mjc1ZmMtMzIzYy00Y2U1LTkyZTAtZjcyZTgwNzMwNWI0Iiwi5aSH5Lu95oGi5aSN6aqM5pS2IiwiY29uZmlybSIsWyJpbnQiLCIxNzk3NjY0MDI1Nzg0Il0sWyJpbnQiLCIxNzk3NjY0MDI1Nzg0Il0sbnVsbF1dfSx7Im5hbWUiOiJjaGFwdGVycyIsImNvbHVtbnMiOlsiaWQiLCJwcm9qZWN0X2lkIiwicGFyZW50X2lkIiwidGl0bGUiLCJzb3J0X29yZGVyIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W1siYjIzYTI1NWEtZTE2NS00ZDFjLWI2ODItYWIzODYyYmIxZDZjIiwiYWU5Mjc1ZmMtMzIzYy00Y2U1LTkyZTAtZjcyZTgwNzMwNWI0IixudWxsLCLnrKzkuIDnq6Ag5aSH5Lu96aqM5pS2IixbImludCIsIjEiXSxbImludCIsIjE3OTc2NjQwMjczNDIiXSxbImludCIsIjE3OTc2NjQwMjczNDIiXV1dfSx7Im5hbWUiOiJ0YXNrX3BvaW50cyIsImNvbHVtbnMiOlsiaWQiLCJwcm9qZWN0X2lkIiwiY2hhcHRlcl9pZCIsInRpdGxlIiwidGFza190eXBlIiwic291cmNlX2lkIiwibWF0ZXJpYWxfanNvbiIsImNvbXBsZXRlZCIsImNvbXBsZXRlZF9hdCIsInNvcnRfb3JkZXIiLCJjcmVhdGVkX2F0IiwidXBkYXRlZF9hdCJdLCJyb3dzIjpbWyI3ZDZjOTA1YS1kNDk4LTQyZTktYTcyMi0zYThmMjg1MDNkNzMiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCJiMjNhMjU1YS1lMTY1LTRkMWMtYjY4Mi1hYjM4NjJiYjFkNmMiLCLlpIfku73lsI/mtYsiLCJxdWl6IixudWxsLG51bGwsWyJpbnQiLCIwIl0sbnVsbCxbImludCIsIjIiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXV0sWyJhNjExMjM0Mi1jNGI0LTQ4MGYtYWI0MS01ODM2MDdkMWY1ZTkiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCJiMjNhMjU1YS1lMTY1LTRkMWMtYjY4Mi1hYjM4NjJiYjFkNmMiLCLlpIfku73niYznu4QiLCJkZWNrIixudWxsLG51bGwsWyJpbnQiLCIwIl0sbnVsbCxbImludCIsIjEiXSxbImludCIsIjE3OTc2NjQwMjc5ODUiXSxbImludCIsIjE3OTc2NjQwMjc5ODUiXV1dfSx7Im5hbWUiOiJzb3VyY2VzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJ0aXRsZSIsImtpbmQiLCJmaWxlbmFtZSIsInNpemVfYnl0ZXMiLCJ0aHVtYl9zdGF0ZSIsInRodW1iX2J5dGVzIiwicG9zaXRpb24iLCJwZXJjZW50IiwibWV0YV9qc29uIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiLCJzdWJ0aXRsZXNfanNvbiJdLCJyb3dzIjpbWyJjZDU1Y2E0Mi1mNDJkLTQwZDQtOTEwYS1lNjllMGFiYmM4NDgiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCLlpIfku73pqozmlLYucGRmIiwicGRmIiwi5aSH5Lu96aqM5pS2LnBkZiIsWyJpbnQiLCIwIl0sbnVsbCxbImludCIsIjAiXSxudWxsLFsicmVhbCIsMF0sIntcInBhZ2VzXCI6MyxcImF1dGhvclwiOlwiXCIsXCJkZXNjcmlwdGlvblwiOlwiXCJ9IixbImludCIsIjE3OTc2NjQwMjY0MjMiXSxbImludCIsIjE3OTc2NjQwMjY0MjMiXSxudWxsXV19LHsibmFtZSI6ImRlY2tzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJ0YXNrX3BvaW50X2lkIiwidGl0bGUiLCJjcmVhdGVkX2F0IiwidXBkYXRlZF9hdCJdLCJyb3dzIjpbWyIxMWRkOTBiMy0yYzdmLTRiOTUtYTI2MC05OGQ5MDI5OGM4N2IiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCJhNjExMjM0Mi1jNGI0LTQ4MGYtYWI0MS01ODM2MDdkMWY1ZTkiLCLlpIfku73niYznu4QiLFsiaW50IiwiMTc5NzY2NDAyNzk4NSJdLFsiaW50IiwiMTc5NzY2NDAyOTQxMiJdXV19LHsibmFtZSI6ImNhcmRzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJkZWNrX2lkIiwiZnJvbnQiLCJiYWNrIiwiYmFzaXMiLCJzdXNwZW5kZWQiLCJkdWVfYXQiLCJyZXBzIiwibGFwc2VzIiwic3RhdGVfanNvbiIsImxvZ3NfanNvbiIsImNyZWF0ZWRfYXQiLCJ1cGRhdGVkX2F0IiwiYW5raV9rZXkiLCJ0YWdzX2pzb24iLCJzb3VyY2VfYW5ub3RhdGlvbl9pZCJdLCJyb3dzIjpbWyJlOWVlNmIyOS0xZGE1LTQwZTYtYWU4Yi1iZDU3YzE0MzQzNDEiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCIxMWRkOTBiMy0yYzdmLTRiOTUtYTI2MC05OGQ5MDI5OGM4N2IiLCLlr7zlh7rnmoTpl67popjmraPpnaLvvJrlk6rkuKrlpIfku73ljIXlkKvlj5fnrqHmlofku7bvvJ8iLCLlr7zlh7rnmoTpl67popjog4zpnaLvvJrmlbTlupPlpIfku73lkIzml7bljIXlkKvmlbDmja7lupPkuI7lj5fnrqHotYTmlpnjgIHlsIHpnaLjgIIiLG51bGwsWyJpbnQiLCIwIl0sWyJpbnQiLCIxNzk3NjY0MDI5NDEyIl0sWyJpbnQiLCIwIl0sWyJpbnQiLCIwIl0sIntcImR1ZVwiOlwiMjAyNi0xMi0xOVQwNzowNzowOS40MTJaXCIsXCJzdGFiaWxpdHlcIjowLFwiZGlmZmljdWx0eVwiOjAsXCJlbGFwc2VkX2RheXNcIjowLFwic2NoZWR1bGVkX2RheXNcIjowLFwicmVwc1wiOjAsXCJsYXBzZXNcIjowLFwibGVhcm5pbmdfc3RlcHNcIjowLFwic3RhdGVcIjowfSIsIltdIixbImludCIsIjE3OTc2NjQwMjk0MTIiXSxbImludCIsIjE3OTc2NjQwMjk0MTIiXSxudWxsLG51bGwsbnVsbF1dfSx7Im5hbWUiOiJxdWl6emVzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJ0YXNrX3BvaW50X2lkIiwidGl0bGUiLCJhdHRlbXB0X2NvdW50IiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W1siN2M2MWY2ZjMtNzI3MC00NzJjLWFlM2ItMzVjNDE4MzhmNDFlIiwiYWU5Mjc1ZmMtMzIzYy00Y2U1LTkyZTAtZjcyZTgwNzMwNWI0IiwiN2Q2YzkwNWEtZDQ5OC00MmU5LWE3MjItM2E4ZjI4NTAzZDczIiwi5aSH5Lu95bCP5rWLIixbImludCIsIjAiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXV1dfSx7Im5hbWUiOiJxdWl6X3F1ZXN0aW9ucyIsImNvbHVtbnMiOlsiaWQiLCJwcm9qZWN0X2lkIiwicXVpel9pZCIsInNvcnRfb3JkZXIiLCJxdWVzdGlvbl90eXBlIiwicHJvbXB0Iiwib3B0aW9uc19qc29uIiwiYW5zd2VyX2pzb24iLCJleHBsYW5hdGlvbiIsImNyZWF0ZWRfYXQiLCJ1cGRhdGVkX2F0Il0sInJvd3MiOltbIjhlZWE4OWRlLWIzNmQtNDQxOS04MjlmLWE4MjQ0ZmNlNzEwZCIsImFlOTI3NWZjLTMyM2MtNGNlNS05MmUwLWY3MmU4MDczMDViNCIsIjdjNjFmNmYzLTcyNzAtNDcyYy1hZTNiLTM1YzQxODM4ZjQxZSIsWyJpbnQiLCIxIl0sInNpbmdsZSIsIuaBouWkjeWJjeW/hemhu+WFiOWujOaIkOWTquS4gOatpe+8nyIsIltcIuebtOaOpeimhueblu+8jOS4jeagoemqjOW9kuaho1wiLFwi5YWI5a6M5pW05qCh6aqM5bm25pqC5a2Y77yM5YaN55Sx55So5oi356Gu6K6k6KaG55uWXCJdIiwiWzFdIiwi5a+85YWl6Zi25q615Y+q5qCh6aqM5ZKM5pqC5a2Y77yM56Gu6K6k5ZCO5omN5o+Q5Lqk5bm25a6J6KOF5Y+X566h5paH5Lu244CCIixbImludCIsIjE3OTc2NjQwMzAzOTIiXSxbImludCIsIjE3OTc2NjQwMzAzOTIiXV1dfSx7Im5hbWUiOiJxdWl6X3N1Ym1pc3Npb25zIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJxdWl6X2lkIiwic3VibWl0dGVkX2F0Iiwic2NvcmUiLCJ0b3RhbF9xdWVzdGlvbnMiLCJhbnN3ZXJzX2pzb24iXSwicm93cyI6W119LHsibmFtZSI6ImNvbnZlcnNhdGlvbnMiLCJjb2x1bW5zIjpbImlkIiwicHJvamVjdF9pZCIsInRpdGxlIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W119LHsibmFtZSI6Im1lc3NhZ2VzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJjb252ZXJzYXRpb25faWQiLCJzZXEiLCJyb2xlIiwiY29udGVudCIsIm1ldGFfanNvbiIsImNyZWF0ZWRfYXQiXSwicm93cyI6W119LHsibmFtZSI6ImFubm90YXRpb25zIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJzb3VyY2VfaWQiLCJraW5kIiwibG9jYXRvciIsInF1b3RlIiwibm90ZSIsImNvbG9yIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W119LHsibmFtZSI6InNldHRpbmdzIiwiY29sdW1ucyI6WyJrZXkiLCJ2YWx1ZV9qc29uIiwidXBkYXRlZF9hdCJdLCJyb3dzIjpbXX0seyJuYW1lIjoic2NoZW1hX21pZ3JhdGlvbnMiLCJjb2x1bW5zIjpbInZlcnNpb24iLCJuYW1lIiwiYXBwbGllZF9hdCJdLCJyb3dzIjpbW1siaW50IiwiMSJdLCJpbml0aWFsX3Byb2plY3Rfc2NoZW1hIixbImludCIsIjE3OTc2NjQwMjQ4NDciXV0sW1siaW50IiwiMiJdLCJhZGRfY2FyZF9hbmtpX2ZpZWxkcyIsWyJpbnQiLCIxNzk3NjY0MDI0ODk4Il1dLFtbImludCIsIjMiXSwiYWRkX3NvdXJjZV9zdWJ0aXRsZXMiLFsiaW50IiwiMTc5NzY2NDAyNDkwMyJdXSxbWyJpbnQiLCI0Il0sImFkZF9sYXRlc3RfYWlfdW5kb19tZXNzYWdlIixbImludCIsIjE3OTc2NjQwMjQ5MDgiXV0sW1siaW50IiwiNSJdLCJsaW5rX2NhcmRzX3RvX3NvdXJjZV9hbm5vdGF0aW9ucyIsWyJpbnQiLCIxNzk3NjY0MDI0OTEzIl1dXX1dfXTT5eBERudImQH4DkCYzWig+IPgFHFERO671UOdxlav';
+
 const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 const artifactsDir = join(rootDir, '.artifacts');
 const origin = (
@@ -53,6 +56,7 @@ function installHooks() {
   window.__zhiyuRepositoryHooks = hooks;
   window.__zhiyuBackupTestHooks = {
     exportCleanupDelayMs: 1500,
+    exportStaleAgeMs: 500,
     beforeInstall() {
       let fail = false;
       try {
@@ -274,6 +278,110 @@ async function waitForNoExports(page) {
     await page.waitForTimeout(100);
   }
   assert.fail(`export temp files were not cleaned: ${JSON.stringify(await workState(page))}`);
+}
+
+async function assertRestoredNoticeInViewport(page, label) {
+  const notice = page.locator('[data-backup-restored-notice]');
+  await notice.waitFor({ state: 'visible', timeout: 25000 });
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-backup-restored-notice]');
+    if (!node) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.top >= 0
+      && rect.bottom <= window.innerHeight
+      && rect.left >= 0
+      && rect.right <= window.innerWidth
+      && document.activeElement === node;
+  }, null, { timeout: 10000 });
+  const measured = await notice.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const x = (rect.left + rect.right) / 2;
+    const y = (rect.top + rect.bottom) / 2;
+    const hit = document.elementFromPoint(x, y);
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      scrollY: window.scrollY,
+      active: document.activeElement === node,
+      hitInside: hit === node || Boolean(hit && node.contains(hit)),
+      role: node.getAttribute('role'),
+      text: node.textContent?.trim(),
+    };
+  });
+  assert.equal(measured.role, 'status', `${label}: restored notice role`);
+  assert.equal(measured.active, true, `${label}: restored notice receives focus`);
+  assert.equal(measured.hitInside, true, `${label}: restored notice is topmost at its center`);
+  assert.ok(measured.top >= 0 && measured.bottom <= measured.viewportHeight, `${label}: restored notice vertical viewport rect ${JSON.stringify(measured)}`);
+  assert.ok(measured.left >= 0 && measured.right <= measured.viewportWidth, `${label}: restored notice horizontal viewport rect ${JSON.stringify(measured)}`);
+  assert.equal(measured.text, '已从备份恢复，当前页面已重新加载。');
+  return measured;
+}
+
+async function agePendingStagingManifest(page, timestamp) {
+  await page.evaluate(async (oldTime) => {
+    const root = await navigator.storage.getDirectory();
+    const work = await root.getDirectoryHandle('zhiyu-backup-work');
+    for await (const [name, handle] of work) {
+      if (handle.kind !== 'directory' || name === 'exports') continue;
+      let sealedHandle;
+      try {
+        sealedHandle = await handle.getFileHandle('sealed.json');
+      } catch {
+        continue;
+      }
+      const parsed = JSON.parse(await (await sealedHandle.getFile()).text());
+      if (parsed?.format !== 'zhiyu-backup-staging' || !Array.isArray(parsed.entries)) continue;
+      const aged = {
+        format: 'zhiyu-backup-staging',
+        version: 2,
+        createdAt: oldTime,
+        sealedAt: oldTime,
+        entries: parsed.entries,
+      };
+      const writable = await sealedHandle.createWritable();
+      await writable.write(JSON.stringify(aged));
+      await writable.close();
+    }
+  }, timestamp);
+}
+
+async function installSyntheticWorkItems(page, items) {
+  await page.evaluate(async (specs) => {
+    const root = await navigator.storage.getDirectory();
+    const work = await root.getDirectoryHandle('zhiyu-backup-work', { create: true });
+    for (const spec of specs) {
+      let dir = work;
+      for (const segment of spec.path.slice(0, -1)) {
+        dir = await dir.getDirectoryHandle(segment, { create: true });
+      }
+      if (spec.directory) {
+        await dir.getDirectoryHandle(spec.path[spec.path.length - 1], { create: true });
+        continue;
+      }
+      const handle = await dir.getFileHandle(spec.path[spec.path.length - 1], { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(spec.content);
+      await writable.close();
+    }
+  }, items);
+}
+
+async function removeWorkEntries(page, names) {
+  await page.evaluate(async (targets) => {
+    const root = await navigator.storage.getDirectory();
+    const work = await root.getDirectoryHandle('zhiyu-backup-work');
+    for (const name of targets) {
+      try {
+        await work.removeEntry(name, { recursive: true });
+      } catch {
+        // Already swept.
+      }
+    }
+  }, names);
 }
 
 const browser = await chromium.launch({
@@ -584,6 +692,27 @@ try {
     await waitForNoTokens(page);
   }
 
+  // BWA-01: the audit's valid-footer zero-byte-source archive must be rejected at stage time.
+  const zeroSourcePath = join(artifactsDir, 'backup-smoke-bad-zero-source.zybk');
+  await writeFile(zeroSourcePath, Buffer.from(ZERO_SOURCE_BACKUP_BASE64, 'base64'));
+  const beforeZeroStage = await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.stageBackupArchive || 0);
+  await backupInput().setInputFiles(zeroSourcePath);
+  await page.waitForFunction(
+    (before) => (window.__zhiyuRepositoryHooks.counts.stageBackupArchive || 0) > before
+      && !document.querySelector('[data-backup-card] .ui-button.is-busy'),
+    beforeZeroStage,
+  );
+  const zeroAlert = page.locator('[data-backup-stage-error]');
+  await zeroAlert.waitFor();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-backup-stage-error]')?.textContent?.includes('0 字节'));
+  assert.match(await zeroAlert.innerText(), /0 字节的受管文件.*不支持恢复|当前数据未改动/);
+  assert.equal(await page.locator('[data-backup-preview]').count(), 0, 'zero-byte archive never reaches preview');
+  assert.equal(await page.locator('dialog.ui-dialog[open]').count(), 0);
+  assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0);
+  assert.deepEqual(await liveManagedSnapshot(page), liveBeforeInvalid, 'zero-byte archive cannot alter live files');
+  await waitForNoTokens(page);
+
   // -------------------------------------------------------------------
   // 4. Valid import: staging busy, honest preview, dialog a11y/Tab,
   //    required acknowledgement, Escape cancel discards staging only.
@@ -709,9 +838,8 @@ try {
   assert.equal(await restoreDialog().isVisible(), true, 'Escape is ignored while restore is busy');
   assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.restoreBackup), 1);
 
-  const restoredNotice = page.locator('[data-backup-restored-notice]');
-  await restoredNotice.waitFor({ state: 'visible', timeout: 25000 });
-  assert.equal(await restoredNotice.innerText(), '已从备份恢复，当前页面已重新加载。');
+  const noticeMetrics1280 = await assertRestoredNoticeInViewport(page, '1280');
+  await page.screenshot({ path: join(artifactsDir, 'backup-smoke-restored-1280.png') });
   assert.equal(await page.evaluate(() => sessionStorage.getItem('zhiyu:backup-restore-complete')), null);
   assert.equal(await page.evaluate(() => localStorage.getItem('zhiyu:appearance')), INITIAL_APPEARANCE);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.style), 'winui');
@@ -761,6 +889,20 @@ try {
   await storageHeading().waitFor();
   assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0, 'success notice is one-shot');
 
+  // BWA-05: an export interrupted by SPA navigation settles and discards its sink; no download starts.
+  await page.evaluate(() => {
+    window.__zhiyuRepositoryHooks.delayOnce = { operation: 'exportBackup', ms: 800 };
+  });
+  await exportButton.click();
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+  await heading('备份恢复验收').waitFor();
+  await page.waitForTimeout(1200);
+  await waitForNoExports(page);
+  assert.deepEqual(await workState(page), { tokens: [], exports: [] }, 'navigated-away export leaves no .zybk or .crswap files');
+  assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.exportBackup), 1);
+  assert.equal(downloads.length, 1, 'SPA navigation prevents the abandoned export from downloading');
+
   // -------------------------------------------------------------------
   // 6. Pre-commit failure via repository hook: old live DB remains, dialog
   //    keeps preview, error is generic, direct retry succeeds and reloads.
@@ -793,8 +935,11 @@ try {
   assert.equal(await restoreDialog().locator('[data-backup-preview="dialog"]').count(), 1);
   assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0);
   assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.restoreBackup), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
   await confirmButton.click();
-  await page.locator('[data-backup-restored-notice]').waitFor({ state: 'visible', timeout: 25000 });
+  const noticeMetrics390 = await assertRestoredNoticeInViewport(page, '390');
+  await page.screenshot({ path: join(artifactsDir, 'backup-smoke-restored-390.png') });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expectRootTitles('备份恢复验收', ['失败注入保留', '导出后的改动']);
   assert.deepEqual(await liveManagedSnapshot(page), originalLive);
 
@@ -825,7 +970,40 @@ try {
   assert.equal(blockedWork.tokens.length, 1, 'staging journal retained after install failure');
   assert.equal(blockedWork.tokens[0].sealed, true);
   assert.equal(await blocked.getByRole('button', { name: /重新加载页面/ }).count(), 1);
-  await blocked.getByRole('button', { name: /重新加载页面/ }).click();
+  // Age the pending token beyond the orphan TTL: startup must recover the marker's token before any sweep.
+  await agePendingStagingManifest(page, Date.now() - 25 * 60 * 60 * 1000);
+
+  // BWA-02: SPA navigation off the storage card must not expose the half-restored database.
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+  const projectsBlocked = page.locator('.ui-error-state[role="alert"]');
+  await projectsBlocked.waitFor({ timeout: 15000 });
+  assert.match(await projectsBlocked.innerText(), /恢复尚未完成/);
+  assert.ok(
+    (await projectsBlocked.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'),
+    'SPA projects route is blocked by the module recovery gate',
+  );
+  assert.equal(await projectsBlocked.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await projectsBlocked.getByRole('button', { name: '重试', exact: true }).count(), 0);
+  assert.equal(await heading('备份恢复验收').count(), 0, 'half-restored project must not be rendered after SPA navigation');
+  assert.equal(await button('新建项目').count(), 0, 'blocked projects route exposes no write controls');
+
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/settings');
+  await page.getByRole('navigation', { name: '设置分类' })
+    .getByRole('button', { name: '本地存储', exact: true })
+    .click();
+  await page.waitForURL(/\/settings\/storage$/);
+  const blockedStorage = page.locator('.settings-center .ui-error-state[role="alert"]');
+  await blockedStorage.waitFor({ timeout: 15000 });
+  assert.match(await blockedStorage.innerText(), /恢复尚未完成/);
+  assert.ok((await blockedStorage.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
+  assert.equal(await backupCard().count(), 0, 'SPA return to storage keeps the normal backup controls unmounted');
+  assert.equal(await blockedStorage.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await blockedStorage.getByRole('button', { name: '重试统计', exact: true }).count(), 0);
+  assert.equal((await workState(page)).tokens.length, 1, 'pending token survives SPA navigation while blocked');
+
+  await blockedStorage.getByRole('button', { name: '重新加载页面', exact: true }).click();
   await storageHeading().waitFor({ timeout: 25000 });
   await exportButton.waitFor({ timeout: 25000 });
   assert.equal(await page.locator('[data-backup-recovery-blocked]').count(), 0);
@@ -840,8 +1018,8 @@ try {
   await heading('备份恢复验收').waitFor();
 
   // -------------------------------------------------------------------
-  // 7b. A second failure during startup recovery keeps the app blocked
-  //     with an actionable StorageError and remains retryable in place.
+  // 7b. A second failure during startup recovery blocks this whole document
+  //     until a full reload; SPA navigation cannot retry or bypass the gate.
   // -------------------------------------------------------------------
   await createProject('启动阻塞保留');
   await page.goto(`${origin}/settings/storage`);
@@ -858,19 +1036,97 @@ try {
   const blockedStartup = page.locator('.settings-center .ui-error-state[role="alert"]');
   await blockedStartup.waitFor({ timeout: 25000 });
   const blockedStartupText = await blockedStartup.innerText();
-  assert.match(blockedStartupText, /无法读取本地存储用量/);
+  assert.match(blockedStartupText, /恢复尚未完成/);
   assert.ok(blockedStartupText.includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
   assert.equal(await backupCard().count(), 0, 'blocked startup does not expose normal storage controls');
   const pendingStartupWork = await workState(page);
   assert.equal(pendingStartupWork.tokens.length, 1, 'blocked startup retains its sealed journal');
   assert.equal(pendingStartupWork.tokens[0].sealed, true);
-  await blockedStartup.getByRole('button', { name: '重试统计', exact: true }).click();
+  assert.equal(await blockedStartup.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await blockedStartup.getByRole('button', { name: '重试统计', exact: true }).count(), 0);
+
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+  const startupProjectsBlocked = page.locator('.ui-error-state[role="alert"]');
+  await startupProjectsBlocked.waitFor({ timeout: 15000 });
+  assert.match(await startupProjectsBlocked.innerText(), /恢复尚未完成/);
+  assert.ok((await startupProjectsBlocked.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
+  assert.equal(await startupProjectsBlocked.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+  assert.equal(await startupProjectsBlocked.getByRole('button', { name: '重试', exact: true }).count(), 0);
+  assert.equal(await heading('备份恢复验收').count(), 0);
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/settings');
+  await page.getByRole('navigation', { name: '设置分类' })
+    .getByRole('button', { name: '本地存储', exact: true })
+    .click();
+  await page.waitForURL(/\/settings\/storage$/);
+  const blockedStartupAgain = page.locator('.settings-center .ui-error-state[role="alert"]');
+  await blockedStartupAgain.waitFor({ timeout: 15000 });
+  assert.match(await blockedStartupAgain.innerText(), /恢复尚未完成/);
+  assert.ok((await blockedStartupAgain.innerText()).includes('恢复数据已提交，但本地文件尚未安装完成。请重新加载页面继续恢复，不要继续使用当前数据。'));
+  assert.equal((await workState(page)).tokens.length, 1, 'gate blocks recovery retry without touching the pending token');
+  await blockedStartupAgain.getByRole('button', { name: '重新加载页面', exact: true }).click();
   await storageHeading().waitFor({ timeout: 25000 });
   await exportButton.waitFor({ timeout: 25000 });
   await waitForNoTokens(page);
   assert.deepEqual(await workState(page), { tokens: [], exports: [] });
-  assert.deepEqual(await liveManagedSnapshot(page), originalLive, 'in-place retry finishes forward recovery');
+  assert.deepEqual(await liveManagedSnapshot(page), originalLive, 'full reload finishes forward recovery');
   await expectRootTitles('备份恢复验收', ['启动阻塞保留', '向前恢复测试']);
+
+  // -------------------------------------------------------------------
+  // 7c. Startup sweep: stale orphan staging and stale exports are removed;
+  //     a fresh sealed preview and a recently begun draft are protected.
+  // -------------------------------------------------------------------
+  const expiredOrphanToken = 'expired_orphan_token_1234567890';
+  const freshPreviewToken = 'fresh_preview_token_1234567890';
+  const freshBegunToken = 'fresh_begun_token_1234567890';
+  const oldTimestamp = Date.now() - 25 * 60 * 60 * 1000;
+  await installSyntheticWorkItems(page, [
+    {
+      path: [expiredOrphanToken, 'sealed.json'],
+      content: JSON.stringify({
+        format: 'zhiyu-backup-staging',
+        version: 2,
+        createdAt: oldTimestamp,
+        sealedAt: oldTimestamp,
+        entries: [],
+      }),
+    },
+    { path: [expiredOrphanToken, 'sources', 'stale'], content: 'old-orphan' },
+    {
+      path: [freshPreviewToken, 'sealed.json'],
+      content: JSON.stringify({
+        format: 'zhiyu-backup-staging',
+        version: 2,
+        createdAt: Date.now(),
+        sealedAt: Date.now(),
+        entries: [],
+      }),
+    },
+    {
+      path: [freshBegunToken, 'begun.json'],
+      content: JSON.stringify({
+        format: 'zhiyu-backup-staging-begun',
+        version: 1,
+        createdAt: Date.now(),
+      }),
+    },
+    { path: [freshBegunToken, 'sources'], directory: true },
+    { path: ['exports', 'abandoned-old.zybk'], content: 'abandoned' },
+    { path: ['exports', 'abandoned-old.zybk.crswap'], content: 'abandoned-swap' },
+  ]);
+  await page.waitForTimeout(650);
+  await page.reload();
+  await heading('备份恢复验收').waitFor({ timeout: 25000 });
+  await page.waitForTimeout(150);
+  const sweptWork = await workState(page);
+  const survivingTokens = sweptWork.tokens.map((token) => token.name);
+  assert.equal(survivingTokens.includes(expiredOrphanToken), false, 'stale orphan staging is swept on startup');
+  assert.equal(survivingTokens.includes(freshPreviewToken), true, 'fresh sealed preview is never swept');
+  assert.equal(survivingTokens.includes(freshBegunToken), true, 'recently begun draft in another tab is never swept');
+  assert.deepEqual(sweptWork.exports, [], 'stale export files are swept on startup');
+  await removeWorkEntries(page, [freshPreviewToken, freshBegunToken]);
+  await waitForNoTokens(page);
 
   // -------------------------------------------------------------------
   // 8. 390/1280 x md3/winui x light/dark x standard/reduced + 390 200%
@@ -1065,8 +1321,22 @@ try {
     matrixBaseCells: matrixResults.length,
     matrixZoomCells: matrixResults.length / 2,
     dialogCells: 2,
+    restoredNotice: {
+      desktop: {
+        top: Math.round(noticeMetrics1280.top),
+        bottom: Math.round(noticeMetrics1280.bottom),
+        viewportHeight: noticeMetrics1280.viewportHeight,
+      },
+      mobile: {
+        top: Math.round(noticeMetrics390.top),
+        bottom: Math.round(noticeMetrics390.bottom),
+        viewportHeight: noticeMetrics390.viewportHeight,
+      },
+    },
     screenshots: [
       'backup-smoke-preview-1280.png',
+      'backup-smoke-restored-1280.png',
+      'backup-smoke-restored-390.png',
       'backup-smoke-1280.png',
       'backup-smoke-390.png',
       'backup-smoke-390-dark-reduced.png',
