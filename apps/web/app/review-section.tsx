@@ -17,6 +17,18 @@ import {
   type Workspace,
 } from '@zhiyu/storage';
 import { CardProvenance } from './card-provenance';
+import {
+  pendingUndoFromResult,
+  REVIEW_UNDO_CONFLICT_MESSAGE,
+  REVIEW_UNDO_TEMP_MESSAGE,
+  REVIEW_UNDO_UNAVAILABLE_MESSAGE,
+  reviewUndoAnnouncement,
+  reviewUndoErrorCode,
+  submitReviewWithUndo,
+  undoReviewWithHandle,
+  type PendingReviewUndo,
+} from './lib/review-undo';
+import { ReviewUndoControl } from './review-undo-control';
 import { Button } from './ui/button';
 
 type Commit = <T>(
@@ -69,16 +81,29 @@ export function ReviewSection({
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
+  const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
+  const [undoError, setUndoError] = useState('');
+  const [undoNotice, setUndoNotice] = useState('');
+  const [taskCompletionOverrides, setTaskCompletionOverrides] = useState<Record<string, boolean>>({});
+  const [completedNotices, setCompletedNotices] = useState<Record<string, string>>({});
   const [swap, setSwap] = useState<SwapState | null>(null);
   const [swapNonce, setSwapNonce] = useState(0);
   const swapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [error, setError] = useState('');
   const [failedRating, setFailedRating] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
-  const [completedNotice, setCompletedNotice] = useState('');
   const answerRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLParagraphElement>(null);
+  const completeHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusNonceRef = useRef(0);
+  const [focusRequest, setFocusRequest] = useState<{
+    target: 'question' | 'answer' | 'complete';
+    nonce: number;
+  } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -97,13 +122,44 @@ export function ReviewSection({
       observer.disconnect();
       if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
       swapTimerRef.current = null;
+      pendingUndoRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      const element = focusRequest.target === 'complete'
+        ? completeHeadingRef.current
+        : focusRequest.target === 'answer'
+          ? answerRef.current
+          : questionRef.current;
+      element?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
 
   function clearSwap() {
     if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
     swapTimerRef.current = null;
     if (mountedRef.current) setSwap(null);
+  }
+
+  function focusAfterStateChange(target: 'question' | 'answer' | 'complete') {
+    focusNonceRef.current += 1;
+    setFocusRequest({ target, nonce: focusNonceRef.current });
+  }
+
+  function focusCurrentScreen() {
+    if (cursor >= snapshot.length) focusAfterStateChange('complete');
+    else if (shown) focusAfterStateChange('answer');
+    else focusAfterStateChange('question');
+  }
+
+  function clearPendingUndo() {
+    pendingUndoRef.current = null;
+    setPendingUndo(null);
   }
 
   function moveTo(from: Card, nextCursor: number, message: string) {
@@ -140,18 +196,37 @@ export function ReviewSection({
     if (!current || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    setUndoing(false);
     setError('');
     setFailedRating(null);
-    let taskPointTitle = '';
     try {
       const result = await commit(
-        (repo) => repo.reviewCard(project.id, current.id, rating),
+        (repo) => submitReviewWithUndo(repo, project.id, current.id, rating),
         'background',
       );
       if (!mountedRef.current) return;
+      const nextPending = pendingUndoFromResult(
+        result,
+        project.id,
+        current.id,
+        cursor,
+        result.deck?.title || deck?.title || '牌组',
+      );
+      pendingUndoRef.current = nextPending;
+      setPendingUndo(nextPending);
+      setUndoError('');
+      setUndoNotice('');
       if (result.taskPointCompleted) {
-        taskPointTitle = result.deck?.title || deck?.title || '牌组';
-        setCompletedNotice(`「${taskPointTitle}」牌组任务点已完成`);
+        const completedId = result.taskPointCompleted.id;
+        const taskPointTitle = result.deck?.title || deck?.title || '牌组';
+        setTaskCompletionOverrides((currentOverrides) => ({
+          ...currentOverrides,
+          [completedId]: true,
+        }));
+        setCompletedNotices((currentNotices) => ({
+          ...currentNotices,
+          [completedId]: `「${taskPointTitle}」牌组任务点已完成`,
+        }));
       }
       const nextCursor = cursor + 1;
       const nextMessage =
@@ -171,6 +246,70 @@ export function ReviewSection({
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleUndo() {
+    const pending = pendingUndoRef.current;
+    if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
+    busyRef.current = true;
+    setBusy(true);
+    setUndoing(true);
+    setUndoError('');
+    setUndoNotice('');
+    try {
+      const result = await commit(
+        (repo) => undoReviewWithHandle(repo, pending.projectId, pending.cardId, pending.handle),
+        'background',
+      );
+      if (!mountedRef.current) return;
+      clearPendingUndo();
+      if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
+      swapTimerRef.current = null;
+      setSwap(null);
+      setError('');
+      setFailedRating(null);
+      if (result?.taskPointRestored) {
+        const restoredId = result.taskPointRestored.id;
+        setTaskCompletionOverrides((currentOverrides) => ({
+          ...currentOverrides,
+          [restoredId]: false,
+        }));
+        setCompletedNotices((currentNotices) => {
+          const nextNotices = { ...currentNotices };
+          delete nextNotices[restoredId];
+          return nextNotices;
+        });
+      }
+      setCursor(pending.submittedCursor);
+      setShown(false);
+      setUndoError('');
+      setUndoNotice('');
+      setAnnouncement(reviewUndoAnnouncement(pending.submittedCursor, snapshot.length));
+      focusAfterStateChange('question');
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      const code = reviewUndoErrorCode(cause);
+      if (code === 'REVIEW_UNDO_CONFLICT') {
+        clearPendingUndo();
+        setUndoNotice('');
+        setUndoError(REVIEW_UNDO_CONFLICT_MESSAGE);
+        focusCurrentScreen();
+      } else if (code === 'REVIEW_UNDO_UNAVAILABLE') {
+        clearPendingUndo();
+        setUndoError('');
+        setUndoNotice(REVIEW_UNDO_UNAVAILABLE_MESSAGE);
+        focusCurrentScreen();
+      } else {
+        setUndoNotice('');
+        setUndoError(REVIEW_UNDO_TEMP_MESSAGE);
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+        setUndoing(false);
+      }
     }
   }
 
@@ -202,6 +341,7 @@ export function ReviewSection({
   const taskPoint = deck ? data.tasks.find((task) => task.id === deck.taskPointId) : null;
   const progressDone = Math.min(cursor, total);
   const progressPercent = total ? Math.round((progressDone / total) * 100) : 0;
+  const undoAvailable = Boolean(pendingUndo && pendingUndo.submittedCursor === cursor - 1);
 
   if (total === 0) {
     const next = nextDueCard(data.cards, deck?.id);
@@ -247,12 +387,15 @@ export function ReviewSection({
 
   if (cursor >= total) {
     const next = nextDueCard(data.cards, deck?.id);
-    const taskCompleted = Boolean(taskPoint?.completed || completedNotice);
+    const taskCompleted = taskPoint
+      ? (taskCompletionOverrides[taskPoint.id] ?? Boolean(taskPoint.completed))
+      : false;
     const summary = reviewDoneSummary(total, deck, taskCompleted, next);
+    const completionNotices = Object.entries(completedNotices);
     return (
       <section className="review-focus review-complete" aria-labelledby="review-focus-title">
         <header className="review-focus-header">
-          <Button variant="text" onClick={onBackToCards}>
+          <Button variant="text" disabled={busy} onClick={onBackToCards}>
             返回卡片
           </Button>
           <div className="review-focus-identity">
@@ -277,10 +420,20 @@ export function ReviewSection({
         <div className="review-complete-body">
           <span className="review-complete-mark" aria-hidden="true">✓</span>
           <p className="review-eyebrow">本轮结束</p>
-          <h3>本轮复习完成</h3>
+          <h3 ref={completeHeadingRef} tabIndex={-1}>本轮复习完成</h3>
           <p className="review-summary">{summary}</p>
-          {completedNotice && <p className="review-task-complete">{completedNotice}</p>}
-          <Button variant="primary" onClick={onBackToCards}>
+          {completionNotices.map(([id, notice]) => (
+            <p key={id} className="review-task-complete">{notice}</p>
+          ))}
+          <ReviewUndoControl
+            visible={undoAvailable}
+            busy={busy}
+            undoing={undoing}
+            error={undoError}
+            notice={undoNotice}
+            onUndo={() => void handleUndo()}
+          />
+          <Button variant="primary" disabled={busy} onClick={onBackToCards}>
             返回卡片页
           </Button>
           <div className="sr-only" role="status" aria-live="polite">
@@ -298,7 +451,7 @@ export function ReviewSection({
   return (
     <section className="review-focus" aria-labelledby="review-focus-title">
       <header className="review-focus-header">
-        <Button variant="text" onClick={onBackToCards}>
+        <Button variant="text" disabled={busy} onClick={onBackToCards}>
           返回卡片
         </Button>
         <div className="review-focus-identity">
@@ -353,7 +506,12 @@ export function ReviewSection({
             <span className="tabular">第 {cursor + 1} / {total} 张</span>
           </header>
 
-          <p id="review-current-question" className="review-card-question">
+          <p
+            ref={questionRef}
+            id="review-current-question"
+            className="review-card-question"
+            tabIndex={-1}
+          >
             {current.front}
           </p>
 
@@ -380,7 +538,7 @@ export function ReviewSection({
 
           <div className="review-actions">
             {!shown ? (
-              <Button variant="primary" onClick={showAnswer}>
+              <Button variant="primary" disabled={busy} onClick={showAnswer}>
                 显示答案
               </Button>
             ) : (
@@ -403,15 +561,24 @@ export function ReviewSection({
             )}
           </div>
 
+          <ReviewUndoControl
+            visible={undoAvailable}
+            busy={busy}
+            undoing={undoing}
+            error={undoError}
+            notice={undoNotice}
+            onUndo={() => void handleUndo()}
+          />
+
           {error && (
             <div className="review-save-error" role="alert">
               <p>{error}</p>
               {shown && (
                 <Button
                   variant="secondary"
-                  busy={busy}
+                  busy={busy && !undoing && failedRating !== null}
                   busyLabel="正在重试…"
-                  disabled={failedRating === null}
+                  disabled={failedRating === null || busy}
                   onClick={() => {
                     if (failedRating !== null) void handleRate(failedRating);
                   }}
