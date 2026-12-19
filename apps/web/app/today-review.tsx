@@ -11,6 +11,7 @@ import {
   type TodayReviewItem,
   type TodayReviewQueue,
 } from '@zhiyu/storage';
+import { CardProvenance } from './card-provenance';
 import { getWebRepository } from './lib/storage';
 import { trackPendingReviewWrite } from './lib/pending-reviews';
 import { Button } from './ui/button';
@@ -483,9 +484,17 @@ export function TodayReviewPage() {
                 role="region"
                 aria-label="答案"
                 tabIndex={-1}
+                data-provenance-fallback="true"
               >
                 <p>{current.back}</p>
                 {current.basis && <p className="review-card-basis">依据：{current.basis}</p>}
+                <CardProvenance
+                  projectId={current.projectId}
+                  cardId={current.id}
+                  annotationId={current.sourceAnnotationId}
+                  disabled={busy}
+                  fallbackElement={() => answerRef.current}
+                />
               </div>
             )}
 

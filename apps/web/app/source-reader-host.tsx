@@ -83,7 +83,7 @@ function MountedReader({
   onFailure: (message: string) => void;
   onStarted: () => void;
   onOpenSource?: (id: string) => void;
-  onAssistantExcerpt: (source: Source, excerpt: ReaderExcerpt) => void;
+  onAssistantExcerpt?: (source: Source, excerpt: ReaderExcerpt) => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
 
@@ -137,11 +137,13 @@ function MountedReader({
       playlist,
       onOpenSource,
       onLoadError: fail,
-      onAssistantExcerpt: (excerpt: ReaderExcerpt) => {
-        void writes.then(() => {
-          if (active) onAssistantExcerpt(source, excerpt);
-        });
-      },
+      onAssistantExcerpt: onAssistantExcerpt
+        ? (excerpt: ReaderExcerpt) => {
+            void writes.then(() => {
+              if (active) onAssistantExcerpt(source, excerpt);
+            });
+          }
+        : undefined,
       onProgress: (page: number, percent: number, location?: { cfi: string; starts: number[]; titles?: string[] }) => {
         writes = writes
           .then(() => payload.repo.progress(project, source.id, page, percent, location))
@@ -198,6 +200,7 @@ export function SourceReaderHost({
   onAssistantExcerpt,
   onAnnounce,
   openAnnotationId,
+  returnLabel = '返回项目',
 }: {
   source: Source;
   project: string;
@@ -207,8 +210,9 @@ export function SourceReaderHost({
   onClose: () => void;
   onRetry: () => void;
   onOpenSource?: (id: string) => void;
-  onAssistantExcerpt: (source: Source, excerpt: ReaderExcerpt) => void;
-  onAnnounce: (message: string) => void;
+  onAssistantExcerpt?: (source: Source, excerpt: ReaderExcerpt) => void;
+  onAnnounce?: (message: string) => void;
+  returnLabel?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -218,19 +222,22 @@ export function SourceReaderHost({
   const missingAnnotationRef = useRef(false);
   const title = source.title.trim() || source.filename.trim() || '未命名资料';
   const { phase: presencePhase } = usePresence('modal', status !== 'ready');
+  const announce = useCallback((message: string) => {
+    onAnnounce?.(message);
+  }, [onAnnounce]);
 
   const showFailure = useCallback((message: string) => {
     setError(message);
     setStatus('error');
-    onAnnounce(`无法打开《${title}》：${message}`);
-  }, [title, onAnnounce]);
+    announce(`无法打开《${title}》：${message}`);
+  }, [title, announce]);
   const started = useCallback(() => {
-    onAnnounce(
+    announce(
       missingAnnotationRef.current
         ? '未找到这条摘录，已打开资料并回到上次阅读位置'
         : `已打开《${title}》`,
     );
-  }, [title, onAnnounce]);
+  }, [title, announce]);
 
   useEffect(() => {
     let active = true;
@@ -240,7 +247,7 @@ export function SourceReaderHost({
     setError('');
     setPayload(undefined);
     missingAnnotationRef.current = false;
-    onAnnounce(`正在打开《${title}》`);
+    announce(`正在打开《${title}》`);
     const updateStep = (next: (typeof STEPS)[number]) => {
       currentStep = next;
       if (active) setStep(next);
@@ -261,7 +268,7 @@ export function SourceReaderHost({
       if (!active) return;
       if (openAnnotationId && !annotations.some((item) => item.id === openAnnotationId)) {
         missingAnnotationRef.current = true;
-        onAnnounce('未找到这条摘录，仍将打开资料并回到上次阅读位置');
+        announce('未找到这条摘录，仍将打开资料并回到上次阅读位置');
       }
       updateStep('打开资料');
       setPayload({ reader, file, repo, annotations, preferences });
@@ -274,7 +281,7 @@ export function SourceReaderHost({
     return () => {
       active = false;
     };
-  }, [source.id, project, attempt, title, onAnnounce, showFailure, openAnnotationId]);
+  }, [source.id, project, attempt, title, announce, showFailure, openAnnotationId]);
 
   useEffect(() => {
     const node = dialogRef.current;
@@ -314,7 +321,7 @@ export function SourceReaderHost({
               </p>
               <div className="reader-host-actions">
                 <Button variant="secondary" onClick={onClose}>
-                  返回项目
+                  {returnLabel}
                 </Button>
                 <Button
                   variant="primary"
@@ -357,7 +364,7 @@ export function SourceReaderHost({
               </div>
               <div className="reader-host-actions">
                 <Button variant="text" onClick={onClose}>
-                  返回项目
+                  {returnLabel}
                 </Button>
               </div>
             </section>
