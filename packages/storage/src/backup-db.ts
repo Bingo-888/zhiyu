@@ -317,6 +317,18 @@ function parseRestoreMarkerValue(raw: unknown): { token: string; createdAt: numb
   return { token: marker.token, createdAt: marker.createdAt };
 }
 
+function isSqliteConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as Record<string, unknown>;
+  const cause = record.cause && typeof record.cause === 'object'
+    ? record.cause as Record<string, unknown>
+    : null;
+  const text = [record.code, record.message, record.errstr, record.name, cause?.code, cause?.message]
+    .filter((part): part is string => typeof part === 'string')
+    .join(' ');
+  return /constraint failed|constraint violation|SQLITE_CONSTRAINT(?:_[A-Z0-9_]+)?|UNIQUE constraint|NOT NULL constraint|CHECK constraint|FOREIGN KEY constraint|PRIMARY KEY constraint/i.test(text);
+}
+
 /**
  * Replace all 14 fixed tables in one transaction using parameterized DML only. No archive SQL/DDL
  * is executed. AI permission modes are downgraded to confirm, pending/undo message metadata is
@@ -349,15 +361,14 @@ export async function replaceDatabaseFromSnapshot(
     : null;
   const settingsTable = tableByName('settings');
 
-  await db.transaction(async (tx) => {
+  try {
+    await db.transaction(async (tx) => {
     await validateLiveSchema(tx);
     const existingMarker = await tx.get<{ key: string }>('SELECT key FROM settings WHERE key = ?', [RESERVED_RESTORE_KEY]);
     if (existingMarker) fail('BACKUP_RECOVERY_PENDING', '上次恢复尚未完成，请先完成文件恢复');
 
     const localSettingsRows = await readTypedRows(tx, settingsTable);
     const localAiRow = localSettingsRows.find((row) => cellString(row[0]) === AI_SETTINGS_KEY) ?? null;
-    const localAiRaw = localAiRow ? cellString(localAiRow[1]) : null;
-
     for (let i = BACKUP_TABLES.length - 1; i >= 0; i -= 1) {
       await tx.run(`DELETE FROM "${BACKUP_TABLES[i].name}"`);
     }
@@ -384,13 +395,15 @@ export async function replaceDatabaseFromSnapshot(
         fail('BACKUP_RESTORE_COUNT_MISMATCH', '恢复后的数据行数核对失败');
       }
     }
-    const aiAfter = await tx.get<{ value_json: string }>(
-      'SELECT value_json FROM settings WHERE key = ?',
-      [AI_SETTINGS_KEY],
-    );
+    // Compare the complete typed row (key/value_json/updated_at), so legal BLOB or malformed text
+    // local settings are preserved exactly instead of being compared as untyped strings.
+    const aiAfterRows = (await readTypedRows(tx, settingsTable))
+      .filter((row) => cellString(row[0]) === AI_SETTINGS_KEY);
     if (localAiRow) {
-      if (!aiAfter || aiAfter.value_json !== localAiRaw) fail('BACKUP_RESTORE_AI_MISMATCH', '本机模型配置保留校验失败');
-    } else if (aiAfter) {
+      if (aiAfterRows.length !== 1 || JSON.stringify(aiAfterRows[0]) !== JSON.stringify(localAiRow)) {
+        fail('BACKUP_RESTORE_AI_MISMATCH', '本机模型配置保留校验失败');
+      }
+    } else if (aiAfterRows.length !== 0) {
       fail('BACKUP_RESTORE_AI_MISMATCH', '本机模型配置保留校验失败');
     }
     const settingKeys = await tx.all<{ key: string }>('SELECT key FROM settings');
@@ -398,7 +411,14 @@ export async function replaceDatabaseFromSnapshot(
     if (settingKeys.some((row) => !allowed.has(String(row.key)))) {
       fail('BACKUP_RESTORE_SETTINGS_MISMATCH', '恢复后的设置项核对失败');
     }
-  });
+    });
+  } catch (error) {
+    if (error instanceof StorageError) throw error;
+    if (isSqliteConstraintError(error)) {
+      fail('BACKUP_RESTORE_CONSTRAINT_FAILED', '恢复数据违反数据库约束，已回滚，原数据未改变');
+    }
+    throw error;
+  }
 }
 
 export async function readPendingRestoreMarker(db: SqlQueryExecutor): Promise<{ token: string; createdAt: number } | null> {

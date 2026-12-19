@@ -502,6 +502,7 @@ export {
 } from './ai-project.js';
 export { buildAiProjectState, createAiOperationExecutor } from './ai-exec.js';
 export * from './backup-sha256.js';
+export * from './backup-json.js';
 export * from './backup-files.js';
 export * from './backup-schema.js';
 export {

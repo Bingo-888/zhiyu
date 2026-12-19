@@ -2,6 +2,7 @@
 // Pure TypeScript, no compression and no dependency on platform crypto or ZIP libraries.
 
 import { Sha256, bytesToHex, utf8Decode, utf8Encode } from './backup-sha256.js';
+import { validateStrictJson } from './backup-json.js';
 import {
   BACKUP_CONTAINER_VERSION,
   BACKUP_DATABASE_ENCODING,
@@ -270,11 +271,17 @@ export async function readBackupArchive(
   hash.update(header);
   const manifestBytes = await readExact(source, BACKUP_HEADER_BYTES, manifestLength, 'BACKUP_TRUNCATED');
   hash.update(manifestBytes);
+  let manifestText: string;
+  try {
+    manifestText = utf8Decode(manifestBytes);
+  } catch {
+    fail('BACKUP_INVALID_JSON', '备份清单不是有效的 UTF-8 JSON');
+  }
+  if (!validateStrictJson(manifestText)) fail('BACKUP_INVALID_JSON', '备份清单不是有效的 UTF-8 JSON');
   let manifestRaw: unknown;
   try {
-    manifestRaw = JSON.parse(utf8Decode(manifestBytes));
-  } catch (error) {
-    if (error instanceof StorageError) throw error;
+    manifestRaw = JSON.parse(manifestText);
+  } catch {
     fail('BACKUP_INVALID_JSON', '备份清单不是有效的 UTF-8 JSON');
   }
   assertNoDangerousKeys(manifestRaw);
@@ -318,11 +325,17 @@ export async function readBackupArchive(
   for (let i = 0; i < BACKUP_FOOTER_BYTES; i += 1) difference |= computed[i] ^ footer[i];
   if (difference !== 0) fail('BACKUP_CHECKSUM_MISMATCH', '备份校验失败，文件可能已损坏');
 
+  let databaseText: string;
+  try {
+    databaseText = utf8Decode(databaseBytes);
+  } catch {
+    fail('BACKUP_INVALID_JSON', '备份数据库不是有效的 UTF-8 JSON');
+  }
+  if (!validateStrictJson(databaseText)) fail('BACKUP_INVALID_JSON', '备份数据库不是有效的 UTF-8 JSON');
   let databaseRaw: unknown;
   try {
-    databaseRaw = JSON.parse(utf8Decode(databaseBytes));
-  } catch (error) {
-    if (error instanceof StorageError) throw error;
+    databaseRaw = JSON.parse(databaseText);
+  } catch {
     fail('BACKUP_INVALID_JSON', '备份数据库不是有效的 UTF-8 JSON');
   }
   assertNoDangerousKeys(databaseRaw);

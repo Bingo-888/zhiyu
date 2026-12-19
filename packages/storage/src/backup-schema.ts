@@ -6,6 +6,7 @@ import { DEFAULT_MIGRATIONS } from './migrations.js';
 import { StorageError } from './project.js';
 import { normalizeReaderStore } from './reader-preferences.js';
 import { sha256Hex, utf8Encode } from './backup-sha256.js';
+import { validateStrictJson } from './backup-json.js';
 import type { SqlQueryExecutor } from './types.js';
 
 export const BACKUP_SCHEMA_VERSION = 5 as const;
@@ -226,7 +227,14 @@ export function isCellRepresentableInColumn(table: string, column: string, cell:
   if (REAL_AFFINITY_COLUMNS.has(key)) return Array.isArray(cell) && cell[0] === 'real';
   if (INTEGER_AFFINITY_COLUMNS.has(key)) {
     if (Array.isArray(cell) && cell[0] === 'int') return true;
-    return Array.isArray(cell) && cell[0] === 'real' && !Number.isInteger(cell[1]);
+    if (!Array.isArray(cell) || cell[0] !== 'real') return false;
+    const value = cell[1];
+    // SQLite INTEGER affinity converts/clamps integer-valued REALs in the signed int64 range
+    // [-2^63, +2^63] to INTEGER. Integer-valued REALs outside that range (e.g. ±1e20) stay REAL.
+    const convertsToInteger = Number.isInteger(value)
+      && value >= -9223372036854775808
+      && value <= 9223372036854775808;
+    return !convertsToInteger;
   }
   return typeof cell === 'string';
 }
@@ -252,6 +260,12 @@ export function cellBlobHex(cell: BackupCell | undefined): string | null {
 
 export function cellReal(cell: BackupCell | undefined): number | null {
   return Array.isArray(cell) && cell[0] === 'real' ? (cell[1] as number) : null;
+}
+
+function cellIdentity(cell: BackupCell): string {
+  if (cell === null) return 'null';
+  if (typeof cell === 'string') return JSON.stringify(['text', cell]);
+  return JSON.stringify([cell[0], cell[1]]);
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -295,6 +309,7 @@ function sanitizeJsonValue(value: unknown, depth: number): unknown {
 /** Parse, reject prototype-pollution keys, then rebuild canonical reader-preferences JSON. */
 export function normalizeReaderPreferencesJson(raw: unknown): string {
   if (typeof raw !== 'string') fail('BACKUP_INVALID_READER_PREFERENCES', '阅读偏好不是有效文本');
+  if (!validateStrictJson(raw)) fail('BACKUP_INVALID_READER_PREFERENCES', '阅读偏好不是有效 JSON');
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -331,6 +346,7 @@ export function sanitizeAiMessageMeta(raw: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw !== 'string') fail('BACKUP_INVALID_MESSAGE_META', '消息元数据无效');
   if (!raw) return null;
+  if (!validateStrictJson(raw)) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -462,6 +478,26 @@ function validateDomainRows(snapshot: BackupDatabaseSnapshot): void {
     if (row.meta_json !== null && typeof row.meta_json !== 'string') {
       fail('BACKUP_INVALID_MESSAGE_META', '消息元数据无效');
     }
+    if (typeof row.meta_json === 'string' && row.meta_json) {
+      // Strict JSON / dangerous-key validation happens before staging, not only at restore.
+      sanitizeAiMessageMeta(row.meta_json);
+    }
+  }
+
+  // SQLite's UNIQUE(project_id, source_annotation_id) ignores rows with either side NULL, but
+  // compares every non-NULL value by storage class/value (BLOB must not be coerced to text).
+  const cards = snapshot.tables.find((table) => table.name === 'cards')!;
+  const annotationLinks = new Set<string>();
+  for (const raw of cards.rows) {
+    const row = rowObject(cards, raw);
+    const projectId = row.project_id;
+    const annotationId = row.source_annotation_id;
+    if (projectId === null || projectId === undefined || annotationId === null || annotationId === undefined) continue;
+    const key = `${cellIdentity(projectId)}\u0000${cellIdentity(annotationId)}`;
+    if (annotationLinks.has(key)) {
+      fail('BACKUP_DUPLICATE_ANNOTATION_LINK', '备份卡片包含重复的摘录关联');
+    }
+    annotationLinks.add(key);
   }
 
   const settings = snapshot.tables.find((table) => table.name === 'settings')!;
@@ -717,9 +753,36 @@ function normalizePragmaType(value: unknown): string {
   return String(value ?? '').toUpperCase();
 }
 
+function expectedColumnType(table: string, column: string): string {
+  const key = `${table}.${column}`;
+  if (REAL_AFFINITY_COLUMNS.has(key)) return 'REAL';
+  if (INTEGER_AFFINITY_COLUMNS.has(key)) return 'INTEGER';
+  return 'TEXT';
+}
+
+function normalizeIndexSql(sql: unknown): string | null {
+  if (typeof sql !== 'string') return null;
+  return sql
+    .toLowerCase()
+    .replace(/\[([a-z_][a-z0-9_]*)\]/g, '$1')
+    .replace(/["`]/g, '')
+    .replace(/\bif\s+not\s+exists\b/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim();
+}
+
+function expectedIndexSql(index: (typeof BACKUP_EXPLICIT_INDEXES)[number]): string {
+  return normalizeIndexSql(
+    `create ${index.unique ? 'unique ' : ''}index ${index.name} on ${index.table} (${index.columns.join(', ')})`,
+  )!;
+}
+
 /**
  * Export/restore precondition: the live schema must be exactly the frozen v5 contract:
- * 14 user tables, exact ordered columns, 20 explicit indexes, no views/triggers/extra objects.
+ * 14 user tables, exact ordered non-hidden columns/types, 20 canonical explicit indexes
+ * (normalized DDL, non-partial, BINARY collation, ascending key columns, no expressions) and no
+ * views/triggers/extra objects.
  */
 export async function validateLiveSchema(tx: SqlQueryExecutor): Promise<void> {
   const internalTables = await tx.all<{ name: string }>(
@@ -743,27 +806,89 @@ export async function validateLiveSchema(tx: SqlQueryExecutor): Promise<void> {
   ) {
     fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引或对象与 v5 备份契约不一致');
   }
+  const tableIndexLists = new Map<string, { name: string; unique: number | bigint; origin: string; partial: number | bigint }[]>();
   for (const table of BACKUP_TABLES) {
-    const info = await tx.all<{ name: string; type: string }>(`PRAGMA table_info("${table.name}")`);
+    const info = await tx.all<{ name: string; type: string; pk: number; hidden: number }>(
+      `PRAGMA table_xinfo("${table.name}")`,
+    );
     if (info.length !== table.columns.length) fail('BACKUP_SCHEMA_MISMATCH', '当前数据库列结构与 v5 备份契约不一致');
     for (let i = 0; i < table.columns.length; i += 1) {
-      if (String(info[i].name) !== table.columns[i] || !normalizePragmaType(info[i].type)) {
+      if (
+        String(info[i].name) !== table.columns[i]
+        || normalizePragmaType(info[i].type) !== expectedColumnType(table.name, table.columns[i])
+        || Number(info[i].hidden) !== 0
+        || Number(info[i].pk) !== (i === 0 ? 1 : 0)
+      ) {
         fail('BACKUP_SCHEMA_MISMATCH', '当前数据库列结构与 v5 备份契约不一致');
       }
     }
+    tableIndexLists.set(
+      table.name,
+      await tx.all<{ name: string; unique: number | bigint; origin: string; partial: number | bigint }>(
+        `PRAGMA index_list("${table.name}")`,
+      ),
+    );
   }
   const indexRows = new Map(objects.filter((row) => row.type === 'index').map((row) => [String(row.name), row]));
   for (const expected of BACKUP_EXPLICIT_INDEXES) {
     const row = indexRows.get(expected.name);
     if (!row || row.tbl_name !== expected.table) fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
-    const info = await tx.all<{ seqno: number; name: string }>(`PRAGMA index_info("${expected.name}")`);
-    const columns = [...info].sort((a, b) => Number(a.seqno) - Number(b.seqno)).map((item) => String(item.name));
-    if (columns.length !== expected.columns.length || columns.some((name, i) => name !== expected.columns[i])) {
+    if (normalizeIndexSql(row.sql) !== expectedIndexSql(expected)) {
       fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
     }
-    const list = await tx.all<{ name: string; unique: number | bigint }>(`PRAGMA index_list("${expected.table}")`);
-    const listed = list.find((item) => String(item.name) === expected.name);
-    if (!listed || Boolean(Number(listed.unique)) !== expected.unique) {
+    const listed = tableIndexLists.get(expected.table)?.find((item) => String(item.name) === expected.name);
+    if (
+      !listed
+      || Boolean(Number(listed.unique)) !== expected.unique
+      || String(listed.origin) !== 'c'
+      || Number(listed.partial) !== 0
+    ) {
+      fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
+    }
+    const xinfo = await tx.all<{
+      seqno: number;
+      cid: number;
+      name: string | null;
+      desc: number;
+      coll: string | null;
+      key: number;
+    }>(`PRAGMA index_xinfo("${expected.name}")`);
+    const ordered = [...xinfo].sort((a, b) => Number(a.seqno) - Number(b.seqno));
+    if (ordered.some((item) => Number(item.cid) === -2)) {
+      fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
+    }
+    const keyRows = ordered.filter((item) => Number(item.key) === 1);
+    if (keyRows.length !== expected.columns.length) {
+      fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
+    }
+    for (let i = 0; i < keyRows.length; i += 1) {
+      const item = keyRows[i];
+      if (
+        String(item.name ?? '') !== expected.columns[i]
+        || Number(item.cid) < 0
+        || Number(item.desc) !== 0
+        || String(item.coll ?? '').toUpperCase() !== 'BINARY'
+      ) {
+        fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
+      }
+    }
+  }
+  for (const table of BACKUP_TABLES) {
+    const list = tableIndexLists.get(table.name) ?? [];
+    const explicit = new Set<string>(
+      BACKUP_EXPLICIT_INDEXES.filter((index) => index.table === table.name).map((index) => index.name),
+    );
+    let autoIndexes = 0;
+    for (const item of list) {
+      const name = String(item.name);
+      if (explicit.has(name)) continue;
+      if (String(item.origin) === 'pk' && name.startsWith('sqlite_autoindex_')) {
+        autoIndexes += 1;
+        continue;
+      }
+      fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
+    }
+    if (autoIndexes !== (table.name === 'schema_migrations' ? 0 : 1)) {
       fail('BACKUP_SCHEMA_MISMATCH', '当前数据库索引结构与 v5 备份契约不一致');
     }
   }
