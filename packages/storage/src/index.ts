@@ -344,6 +344,11 @@ export {
   type CardDueState,
   type Deck,
 } from './decks.js';
+export type {
+  ReviewCardResult,
+  ReviewUndoHandle,
+  ReviewUndoResult,
+} from './review-undo.js';
 export {
   ankiExportFilename,
   buildCardUpdatePatch,
