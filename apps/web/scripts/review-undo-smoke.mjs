@@ -31,6 +31,7 @@ function installHooks() {
     overviews: null,
     failUndoOnce: null,
     delayOnce: null,
+    delayFor: {},
     reviewsUpdated: 0,
   };
   window.__zhiyuProbe = probe;
@@ -51,6 +52,11 @@ function installHooks() {
       if (probe.delayOnce && probe.delayOnce.operation === operation) {
         const ms = probe.delayOnce.ms;
         probe.delayOnce = null;
+        return new Promise((resolve) => setTimeout(resolve, ms));
+      }
+      if ((probe.delayFor[operation] || 0) > 0) {
+        const ms = probe.delayFor[operation];
+        delete probe.delayFor[operation];
         return new Promise((resolve) => setTimeout(resolve, ms));
       }
       return undefined;
@@ -586,17 +592,97 @@ try {
       && view.cards.find((card) => card.front === '今日乙第二卡')?.reviews?.length === 1;
   }, T2.projectId);
 
+  // -------------------------------------------------------------------
+  // 3. Slow project-review undo followed immediately by repeated browser Back
+  //    to the project list: the pending write keeps the new root mount waiting
+  //    and its completion event refreshes overview/due data without a reload.
+  // -------------------------------------------------------------------
+  const BACK = await createProjectWithDeck('后退项目', '后退牌组', [
+    { front: '后退题面', back: '后退答案' },
+  ]);
+  await page.waitForFunction((pid) => {
+    const view = window.__zhiyuProbe.workspaces[pid];
+    return view?.cards?.length === 1
+      && view.tasks?.find((task) => task.task_type === 'deck')?.completed === 0;
+  }, BACK.projectId);
+  await page.locator('.cards-panel .ui-button-primary').click();
+  await page.locator('.review-focus').waitFor();
+  await button('显示答案').click();
+  await page.getByRole('button', { name: /^良好/ }).click();
+  await page.locator('.review-complete').waitFor();
+  await page.waitForFunction((pid) =>
+    window.__zhiyuProbe.workspaces[pid]?.tasks?.find((task) => task.task_type === 'deck')?.completed === 1,
+  BACK.projectId);
+  assert.equal(await undoButton().count(), 1);
+  const backEventsBeforeUndo = await probe(() => window.__zhiyuProbe.reviewsUpdated);
+
+  await probe(() => { window.__zhiyuProbe.delayFor.undoLastReview = 2500; });
+  await undoButton().click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-review-undo-action]')?.getAttribute('aria-busy') === 'true');
+  assert.equal(await button('返回卡片').isDisabled(), true, 'undo in flight disables completion header return');
+  assert.equal(await button('返回卡片页').isDisabled(), true, 'undo in flight disables completion primary return');
+
+  const backPaths = [];
+  for (let index = 0; index < 12; index += 1) {
+    if (await probe(() => location.pathname === '/')) break;
+    await page.goBack({ waitUntil: 'commit' }).catch(() => {});
+    backPaths.push(await probe(() => location.pathname));
+    await page.waitForTimeout(60);
+  }
+  assert.equal(await probe(() => location.pathname), '/', `browser returned to root: ${backPaths.join(' -> ')}`);
+  assert.equal(await probe(() => window.__zhiyuProbe.undoResults.length), 0, 'root mounted while real undo is still in flight');
+  const rootWhilePending = await probe(() => {
+    window.__zhiyuProbe.rootSameDocumentMarker = 'slow-undo-root';
+    return {
+      counts: { ...window.__zhiyuProbe.counts },
+      events: window.__zhiyuProbe.reviewsUpdated,
+    };
+  });
+  assert.equal(rootWhilePending.counts.undoLastReview, 1);
+
+  await page.waitForFunction(() => window.__zhiyuProbe.undoResults.length >= 1, undefined, { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const card = document.querySelector('.project-card');
+    const text = card?.innerText || '';
+    return /已完成\s*0\s*\/\s*1\s*个任务点/.test(text) && /到期卡片\s*1/.test(text);
+  }, undefined, { timeout: 10000 });
+  const rootAfterUndo = await probe((pid) => ({
+    counts: { ...window.__zhiyuProbe.counts },
+    events: window.__zhiyuProbe.reviewsUpdated,
+    marker: window.__zhiyuProbe.rootSameDocumentMarker,
+    overview: (window.__zhiyuProbe.overviews || []).find((item) => item.project?.id === pid) || null,
+    cardText: document.querySelector('.project-card')?.innerText || '',
+  }), BACK.projectId);
+  assert.equal(rootAfterUndo.marker, 'slow-undo-root', 'root updated in the same document without refresh');
+  assert.ok(rootAfterUndo.counts.listProjectOverviews > rootWhilePending.counts.listProjectOverviews, 'overview read happened after pending undo settled');
+  assert.ok(rootAfterUndo.events > rootWhilePending.events, 'completed project undo dispatched reviews-updated');
+  assert.equal(rootAfterUndo.overview?.completedTasks, 0, 'real overview completedTasks is restored');
+  assert.equal(rootAfterUndo.overview?.dueCardCount, 1, 'real overview dueCardCount is restored');
+  assert.match(rootAfterUndo.cardText, /已完成\s*0\s*\/\s*1\s*个任务点/);
+  assert.match(rootAfterUndo.cardText, /到期卡片\s*1/);
+  assert.equal(backEventsBeforeUndo >= 1, true, 'project rating also dispatched reviews-updated');
+  await page.screenshot({ path: join(artifactsDir, 'review-undo-smoke-root-restored.png'), fullPage: true });
+
   assert.deepEqual(errors, [], `uncaught page errors: ${errors.join(' | ')}`);
   console.log('review-undo-smoke passed', JSON.stringify({
     origin,
     projectReview: { ratings: 4, undoAttempts: 4, matrixCells: matrix.length, zoomCells: matrix.length / 2 },
     today: { ratings: 5, undoAttempts: 3, queueLoads: todayQueueCalls },
+    slowUndoRootBack: {
+      backs: backPaths.length,
+      overviewReadsAfterPending: rootAfterUndo.counts.listProjectOverviews - rootWhilePending.counts.listProjectOverviews,
+      overdueBefore: rootWhilePending.counts.listProjectOverviews,
+      finalCompletedTasks: rootAfterUndo.overview?.completedTasks,
+      finalDueCardCount: rootAfterUndo.overview?.dueCardCount,
+    },
     screenshots: [
       'review-undo-smoke-active-1440.png',
       'review-undo-smoke-active-390.png',
       'review-undo-smoke-complete.png',
       'review-undo-smoke-today-complete.png',
       'review-undo-smoke-today-unavailable.png',
+      'review-undo-smoke-root-restored.png',
     ],
   }));
 } catch (error) {

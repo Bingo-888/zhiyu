@@ -28,6 +28,7 @@ import {
   undoReviewWithHandle,
   type PendingReviewUndo,
 } from './lib/review-undo';
+import { trackPendingReviewWrite } from './lib/pending-reviews';
 import { ReviewUndoControl } from './review-undo-control';
 import { Button } from './ui/button';
 
@@ -200,10 +201,13 @@ export function ReviewSection({
     setError('');
     setFailedRating(null);
     try {
-      const result = await commit(
-        (repo) => submitReviewWithUndo(repo, project.id, current.id, rating),
-        'background',
+      const result = await trackPendingReviewWrite(
+        commit(
+          (repo) => submitReviewWithUndo(repo, project.id, current.id, rating),
+          'background',
+        ),
       );
+      window.dispatchEvent(new Event('zhiyu:reviews-updated'));
       if (!mountedRef.current) return;
       const nextPending = pendingUndoFromResult(
         result,
@@ -258,10 +262,13 @@ export function ReviewSection({
     setUndoError('');
     setUndoNotice('');
     try {
-      const result = await commit(
-        (repo) => undoReviewWithHandle(repo, pending.projectId, pending.cardId, pending.handle),
-        'background',
+      const result = await trackPendingReviewWrite(
+        commit(
+          (repo) => undoReviewWithHandle(repo, pending.projectId, pending.cardId, pending.handle),
+          'background',
+        ),
       );
+      window.dispatchEvent(new Event('zhiyu:reviews-updated'));
       if (!mountedRef.current) return;
       clearPendingUndo();
       if (swapTimerRef.current) clearTimeout(swapTimerRef.current);
@@ -395,7 +402,7 @@ export function ReviewSection({
     return (
       <section className="review-focus review-complete" aria-labelledby="review-focus-title">
         <header className="review-focus-header">
-          <Button variant="text" disabled={busy} onClick={onBackToCards}>
+          <Button variant="text" disabled={undoing} onClick={onBackToCards}>
             返回卡片
           </Button>
           <div className="review-focus-identity">
@@ -433,7 +440,7 @@ export function ReviewSection({
             notice={undoNotice}
             onUndo={() => void handleUndo()}
           />
-          <Button variant="primary" disabled={busy} onClick={onBackToCards}>
+          <Button variant="primary" disabled={undoing} onClick={onBackToCards}>
             返回卡片页
           </Button>
           <div className="sr-only" role="status" aria-live="polite">
@@ -451,7 +458,7 @@ export function ReviewSection({
   return (
     <section className="review-focus" aria-labelledby="review-focus-title">
       <header className="review-focus-header">
-        <Button variant="text" disabled={busy} onClick={onBackToCards}>
+        <Button variant="text" disabled={undoing} onClick={onBackToCards}>
           返回卡片
         </Button>
         <div className="review-focus-identity">
