@@ -28,16 +28,42 @@ type Task = Entry & {
   completed: number;
   material_json: string;
 };
-type Source = Entry & {
+export type Source = Entry & {
+  project_id: string;
   position: string | null;
   percent: number;
   size_bytes: number;
   filename: string;
   kind: string;
   thumb_state: string;
+  thumb_bytes: number;
   meta_json: string | null;
   subtitles_json: string | null;
+  created_at: number;
 };
+
+/**
+ * sources 表到 Workspace 资料 DTO 的唯一映射。阅读器依赖位置、进度、封面状态、
+ * 元信息与字幕等全部列，不能只挑当前列表用到的字段。
+ */
+export function rowToSource(row: Record<string, unknown>): Source {
+  return {
+    id: String(row.id ?? ''),
+    project_id: String(row.project_id ?? ''),
+    title: String(row.title ?? ''),
+    updated_at: Number(row.updated_at) || 0,
+    created_at: Number(row.created_at) || 0,
+    position: row.position === null || row.position === undefined ? null : String(row.position),
+    percent: Number(row.percent) || 0,
+    size_bytes: Number(row.size_bytes) || 0,
+    filename: String(row.filename ?? ''),
+    kind: String(row.kind ?? ''),
+    thumb_state: typeof row.thumb_state === 'string' ? row.thumb_state : '',
+    thumb_bytes: Number(row.thumb_bytes) || 0,
+    meta_json: typeof row.meta_json === 'string' ? row.meta_json : null,
+    subtitles_json: typeof row.subtitles_json === 'string' ? row.subtitles_json : null,
+  };
+}
 
 function titleOf(value: string) {
   if (!value.trim()) throw new Error('名称不能为空');
@@ -49,9 +75,12 @@ async function read(tx: SqlQueryExecutor, project: string) {
   const rows = await tx.all<Chapter>('SELECT * FROM chapters WHERE project_id=? ORDER BY sort_order, rowid', [
     project,
   ]);
-  const sources = await tx.all<Source>('SELECT * FROM sources WHERE project_id=? ORDER BY created_at DESC', [
-    project,
-  ]);
+  const sources = (
+    await tx.all<Record<string, unknown>>(
+      'SELECT * FROM sources WHERE project_id=? ORDER BY created_at DESC',
+      [project],
+    )
+  ).map(rowToSource);
   const points = await tx.all<Task>(
     'SELECT * FROM task_points WHERE project_id=? ORDER BY sort_order, rowid',
     [project],

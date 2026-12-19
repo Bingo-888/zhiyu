@@ -1760,7 +1760,14 @@ export function mount(root, file, source, opts = {}) {
     if (onDeleteAnnotation) await onDeleteAnnotation(id);
     annotations = annotations.filter((item) => item.id !== id);
     renderAnnotationTabs();
-    if (target) engine.removeAnnotation(target);
+    if (target) {
+      try {
+        // PDF 高亮/笔记由 refreshAnnotations 重绘；引擎清理失败不能把已提交删除误报为失败。
+        await engine.removeAnnotation?.(target);
+      } catch {
+        // 持久化已成功，随后仍须重绘，不向用户暴露引擎内部错误。
+      }
+    }
     engine.refreshAnnotations();
   }
 
@@ -1995,10 +2002,10 @@ export function mount(root, file, source, opts = {}) {
           flashFeedback(delBtn, 'saved');
           showToast('已删除标注');
         })
-        .catch((e) => {
+        .catch(() => {
           delBtn.disabled = false;
           flashFeedback(delBtn, 'error');
-          showToast(e?.message || '删除失败', true);
+          showToast('删除标注失败，请重试', true);
         });
     });
     actions.append(delBtn);
@@ -2920,6 +2927,7 @@ export function mount(root, file, source, opts = {}) {
         for (const p of pageNodes.keys()) drawPageAnnotations(p);
         updateStatus(false);
       },
+      removeAnnotation: () => {},
       refreshPreferences: () => {
         const effectiveTheme = preferences.theme === 'auto' ? appearance.theme : preferences.theme;
         scroll.dataset.pdfTheme = effectiveTheme;

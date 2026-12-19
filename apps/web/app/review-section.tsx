@@ -16,6 +16,7 @@ import {
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import { CardProvenance } from './card-provenance';
 import { Button } from './ui/button';
 
 type Commit = <T>(
@@ -77,6 +78,7 @@ export function ReviewSection({
   const [failedRating, setFailedRating] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [completedNotice, setCompletedNotice] = useState('');
+  const answerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -356,9 +358,23 @@ export function ReviewSection({
           </p>
 
           {shown && (
-            <div className="review-card-answer review-answer-visible">
+            <div
+              ref={answerRef}
+              className="review-card-answer review-answer-visible"
+              role="region"
+              aria-label="答案"
+              tabIndex={-1}
+              data-provenance-fallback="true"
+            >
               <p>{current.back}</p>
               {current.basis && <p className="review-card-basis">依据：{current.basis}</p>}
+              <CardProvenance
+                projectId={project.id}
+                cardId={current.id}
+                annotationId={current.sourceAnnotationId}
+                disabled={busy}
+                fallbackElement={() => answerRef.current}
+              />
             </div>
           )}
 

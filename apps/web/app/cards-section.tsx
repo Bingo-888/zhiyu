@@ -21,6 +21,7 @@ import {
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import { CardProvenance } from './card-provenance';
 import {
   ankiExportFilename,
   exportWebAnkiBlob,
@@ -595,6 +596,7 @@ export function CardsSection({
                           className="cards-row"
                           key={card.id}
                           data-card-id={card.id}
+                          data-provenance-fallback="true"
                           data-status={card.status}
                           tabIndex={-1}
                         >
@@ -605,10 +607,21 @@ export function CardsSection({
                                 <dt>背面</dt>
                                 <dd>{card.back}</dd>
                               </div>
-                              {card.basis && (
+                              {(card.basis || card.sourceAnnotationId) && (
                                 <div className="cards-basis">
                                   <dt>依据</dt>
-                                  <dd>{card.basis}</dd>
+                                  <dd>
+                                    {card.basis}
+                                    <CardProvenance
+                                      projectId={project.id}
+                                      cardId={card.id}
+                                      annotationId={card.sourceAnnotationId}
+                                      fallbackElement={() =>
+                                        document.querySelector<HTMLElement>(
+                                          `[data-card-id="${CSS.escape(card.id)}"]`,
+                                        )}
+                                    />
+                                  </dd>
                                 </div>
                               )}
                             </dl>

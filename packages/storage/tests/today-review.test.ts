@@ -195,6 +195,123 @@ test('今日队列在空库、暂停全部卡片与残留数据下保持可解�
   assert.equal(pausedOnly.nextDue, null);
 });
 
+test('今日队列仅投影真实摘录转卡指针：摘录卡带 sourceAnnotationId，普通/AI/错题/Anki 卡无指针', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  const clock = new Date(2026, 11, 18, 9, 0, 0).getTime();
+  try {
+    const repo = createProjectRepository(db, { now: () => clock });
+    await repo.migrate();
+    const project = await repo.createProject({ title: '出处指针' });
+    const chapter = await repo.chapter(project.id, '第一章');
+    const deck = await repo.saveDeckTask(project.id, { chapter, title: '混合牌组' });
+    const source = await repo.importSource(project.id, async () => ({
+      filename: '原文.pdf',
+      size: 10,
+    }));
+    const annotation = await repo.saveAnnotation(project.id, {
+      sourceId: source,
+      kind: 'highlight',
+      page: 1,
+      quote: '原句',
+      color: 'yellow',
+      percent: 10,
+      rects: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.04 }],
+    });
+    const converted = await repo.createCardFromAnnotation(project.id, {
+      annotationId: annotation.id,
+      deckId: deck.deckId,
+      front: '摘录转出的问题？',
+      back: '摘录转出的答案。',
+      basis: '《原文》· 第 1 页',
+    });
+    assert.equal(converted.created, true);
+    const ordinary = await repo.createCard(project.id, {
+      deckId: deck.deckId,
+      front: '普通手写卡',
+      back: '答案',
+      basis: '《原文》· 第 1 页',
+    });
+    const ai = await repo.createManyCards(project.id, {
+      taskPointId: deck.taskPointId,
+      cards: [{ front: 'AI 生成卡', back: '答案', basis: 'AI 依据' }],
+    });
+    const quiz = await repo.createQuizTask(project.id, chapter, '错题小测');
+    const question = await repo.saveQuizQuestion(project.id, quiz.quizId, {
+      type: 'single',
+      prompt: '哪项是偶数？',
+      options: ['2', '3'],
+      answer: [0],
+      explanation: '2 是偶数。',
+    });
+    const attempt = await repo.submitQuiz(project.id, quiz.quizId, { [question.id]: [1] });
+    const beforeQuizCards = (await repo.workspace(project.id)).cards.map((card) => card.id);
+    assert.deepEqual(await repo.quizWrongToDeck(project.id, quiz.quizId, attempt.id, deck.deckId), {
+      added: 1,
+      skipped: 0,
+    });
+    const wrongCard = (await repo.workspace(project.id)).cards.find(
+      (card) => !beforeQuizCards.includes(card.id),
+    );
+    assert.ok(wrongCard);
+    const imported = await repo.importCards(project.id, deck.deckId, [
+      { front: 'Anki 导入卡', back: '答案' },
+    ]);
+
+    const queue = await repo.getTodayReviewQueue();
+    assert.equal(queue.totalDue, 5);
+    assert.equal(queue.reviewCount, 0);
+    assert.equal(queue.newCount, 5);
+    const byId = new Map(queue.items.map((item) => [item.id, item]));
+    const convertedItem = byId.get(converted.card.id);
+    assert.ok(convertedItem);
+    assert.equal(convertedItem.sourceAnnotationId, annotation.id);
+    assert.equal('quote' in convertedItem, false, '今日队列只带指针，不附带摘录正文');
+    assert.deepEqual(
+      queue.items.map((item) => item.id),
+      [...queue.items.map((item) => item.id)].sort(),
+      '同一到期/创建时间下仍按 id 稳定排序，不因指针改变队列顺序',
+    );
+    for (const id of [
+      ordinary.id,
+      ai.cards[0].id,
+      wrongCard!.id,
+      imported.cards[0].id,
+    ]) {
+      const item = byId.get(id);
+      assert.ok(item, `卡片 ${id} 应进入今日队列`);
+      assert.equal(item.sourceAnnotationId, undefined);
+      assert.equal('sourceAnnotationId' in item, false, '无真实关联的卡不输出空指针');
+    }
+  } finally {
+    await db.close?.();
+  }
+
+  const now = 10_000;
+  const pure = buildTodayReviewQueue(
+    {
+      projects: [{ id: 'p', title: '项目' }],
+      decks: [{ id: 'd', projectId: 'p', title: '牌组' }],
+      cards: [
+        {
+          id: 'blank-link',
+          projectId: 'p',
+          deckId: 'd',
+          front: '正面',
+          back: '背面',
+          sourceAnnotationId: '   ',
+          suspended: false,
+          schedule: { due: new Date(now - 1000) },
+          reviews: [],
+          createdAt: now - 2000,
+          updatedAt: now - 2000,
+        },
+      ] as never,
+    },
+    now,
+  );
+  assert.equal('sourceAnnotationId' in pure.items[0], false);
+});
+
 test('零到期提示用本地日历日表达今天、明天、跨年与无效时间', () => {
   const now = new Date(2026, 11, 18, 15, 0, 0).getTime();
   assert.equal(formatUpcomingDue(new Date(2026, 11, 18, 18, 5, 0).getTime(), now), '今天 18:05');
@@ -253,4 +370,69 @@ test('完成摘要按项目 id 聚合，同名项目的牌组不会合并成一�
     newCount: 0,
     origins: [],
   });
+});
+
+test('今日队列只投影仍存活且同项目的摘录关系，不信任卡片行里的失联或跨项目指针', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  const clock = new Date(2026, 11, 18, 9, 0, 0).getTime();
+  try {
+    const repo = createProjectRepository(db, { now: () => clock });
+    await repo.migrate();
+    const seedLinked = async (title: string, filename: string, quote: string) => {
+      const project = await repo.createProject({ title });
+      const chapter = await repo.chapter(project.id, '第一章');
+      const deck = await repo.saveDeckTask(project.id, { chapter, title: '牌组' });
+      const source = await repo.importSource(project.id, async () => ({ filename, size: 10 }));
+      const annotation = await repo.saveAnnotation(project.id, {
+        sourceId: source,
+        kind: 'note',
+        page: 1,
+        quote,
+        note: '笔记',
+        color: 'blue',
+        percent: 10,
+        rects: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.04 }],
+      });
+      const converted = await repo.createCardFromAnnotation(project.id, {
+        annotationId: annotation.id,
+        deckId: deck.deckId,
+        front: `问题：${title}`,
+        back: `答案：${title}`,
+        basis: `《${filename}》· 第 1 页`,
+      });
+      assert.equal(converted.created, true);
+      return { project, annotation, cardId: converted.card.id };
+    };
+    const own = await seedLinked('本项目', '原文甲.pdf', '甲的原文');
+    const foreign = await seedLinked('另一个项目', '原文乙.pdf', '乙的原文');
+    const itemOf = async () => (await repo.getTodayReviewQueue()).items.find((item) => item.id === own.cardId);
+
+    assert.equal((await itemOf())?.sourceAnnotationId, own.annotation.id, '真实同项目关联才进入投影');
+
+    // 畸形旧指针：跨项目标注 id 不能成为 Today 的入口证明。
+    await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
+      foreign.annotation.id,
+      own.project.id,
+      own.cardId,
+    ]);
+    let stale = await itemOf();
+    assert.ok(stale);
+    assert.equal('sourceAnnotationId' in stale, false);
+    assert.equal((await repo.getCardProvenance(own.project.id, own.cardId)).status, 'unavailable');
+
+    // 标注行被外部损坏删除，卡片仍留有旧指针；Today 也不能声称出处仍可用。
+    await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
+      own.annotation.id,
+      own.project.id,
+      own.cardId,
+    ]);
+    await db.run('DELETE FROM annotations WHERE project_id = ? AND id = ?', [own.project.id, own.annotation.id]);
+    stale = await itemOf();
+    assert.ok(stale);
+    assert.equal('sourceAnnotationId' in stale, false);
+    assert.equal((await repo.getCardProvenance(own.project.id, own.cardId)).status, 'unavailable');
+    assert.equal((await repo.getTodayReviewQueue()).totalDue, 2, '证明无效不改变到期队列与统计');
+  } finally {
+    await db.close?.();
+  }
 });

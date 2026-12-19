@@ -1,6 +1,7 @@
 import { learning } from './workspace.js';
 import { readProjectOverview, readProjectOverviews } from './overview.js';
 import { readTodayReviewQueue } from './today-query.js';
+import { readCardProvenance, type CardProvenance } from './provenance.js';
 import { resolveInsightRange, type InsightRangePreset } from './insights.js';
 import { readLearningInsights } from './insights-query.js';
 import type { UnifiedSearchFacts } from './search.js';
@@ -275,6 +276,11 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
 
     async getTodayReviewQueue() {
       return readTodayReviewQueue(db, now);
+    },
+
+    /** 按项目与卡片实时回查同项目摘录/资料；无关联或已失效返回 unavailable，读故障向上抛。 */
+    getCardProvenance(projectId: string, cardId: string): Promise<CardProvenance> {
+      return readCardProvenance(db, projectId, cardId);
     },
 
     async getLearningInsights(preset: InsightRangePreset = 'thisWeek') {
