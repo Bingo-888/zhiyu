@@ -501,3 +501,23 @@ export {
   type ValidateOperationsOptions,
 } from './ai-project.js';
 export { buildAiProjectState, createAiOperationExecutor } from './ai-exec.js';
+export * from './backup-sha256.js';
+export * from './backup-files.js';
+export * from './backup-schema.js';
+export {
+  BACKUP_ALGORITHM,
+  BACKUP_FILE_EXTENSION,
+  BACKUP_FOOTER_BYTES,
+  BACKUP_HEADER_BYTES,
+  BACKUP_WORKING_DIR,
+  readBackupArchive,
+  readBackupArchiveBytes,
+  validateBackupManifest,
+  writeBackupArchive,
+  type BackupArchiveFileReader,
+  type BackupManifest,
+  type BackupReadOptions,
+  type BackupReadResult,
+  type WriteBackupArchiveInput,
+} from './backup-format.js';
+export * from './backup-db.js';
