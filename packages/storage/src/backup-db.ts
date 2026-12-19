@@ -271,13 +271,17 @@ export async function exportBackupToSink(params: BackupExportParams): Promise<Ba
 function cellToSqlValue(cell: BackupCell): SqlValue {
   if (cell === null || typeof cell === 'string') return cell;
   if (cell[0] === 'int') return cell[1];
-  if (cell[0] === 'real') return cell[1];
+  // Bind the shortest round-trip decimal and CAST in SQLite: binding some integer-valued JS
+  // numbers directly can be clamped as INTEGER by the driver instead of remaining REAL.
+  if (cell[0] === 'real') return String(cell[1]);
   return hexToBytes(cell[1]);
 }
 
 function cellPlaceholder(cell: BackupCell): string {
   // Integer affinity columns can turn large JS numbers into imprecise reals; CAST keeps exact int64.
-  return Array.isArray(cell) && cell[0] === 'int' ? 'CAST(? AS INTEGER)' : '?';
+  if (Array.isArray(cell) && cell[0] === 'int') return 'CAST(? AS INTEGER)';
+  if (Array.isArray(cell) && cell[0] === 'real') return 'CAST(? AS REAL)';
+  return '?';
 }
 
 async function insertTypedRow(

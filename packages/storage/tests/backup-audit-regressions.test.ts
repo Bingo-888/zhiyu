@@ -216,16 +216,61 @@ test('BKP-02 INTEGER 列中 1e20/-1e20/越界整数型 REAL/极值合法往返�
         await target.close?.();
       }
     }
+
+    // SQL REAL literals (not JS parameter binding) at the exact int64 affinity boundaries.
+    const boundaryCases = [
+      { literal: '9223372036854774784.0', type: 'integer', cell: ['int', '9223372036854774784'] },
+      { literal: '-9223372036854774784.0', type: 'integer', cell: ['int', '-9223372036854774784'] },
+      { literal: '9223372036854775808.0', type: 'real', cell: ['real', 2 ** 63] },
+      { literal: '-9223372036854775808.0', type: 'real', cell: ['real', -(2 ** 63)] },
+    ];
+    for (const boundary of boundaryCases) {
+      await source.run('DELETE FROM cards');
+      await source.run(insertCard, [0]);
+      await source.exec(`UPDATE cards SET due_at = ${boundary.literal}`);
+      const live = await source.get<{ t: string }>('SELECT typeof(due_at) AS t FROM cards');
+      assert.equal(live?.t, boundary.type, `SQL literal ${boundary.literal}`);
+      const snapshot = await source.transaction((tx) => captureDatabaseSnapshot(tx));
+      assert.deepEqual(snapshot.tables.find((table) => table.name === 'cards')!.rows[0][7], boundary.cell);
+      const sink = createMemoryBackupSink();
+      await exportBackupToSink({
+        db: source,
+        files: new FakeBackupFileSystem(),
+        sink,
+        appVersion: '0.8.0-audit',
+        now: 1,
+        limits: { chunkBytes: 64 },
+      });
+      const parsed = await readBackupArchiveBytes(sink.toBytes());
+      const target = await freshDb();
+      try {
+        await replaceDatabaseFromSnapshot(target, parsed.database);
+        const restored = await target.transaction((tx) => captureDatabaseSnapshot(tx));
+        assert.deepEqual(restored.tables.find((table) => table.name === 'cards')!.rows[0][7], boundary.cell);
+        const restoredLive = await target.get<{ t: string }>('SELECT typeof(due_at) AS t FROM cards');
+        assert.equal(restoredLive?.t, boundary.type);
+      } finally {
+        await target.close?.();
+      }
+    }
   } finally {
     await source.close?.();
   }
 
   const base = makeEmptySnapshot();
-  for (const rejectedReal of [2 ** 63, -(2 ** 63), 1, 0, -0]) {
+  for (const rejectedReal of [9223372036854774784, -9223372036854774784, 1, 0, -0]) {
     const forged = withTableRows(base, 'cards', [cardRow('c1', 'p1', null, { 7: ['real', rejectedReal] })]);
     assertThrowsCode(() => validateDatabaseSnapshot(forged), 'BACKUP_CELL_AFFINITY_MISMATCH');
   }
-  for (const acceptedReal of [1.5, 1e20, -1e20, 2 ** 63 + 2048, -(2 ** 63) - 2048]) {
+  for (const acceptedReal of [
+    1.5,
+    1e20,
+    -1e20,
+    2 ** 63,
+    -(2 ** 63),
+    2 ** 63 + 2048,
+    -(2 ** 63) - 2048,
+  ]) {
     const accepted = withTableRows(base, 'cards', [cardRow('c1', 'p1', null, { 7: ['real', acceptedReal] })]);
     assert.doesNotThrow(() => validateDatabaseSnapshot(accepted));
   }
@@ -372,6 +417,12 @@ test('BKP-05 非空摘录关联唯一性在读/stage 前拒绝且不 seal；rest
     cardRow('c2', 'p1', ['blob', '61']),
   ]);
   assertThrowsCode(() => validateDatabaseSnapshot(duplicateBlobs), 'BACKUP_DUPLICATE_ANNOTATION_LINK');
+  // Bound TEXT is persisted as UTF-8: distinct lone surrogates both become U+FFFD and collide.
+  const loneSurrogateCollision = withTableRows(base, 'cards', [
+    cardRow('c1', 'p1', '\ud800'),
+    cardRow('c2', 'p1', '\ud801'),
+  ]);
+  assertThrowsCode(() => validateDatabaseSnapshot(loneSurrogateCollision), 'BACKUP_DUPLICATE_ANNOTATION_LINK');
 
   // Real driver NOT NULL constraint failure inside restore maps to a stable backup code and rolls back.
   const target = await freshDb();
