@@ -18,6 +18,8 @@ export type TodayReviewItem = {
   front: string;
   back: string;
   basis?: string;
+  /** 仅由真实摘录转卡关系投影的最小指针，不携带标注正文或来源对象。 */
+  sourceAnnotationId?: string;
   /** FSRS 调度快照，供评分前计算四档预计间隔。 */
   schedule: CardSchedule;
   bucket: TodayReviewBucket;
@@ -122,6 +124,8 @@ export function buildTodayReviewQueue(
     const deck = decks.get(card.deckId);
     const bucket: TodayReviewBucket = cardDueState(card, now) === 'new' ? 'new' : 'review';
     const dueAt = dueTimeOf(card);
+    const sourceAnnotationId =
+      typeof card.sourceAnnotationId === 'string' ? card.sourceAnnotationId.trim() : '';
     return {
       id: card.id,
       projectId: card.projectId,
@@ -131,6 +135,7 @@ export function buildTodayReviewQueue(
       front: card.front,
       back: card.back,
       ...(card.basis ? { basis: card.basis } : {}),
+      ...(sourceAnnotationId ? { sourceAnnotationId } : {}),
       schedule: card.schedule,
       bucket,
       bucketLabel: bucket === 'new' ? '新卡片' : '待复习',

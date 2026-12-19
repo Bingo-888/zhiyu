@@ -200,6 +200,12 @@ export {
   type ProjectOutlineTaskKind,
   type Workspace,
 } from './workspace.js';
+export type { Source } from './workspace.js';
+export {
+  type CardProvenance,
+  type CardProvenanceSource,
+  type CardProvenanceUnavailableReason,
+} from './provenance.js';
 export { emptyProjectOverview } from './overview.js';
 export {
   buildTodayReviewQueue,
