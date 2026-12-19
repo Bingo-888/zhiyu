@@ -21,6 +21,14 @@ import {
   type ImportedCardInput,
 } from './project-anki.js';
 import { generateId, StorageError } from './project.js';
+import {
+  captureReviewAfter,
+  captureReviewBefore,
+  createReviewUndoRegistry,
+  type ReviewCardResult,
+  type ReviewUndoHandle,
+  type ReviewUndoResult,
+} from './review-undo.js';
 import type { SqlDatabase, SqlQueryExecutor } from './types.js';
 
 export type WorkspaceReader = (
@@ -108,6 +116,8 @@ function buildImportedCardRecord(
 }
 
 export function deckOperations(db: SqlDatabase, now: () => number, read: WorkspaceReader) {
+  const reviewUndo = createReviewUndoRegistry(now);
+
   async function insertDeckAndTaskPoint(
     tx: SqlQueryExecutor,
     project: string,
@@ -402,7 +412,7 @@ export function deckOperations(db: SqlDatabase, now: () => number, read: Workspa
       project: string,
       cardId: string,
       rating: number,
-    ): Promise<{ card: Card; deck: Deck | null; taskPointCompleted: { id: string; completedAt: number } | null }> {
+    ): Promise<ReviewCardResult> {
       return db.transaction(async (tx) => {
         const view = await read(tx, project);
         const existing = view.cards.find((c) => c.id === cardId);
@@ -414,8 +424,9 @@ export function deckOperations(db: SqlDatabase, now: () => number, read: Workspa
           throw new StorageError('CARD_SUSPENDED', '卡片已暂停，无法复习');
         }
         const time = now();
+        const before = await captureReviewBefore(tx, project, cardId, existing.deckId);
         const nextCard = { ...applyFsrsReview(existing, rating, new Date(time)), updatedAt: time };
-        await tx.run(
+        const cardUpdate = await tx.run(
           `UPDATE cards SET due_at=?,reps=?,lapses=?,state_json=?,logs_json=?,updated_at=?
            WHERE project_id=? AND id=?`,
           [
@@ -429,6 +440,9 @@ export function deckOperations(db: SqlDatabase, now: () => number, read: Workspa
             cardId,
           ],
         );
+        if (cardUpdate.changes !== 1) {
+          throw new StorageError('REVIEW_UPDATE_FAILED', '保存评分失败，请重试');
+        }
 
         const deck = view.decks.find((d) => d.id === nextCard.deckId) ?? null;
         let taskPointCompleted: { id: string; completedAt: number } | null = null;
@@ -436,17 +450,37 @@ export function deckOperations(db: SqlDatabase, now: () => number, read: Workspa
           const updatedCards = view.cards.map((c) => (c.id === cardId ? nextCard : c));
           const taskPoint = view.tasks.find((t) => t.task_type === 'deck' && t.id === deck.taskPointId);
           if (taskPoint && !Number(taskPoint.completed) && deckComplete(deck, updatedCards)) {
-            await tx.run('UPDATE task_points SET completed=1,completed_at=?,updated_at=? WHERE project_id=? AND id=?', [
-              time,
-              time,
-              project,
-              taskPoint.id,
-            ]);
+            const taskUpdate = await tx.run(
+              'UPDATE task_points SET completed=1,completed_at=?,updated_at=? WHERE project_id=? AND id=?',
+              [time, time, project, taskPoint.id],
+            );
+            if (taskUpdate.changes !== 1) {
+              throw new StorageError('REVIEW_UPDATE_FAILED', '保存评分失败，请重试');
+            }
             taskPointCompleted = { id: taskPoint.id, completedAt: time };
           }
         }
-        return { card: nextCard, deck, taskPointCompleted };
+        const after = await captureReviewAfter(tx, project, cardId, existing.deckId);
+        return { card: nextCard, deck, taskPointCompleted, before, after, deckId: existing.deckId };
+      }).then(({ before, after, deckId, ...result }) => {
+        const undo = reviewUndo.register(
+          project,
+          cardId,
+          deckId,
+          before,
+          after,
+          result.taskPointCompleted,
+        );
+        return { ...result, undo };
       });
+    },
+
+    undoLastReview(
+      project: string,
+      cardId: string,
+      undo: ReviewUndoHandle,
+    ): Promise<ReviewUndoResult> {
+      return reviewUndo.undoLastReview(db, project, cardId, undo);
     },
 
     importCards(

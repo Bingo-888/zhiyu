@@ -14,6 +14,18 @@ import {
 import { CardProvenance } from './card-provenance';
 import { getWebRepository } from './lib/storage';
 import { trackPendingReviewWrite } from './lib/pending-reviews';
+import {
+  pendingUndoFromResult,
+  REVIEW_UNDO_CONFLICT_MESSAGE,
+  REVIEW_UNDO_TEMP_MESSAGE,
+  REVIEW_UNDO_UNAVAILABLE_MESSAGE,
+  reviewUndoAnnouncement,
+  reviewUndoErrorCode,
+  submitReviewWithUndo,
+  undoReviewWithHandle,
+  type PendingReviewUndo,
+} from './lib/review-undo';
+import { ReviewUndoControl } from './review-undo-control';
 import { Button } from './ui/button';
 import { Badge } from './ui/primitives';
 import { ErrorState, LoadingState } from './ui/states';
@@ -46,14 +58,20 @@ export function TodayReviewPage() {
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const [error, setError] = useState('');
   const [failedRating, setFailedRating] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [completedDecks, setCompletedDecks] = useState<{ id: string; title: string }[]>([]);
+  const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
+  const [undoError, setUndoError] = useState('');
+  const [undoNotice, setUndoNotice] = useState('');
   const [swap, setSwap] = useState<SwapState | null>(null);
   const [swapNonce, setSwapNonce] = useState(0);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
+  const focusFrameRef = useRef<number | null>(null);
   const requestRef = useRef(0);
   const swapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const questionRef = useRef<HTMLParagraphElement>(null);
@@ -73,6 +91,10 @@ export function TodayReviewPage() {
     setLoadError('');
     setError('');
     setFailedRating(null);
+    pendingUndoRef.current = null;
+    setPendingUndo(null);
+    setUndoError('');
+    setUndoNotice('');
     setShown(false);
     setCursor(0);
     setSwap(null);
@@ -113,6 +135,9 @@ export function TodayReviewPage() {
       mountedRef.current = false;
       requestRef.current += 1;
       clearSwapTimer();
+      if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = null;
+      pendingUndoRef.current = null;
     };
   }, [clearSwapTimer, loadQueue]);
 
@@ -160,6 +185,22 @@ export function TodayReviewPage() {
     if (mountedRef.current) setSwap(null);
   }
 
+  function focusWhenButtonRemoved() {
+    if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      if (!mountedRef.current) return;
+      if (cursor >= snapshot.length) completeHeadingRef.current?.focus({ preventScroll: true });
+      else if (shown) answerRef.current?.focus({ preventScroll: true });
+      else questionRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function clearPendingUndo() {
+    pendingUndoRef.current = null;
+    setPendingUndo(null);
+  }
+
   function moveTo(from: TodayReviewItem, nextCursor: number, message: string) {
     clearSwapTimer();
     const duration = motionEnterDuration();
@@ -194,17 +235,29 @@ export function TodayReviewPage() {
     if (!current || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    setUndoing(false);
     setError('');
     setFailedRating(null);
     setAnnouncement('正在保存评分…');
     try {
       const repo = await getWebRepository();
       const result = await trackPendingReviewWrite(
-        repo.reviewCard(current.projectId, current.id, rating),
+        submitReviewWithUndo(repo, current.projectId, current.id, rating),
       );
       // 即使用户已通过浏览器后退离开本页，也通知仍挂载的项目页重新汇总。
       window.dispatchEvent(new Event('zhiyu:reviews-updated'));
       if (!mountedRef.current) return;
+      const nextPending = pendingUndoFromResult(
+        result,
+        current.projectId,
+        current.id,
+        cursor,
+        result.deck?.title || current.deckTitle || '牌组',
+      );
+      pendingUndoRef.current = nextPending;
+      setPendingUndo(nextPending);
+      setUndoError('');
+      setUndoNotice('');
       if (result.taskPointCompleted) {
         const title = result.deck?.title || current.deckTitle || '牌组';
         const completedId = result.taskPointCompleted.id;
@@ -233,6 +286,61 @@ export function TodayReviewPage() {
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleUndo() {
+    const pending = pendingUndoRef.current;
+    if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
+    busyRef.current = true;
+    setBusy(true);
+    setUndoing(true);
+    setUndoError('');
+    setUndoNotice('');
+    try {
+      const repo = await getWebRepository();
+      const result = await trackPendingReviewWrite(
+        undoReviewWithHandle(repo, pending.projectId, pending.cardId, pending.handle),
+      );
+      window.dispatchEvent(new Event('zhiyu:reviews-updated'));
+      if (!mountedRef.current) return;
+      clearPendingUndo();
+      clearSwapTimer();
+      setSwap(null);
+      setError('');
+      setFailedRating(null);
+      if (result?.taskPointRestored) {
+        const restoredId = result.taskPointRestored.id;
+        setCompletedDecks((list) => list.filter((item) => item.id !== restoredId));
+      }
+      setCursor(pending.submittedCursor);
+      setShown(false);
+      setUndoError('');
+      setUndoNotice('');
+      setAnnouncement(reviewUndoAnnouncement(pending.submittedCursor, snapshot.length));
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      const code = reviewUndoErrorCode(cause);
+      if (code === 'REVIEW_UNDO_CONFLICT') {
+        clearPendingUndo();
+        setUndoNotice('');
+        setUndoError(REVIEW_UNDO_CONFLICT_MESSAGE);
+        focusWhenButtonRemoved();
+      } else if (code === 'REVIEW_UNDO_UNAVAILABLE') {
+        clearPendingUndo();
+        setUndoError('');
+        setUndoNotice(REVIEW_UNDO_UNAVAILABLE_MESSAGE);
+        focusWhenButtonRemoved();
+      } else {
+        setUndoNotice('');
+        setUndoError(REVIEW_UNDO_TEMP_MESSAGE);
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+        setUndoing(false);
+      }
     }
   }
 
@@ -275,6 +383,8 @@ export function TodayReviewPage() {
   const total = snapshot.length;
   const progressDone = Math.min(cursor, total);
   const progressPercent = total ? Math.round((progressDone / total) * 100) : 0;
+  const submittedSummary = summarizeTodayReviewItems(snapshot.slice(0, progressDone));
+  const undoAvailable = Boolean(pendingUndo && pendingUndo.submittedCursor === cursor - 1);
 
   const focusHeader = (done = progressDone, count = total) => (
     <header className="review-focus-header">
@@ -335,7 +445,7 @@ export function TodayReviewPage() {
   }
 
   if (cursor >= total) {
-    const summary = summarizeTodayReviewItems(snapshot);
+    const summary = submittedSummary;
     const origins = summary.origins;
     const reviewedCount = summary.reviewCount;
     const newCount = summary.newCount;
@@ -387,7 +497,15 @@ export function TodayReviewPage() {
                 {completedDecks.map((item) => `「${item.title}」`).join('、')}
               </p>
             )}
-            <Button variant="primary" onClick={exitToProjects}>
+            <ReviewUndoControl
+              visible={undoAvailable}
+              busy={busy}
+              undoing={undoing}
+              error={undoError}
+              notice={undoNotice}
+              onUndo={() => void handleUndo()}
+            />
+            <Button variant="primary" disabled={busy} onClick={exitToProjects}>
               返回项目
             </Button>
             <div className="sr-only" role="status" aria-live="polite">
@@ -500,7 +618,7 @@ export function TodayReviewPage() {
 
             <div className="review-actions">
               {!shown ? (
-                <Button variant="primary" onClick={showAnswer}>
+                <Button variant="primary" disabled={busy} onClick={showAnswer}>
                   显示答案
                 </Button>
               ) : (
@@ -528,6 +646,15 @@ export function TodayReviewPage() {
               )}
             </div>
 
+            <ReviewUndoControl
+              visible={undoAvailable}
+              busy={busy}
+              undoing={undoing}
+              error={undoError}
+              notice={undoNotice}
+              onUndo={() => void handleUndo()}
+            />
+
             {error && (
               <div className="review-save-error" role="alert">
                 <p>{error}</p>
@@ -535,9 +662,9 @@ export function TodayReviewPage() {
                   {shown && (
                     <Button
                       variant="secondary"
-                      busy={busy}
+                      busy={busy && !undoing && failedRating !== null}
                       busyLabel="正在重试…"
-                      disabled={failedRating === null}
+                      disabled={failedRating === null || busy}
                       onClick={() => {
                         if (failedRating !== null) void handleRate(failedRating);
                       }}

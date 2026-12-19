@@ -4510,6 +4510,39 @@
   outline-offset: 2px;
 }
 
+/* 0.10.0 单步评分撤回：只消费共享令牌，无独立动画。 */
+.review-undo-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.review-undo-control .ui-button {
+  max-width: 100%;
+  min-height: var(--min-target);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.review-undo-message {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  overflow-wrap: anywhere;
+}
+
+.review-undo-error {
+  color: var(--color-danger);
+}
+
+.review-undo-notice {
+  color: var(--color-ink-secondary);
+}
+
 .today-card-origin {
   display: flex;
   flex-wrap: wrap;

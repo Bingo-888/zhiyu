@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.9.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.10.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.9.0');
+  assert.equal(version, '0.10.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.9.0 发布版本在 workspace 包与原生发布元数据中保持一致
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 17, `Android versionCode 未随 0.9.0 递增：${versionCode}`);
+  assert.equal(versionCode, 18, `Android versionCode 未随 0.10.0 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -123,4 +123,22 @@ test('0.9.0 出处回查文档、专项冒烟与 CI 入口保持一致', () => {
     0,
     'provenance smoke must be self-contained',
   );
+});
+
+test('0.10.0 单步撤回文档、专项冒烟与 CI 入口保持一致', () => {
+  const readme = text('README.md');
+  assert.match(readme, /^## 0\.10\.0：只撤回刚提交的那一次评分/m);
+  assert.match(readme, /ADR 0020/);
+  const changelog = text('docs/CHANGELOG.md');
+  assert.match(changelog, /^## 0\.10\.0/m);
+  const notes = text('docs/agents/release-0.10.0.md');
+  assert.match(notes, /0\.10\.0/);
+  assert.match(notes, /review-undo-smoke/);
+  assert.match(notes, /原生.*后续切片/);
+  const adr = text('docs/agents/adr/0020-single-step-review-undo.md');
+  assert.match(adr, /不可逆推|不调用反向算法|不逆推 FSRS/);
+  assert.match(adr, /ReviewUndoHandle|undoLastReview/);
+  assert.match(text('apps/web/scripts/acceptance.mjs'), /review-undo-smoke/);
+  assert.match(text('package.json'), /test:web:review-undo/);
+  assert.match(text('apps/web/scripts/review-undo-smoke.mjs'), /data-review-undo-action/);
 });
