@@ -64,6 +64,25 @@ const CARD_PROVENANCE_SQL = `
 `;
 
 /**
+ * 今日队列只需知道哪些卡真的还具有可回查的同项目摘录关系。
+ * 复用与单卡解析相同的严格联结；不读取正文，也不把卡上的原始指针直接当作证明。
+ */
+export const LIVE_CARD_PROVENANCE_LINKS_SQL = `
+  SELECT c.id AS card_id, c.project_id AS project_id,
+         c.source_annotation_id AS annotation_id
+    FROM cards c
+    JOIN annotations a
+      ON a.id = c.source_annotation_id
+     AND a.project_id = c.project_id
+    JOIN sources s
+      ON s.id = a.source_id
+     AND s.project_id = c.project_id
+   WHERE a.kind IN ('highlight', 'note')
+     AND c.source_annotation_id IS NOT NULL
+     AND c.source_annotation_id <> ''
+`;
+
+/**
  * 所有失效关系都返回 unavailable；只有真实数据库读取失败才向上抛错。
  * - not-linked：卡不存在、不属于请求项目、没有关联，或关联对象不是可回查的摘录。
  * - removed：卡仍保留非空关联指针，但同项目的摘录或资料已缺失/失联。

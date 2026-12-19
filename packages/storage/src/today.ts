@@ -18,7 +18,7 @@ export type TodayReviewItem = {
   front: string;
   back: string;
   basis?: string;
-  /** 仅由真实摘录转卡关系投影的最小指针，不携带标注正文或来源对象。 */
+  /** 仅由同一快照中仍存活、同项目的摘录关系证明的最小指针；不携带标注正文或来源。 */
   sourceAnnotationId?: string;
   /** FSRS 调度快照，供评分前计算四档预计间隔。 */
   schedule: CardSchedule;
@@ -78,6 +78,8 @@ export type TodayReviewFacts = {
   projects: readonly Pick<Project, 'id' | 'title'>[];
   decks: readonly Pick<Deck, 'id' | 'projectId' | 'title'>[];
   cards: readonly Card[];
+  /** 仓储只读联结给出的真实关系证明；缺失时不得仅凭卡上的原始指针输出。 */
+  provenance?: readonly Pick<TodayReviewItem, 'id' | 'projectId' | 'sourceAnnotationId'>[];
 };
 
 function textOrder(left: string, right: string) {
@@ -118,14 +120,37 @@ export function buildTodayReviewQueue(
     (card) => card && typeof card.id === 'string' && projects.has(card.projectId),
   );
   const due = dueCards(activeCards, new Date(now));
+  const liveLinks = new Map<string, { projectId: string; annotationId: string }>();
+  for (const proof of facts.provenance ?? []) {
+    if (
+      !proof ||
+      typeof proof.id !== 'string' ||
+      typeof proof.projectId !== 'string' ||
+      typeof proof.sourceAnnotationId !== 'string' ||
+      !proof.sourceAnnotationId ||
+      liveLinks.has(proof.id)
+    ) {
+      continue;
+    }
+    liveLinks.set(proof.id, {
+      projectId: proof.projectId,
+      annotationId: proof.sourceAnnotationId,
+    });
+  }
 
   const items: TodayReviewItem[] = due.map((card) => {
     const project = projects.get(card.projectId)!;
     const deck = decks.get(card.deckId);
     const bucket: TodayReviewBucket = cardDueState(card, now) === 'new' ? 'new' : 'review';
     const dueAt = dueTimeOf(card);
+    const proof = liveLinks.get(card.id);
     const sourceAnnotationId =
-      typeof card.sourceAnnotationId === 'string' ? card.sourceAnnotationId.trim() : '';
+      proof &&
+      proof.projectId === card.projectId &&
+      typeof card.sourceAnnotationId === 'string' &&
+      card.sourceAnnotationId === proof.annotationId
+        ? proof.annotationId
+        : '';
     return {
       id: card.id,
       projectId: card.projectId,

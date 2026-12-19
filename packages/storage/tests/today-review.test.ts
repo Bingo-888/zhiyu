@@ -371,3 +371,68 @@ test('完成摘要按项目 id 聚合，同名项目的牌组不会合并成一�
     origins: [],
   });
 });
+
+test('今日队列只投影仍存活且同项目的摘录关系，不信任卡片行里的失联或跨项目指针', async () => {
+  const db = adaptTursoDatabase(await connect(':memory:'));
+  const clock = new Date(2026, 11, 18, 9, 0, 0).getTime();
+  try {
+    const repo = createProjectRepository(db, { now: () => clock });
+    await repo.migrate();
+    const seedLinked = async (title: string, filename: string, quote: string) => {
+      const project = await repo.createProject({ title });
+      const chapter = await repo.chapter(project.id, '第一章');
+      const deck = await repo.saveDeckTask(project.id, { chapter, title: '牌组' });
+      const source = await repo.importSource(project.id, async () => ({ filename, size: 10 }));
+      const annotation = await repo.saveAnnotation(project.id, {
+        sourceId: source,
+        kind: 'note',
+        page: 1,
+        quote,
+        note: '笔记',
+        color: 'blue',
+        percent: 10,
+        rects: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.04 }],
+      });
+      const converted = await repo.createCardFromAnnotation(project.id, {
+        annotationId: annotation.id,
+        deckId: deck.deckId,
+        front: `问题：${title}`,
+        back: `答案：${title}`,
+        basis: `《${filename}》· 第 1 页`,
+      });
+      assert.equal(converted.created, true);
+      return { project, annotation, cardId: converted.card.id };
+    };
+    const own = await seedLinked('本项目', '原文甲.pdf', '甲的原文');
+    const foreign = await seedLinked('另一个项目', '原文乙.pdf', '乙的原文');
+    const itemOf = async () => (await repo.getTodayReviewQueue()).items.find((item) => item.id === own.cardId);
+
+    assert.equal((await itemOf())?.sourceAnnotationId, own.annotation.id, '真实同项目关联才进入投影');
+
+    // 畸形旧指针：跨项目标注 id 不能成为 Today 的入口证明。
+    await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
+      foreign.annotation.id,
+      own.project.id,
+      own.cardId,
+    ]);
+    let stale = await itemOf();
+    assert.ok(stale);
+    assert.equal('sourceAnnotationId' in stale, false);
+    assert.equal((await repo.getCardProvenance(own.project.id, own.cardId)).status, 'unavailable');
+
+    // 标注行被外部损坏删除，卡片仍留有旧指针；Today 也不能声称出处仍可用。
+    await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
+      own.annotation.id,
+      own.project.id,
+      own.cardId,
+    ]);
+    await db.run('DELETE FROM annotations WHERE project_id = ? AND id = ?', [own.project.id, own.annotation.id]);
+    stale = await itemOf();
+    assert.ok(stale);
+    assert.equal('sourceAnnotationId' in stale, false);
+    assert.equal((await repo.getCardProvenance(own.project.id, own.cardId)).status, 'unavailable');
+    assert.equal((await repo.getTodayReviewQueue()).totalDue, 2, '证明无效不改变到期队列与统计');
+  } finally {
+    await db.close?.();
+  }
+});
