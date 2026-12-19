@@ -521,6 +521,10 @@ try {
   assert.equal(await page.locator('.reading .textLayer').getByText(A.anchor, { exact: true }).count(), 0, 'same source title resolves to project B own annotation');
   await page.locator('.reader-status-toast').filter({ hasText: '已定位到摘录' }).waitFor();
   await progress(2);
+  const pageTwoMarks = page.locator('.pdf-page[data-page="2"] .pdf-annotation-layer > *');
+  await page.waitForFunction(() => document.querySelectorAll('.pdf-page[data-page="2"] .pdf-annotation-layer > *').length > 0);
+  const marksBeforeDelete = await pageTwoMarks.count();
+  assert.ok(marksBeforeDelete > 0, 'the linked PDF note is visibly drawn before deletion');
 
   // Delete B's real annotation while its reader overlay is open; exit then re-resolve.
   await ensureChrome();
@@ -530,7 +534,15 @@ try {
   await navPanel.getByRole('tab', { name: B.note ? /^笔记/ : /^高亮/ }).click();
   await navPanel.getByRole('button', { name: /^删除标注/ }).first().click();
   await page.waitForFunction(() => window.__zhiyuProbe.counts.deleteAnnotation === 1);
-  await page.waitForTimeout(120);
+  await page.locator('.reader-status-toast').filter({ hasText: '已删除标注' }).waitFor();
+  await page.waitForFunction(() => {
+    const toast = document.querySelector('.reading .reader-status-toast');
+    return Boolean(toast && !toast.classList.contains('is-error') && toast.textContent.includes('已删除标注'));
+  });
+  const deleteToast = await page.locator('.reading .reader-status-toast').innerText();
+  assert.doesNotMatch(deleteToast, /not a function|TypeError|删除失败|删除标注失败|!/i, 'successful delete must not expose engine errors');
+  await page.waitForFunction(() => document.querySelectorAll('.pdf-page[data-page="2"] .pdf-annotation-layer > *').length === 0);
+  assert.equal(await pageTwoMarks.count(), 0, 'successful deletion redraws the PDF without the removed note layer');
   assert.equal((await counts()).deleteAnnotation || 0, 1, 'deletion happened through the real repository method');
   const closePanel = navPanel.getByRole('button', { name: '关闭阅读导航', exact: true });
   if (await closePanel.isVisible().catch(() => false)) await closePanel.click();
