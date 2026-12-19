@@ -43,6 +43,7 @@ const SMOKES = [
   ['settings-smoke', 'apps/web/scripts/settings-smoke.mjs'],
   ['reader-shell-smoke', 'apps/web/scripts/reader-shell-smoke.mjs'],
   ['ai-smoke', 'apps/web/scripts/ai-smoke.mjs'],
+  ['backup-smoke', 'apps/web/scripts/backup-smoke.mjs'],
 ];
 
 const skipSmokes =
