@@ -134,7 +134,7 @@ jobs:
     needs: prepare
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: windows-2025-vs2026
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -209,7 +209,7 @@ jobs:
     needs: prepare
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     outputs:
       apk_signed: ${{ steps.build_apk.outputs.signed }}
     steps:

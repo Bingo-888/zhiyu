@@ -677,6 +677,167 @@ function New-SmokePdf([string]$Path) {
     [IO.File]::WriteAllBytes($Path, [Text.Encoding]::ASCII.GetBytes($sb.ToString()))
 }
 
+function Wait-ButtonLike($Process, [string]$Pattern, [int]$TimeoutSeconds = 25) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    do {
+        $Process.Refresh()
+        if ($Process.HasExited) { throw "知屿提前退出（$($Process.ExitCode)）" }
+        $window = Get-MainWindow $Process
+        if ($null -ne $window) {
+            try {
+                $buttons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+                foreach ($button in $buttons) {
+                    if ($button.Current.Name -like $Pattern -and $button.Current.IsEnabled -and -not $button.Current.IsOffscreen) {
+                        return $button
+                    }
+                }
+            } catch {}
+        }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "找不到名称匹配 $Pattern 的可用按钮"
+}
+
+function Wait-ButtonLikeGone($Process, [string]$Pattern, [int]$TimeoutSeconds = 12) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    do {
+        $window = Get-MainWindow $Process
+        $found = $false
+        if ($null -ne $window) {
+            try {
+                $buttons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+                foreach ($button in $buttons) {
+                    if ($button.Current.Name -like $Pattern -and (Test-UiElementVisible $button)) {
+                        $found = $true
+                        break
+                    }
+                }
+            } catch {}
+        }
+        if (-not $found) { return }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "匹配 $Pattern 的按钮仍存在"
+}
+
+function Wait-ControlLikeGone($Process, [string]$Pattern, [int]$TimeoutSeconds = 12) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $window = Get-MainWindow $Process
+        $found = $false
+        if ($null -ne $window) {
+            try {
+                $controls = $window.FindAll(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.Condition]::TrueCondition)
+                foreach ($control in $controls) {
+                    if ($control.Current.Name -like $Pattern -and (Test-UiElementVisible $control)) {
+                        $found = $true
+                        break
+                    }
+                }
+            } catch {}
+        }
+        if (-not $found) { return }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "匹配 $Pattern 的控件仍存在"
+}
+
+function Wait-ControlAny($Process, [string[]]$Names, [int]$TimeoutSeconds = 25) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $window = Get-MainWindow $Process
+        if ($null -ne $window) {
+            foreach ($name in $Names) {
+                $condition = [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+                try { $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition) } catch { $element = $null }
+                if ($null -ne $element -and (Test-UiElementVisible $element)) { return $element }
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "找不到任一控件：$($Names -join ' / ')"
+}
+
+function Get-VisibleControlCount($Process, [string]$Name) {
+    $window = Get-MainWindow $Process
+    if ($null -eq $window) { return 0 }
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    $matches = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    $count = 0
+    foreach ($element in $matches) {
+        if (Test-UiElementVisible $element) { $count++ }
+    }
+    return $count
+}
+
+function New-SmokeProject($Process, [string]$Name) {
+    Invoke-Control (Wait-Control $Process '新建项目' ([System.Windows.Automation.ControlType]::Button))
+    Set-ProjectName $Process $Name '创建'
+}
+
+function Open-UndoProject($Process, [string]$Name) {
+    Invoke-Control (Wait-Control $Process $Name ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process '目录' ([System.Windows.Automation.ControlType]::Button)
+}
+
+function New-SmokeDeckTask($Process, [string]$Deck, [string]$Chapter) {
+    Invoke-Control (Wait-Control $Process '目录' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process '新建章节' ([System.Windows.Automation.ControlType]::Button)
+    Invoke-Control (Wait-Control $Process '新建章节' ([System.Windows.Automation.ControlType]::Button))
+    (Wait-Control $Process '章节名称' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern).SetValue($Chapter)
+    Start-Sleep -Milliseconds 250
+    Invoke-Control (Wait-Control $Process '创建' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process $Chapter
+    Invoke-Control (Wait-Control $Process '添加任务点' ([System.Windows.Automation.ControlType]::Button))
+    (Wait-Control $Process '牌组名称' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern).SetValue($Deck)
+    Start-Sleep -Milliseconds 250
+    Invoke-Control (Wait-Control $Process '创建' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process $Deck
+    Start-Sleep -Milliseconds 300
+}
+
+function Open-SmokeCards($Process, [bool]$HasCards) {
+    Invoke-Control (Wait-Control $Process '更多' ([System.Windows.Automation.ControlType]::Button))
+    $action = if ($HasCards) { '查看卡片' } else { '查看牌组' }
+    Invoke-Control (Wait-Control $Process $action ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process '按牌组整理，再专注复习'
+}
+
+function Add-SmokeCard($Process, [string]$Deck, [string]$Front, [string]$Back, [bool]$First) {
+    $trigger = if ($First) { '新增卡片' } else { "在牌组「$Deck」中新增卡片" }
+    Invoke-Control (Wait-Control $Process $trigger ([System.Windows.Automation.ControlType]::Button))
+    (Wait-Control $Process '正面' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern).SetValue($Front)
+    Start-Sleep -Milliseconds 200
+    (Wait-Control $Process '背面' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern).SetValue($Back)
+    Start-Sleep -Milliseconds 250
+    Invoke-Control (Wait-Control $Process '新增' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process $Front
+    Start-Sleep -Milliseconds 300
+}
+
+function Show-SmokeAnswer($Process, [string]$Back) {
+    Invoke-Control (Wait-Control $Process '显示答案' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process "答案：$Back"
+}
+
+function Invoke-GoodRating($Process) {
+    Invoke-Control (Wait-ButtonLike $Process '良好（*')
+}
+
 $previousSmoke = $env:ZHIYU_STORAGE_SMOKE
 $previousTextScale = Get-SystemTextScale
 $id = [guid]::NewGuid().ToString("N")
@@ -997,6 +1158,258 @@ try {
     Select-SettingsCategory $app '阅读偏好'
     Assert-Checked (Wait-Control $app '黑体' $radio)
     Assert-Check 'windows-final-state-persisted' $true '删除后外观与阅读偏好仍保持'
+
+    # ===== 9. 原生单步评分撤回：真实 UI 播种 + 项目专注 / Today 跨项目 =====
+    Write-Host '[smoke] review undo: reset appearance and seed real cards'
+    Select-SettingsCategory $app '外观'
+    Set-SystemTextScale 100
+    $app = Restart-SmokeApp $app '新建项目'
+    $null = Maximize-AppWindow $app 1008
+    Open-Settings $app '暂无项目'
+    Select-Appearance $app @('圆润', '浅色', '减弱动效')
+    Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+    $null = Wait-Control $app '暂无项目'
+    Record-Mode $app 'windows-review-undo-reset' 1008 '圆润' '浅色' '减弱动效' 1.0
+
+    New-SmokeProject $app 'UndoFocus'
+    Open-UndoProject $app 'UndoFocus'
+    New-SmokeDeckTask $app 'UndoDeck' 'UndoChapter'
+    Open-SmokeCards $app $false
+    Add-SmokeCard $app 'UndoDeck' 'UndoFocus-FrontA' 'UndoFocus-BackA' $true
+    Add-SmokeCard $app 'UndoDeck' 'UndoFocus-FrontB' 'UndoFocus-BackB' $false
+    Invoke-Control (Wait-Control $app '开始复习牌组「UndoDeck」，2 张' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $app '已完成 0 / 2'
+    $null = Wait-Control $app 'UndoFocus-FrontA'
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app '答案：UndoFocus-BackA' $null 3
+    Assert-Check 'windows-review-undo-initial-no-undo' $true '项目专注首张未揭晓：显示答案、已完成 0 / 2、无撤回按钮'
+
+    Show-SmokeAnswer $app 'UndoFocus-BackA'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '已完成 1 / 2'
+    $undoButton = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $app 'UndoFocus-FrontB'
+    Wait-ControlGone $app 'UndoFocus-FrontA' $null 15
+    Assert-HitTarget $undoButton
+    Assert-ClickablesInBounds $app 'windows-review-undo-clickables-in-bounds'
+    $null = Save-WindowScreenshot $app 'windows-review-undo-before-undo'
+    Assert-Check 'windows-review-undo-appears-on-second-card' $true '评分第一张后第二张正面出现，撤回按钮命中区≥44 且所有按钮在窗口内'
+
+    Invoke-Control $undoButton
+    $null = Wait-Control $app '已完成 0 / 2'
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 15
+    $null = Wait-Control $app 'UndoFocus-FrontA'
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '答案：UndoFocus-BackA' $null 12
+    Wait-ControlGone $app 'UndoFocus-FrontB' $null 12
+    Wait-ButtonLikeGone $app '良好（*' 8
+    $null = Save-WindowScreenshot $app 'windows-review-undo-restored-first-card'
+    Assert-Check 'windows-review-undo-restores-unrevealed-card' $true '第二张撤回后回到第一张正面未揭晓：答案与评分按钮消失、显示答案回来、已完成 0 / 2、撤回按钮消失'
+
+    Show-SmokeAnswer $app 'UndoFocus-BackA'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app 'UndoFocus-FrontB'
+    Wait-ControlGone $app 'UndoFocus-FrontA' $null 12
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Show-SmokeAnswer $app 'UndoFocus-BackB'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮复习完成'
+    $null = Wait-Control $app '2 / 2'
+    $focusNotice = '「UndoDeck」牌组任务点已完成'
+    $null = Wait-Control $app $focusNotice
+    $undoButton = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $app '返回卡片页' ([System.Windows.Automation.ControlType]::Button)
+    Assert-HitTarget $undoButton
+    Assert-ClickablesInBounds $app 'windows-review-undo-complete-clickables-in-bounds'
+    $noticeCount = Get-VisibleControlCount $app $focusNotice
+    if ($noticeCount -ne 1) { throw "项目完成页任务点提示应恰好出现一次：$noticeCount" }
+    $null = Save-WindowScreenshot $app 'windows-review-undo-project-completed'
+    Assert-Check 'windows-review-undo-rerate-completes-deck' $true '撤回后重评第一张并评完第二张：完成页、任务点提示恰好一次、完成页可撤回'
+
+    Invoke-Control $undoButton
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app 'UndoFocus-FrontB'
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '本轮复习完成' $null 12
+    Wait-ControlGone $app $focusNotice $null 12
+    Wait-ControlGone $app '答案：UndoFocus-BackB' $null 12
+    Wait-ButtonLikeGone $app '良好（*' 8
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 15
+    $null = Save-WindowScreenshot $app 'windows-review-undo-completion-restored'
+    Assert-Check 'windows-review-undo-completion-restores-task' $true '完成页撤回最后一张：回到第二张正面未揭晓，完成标题与任务点完成提示消失，已完成 1 / 2'
+
+    Show-SmokeAnswer $app 'UndoFocus-BackB'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮复习完成'
+    $null = Wait-Control $app $focusNotice
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    $noticeCount = Get-VisibleControlCount $app $focusNotice
+    if ($noticeCount -ne 1) { throw "重评完成后任务点提示重复或缺失：$noticeCount" }
+    $null = Save-WindowScreenshot $app 'windows-review-undo-recompleted'
+    Assert-Check 'windows-review-undo-recomplete-single-notice' $true '完成页撤回后重评第二张：完成页恢复，任务点完成提示只出现一次'
+
+    Invoke-Control (Wait-Control $app '返回卡片页' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '待复习 0 · 已复习 2 · 已暂停 0'
+    $null = Wait-ControlLike $app '共 1 个牌组、2 张卡片*当前没有到期卡片*'
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 5
+    $null = Save-WindowScreenshot $app 'windows-review-undo-persisted-cards'
+    Assert-Check 'windows-review-undo-persisted-cards-state' $true '返回卡片页显示待复习 0、已复习 2、当前没有到期卡片，撤回/重评真实落盘'
+
+    Add-SmokeCard $app 'UndoDeck' 'UndoFocus-FrontC' 'UndoFocus-BackC' $false
+    $null = Wait-ControlLike $app '待复习 1*'
+    $app = Restart-SmokeApp $app '新建项目'
+    $null = Maximize-AppWindow $app 1008
+    Open-UndoProject $app 'UndoFocus'
+    Invoke-Control (Wait-Control $app '更多' ([System.Windows.Automation.ControlType]::Button))
+    Invoke-Control (Wait-Control $app '查看卡片' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '按牌组整理，再专注复习'
+    Invoke-Control (Wait-Control $app '开始复习牌组「UndoDeck」，1 张' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '已完成 0 / 1'
+    $null = Wait-Control $app 'UndoFocus-FrontC'
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app 'UndoFocus-FrontB' $null 8
+    $null = Save-WindowScreenshot $app 'windows-review-undo-cleared-after-relaunch'
+    Assert-Check 'windows-review-undo-cleared-after-relaunch' $true '上轮评分后退出并重启：新会话只含新到期卡，未恢复旧撤回按钮'
+    Show-SmokeAnswer $app 'UndoFocus-BackC'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮复习完成'
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Invoke-Control (Wait-Control $app '返回卡片页' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '待复习 0 · 已复习 3 · 已暂停 0'
+    Assert-Check 'windows-review-undo-followup-card-completed' $true '重启后的新到期卡独立完成，卡片页恢复无到期状态'
+
+    Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+    $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+    $todaySpecs = @(
+        [ordered]@{ Project = 'UndoTodayA'; Chapter = 'TodayChapterA'; Deck = 'DeckTodayA'; Front = 'TodayA-Front'; Back = 'TodayA-Back' },
+        [ordered]@{ Project = 'UndoTodayB'; Chapter = 'TodayChapterB'; Deck = 'DeckTodayB'; Front = 'TodayB-Front'; Back = 'TodayB-Back' }
+    )
+    foreach ($spec in $todaySpecs) {
+        $specProject = [string]$spec['Project']
+        New-SmokeProject $app $specProject
+        Open-UndoProject $app $specProject
+        New-SmokeDeckTask $app ([string]$spec['Deck']) ([string]$spec['Chapter'])
+        Open-SmokeCards $app $false
+        Add-SmokeCard $app ([string]$spec['Deck']) ([string]$spec['Front']) ([string]$spec['Back']) $true
+        Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+        $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+        $null = Wait-Control $app $specProject ([System.Windows.Automation.ControlType]::Button)
+    }
+
+    Write-Host '[smoke] review undo: cross-project Today flow'
+    $todayButton = Wait-Control $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 45
+    $null = Wait-Control $app '有 2 张卡片等你复习'
+    Assert-HitTarget $todayButton
+    Invoke-Control $todayButton
+    $firstElement = Wait-ControlAny $app @('TodayA-Front', 'TodayB-Front')
+    if ($firstElement.Current.Name -eq 'TodayA-Front') {
+        $first = $todaySpecs[0]
+        $second = $todaySpecs[1]
+    } else {
+        $first = $todaySpecs[1]
+        $second = $todaySpecs[0]
+    }
+    $firstFront = [string]$first['Front']
+    $firstBack = [string]$first['Back']
+    $firstProject = [string]$first['Project']
+    $firstDeck = [string]$first['Deck']
+    $secondFront = [string]$second['Front']
+    $secondBack = [string]$second['Back']
+    $secondProject = [string]$second['Project']
+    $secondDeck = [string]$second['Deck']
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $app '已完成 0 / 2'
+    $null = Wait-Control $app "来自项目「$firstProject」· 牌组「$firstDeck」"
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app "答案：$firstBack" $null 3
+    Assert-Check 'windows-today-undo-initial' $true "Today 跨项目队列首张来自 $firstProject，已完成 0 / 2，无撤回按钮"
+
+    Show-SmokeAnswer $app $firstBack
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app $secondFront
+    $null = Wait-Control $app "来自项目「$secondProject」· 牌组「$secondDeck」"
+    Wait-ControlGone $app $firstFront $null 12
+    $undoButton = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Assert-HitTarget $undoButton
+    $null = Save-WindowScreenshot $app 'windows-today-undo-before-undo'
+    Assert-Check 'windows-today-undo-cross-project-next-card' $true "评分 $firstProject 后进入 $secondProject 的下一张，撤回按钮出现"
+
+    Invoke-Control $undoButton
+    $null = Wait-Control $app '已完成 0 / 2'
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 15
+    $null = Wait-Control $app $firstFront
+    $null = Wait-Control $app "来自项目「$firstProject」· 牌组「$firstDeck」"
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app "答案：$firstBack" $null 12
+    Wait-ControlGone $app $secondFront $null 12
+    Wait-ButtonLikeGone $app '良好（*' 8
+    $null = Save-WindowScreenshot $app 'windows-today-undo-restored-first-card'
+    Assert-Check 'windows-today-undo-returns-correct-card' $true "Today 撤回上一张后回到 $firstProject 的正确卡片正面未揭晓，已完成 0 / 2，撤回消失"
+
+    Show-SmokeAnswer $app $firstBack
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app $secondFront
+    Wait-ControlGone $app $firstFront $null 12
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Show-SmokeAnswer $app $secondBack
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮今日复习完成'
+    $null = Wait-Control $app '已完成 2 / 2'
+    $null = Wait-ControlLike $app '本轮完成 2 张卡片*来自 2 个项目*'
+    $bothDeckLine = Wait-ControlLike $app "已完成牌组任务点：*「$firstDeck」、「$secondDeck」"
+    $undoButton = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Assert-HitTarget $undoButton
+    $bothCount = Get-VisibleControlCount $app $bothDeckLine.Current.Name
+    if ($bothCount -ne 1) { throw "Today 完成页任务点提示应恰好出现一次：$bothCount" }
+    $null = Save-WindowScreenshot $app 'windows-today-undo-completed'
+    Assert-Check 'windows-today-undo-recompleted-completion' $true 'Today 撤回后重评并完成两张：汇总 2 张、2 个项目，两个牌组任务点按顺序各一次'
+
+    Invoke-Control $undoButton
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app $secondFront
+    $null = Wait-Control $app "来自项目「$secondProject」· 牌组「$secondDeck」"
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '本轮今日复习完成' $null 12
+    Wait-ControlLikeGone $app '本轮完成 2 张卡片*' 12
+    Wait-ControlGone $app "答案：$secondBack" $null 12
+    $onlyFirstLine = Wait-ControlLike $app '已完成牌组任务点：*'
+    if ($onlyFirstLine.Current.Name -notlike "*「$firstDeck」*" -or $onlyFirstLine.Current.Name -like "*「$secondDeck」*") {
+        throw "Today 完成页撤回最后一张后已完成牌组提示不正确：$($onlyFirstLine.Current.Name)"
+    }
+    Wait-ButtonLikeGone $app '良好（*' 8
+    $null = Save-WindowScreenshot $app 'windows-today-undo-completion-restored'
+    Assert-Check 'windows-today-undo-completion-restores-last-only' $true 'Today 完成页撤回最后一张：回到第二张正面未揭晓、汇总消失、仅移除刚恢复的牌组任务点，先完成牌组保留'
+
+    Show-SmokeAnswer $app $secondBack
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮今日复习完成'
+    $null = Wait-Control $app '已完成 2 / 2'
+    $null = Wait-ControlLike $app '本轮完成 2 张卡片*来自 2 个项目*'
+    $reBothLine = Wait-ControlLike $app "已完成牌组任务点：*「$firstDeck」、「$secondDeck」"
+    $reBothCount = Get-VisibleControlCount $app $reBothLine.Current.Name
+    if ($reBothCount -ne 1) { throw "Today 重评完成后任务点提示重复或缺失：$reBothCount" }
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    $null = Save-WindowScreenshot $app 'windows-today-undo-recompleted'
+    Assert-Check 'windows-today-undo-rerate-deduplicates' $true 'Today 完成页撤回后重评第二张：完成页恢复，两个牌组任务点各出现一次'
+
+    Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $app '今天没有到期卡片'
+    Wait-ControlGone $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 30
+    Assert-Check 'windows-today-undo-exit-clears-queue' $true '返回项目列表后 Today 入口显示今天没有到期卡片且不再提供开始按钮'
+
+    $app = Restart-SmokeApp $app '新建项目'
+    $null = Wait-Control $app '今天没有到期卡片'
+    Wait-ControlGone $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 25
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    $null = Save-WindowScreenshot $app 'windows-today-undo-persisted-clear'
+    Assert-Check 'windows-today-undo-persisted-clear-after-restart' $true '重启后 Today 仍为今天没有到期卡片，项目列表无撤回入口'
+
     $script:Matrix.status = 'passed'
     Save-Results
 } catch {
