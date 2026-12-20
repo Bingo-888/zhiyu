@@ -1361,7 +1361,11 @@ try {
     $null = Wait-Control $app '本轮今日复习完成'
     $null = Wait-Control $app '已完成 2 / 2'
     $null = Wait-ControlLike $app '本轮完成 2 张卡片*来自 2 个项目*'
-    $bothDeckLine = Wait-ControlLike $app "已完成牌组任务点：*「$firstDeck」、「$secondDeck」"
+    $bothDeckLine = Wait-ControlLike $app '已完成牌组任务点：*'
+    $bothDeckText = $bothDeckLine.Current.Name
+    if (-not $bothDeckText.Contains("「$firstDeck」") -or -not $bothDeckText.Contains("「$secondDeck」")) {
+        throw "Today 完成页任务点提示缺少部分牌组：$bothDeckText"
+    }
     $undoButton = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
     Assert-HitTarget $undoButton
     $bothCount = Get-VisibleControlCount $app $bothDeckLine.Current.Name
@@ -1390,7 +1394,11 @@ try {
     $null = Wait-Control $app '本轮今日复习完成'
     $null = Wait-Control $app '已完成 2 / 2'
     $null = Wait-ControlLike $app '本轮完成 2 张卡片*来自 2 个项目*'
-    $reBothLine = Wait-ControlLike $app "已完成牌组任务点：*「$firstDeck」、「$secondDeck」"
+    $reBothLine = Wait-ControlLike $app '已完成牌组任务点：*'
+    $reBothText = $reBothLine.Current.Name
+    if (-not $reBothText.Contains("「$firstDeck」") -or -not $reBothText.Contains("「$secondDeck」")) {
+        throw "Today 重评完成后牌组提示不正确：$reBothText"
+    }
     $reBothCount = Get-VisibleControlCount $app $reBothLine.Current.Name
     if ($reBothCount -ne 1) { throw "Today 重评完成后任务点提示重复或缺失：$reBothCount" }
     $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
