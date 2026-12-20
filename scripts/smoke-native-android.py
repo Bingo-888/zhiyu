@@ -1196,8 +1196,10 @@ def choose_appearance(style, theme, motion, expected_outcome):
     scroll_to_top()
     for option in (theme, style, motion):
         # “当前生效”摘要也包含选项名；必须滚到真正的可点击选项，不能命中文案。
-        find_with_scroll(option, exact=True, control=True)
-        tap(option)
+        attrs = find_with_scroll(option, exact=True, control=True)
+        # 直接点击精确可点击控件的当前 bounds；通用 tap() 会重新按文案查找，
+        # 在 150% 字号/跨主题布局下可能命中同名摘要文本，导致切页或漏选。
+        tap_bounds(attrs['bounds'])
         find(option, checked=True)
     scroll_to_top()
     find_contains(f'当前生效：{expected_outcome}')
