@@ -623,6 +623,12 @@ try {
   const unsupportedFullscreen = page.locator('.reader-actions button[data-unsupported="true"]');
   assert.equal(await unsupportedFullscreen.getAttribute('aria-disabled'), 'true');
   assert.match(await unsupportedFullscreen.getAttribute('title'), /不支持全屏/);
+  // Release runners can be slower while the reader toolbar auto-hides after
+  // its idle delay. Re-enter the real pointer path and let focus inside the
+  // toolbar keep chrome stable before forcing a click on an aria-disabled control.
+  await ensureChrome(page);
+  await unsupportedFullscreen.focus();
+  await ensureChrome(page);
   await unsupportedFullscreen.click({ force: true });
   await page.getByRole('alert').filter({ hasText: /无法进入全屏.*不支持全屏/ }).waitFor();
   await page.evaluate(() => { delete window.__ZHIYU_READER_FULLSCREEN_ENV; });
