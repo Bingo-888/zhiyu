@@ -1019,9 +1019,20 @@ def check_review_undo_android():
         )
         return_to_projects_android()
 
-    scroll_to_top()
-    find_with_scroll('有 2 张卡片等你复习', max_swipes=12)
-    attrs = reveal_control('开始今日复习')
+    # 根页可能在重启/数据刷新后恢复旧滚动偏移或仍有惯性；多次显式回到顶部，
+    # 直到 Today 提示真实可见，再直接从当前可点击控件取 bounds。
+    cue = None
+    for attempt in range(6):
+        scroll_to_top()
+        time.sleep(0.6 if attempt else 0.3)
+        try:
+            cue = find('有 2 张卡片等你复习', timeout=4)
+            break
+        except AssertionError:
+            continue
+    if cue is None:
+        find_with_scroll('有 2 张卡片等你复习', max_swipes=12)
+    attrs = find('开始今日复习', control=True, timeout=8)
     assert_hit_target('开始今日复习')
     tap_bounds(attrs['bounds'])
     find('今日复习')

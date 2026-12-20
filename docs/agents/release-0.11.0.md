@@ -41,6 +41,7 @@
 - 第七轮 Build `50613999170`（head `f31ebf1`）：**三端全部成功，Android artifact `status=passed` 共 37 项，新增 10 项项目专注 + 8 项 Today 撤回检查全部通过（含强杀重启后无旧会话残留）；Windows 再次全绿；Web 全量通过。** PR #81 随即合并为 `3497739`。合并后的 master Build `50618852681` 在既有外观步骤「系统字号 150% 下选 减弱动效」偶发失败：真实界面落回项目列表，检查为旧 helper `choose_appearance` 通过通用 `tap(option)` 按文案重新找控件，可能命中同名「当前生效」摘要文本而非刚定位的精确可点击控件。已改为直接点击 `find_with_scroll(... exact=True,control=True)` 返回控件的 bounds，不改变产品逻辑/选择要求，继续真实 CI。
 - 稳定性分支 PR #82 首轮 `50621528868`（head `0658890`）：Windows、Web 全绿；Android 外观步骤已越过，但新撤回播种 helper 在连续创建项目后因 `start('ProjectA-v2')` 为查找下方项目卡而滚离顶部，后续 `scroll_to_top` 在界面更新间隙未能稳定到顶，找不到根页 `有 2 张卡片等你复习`；这是新测试种子路径的滚动 flake，非撤回代码失败。已改新增流程的 `return_to_projects_android()` 与冷重启入口等待根页顶部 `新建项目`，再执行原有断言；旧流程未改。继续真实 CI 复验。
 - PR #82 第二轮 `50626698290`（head `2f04a55`）：Windows、Web 全绿；Android 仍到达含多个项目的新播种阶段，但进程重启后项目列表保留先前滚动位置（实际 dump 为 UndoTodayA/UndoFocus 下方卡片，无顶部新建按钮），`start('新建项目')` 只向下滚仍找不到。已将新增测试的 `return_to_projects_android()` 改为先等待应用绘制，再显式多轮 `scroll_to_top()` 直到顶部「新建项目」真实可见；冷重启持久检查复用该 helper；产品与检查阈值不变，继续真实 CI。Android 新撤回流程在本分支前一轮 PR #81 的真实 artifact 中已完整通过，本轮修的是验证脚本在更多项目/较慢 emulator 下的导航稳定性。
+- PR #82 第三轮 `50630835280`（head `7b4302d`）：Windows、Web 全绿；Android 到达 Today 播种完成后的根页断言，但重启后列表滚动有惯性/旧偏移，helper 回到顶部找到新建后，紧随的单次 `scroll_to_top()` 又遇列表刷新导致 Today 提示不在屏内。已把测试改为多次显式回顶并等待，直到真实「有 2 张卡片等你复习」可见，再读取「开始今日复习」精确可点击 bounds；不改变 Today/撤回产品断言。继续真实 CI。
 
 ## 边界
 
