@@ -1,3 +1,10 @@
+## 0.10.1
+
+阅读器可访问性小补丁：修复 Web 打开 PDF、电子书、视频就绪后焦点落回 `body` 的问题。独立审校 P3 由真实浏览器复验确认并修复，不改变阅读内容或数据。
+
+- `source-reader-host.tsx`：MountedReader 在 reader 核心 adopt 的 `.reading` 根内，一次性 rAF（active/disposed 校验、卸载取消）将焦点交给真实阅读面。PDF/电子书使用已有可聚焦 `main.reader-stage`；视频优先原生 `video.reader-video`，仅当程序聚焦未成功时宿主为视频 stage 设置 `tabIndex=-1` 后回退。若 `document.activeElement` 已位于 `.reading` 内则不抢焦点；错误/dispose 后不聚焦；Retry 重挂载后仍执行一次。`preventScroll` 避免跳动，不改变退出返回触发按钮的既有逻辑。
+- 真实验证：生产 0.10.1 构建 `reader-shell-smoke` 新增断言并实际通过：PDF、EPUB 就绪焦点 `MAIN.reader-stage`，视频 `VIDEO.reader-video`，三者均 `insideReading=true`、非 BODY；主动把焦点移入阅读导航后不被一次性聚焦抢回；注入 `listAnnotations` 一次失败时焦点留错误对话框且无阅读面，点击重试成功后焦点进入 PDF `.reader-stage`，退出归还源按钮。原有面板/全屏/标注/实时外观/降级与响应式检查保持通过；`provenance-smoke` 在实际出处回查路径复跑通过。原生 Android/Windows 与原生单步撤销 UI 不在补丁范围，详见 [0.10.1 验收记录](./agents/release-0.10.1.md)。
+
 ## 0.10.0
 
 第一片交付「本轮复习误触安全网」：项目专注复习与跨项目 Today 可撤回本周当前会话刚提交的一次评分。本版无新表、无迁移、不写持久撤销历史，既有评分算法、Anki 导入历史、学习复盘与出处回查保持。

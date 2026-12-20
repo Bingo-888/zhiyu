@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.10.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.10.1 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.10.0');
+  assert.equal(version, '0.10.1');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.10.0 发布版本在 workspace 包与原生发布元数据中保持一�
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 18, `Android versionCode 未随 0.10.0 递增：${versionCode}`);
+  assert.equal(versionCode, 19, `Android versionCode 未随 0.10.1 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -141,4 +141,15 @@ test('0.10.0 单步撤回文档、专项冒烟与 CI 入口保持一致', () => 
   assert.match(text('apps/web/scripts/acceptance.mjs'), /review-undo-smoke/);
   assert.match(text('package.json'), /test:web:review-undo/);
   assert.match(text('apps/web/scripts/review-undo-smoke.mjs'), /data-review-undo-action/);
+});
+
+test('0.10.1 阅读器焦点补丁的验证记录进入发布门禁', () => {
+  const notes = text('docs/agents/release-0.10.1.md');
+  assert.match(notes, /0\.10\.1/);
+  assert.match(notes, /reader-shell-smoke/);
+  assert.match(notes, /activeElement|焦点/);
+  assert.match(text('docs/CHANGELOG.md'), /^## 0\.10\.1/m);
+  assert.match(text('README.md'), /^## 0\.10\.1：/m);
+  assert.match(text('apps/web/app/source-reader-host.tsx'), /reader-stage/);
+  assert.match(text('apps/web/scripts/reader-shell-smoke.mjs'), /activeElement/);
 });

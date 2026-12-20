@@ -141,6 +141,61 @@ async function closeReader(page) {
   await reading.waitFor({ state: 'detached', timeout: 20000 });
 }
 
+async function waitForReaderSurfaceFocus(page, kind) {
+  try {
+    await page.waitForFunction((expectedKind) => {
+      const root = document.querySelector('.reading');
+      const active = document.activeElement;
+      if (!root || !active || active === document.body || !root.contains(active)) return false;
+      const stage = root.querySelector('.reader-stage');
+      if (expectedKind === 'video') {
+        return active.matches('video.reader-video') || active === stage;
+      }
+      return active === stage;
+    }, kind, { timeout: 4000 });
+  } catch (error) {
+    const diagnostic = await page.evaluate(() => {
+      const root = document.querySelector('.reading');
+      const active = document.activeElement;
+      const stage = root?.querySelector('.reader-stage');
+      return {
+        url: location.pathname,
+        reading: Boolean(root),
+        activeTag: active?.tagName,
+        activeClass: typeof active?.className === 'string' ? active.className : '',
+        activeLabel: active?.getAttribute?.('aria-label'),
+        insideReading: Boolean(root && active && root.contains(active)),
+        isStage: active === stage,
+        stageTabIndex: stage?.getAttribute('tabindex'),
+      };
+    });
+    throw new Error(`${kind} 初始焦点未落到阅读面：${JSON.stringify(diagnostic)}`, { cause: error });
+  }
+  const focus = await page.evaluate(() => {
+    const root = document.querySelector('.reading');
+    const active = document.activeElement;
+    const stage = root?.querySelector('.reader-stage');
+    return {
+      tag: active?.tagName || '',
+      className: typeof active?.className === 'string' ? active.className : '',
+      insideReader: Boolean(root && active && root.contains(active)),
+      isBody: active === document.body,
+      surface: active === stage ? 'stage' : active?.matches?.('video.reader-video') ? 'video' : 'other',
+      stageTabIndex: stage?.getAttribute('tabindex'),
+    };
+  });
+  assert.equal(focus.isBody, false, `${kind}: 阅读器初始焦点不得停留在 BODY`);
+  assert.equal(focus.insideReader, true, `${kind}: 初始焦点必须在 .reading 内`);
+  assert.equal(focus.tag === 'BODY', false);
+  if (kind === 'video') {
+    assert.ok(focus.surface === 'video' || focus.surface === 'stage', `video 焦点目标：${JSON.stringify(focus)}`);
+    if (focus.surface === 'stage') assert.notEqual(focus.stageTabIndex, null, '视频回退阅读面必须由宿主设为可聚焦');
+  } else {
+    assert.equal(focus.surface, 'stage', `${kind}: PDF/EPUB 初始焦点应落在真实 .reader-stage`);
+  }
+  return focus;
+}
+
 let failure;
 try {
   const context = await browser.newContext({
@@ -242,6 +297,15 @@ try {
   await page.locator('.reader-host-dialog[open]').getByRole('heading', { name: '《阅读器样本.pdf》', exact: true }).waitFor();
   await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 20000 });
   await page.locator('.reading .textLayer').getByText('Alpha Reader Page One', { exact: true }).waitFor();
+  const pdfFocus = await waitForReaderSurfaceFocus(page, 'pdf');
+  assert.match(pdfFocus.className, /reader-stage/);
+  await page.locator('.reading').getByRole('button', { name: '阅读导航', exact: true }).focus();
+  await page.waitForTimeout(150);
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    '阅读导航',
+    '一次性初始聚焦不得在重渲染后抢回用户已移入阅读器的焦点',
+  );
 
   const reading = page.locator('.reading');
   assert.equal(
@@ -564,11 +628,48 @@ try {
   await page.evaluate(() => { delete window.__ZHIYU_READER_FULLSCREEN_ENV; });
   await closeReader(page);
 
+  // 7.5 Failed open stays on the host error dialog; successful Retry still delivers initial reader focus.
+  await setHooks({
+    failures: { listAnnotations: 1 },
+    messages: { listAnnotations: '模拟阅读记录读取失败' },
+  });
+  await rowFor('阅读器样本.pdf').getByRole('button', { name: '阅读《阅读器样本.pdf》' }).click();
+  const openFailure = page.locator('.reader-host-dialog[open]');
+  await openFailure.getByRole('heading', { name: '无法打开《阅读器样本.pdf》', exact: true }).waitFor({ timeout: 20000 });
+  await openFailure.getByRole('alert').filter({ hasText: '模拟阅读记录读取失败' }).waitFor();
+  const failedFocus = await page.evaluate(() => {
+    const active = document.activeElement;
+    const dialog = document.querySelector('.reader-host-dialog[open]');
+    return {
+      readingExists: Boolean(document.querySelector('.reading, .reader-stage, .reader-video')),
+      activeTag: active?.tagName || '',
+      activeIsBody: active === document.body,
+      activeInDialog: Boolean(dialog && active && dialog.contains(active)),
+      activeText: active?.textContent?.trim() || '',
+    };
+  });
+  assert.equal(failedFocus.readingExists, false, '错误态不保留/不聚焦阅读面');
+  assert.equal(failedFocus.activeInDialog, true, '错误态焦点留在错误对话框');
+  assert.notEqual(failedFocus.activeIsBody, true, '错误态焦点不应掉回 BODY');
+  await openFailure.getByRole('button', { name: '重试', exact: true }).click();
+  await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 20000 });
+  await page.locator('.reading .textLayer').getByText('Alpha Reader Page One', { exact: true }).waitFor();
+  const retryFocus = await waitForReaderSurfaceFocus(page, 'pdf');
+  assert.match(retryFocus.className, /reader-stage/);
+  await closeReader(page);
+  await page.waitForFunction(() => {
+    const active = document.activeElement;
+    const label = active?.getAttribute('aria-label') || active?.textContent || '';
+    return active?.tagName === 'BUTTON' && label.includes('阅读《阅读器样本.pdf》');
+  }, undefined, { timeout: 10000 });
+
   // 8. EPUB keeps user reading theme and CFI through shell panels/fullscreen.
   await rowFor('读本.epub').getByRole('button', { name: '阅读《读本.epub》' }).click();
   await page.locator('.reading[data-kind="book"]').waitFor({ timeout: 20000 });
   const epubSubtitle = page.locator('.reader-subtitle');
   await epubSubtitle.filter({ hasText: '第一章' }).waitFor({ timeout: 20000 });
+  const epubFocus = await waitForReaderSurfaceFocus(page, 'epub');
+  assert.match(epubFocus.className, /reader-stage/);
   const epubStatus = await page.locator('.reader-bottombar output').first().innerText();
   await openPanel(page, '阅读设置', 'settings');
   await settingsPanel.getByRole('tab', { name: '主题', exact: true }).click();
@@ -602,6 +703,8 @@ try {
     const video = document.querySelector('.reading video');
     return Boolean(video && video.controls && video.readyState >= 1);
   }, null, { timeout: 20000 });
+  const videoFocus = await waitForReaderSurfaceFocus(page, 'video');
+  if (videoFocus.surface === 'video') assert.equal(videoFocus.tag, 'VIDEO');
   assert.equal(await page.locator('.reading video').evaluate((video) => video.controls), true);
   assert.equal(
     await page.locator('.reader-video-bar').evaluate((node) => getComputedStyle(node).animationName),
@@ -852,6 +955,12 @@ try {
     && !document.querySelector('.nav-shell')?.hasAttribute('inert'));
 
   assert.deepEqual(errors, [], `页面运行错误：${errors.join('\n')}`);
+  console.log('阅读器初始焦点目标：', JSON.stringify({
+    pdf: pdfFocus,
+    epub: epubFocus,
+    video: videoFocus,
+    retry: retryFocus,
+  }));
   console.log('阅读器与视频外壳、全屏、标注反馈、实时外观、降级与响应式冒烟全部通过');
 } catch (error) {
   failure = error;
