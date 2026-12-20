@@ -592,6 +592,550 @@ def dialog_action(action, expected, attempts=3):
     find(expected)
 
 
+UNDO_FOCUS_PROJECT = 'UndoFocus'
+UNDO_FOCUS_CHAPTER = 'UndoChapter'
+UNDO_FOCUS_DECK = 'UndoDeck'
+UNDO_FOCUS_CARDS = [
+    ('UndoFocus-FrontA', 'UndoFocus-BackA'),
+    ('UndoFocus-FrontB', 'UndoFocus-BackB'),
+    ('UndoFocus-FrontC', 'UndoFocus-BackC'),
+]
+UNDO_TODAY_PROJECTS = [
+    {
+        'project': 'UndoTodayA',
+        'chapter': 'TodayChapterA',
+        'deck': 'DeckTodayA',
+        'front': 'TodayA-Front',
+        'back': 'TodayA-Back',
+    },
+    {
+        'project': 'UndoTodayB',
+        'chapter': 'TodayChapterB',
+        'deck': 'DeckTodayB',
+        'front': 'TodayB-Front',
+        'back': 'TodayB-Back',
+    },
+]
+REVIEW_UNDO_LABEL = '撤回上一张评分'
+
+
+def app_nodes(xml=None):
+    current = xml if xml is not None else dump_tree()
+    return [node.attrib for node in current.iter('node') if node.attrib.get('package') == APP]
+
+
+def node_texts(attrs):
+    return tuple(value for value in (attrs.get('text'), attrs.get('content-desc')) if value)
+
+
+def text_present(fragment, exact=False, xml=None):
+    for attrs in app_nodes(xml):
+        for value in node_texts(attrs):
+            if (value == fragment) if exact else (fragment in value):
+                return True
+    return False
+
+
+def text_occurrences(fragment, exact=True):
+    return sum(
+        1
+        for attrs in app_nodes()
+        for value in node_texts(attrs)
+        if ((value == fragment) if exact else (fragment in value))
+    )
+
+
+def completed_decks_line():
+    attrs = find_contains('已完成牌组任务点：')
+    value = attrs.get('text') or attrs.get('content-desc') or ''
+    return re.sub(r'\s+', '', value)
+
+
+def wait_text_gone(fragment, timeout=15, exact=False, label=None):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not text_present(fragment, exact=exact):
+            return
+        time.sleep(0.25)
+    raise AssertionError(
+        f'界面仍包含文本 {label or fragment}；当前界面文本：{sorted({v for n in app_nodes() for v in node_texts(n)})[:30]}'
+    )
+
+
+def find_button_prefix(prefix, timeout=25):
+    """查找可点击且可用的按钮：兼容带动态间隔的评分按钮「良好（…）」。"""
+    deadline = time.monotonic() + timeout
+    seen = []
+    while time.monotonic() < deadline:
+        nodes = app_nodes()
+        seen = [
+            value
+            for attrs in nodes
+            if attrs.get('clickable') == 'true' and attrs.get('enabled') != 'false'
+            for value in node_texts(attrs)
+        ]
+        for attrs in nodes:
+            if attrs.get('clickable') != 'true' or attrs.get('enabled') == 'false':
+                continue
+            if any(value.startswith(prefix) for value in node_texts(attrs)):
+                return attrs
+        time.sleep(0.3)
+    raise AssertionError(f'找不到可用且以「{prefix}」开头的按钮；当前可点击控件：{seen[:25]}')
+
+
+def wait_button_prefix_gone(prefix, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not any(
+            attrs.get('clickable') == 'true'
+            and any(value.startswith(prefix) for value in node_texts(attrs))
+            for attrs in app_nodes()
+        ):
+            return
+        time.sleep(0.25)
+    raise AssertionError(f'按钮「{prefix}…」仍然存在')
+
+
+def reveal_prefix_button(prefix, max_swipes=10):
+    """滚动到以 prefix 开头的可用按钮；返回其当前 bounds。"""
+    scroll_to_top()
+    last_seen = None
+    unchanged = 0
+    for _ in range(max_swipes + 1):
+        xml = dump_tree()
+        for attrs in app_nodes(xml):
+            if attrs.get('clickable') == 'true' and attrs.get('enabled') != 'false':
+                if any(value.startswith(prefix) for value in node_texts(attrs)):
+                    return attrs
+        seen = [(n.get('text'), n.get('content-desc'), n.get('bounds')) for n in app_nodes(xml)]
+        if seen == last_seen:
+            unchanged += 1
+            if unchanged >= 2:
+                break
+        else:
+            unchanged = 0
+            last_seen = seen
+        if not scroll_screen('down', xml):
+            break
+    raise AssertionError(f'滚动后仍找不到以「{prefix}」开头的可用按钮')
+
+
+def wait_enabled_exact(label, timeout=25):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        for attrs in app_nodes():
+            if attrs.get('clickable') == 'true' and label in node_texts(attrs):
+                last = attrs
+                if attrs.get('enabled') != 'false':
+                    return attrs
+        time.sleep(0.3)
+    raise AssertionError(f'找不到可用按钮 {label}；最后状态：{last}')
+
+
+def submit_modal(action, field_label, expected, attempts=3):
+    """在 AppModal 内滚动到可用的主操作并提交；以字段卸载作为弹窗关闭证据。"""
+    time.sleep(0.4)
+    last_error = None
+    for _ in range(attempts):
+        try:
+            attrs = find_with_scroll(action, max_swipes=8, exact=True, control=True)
+        except AssertionError as error:
+            last_error = error
+            continue
+        bounds = attrs.get('bounds')
+        for _ in range(6):
+            time.sleep(0.25)
+            current = next(
+                (
+                    node
+                    for node in app_nodes()
+                    if node.get('clickable') == 'true' and action in node_texts(node)
+                ),
+                None,
+            )
+            if current and current.get('bounds') == bounds:
+                break
+            if current:
+                bounds = current.get('bounds')
+        tap_bounds(bounds)
+        try:
+            wait_gone(field_label, timeout=4)
+        except AssertionError as error:
+            last_error = error
+            continue
+        if expected is None:
+            return
+        try:
+            find(expected, timeout=12)
+            return
+        except AssertionError as error:
+            last_error = error
+    raise AssertionError(f'弹窗操作「{action}」未完成：{last_error}')
+
+
+def create_deck_task_android(deck, chapter):
+    find_with_scroll('新建章节', exact=True, control=True)
+    tap_stable('新建章节')
+    find('章节名称')
+    type_into('章节名称', chapter)
+    submit_modal('创建', '章节名称', chapter)
+    wait_gone('章节名称', timeout=10)
+    time.sleep(0.4)
+    attrs = find_with_scroll('添加任务点', max_swipes=10, exact=True, control=True)
+    tap_bounds(attrs['bounds'])
+    find('牌组名称')
+    type_into('牌组名称', deck)
+    submit_modal('创建', '牌组名称', deck)
+    wait_gone('牌组名称', timeout=10)
+    find_with_scroll(deck, max_swipes=10, exact=True)
+
+
+def add_card_android(deck, front, back, first):
+    if first:
+        attrs = reveal_control('新增卡片')
+    else:
+        attrs = reveal_control(f'在牌组「{deck}」中新增卡片')
+    tap_bounds(attrs['bounds'])
+    find('正面')
+    find('背面')
+    time.sleep(0.4)
+    type_into('正面', front)
+    time.sleep(0.4)
+    back_input = find_with_scroll('背面', max_swipes=8, exact=True, control=True)
+    tap_bounds(back_input['bounds'])
+    time.sleep(0.4)
+    adb('shell', 'input', 'text', back)
+    time.sleep(0.4)
+    # 卡片列表可能已滚过首屏：新增成功的判据先只等弹窗字段卸载，
+    # 随后用 find_with_scroll 定位真实新卡，不要求它恰好在当前视口。
+    submit_modal('新增', '背面', None)
+    wait_gone('背面', timeout=10)
+    find_with_scroll(front, max_swipes=12, exact=True)
+
+
+def open_cards_page_android():
+    tap_expect('更多', MORE_PAGE_DESCRIPTION)
+    try:
+        attrs = find('查看牌组', control=True, timeout=5)
+    except AssertionError:
+        attrs = find('查看卡片', control=True, timeout=10)
+    tap_bounds(attrs['bounds'])
+    find('按牌组整理，再专注复习')
+
+
+def create_undo_project_android(project, chapter, deck, cards):
+    # 调用前位于项目列表；用独立项目避免影响既有项目断言。
+    scroll_to_top()
+    close_dialog_if_open()
+    created = False
+    for _ in range(3):
+        tap_expect('新建项目', '项目名称')
+        type_into('项目名称', project)
+        try:
+            submit_modal('创建', '项目名称', None)
+            created = True
+            break
+        except AssertionError:
+            close_dialog_if_open()
+    if not created:
+        raise AssertionError(f'无法创建项目 {project}')
+    time.sleep(0.6)
+    scroll_to_top()
+    attrs = reveal_control(project)
+    tap_bounds(attrs['bounds'])
+    find('目录', control=True)
+    tap('目录')
+    find('新建章节', control=True)
+    create_deck_task_android(deck, chapter)
+    open_cards_page_android()
+    for index, (front, back) in enumerate(cards):
+        add_card_android(deck, front, back, first=index == 0)
+
+
+def return_to_projects_android():
+    adb('shell', 'am', 'force-stop', APP)
+    start('ProjectA-v2')
+
+
+def show_and_rate_good_android(front, back):
+    find(front)
+    tap_stable('显示答案')
+    find(f'答案：{back}')
+    attrs = reveal_prefix_button('良好（')
+    tap_bounds(attrs['bounds'])
+
+
+def check_review_undo_android():
+    """真实 UI 播种 + 项目专注/Today 的评分、单步撤回、重评与重进清理。"""
+    configure_display(720, 1600, 280)
+    set_font_scale(1.0)
+    start('ProjectA-v2')
+    # 不沿用前面矩阵留下的外观，重置到圆润/浅色/减弱，确保按钮完整可见且终态确定。
+    tap_expect('设置', '外观')
+    open_appearance_panel()
+    choose_appearance('圆润', '浅色', '减弱动效', '圆润 · 浅色 · 减弱动效')
+    remember_mode('android-review-undo-reset', 720, 1600, 280, 'md3', 'light', 'reduced', 1.0)
+    return_to_projects_android()
+
+    # ---------- A. 项目专注：两张到期卡 ----------
+    create_undo_project_android(UNDO_FOCUS_PROJECT, UNDO_FOCUS_CHAPTER, UNDO_FOCUS_DECK, UNDO_FOCUS_CARDS[:2])
+    front_a, back_a = UNDO_FOCUS_CARDS[0]
+    front_b, back_b = UNDO_FOCUS_CARDS[1]
+    attrs = reveal_control(f'开始复习牌组「{UNDO_FOCUS_DECK}」，2 张')
+    assert_hit_target(f'开始复习牌组「{UNDO_FOCUS_DECK}」，2 张')
+    tap_bounds(attrs['bounds'])
+    find(front_a)
+    find('显示答案', control=True)
+    find('已完成 0 / 2')
+    wait_gone(REVIEW_UNDO_LABEL, timeout=2)
+    if text_present(f'答案：{back_a}'):
+        raise AssertionError('首张卡尚未揭晓却出现了答案区')
+    record('android-review-undo-initial-no-undo', True, '首张未揭晓：显示答案、已完成 0 / 2、无撤回按钮')
+
+    show_and_rate_good_android(front_a, back_a)
+    find('已完成 1 / 2')
+    find(front_b)
+    wait_text_gone(front_a, timeout=12)
+    undo_attrs = find(REVIEW_UNDO_LABEL, control=True)
+    assert_hit_target(REVIEW_UNDO_LABEL)
+    assert_clickables_in_bounds('android-review-undo-clickables-in-bounds')
+    screenshot('android-review-undo-second-card-before-undo')
+    record('android-review-undo-appears-on-second-card', True, '评分第一张后第二张正面出现，撤回按钮可点击且≥44dp')
+
+    tap_stable(REVIEW_UNDO_LABEL)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=15)
+    find('已完成 0 / 2')
+    find(front_a)
+    find('显示答案', control=True)
+    wait_text_gone(f'答案：{back_a}', timeout=12)
+    wait_text_gone(front_b, timeout=12)
+    wait_button_prefix_gone('良好（', timeout=8)
+    screenshot('android-review-undo-restored-first-card')
+    record(
+        'android-review-undo-restores-unrevealed-card',
+        True,
+        '第二张撤回后回到第一张正面未揭晓：答案与评分按钮消失、显示答案回来、进度回到已完成 0 / 2、撤回按钮消失',
+    )
+
+    show_and_rate_good_android(front_a, back_a)
+    find('已完成 1 / 2')
+    find(front_b)
+    wait_text_gone(front_a, timeout=12)
+    find(REVIEW_UNDO_LABEL, control=True)
+    show_and_rate_good_android(front_b, back_b)
+    find('本轮复习完成')
+    find('2 / 2')
+    notice = f'「{UNDO_FOCUS_DECK}」牌组任务点已完成'
+    find(notice)
+    find(REVIEW_UNDO_LABEL, control=True)
+    find('返回卡片页', control=True)
+    if text_occurrences(notice) != 1:
+        raise AssertionError(f'项目完成页任务点提示应恰好出现一次：{text_occurrences(notice)}')
+    assert_hit_target(REVIEW_UNDO_LABEL)
+    screenshot('android-review-undo-project-completed')
+    record('android-review-undo-rerate-completes-deck', True, '撤回后重评第一张并评完第二张：完成页、任务点提示恰好一次、完成页可撤回')
+
+    tap_stable(REVIEW_UNDO_LABEL)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=15)
+    find('已完成 1 / 2')
+    find(front_b)
+    find('显示答案', control=True)
+    wait_gone('本轮复习完成', timeout=12)
+    wait_text_gone(notice, timeout=12)
+    wait_text_gone(f'答案：{back_b}', timeout=12)
+    wait_button_prefix_gone('良好（', timeout=8)
+    screenshot('android-review-undo-completion-restored')
+    record(
+        'android-review-undo-completion-restores-task',
+        True,
+        '完成页撤回最后一张：回到第二张正面未揭晓，完成标题与任务点完成提示消失，进度回到已完成 1 / 2',
+    )
+
+    show_and_rate_good_android(front_b, back_b)
+    find('本轮复习完成')
+    find(notice)
+    find(REVIEW_UNDO_LABEL, control=True)
+    if text_occurrences(notice) != 1:
+        raise AssertionError(f'重评完成后任务点提示重复或缺失：{text_occurrences(notice)}')
+    screenshot('android-review-undo-recompleted')
+    record('android-review-undo-recomplete-single-notice', True, '完成页撤回后重评第二张：完成页恢复且任务点完成提示只出现一次')
+
+    tap_stable('返回卡片页')
+    find('按牌组整理，再专注复习')
+    find_contains('当前没有到期卡片')
+    wait_text_gone('本轮复习完成', timeout=12)
+    screenshot('android-review-undo-persisted-cards')
+    record('android-review-undo-persisted-cards-state', True, '返回卡片页显示当前没有到期卡片，撤回/重评已真实落盘')
+
+    # 追加一张新到期卡，强杀重启后重新进入专注复习：上一轮内存里的撤回句柄不得复活。
+    front_c, back_c = UNDO_FOCUS_CARDS[2]
+    add_card_android(UNDO_FOCUS_DECK, front_c, back_c, first=False)
+    find_contains('待复习 1')
+    adb('shell', 'am', 'force-stop', APP)
+    start(UNDO_FOCUS_PROJECT)
+    find_with_scroll('已完成 1 / 1 个任务点', max_swipes=12, exact=True)
+    scroll_to_top()
+    tap_bounds(find(UNDO_FOCUS_PROJECT, control=True)['bounds'])
+    find('目录', control=True)
+    open_cards_page_android()
+    find_contains('待复习 1')
+    attrs = reveal_control(f'开始复习牌组「{UNDO_FOCUS_DECK}」，1 张')
+    tap_bounds(attrs['bounds'])
+    find('已完成 0 / 1')
+    find(front_c)
+    find('显示答案', control=True)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=2)
+    wait_text_gone(front_b, timeout=8)
+    screenshot('android-review-undo-cleared-after-relaunch')
+    record('android-review-undo-cleared-after-relaunch', True, '上轮评分后退出并强杀重启：新会话仅含新到期卡，未恢复旧撤回按钮')
+    show_and_rate_good_android(front_c, back_c)
+    find('本轮复习完成')
+    find(REVIEW_UNDO_LABEL, control=True)
+    tap_stable('返回卡片页')
+    find('按牌组整理，再专注复习')
+    find_contains('当前没有到期卡片')
+    record('android-review-undo-followup-card-completed', True, '重启后的新到期卡独立完成，当前牌组无到期卡片')
+
+    # ---------- B. Today：跨项目评分、撤回与完成页撤回 ----------
+    return_to_projects_android()
+    for spec in UNDO_TODAY_PROJECTS:
+        create_undo_project_android(
+            spec['project'],
+            spec['chapter'],
+            spec['deck'],
+            [(spec['front'], spec['back'])],
+        )
+        return_to_projects_android()
+
+    scroll_to_top()
+    find_with_scroll('有 2 张卡片等你复习', max_swipes=12)
+    attrs = reveal_control('开始今日复习')
+    assert_hit_target('开始今日复习')
+    tap_bounds(attrs['bounds'])
+    find('今日复习')
+    find('显示答案', control=True)
+    find('已完成 0 / 2')
+    wait_gone(REVIEW_UNDO_LABEL, timeout=2)
+    # 新卡按真实队列排序；按屏幕实际首张映射，避免把创建顺序当作业务契约。
+    first = next((spec for spec in UNDO_TODAY_PROJECTS if text_present(spec['front'])), None)
+    if first is None:
+        raise AssertionError('今日复习首屏既不是 UndoTodayA 也不是 UndoTodayB 的卡片')
+    second = UNDO_TODAY_PROJECTS[1] if first is UNDO_TODAY_PROJECTS[0] else UNDO_TODAY_PROJECTS[0]
+    find(f'来自项目「{first["project"]}」· 牌组「{first["deck"]}」')
+    if text_present(f'答案：{first["back"]}'):
+        raise AssertionError('Today 首张卡尚未揭晓却出现了答案区')
+    record('android-today-undo-initial', True, f'Today 跨项目队列首张来自 {first["project"]}，已完成 0 / 2，无撤回按钮')
+
+    show_and_rate_good_android(first['front'], first['back'])
+    find('已完成 1 / 2')
+    find(second['front'])
+    find(f'来自项目「{second["project"]}」· 牌组「{second["deck"]}」')
+    wait_text_gone(first['front'], timeout=12)
+    find(REVIEW_UNDO_LABEL, control=True)
+    assert_hit_target(REVIEW_UNDO_LABEL)
+    screenshot('android-today-undo-second-card-before-undo')
+    record('android-today-undo-cross-project-next-card', True, f'评分 {first["project"]} 后进入 {second["project"]} 的下一张，撤回按钮出现')
+
+    tap_stable(REVIEW_UNDO_LABEL)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=15)
+    find('已完成 0 / 2')
+    find(first['front'])
+    find(f'来自项目「{first["project"]}」· 牌组「{first["deck"]}」')
+    find('显示答案', control=True)
+    wait_text_gone(f'答案：{first["back"]}', timeout=12)
+    wait_text_gone(second['front'], timeout=12)
+    wait_button_prefix_gone('良好（', timeout=8)
+    screenshot('android-today-undo-restored-first-card')
+    record('android-today-undo-returns-correct-card', True, f'Today 撤回上一张后回到 {first["project"]} 的正确卡片正面未揭晓，进度 0 / 2，撤回消失')
+
+    show_and_rate_good_android(first['front'], first['back'])
+    find('已完成 1 / 2')
+    find(second['front'])
+    wait_text_gone(first['front'], timeout=12)
+    find(REVIEW_UNDO_LABEL, control=True)
+    show_and_rate_good_android(second['front'], second['back'])
+    find('本轮今日复习完成')
+    find('已完成 2 / 2')
+    find_contains('本轮完成 2 张卡片')
+    find_contains('来自 2 个项目')
+    both_decks = f'已完成牌组任务点：「{first["deck"]}」、「{second["deck"]}」'
+    line = completed_decks_line()
+    if line != both_decks:
+        raise AssertionError(f'Today 完成页任务点提示不正确：{line}')
+    find(REVIEW_UNDO_LABEL, control=True)
+    screenshot('android-today-undo-completed')
+    record('android-today-undo-recompleted-completion', True, 'Today 撤回后重评并完成两张：完成页汇总 2 张、2 个项目，两个牌组任务点按顺序各一次')
+
+    tap_stable(REVIEW_UNDO_LABEL)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=15)
+    find('已完成 1 / 2')
+    find(second['front'])
+    find(f'来自项目「{second["project"]}」· 牌组「{second["deck"]}」')
+    find('显示答案', control=True)
+    wait_gone('本轮今日复习完成', timeout=12)
+    wait_text_gone('本轮完成 2 张卡片', timeout=12)
+    wait_text_gone(f'答案：{second["back"]}', timeout=12)
+    # 完成页的牌组提示不属于活动题面；撤回后回到未揭晓卡，提示随完成页消失。
+    # 随后重评再次完成的去重由下方 both_decks 精确相等断言验证。
+    wait_text_gone('已完成牌组任务点', timeout=12)
+    screenshot('android-today-undo-completion-restored')
+    record('android-today-undo-completion-restores-last-only', True, 'Today 完成页撤回最后一张：回到第二张正面未揭晓、完成汇总与牌组提示消失，重评后两牌组仍各一次')
+
+    show_and_rate_good_android(second['front'], second['back'])
+    find('本轮今日复习完成')
+    find('已完成 2 / 2')
+    find_contains('本轮完成 2 张卡片')
+    line = completed_decks_line()
+    if line != both_decks:
+        raise AssertionError(f'Today 重评完成后牌组任务点提示缺失或重复：{line}')
+    find(REVIEW_UNDO_LABEL, control=True)
+    screenshot('android-today-undo-recompleted')
+    record('android-today-undo-rerate-deduplicates', True, 'Today 完成页撤回后重评第二张：完成页恢复，两个牌组任务点各出现一次')
+
+    tap_stable('返回项目')
+    find('新建项目', control=True)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=3)
+    wait_text_gone('本轮今日复习完成', timeout=12)
+    # 新卡在真实时钟下可能已再次到期（并非上一轮撤回残留）；若入口可点，
+    # 重新进入必须是全新的 0 起点会话，不能恢复旧撤回能力。无到期卡则验证零到期文案。
+    scroll_to_top()
+    reopen = None
+    for _ in range(18):
+        try:
+            reopen = find('开始今日复习', control=True, timeout=1)
+            break
+        except AssertionError:
+            if scroll_screen('down'):
+                continue
+            break
+    if reopen is not None:
+        tap_bounds(reopen['bounds'])
+        find_contains('已完成 0 /')
+        wait_gone(REVIEW_UNDO_LABEL, timeout=3)
+        screenshot('android-today-undo-fresh-reentry')
+        tap_stable('返回项目')
+        scroll_to_top()
+        find('新建项目', control=True)
+        detail = '返回项目列表后 Today 重新进入为全新 0 起点会话，无旧撤回按钮'
+    else:
+        find('今天没有到期卡片')
+        wait_gone('开始今日复习', timeout=15)
+        detail = '返回项目列表后 Today 今天没有到期卡片且不再提供开始按钮'
+    record('android-today-undo-exit-clears-queue', True, detail)
+
+    adb('shell', 'am', 'force-stop', APP)
+    start('ProjectA-v2')
+    scroll_to_top()
+    find('新建项目', control=True)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=3)
+    wait_text_gone('本轮今日复习完成', timeout=12)
+    scroll_to_top()
+    find_with_scroll('已完成 1 / 1 个任务点', max_swipes=15)
+    screenshot('android-today-undo-persisted-clear')
+    record('android-today-undo-persisted-clear-after-restart', True, '强杀重启后根页无旧撤回/完成会话残留，项目概览保留已完成任务点')
+
+
 def close_dialog_if_open():
     try:
         find('项目名称', timeout=2)
@@ -693,6 +1237,38 @@ def assert_appearance_persisted(style, theme, motion, expected_outcome):
 original_size = adb('shell', 'wm', 'size')
 original_density = adb('shell', 'wm', 'density')
 original_font_scale = adb('shell', 'settings', 'get', 'system', 'font_scale').strip()
+
+if '--review-undo-only' in sys.argv[2:]:
+    # 本机定向排查入口：在同一模拟器上只跑新增真实复习/撤回流程，CI 默认仍跑全部旧流程。
+    try:
+        adb('install', '-r', sys.argv[1])
+        adb('shell', 'pm', 'clear', APP)
+        configure_display(720, 1600, 280)
+        set_font_scale(1.0)
+        start('暂无项目')
+        create_project('ProjectA-v2')
+        check_review_undo_android()
+        MATRIX['status'] = 'passed'
+        write_results()
+        print('[smoke] Android review-undo-only passed')
+    except Exception as error:
+        try:
+            screenshot('failure')
+            (ARTIFACT_DIR / 'logcat.txt').write_text(adb('logcat', '-d', '-t', '250'), encoding='utf-8')
+        except Exception:
+            pass
+        RESULTS.append({'name': 'android-review-undo-only', 'passed': False, 'detail': str(error), 'context': dict(CURRENT_MODE)})
+        MATRIX['status'] = 'failed'
+        write_results()
+        print(adb('logcat', '-d', '-t', '120'), file=sys.stderr)
+        raise
+    finally:
+        adb('shell', 'am', 'force-stop', APP)
+        adb('shell', 'wm', 'size', 'reset')
+        adb('shell', 'wm', 'density', 'reset')
+        if original_font_scale and original_font_scale != 'null':
+            adb('shell', 'settings', 'put', 'system', 'font_scale', original_font_scale)
+    sys.exit(0)
 
 try:
     adb('install', '-r', sys.argv[1])
@@ -955,6 +1531,9 @@ try:
     start('ProjectA-v2')
     if '--reader-excerpt' in sys.argv[2:]:
         check_reader_excerpt()
+
+    # 9. 原生单步评分撤回：独立项目真实 UI 播种，覆盖项目专注与跨项目 Today。
+    check_review_undo_android()
 
     MATRIX['status'] = 'passed'
     write_results()

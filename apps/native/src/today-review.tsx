@@ -26,6 +26,15 @@ import {
 } from '@zhiyu/storage';
 import { focusNativeView } from './accessibility-focus';
 import { animationFallbackDelayMs } from './motion-fallback';
+import {
+  classifyReviewUndoFailure,
+  pendingUndoFromResult,
+  reviewUndoAnnouncement,
+  reviewUndoStableFocusTarget,
+  type PendingReviewUndo,
+  type ReviewUndoFocusTarget,
+} from './review-undo';
+import { ReviewUndoControl } from './review-undo-control';
 import type { ThemeColors } from './theme';
 import { todayEmptyCopy, todayReviewSummary } from './today-cue';
 import { AppButton, Badge, SurfaceCard } from './ui';
@@ -53,17 +62,22 @@ export function NativeTodayReview({
   motion: DesignMotion;
   theme: 'light' | 'dark';
   onExit: () => void;
-  /** 评分已落盘的通知；若用户已在写入途中离开会话，父页据此补一次刷新。 */
+  /** 评分或撤回已落盘的通知；若用户已在写入途中离开会话，父页据此补一次刷新。 */
   onReviewPersisted?: () => void;
-  /** 评分事务开始/结束通知，宿主据此在落盘前阻止切换页或重新进入旧队列。 */
+  /** 评分或撤回事务开始/结束通知，宿主据此在落盘前阻止切换页或重新进入旧队列。 */
   onPendingChange?: (pending: boolean) => void;
 }) {
   const [snapshot] = useState<TodayReviewItem[]>(() => queue.items);
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
+  const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
+  const [undoError, setUndoError] = useState('');
+  const [undoNotice, setUndoNotice] = useState('');
   const [error, setError] = useState('');
   const [failedRating, setFailedRating] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState(() =>
@@ -84,6 +98,15 @@ export function NativeTodayReview({
   const emptyHeadingRef = useRef<View>(null);
   const showAnswerButtonRef = useRef<View>(null);
   const goodButtonRef = useRef<View>(null);
+  const questionRef = useRef<View>(null);
+  const answerRef = useRef<View>(null);
+  const undoButtonRef = useRef<View>(null);
+  const focusNonceRef = useRef(0);
+  const explicitFocusRef = useRef(false);
+  const [focusRequest, setFocusRequest] = useState<{
+    target: ReviewUndoFocusTarget;
+    nonce: number;
+  } | null>(null);
   const effective = motionTokens(appearanceStyle, motion);
   const tokens = styleTokens[appearanceStyle];
   const total = snapshot.length;
@@ -100,15 +123,52 @@ export function NativeTodayReview({
     outgoingOpacity.setValue(0);
   }
 
+  function notifyPending(pending: boolean) {
+    try {
+      onPendingChange?.(pending);
+    } catch {
+      // 宿主通知异常不能卡住 busyRef，也不能跳过 finally 的释放与平衡通知。
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      pendingUndoRef.current = null;
       clearSwapFallback();
       animationRef.current?.stop();
       animationRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      const target =
+        focusRequest.target === 'complete'
+          ? completeHeadingRef.current
+          : focusRequest.target === 'answer'
+            ? answerRef.current
+            : focusRequest.target === 'undo'
+              ? undoButtonRef.current
+              : questionRef.current;
+      try {
+        focusNativeView(target);
+      } finally {
+        // 即使平台焦点调用抛错，也必须解除自动聚焦 gate，不能让后续评分永远失焦。
+        explicitFocusRef.current = false;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
+
+  function focusAfterStateChange(target: ReviewUndoFocusTarget) {
+    explicitFocusRef.current = true;
+    focusNonceRef.current += 1;
+    setFocusRequest({ target, nonce: focusNonceRef.current });
+  }
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -129,6 +189,7 @@ export function NativeTodayReview({
   }, [onExit]);
 
   useEffect(() => {
+    if (explicitFocusRef.current) return undefined;
     if (total === 0 || cursor < total) return undefined;
     const frame = requestAnimationFrame(() => {
       focusNativeView(completeHeadingRef.current);
@@ -137,6 +198,7 @@ export function NativeTodayReview({
   }, [cursor, total]);
 
   useEffect(() => {
+    if (explicitFocusRef.current) return undefined;
     if (total !== 0) return undefined;
     const frame = requestAnimationFrame(() => {
       focusNativeView(emptyHeadingRef.current);
@@ -146,6 +208,7 @@ export function NativeTodayReview({
 
   // 换到下一张后评分按钮已卸载：把无障碍焦点交给新卡的「显示答案」。
   useEffect(() => {
+    if (explicitFocusRef.current) return undefined;
     if (cursor === 0 || cursor >= total || shown) return undefined;
     const frame = requestAnimationFrame(() => {
       focusNativeView(showAnswerButtonRef.current);
@@ -155,6 +218,7 @@ export function NativeTodayReview({
 
   // 揭晓答案后「显示答案」卸载：焦点进入评分区的默认主操作「良好」。
   useEffect(() => {
+    if (explicitFocusRef.current) return undefined;
     if (!shown || cursor >= total) return undefined;
     const frame = requestAnimationFrame(() => {
       focusNativeView(goodButtonRef.current);
@@ -268,7 +332,8 @@ export function NativeTodayReview({
     if (!current || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    onPendingChange?.(true);
+    setUndoing(false);
+    notifyPending(true);
     setError('');
     setFailedRating(null);
     try {
@@ -279,8 +344,19 @@ export function NativeTodayReview({
         // 评分已经落盘；父页补刷失败不能误报为评分保存失败。
       }
       if (!mountedRef.current) return;
+      const title = result.deck?.title || current.deckTitle || '牌组';
+      const nextPending = pendingUndoFromResult(
+        result,
+        current.projectId,
+        current.id,
+        cursor,
+        title,
+      );
+      pendingUndoRef.current = nextPending;
+      setPendingUndo(nextPending);
+      setUndoError('');
+      setUndoNotice('');
       if (result.taskPointCompleted) {
-        const title = result.deck?.title || current.deckTitle || '牌组';
         const completedId = result.taskPointCompleted.id;
         setCompletedDecks((list) =>
           list.some((item) => item.id === completedId)
@@ -306,8 +382,82 @@ export function NativeTodayReview({
       }
     } finally {
       busyRef.current = false;
-      onPendingChange?.(false);
-      if (mountedRef.current) setBusy(false);
+      try {
+        if (mountedRef.current) {
+          setBusy(false);
+          setUndoing(false);
+        }
+      } finally {
+        notifyPending(false);
+      }
+    }
+  }
+
+  async function handleUndo() {
+    const pending = pendingUndoRef.current;
+    if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
+    busyRef.current = true;
+    setBusy(true);
+    setUndoing(true);
+    notifyPending(true);
+    setUndoError('');
+    setUndoNotice('');
+    try {
+      const result = await repo.undoLastReview(
+        pending.projectId,
+        pending.cardId,
+        pending.handle,
+      );
+      try {
+        onReviewPersisted?.();
+      } catch {
+        // 撤回已经落盘；父页补刷失败不能误报为撤回失败。
+      }
+      if (!mountedRef.current) return;
+      pendingUndoRef.current = null;
+      setPendingUndo(null);
+      stopSwap();
+      setError('');
+      setFailedRating(null);
+      if (result.taskPointRestored) {
+        const restoredId = result.taskPointRestored.id;
+        setCompletedDecks((list) => list.filter((item) => item.id !== restoredId));
+      }
+      setCursor(pending.submittedCursor);
+      setShown(false);
+      setUndoError('');
+      setUndoNotice('');
+      setAnnouncement(reviewUndoAnnouncement(pending.submittedCursor, snapshot.length));
+      focusAfterStateChange('question');
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      const failure = classifyReviewUndoFailure(cause);
+      if (failure.clearPending) {
+        pendingUndoRef.current = null;
+        setPendingUndo(null);
+      }
+      if (failure.kind === 'conflict' || failure.kind === 'unavailable') {
+        stopSwap();
+        setUndoError(failure.level === 'error' ? failure.message : '');
+        setUndoNotice(failure.level === 'notice' ? failure.message : '');
+        focusAfterStateChange(
+          reviewUndoStableFocusTarget(cursor, total, shown),
+        );
+      } else {
+        setUndoNotice('');
+        setUndoError(failure.message);
+        focusAfterStateChange('undo');
+      }
+    } finally {
+      busyRef.current = false;
+      try {
+        if (mountedRef.current) {
+          setBusy(false);
+          setUndoing(false);
+        }
+      } finally {
+        notifyPending(false);
+      }
     }
   }
 
@@ -330,8 +480,8 @@ export function NativeTodayReview({
         busy={options.busy}
         busyLabel={options.busyLabel}
         disabled={options.disabled}
-      onPress={onPress}
-      ref={options.ref}
+        onPress={onPress}
+        ref={options.ref}
         appearanceStyle={appearanceStyle}
         motion={motion}
         colors={colors}
@@ -341,6 +491,23 @@ export function NativeTodayReview({
   }
 
   const progressDone = Math.min(cursor, total);
+  const submittedSummary = todayReviewSummary(snapshot.slice(0, progressDone));
+  const undoAvailable = Boolean(pendingUndo && pendingUndo.submittedCursor === cursor - 1);
+  const undoControl = (
+    <ReviewUndoControl
+      visible={undoAvailable}
+      busy={busy}
+      undoing={undoing}
+      error={undoError}
+      notice={undoNotice}
+      onUndo={() => void handleUndo()}
+      colors={colors}
+      appearanceStyle={appearanceStyle}
+      motion={motion}
+      actionRef={undoButtonRef}
+      testID="today-review-undo-action"
+    />
+  );
 
   function header(done: number, count: number) {
     return (
@@ -448,7 +615,7 @@ export function NativeTodayReview({
   }
 
   if (cursor >= total) {
-    const summary = todayReviewSummary(snapshot);
+    const summary = submittedSummary;
     const countParts: string[] = [];
     if (summary.reviewCount > 0) countParts.push(`待复习 ${summary.reviewCount} 张`);
     if (summary.newCount > 0) countParts.push(`新卡片 ${summary.newCount} 张`);
@@ -512,6 +679,7 @@ export function NativeTodayReview({
               {completedDecks.map((item) => `「${item.title}」`).join('、')}
             </Text>
           )}
+          {undoControl}
           <View style={todayStyles.actionStart}>
             {action('返回项目', onExit, { variant: 'primary', disabled: busy })}
           </View>
@@ -595,24 +763,47 @@ export function NativeTodayReview({
               第 {cursor + 1} / {total} 张
             </Text>
           </View>
-          <Text
+          <View
+            ref={questionRef}
+            accessible
+            accessibilityLabel={current.front}
             accessibilityLiveRegion="polite"
-            style={[todayStyles.front, { color: colors.ink }]}
           >
-            {current.front}
-          </Text>
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={[todayStyles.front, { color: colors.ink }]}
+            >
+              {current.front}
+            </Text>
+          </View>
           {shown && (
             <View
+              ref={answerRef}
+              accessible
+              accessibilityLabel={
+                current.basis
+                  ? `答案：${current.back}。依据：${current.basis}`
+                  : `答案：${current.back}`
+              }
               style={[
                 todayStyles.answerBox,
                 { borderRadius: tokens.radii.inset, backgroundColor: colors.inset },
               ]}
             >
-              <Text style={[todayStyles.backText, { color: colors.ink }]}>
+              <Text
+                accessible={false}
+                importantForAccessibility="no"
+                style={[todayStyles.backText, { color: colors.ink }]}
+              >
                 {current.back}
               </Text>
               {!!current.basis && (
-                <Text style={[todayStyles.basisText, { color: colors.inkTertiary }]}>
+                <Text
+                  accessible={false}
+                  importantForAccessibility="no"
+                  style={[todayStyles.basisText, { color: colors.inkTertiary }]}
+                >
                   依据：{current.basis}
                 </Text>
               )}
@@ -643,6 +834,7 @@ export function NativeTodayReview({
               ))}
             </View>
           )}
+          {undoControl}
           {!!error && (
             <View
               accessibilityRole="alert"
@@ -666,9 +858,9 @@ export function NativeTodayReview({
                     },
                     {
                       variant: 'secondary',
-                      busy,
+                      busy: busy && !undoing && failedRating !== null,
                       busyLabel: '正在重试…',
-                      disabled: failedRating === null,
+                      disabled: failedRating === null || busy,
                     },
                   )}
                 </View>

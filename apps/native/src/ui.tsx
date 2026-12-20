@@ -88,6 +88,7 @@ export type AppButtonProps = {
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   expanded?: boolean;
+  testID?: string;
 };
 
 function buttonColors(variant: AppButtonVariant, colors: ThemeColors) {
@@ -125,6 +126,7 @@ export const AppButton = forwardRef<View, AppButtonProps>(function AppButton(
     style,
     textStyle,
     expanded,
+    testID,
   },
   ref,
 ) {
@@ -139,6 +141,7 @@ export const AppButton = forwardRef<View, AppButtonProps>(function AppButton(
       motion={motion}
       rippleColor={colors.ripple}
       accessibilityRole="button"
+      testID={testID}
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{

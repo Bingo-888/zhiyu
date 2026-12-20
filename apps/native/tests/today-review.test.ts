@@ -256,8 +256,9 @@ test('原生今日复习专注会话使用快照、FSRS 评分与四档防重，
   );
   assert.doesNotMatch(source, /getTodayReviewQueue/);
   assert.match(source, /useState<TodayReviewItem\[\]>\(\(\) => queue\.items\)/);
-  assert.match(source, /onPendingChange\?\.\(true\)/);
-  assert.match(source, /onPendingChange\?\.\(false\)/);
+  assert.match(source, /function notifyPending\(pending: boolean\) \{\s*try \{\s*onPendingChange\?\.\(pending\);\s*\} catch \{/);
+  assert.match(source, /notifyPending\(true\)/);
+  assert.match(source, /notifyPending\(false\)/);
   assert.match(source, /repo\.reviewCard\(current\.projectId, current\.id, rating\)/);
   assert.match(source, /if \(!current \|\| busyRef\.current\) return;/);
   assert.match(source, /STORED_FSRS_GRADES/);
@@ -285,7 +286,11 @@ test('原生今日复习专注会话使用快照、FSRS 评分与四档防重，
   assert.match(source, /animationRef\.current\?\.stop\(\)/);
   assert.match(source, /clearSwapFallback\(\)/);
   assert.match(source, /已完成牌组任务点/);
-  assert.match(source, /todayReviewSummary\(snapshot\)/);
+  assert.match(source, /todayReviewSummary\(snapshot\.slice\(0, progressDone\)\)/);
+  assert.match(source, /repo\.undoLastReview\(/);
+  assert.match(source, /pendingUndo\.submittedCursor === cursor - 1/);
+  assert.match(source, /list\.filter\(\(item\) => item\.id !== restoredId\)/);
+  assert.match(source, /explicitFocusRef\.current/);
   assert.match(source, /todayEmptyCopy\(queue\)/);
   assert.doesNotMatch(source, /ErrorState|loadError|onRetryLoad/);
   assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);

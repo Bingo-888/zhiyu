@@ -53,6 +53,12 @@ import { getNativeStorage } from './storage';
 import { useSystemTheme } from './system-theme';
 import { NativeBrand, NativeNavigation } from './navigation';
 import { NativeTodayReview } from './today-review';
+import {
+  createProjectReviewRefreshGate,
+  requestProjectReviewRefresh,
+  settleProjectReviewWrite,
+  type ProjectReviewRefreshGate,
+} from './review-undo';
 import { nativeDesign, nativeStyles as styles, palettes } from './theme';
 import type { NativeReaderAppearance } from './reader-bridge';
 import { AppButton, Toast, useToast } from './ui';
@@ -114,6 +120,8 @@ export function App() {
   const searchRequestRef = useRef(0);
   const todaySessionRef = useRef<TodayReviewQueue | null>(null);
   const reviewPendingRef = useRef(false);
+  const projectReviewUndoRef = useRef(false);
+  const projectRefreshGateRef = useRef<ProjectReviewRefreshGate>(createProjectReviewRefreshGate());
   const dialogReturnFocusRef = useRef<View | null>(null);
   const dialogOpenRef = useRef(false);
   const createButtonRef = useRef<View | null>(null);
@@ -219,7 +227,9 @@ export function App() {
       } catch (error) {
         if (!mountedRef.current || request !== overviewRequestRef.current) return;
         setProjectsError(error instanceof Error ? error.message : '无法加载本地项目');
-        if (mode === 'initial') setProjectsStatus('error');
+        setProjectsStatus((status) =>
+          mode === 'initial' || status === 'loading' ? 'error' : status,
+        );
       }
     },
     [],
@@ -284,6 +294,14 @@ export function App() {
 
   const refreshProjectData = useCallback(
     (targetRepo: ProjectRepository) => {
+      // 项目评分可离开，但根页不能读事务落盘前的旧计数：先隐藏旧概览并挂起读取。
+      if (!requestProjectReviewRefresh(projectRefreshGateRef.current)) {
+        // 使评分开始前发出的旧概览读取失效，防止它在慢写入期间把根页切回 ready 旧值。
+        overviewRequestRef.current += 1;
+        setOverviews([]);
+        setProjectsStatus('loading');
+        return;
+      }
       void loadProjectOverviews(targetRepo, 'refresh');
       void loadTodayQueue(targetRepo, 'refresh');
       void loadInsights(targetRepo, 'refresh');
@@ -334,6 +352,26 @@ export function App() {
   const handleReviewPersisted = useCallback(() => {
     // 正常会话内不打断本轮快照；只有评分写入完成时会话已退出，才补刷父页计数。
     if (!todaySessionRef.current && repo) refreshProjectData(repo);
+  }, [repo, refreshProjectData]);
+
+  const handleProjectReviewPending = useCallback(
+    (pending: boolean, kind: 'rate' | 'undo') => {
+      // 项目专注仅在撤回在途拦截导航；普通评分在途保留原有的可离开语义。
+      if (kind === 'undo') {
+        projectReviewUndoRef.current = pending;
+        return;
+      }
+      // finally 中同步结算；成功、失败或组件已卸载都在这里释放挂起的根数据刷新。
+      if (settleProjectReviewWrite(projectRefreshGateRef.current, pending, kind) && repo) {
+        refreshProjectData(repo);
+      }
+    },
+    [repo, refreshProjectData],
+  );
+
+  const handleProjectReviewPersisted = useCallback(() => {
+    // 评分或撤回已提交；即使 Center 已卸载也要让根概览、Today 与 insights 读到真实状态。
+    if (repo) refreshProjectData(repo);
   }, [repo, refreshProjectData]);
 
   const loadSearchCorpus = useCallback(async (targetRepo: ProjectRepository) => {
@@ -447,6 +485,8 @@ export function App() {
   function navigate(next: typeof page) {
     // 评分事务尚未返回时不让底部导航/品牌入口切走，避免在旧队列上重新进入。
     if (reviewPendingRef.current) return;
+    // 项目专注的撤回写入在途也不得离开；项目普通评分不写入这个锁。
+    if (projectReviewUndoRef.current) return;
     if (next === page) {
       if (next !== '项目') return;
       if (searchOpen) {
@@ -892,6 +932,8 @@ export function App() {
                       );
                     }}
                     refreshToken={refreshToken}
+                    onReviewPendingChange={handleProjectReviewPending}
+                    onReviewPersisted={handleProjectReviewPersisted}
                     initialLanding={
                       searchLanding?.projectId === active.id ? searchLanding : null
                     }

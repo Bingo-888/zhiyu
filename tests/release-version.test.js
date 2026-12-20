@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.10.1 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.11.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.10.1');
+  assert.equal(version, '0.11.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.10.1 发布版本在 workspace 包与原生发布元数据中保持一�
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 19, `Android versionCode 未随 0.10.1 递增：${versionCode}`);
+  assert.equal(versionCode, 20, `Android versionCode 未随 0.11.0 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -152,4 +152,26 @@ test('0.10.1 阅读器焦点补丁的验证记录进入发布门禁', () => {
   assert.match(text('README.md'), /^## 0\.10\.1：/m);
   assert.match(text('apps/web/app/source-reader-host.tsx'), /reader-stage/);
   assert.match(text('apps/web/scripts/reader-shell-smoke.mjs'), /activeElement/);
+});
+
+test('0.11.0 原生单步撤回文档、设备冒烟与发布门禁一致', () => {
+  const readme = text('README.md');
+  assert.match(readme, /^## 0\.11\.0：/m);
+  assert.match(readme, /ADR 0021/);
+  const notes = text('docs/agents/release-0.11.0.md');
+  assert.match(notes, /0\.11\.0/);
+  assert.match(notes, /smoke-native-android\.py/);
+  assert.match(notes, /smoke-native-windows\.ps1/);
+  assert.match(text('docs/CHANGELOG.md'), /^## 0\.11\.0/m);
+  const adr = text('docs/agents/adr/0021-native-review-undo-parity.md');
+  assert.match(adr, /undoLastReview/);
+  assert.match(adr, /Android Back|BackHandler/);
+  assert.match(text('apps/native/src/review-section.tsx'), /onReviewPersisted/);
+  assert.match(text('apps/native/src/today-review.tsx'), /undoLastReview|undoReviewWith|undoLastReview/);
+  for (const script of ['scripts/smoke-native-android.py', 'scripts/smoke-native-windows.ps1']) {
+    const source = text(script);
+    assert.match(source, /review-undo/);
+    assert.match(source, /today-undo/);
+    assert.match(source, /撤回上一张评分/);
+  }
 });
