@@ -1381,13 +1381,13 @@ try {
     Wait-ControlGone $app '本轮今日复习完成' $null 12
     Wait-ControlLikeGone $app '本轮完成 2 张卡片*' 12
     Wait-ControlGone $app "答案：$secondBack" $null 12
-    $onlyFirstLine = Wait-ControlLike $app '已完成牌组任务点：*'
-    if ($onlyFirstLine.Current.Name -notlike "*「$firstDeck」*" -or $onlyFirstLine.Current.Name -like "*「$secondDeck」*") {
-        throw "Today 完成页撤回最后一张后已完成牌组提示不正确：$($onlyFirstLine.Current.Name)"
-    }
+    # Completion notices belong to the completion view; returning to the
+    # re-opened question removes that view. Re-completing below proves that
+    # both decks are still listed exactly once rather than duplicating the restored one.
+    Wait-ControlLikeGone $app '已完成牌组任务点：*' 12
     Wait-ButtonLikeGone $app '良好（*' 8
     $null = Save-WindowScreenshot $app 'windows-today-undo-completion-restored'
-    Assert-Check 'windows-today-undo-completion-restores-last-only' $true 'Today 完成页撤回最后一张：回到第二张正面未揭晓、汇总消失、仅移除刚恢复的牌组任务点，先完成牌组保留'
+    Assert-Check 'windows-today-undo-completion-restores-last-only' $true 'Today 完成页撤回最后一张：回到第二张正面未揭晓、完成页汇总与牌组完成提示消失，重新完成后两牌组仍各一次'
 
     Show-SmokeAnswer $app $secondBack
     Invoke-GoodRating $app

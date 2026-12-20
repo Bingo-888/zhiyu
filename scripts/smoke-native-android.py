@@ -1074,12 +1074,11 @@ def check_review_undo_android():
     wait_gone('本轮今日复习完成', timeout=12)
     wait_text_gone('本轮完成 2 张卡片', timeout=12)
     wait_text_gone(f'答案：{second["back"]}', timeout=12)
-    only_first_deck = f'已完成牌组任务点：「{first["deck"]}」'
-    line = completed_decks_line()
-    if line != only_first_deck:
-        raise AssertionError(f'Today 完成页撤回最后一张后应只保留先完成的牌组：{line}')
+    # 完成页的牌组提示不属于活动题面；撤回后回到未揭晓卡，提示随完成页消失。
+    # 随后重评再次完成的去重由下方 both_decks 精确相等断言验证。
+    wait_text_gone('已完成牌组任务点', timeout=12)
     screenshot('android-today-undo-completion-restored')
-    record('android-today-undo-completion-restores-last-only', True, 'Today 完成页撤回最后一张：回到第二张正面未揭晓、汇总消失、仅移除刚恢复的牌组任务点，先完成牌组保留')
+    record('android-today-undo-completion-restores-last-only', True, 'Today 完成页撤回最后一张：回到第二张正面未揭晓、完成汇总与牌组提示消失，重评后两牌组仍各一次')
 
     show_and_rate_good_android(second['front'], second['back'])
     find('本轮今日复习完成')
