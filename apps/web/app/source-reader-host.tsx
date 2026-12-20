@@ -36,6 +36,36 @@ type ReaderPayload = {
   preferences: ReaderPreferencesStore;
 };
 
+function focusReaderSurface(root: HTMLElement, kind: string) {
+  // reader/core adopts the host mount node itself as the .reading root.
+  const reading = root.matches('.reading') ? root : root.querySelector<HTMLElement>('.reading');
+  if (!reading) return;
+  const current = document.activeElement;
+  // Core panels, dialogs or the user may already have moved focus inside the reader.
+  if (current instanceof Element && reading.contains(current)) return;
+  if (kind === 'video') {
+    const video = reading.querySelector<HTMLVideoElement>('video.reader-video');
+    if (video) {
+      try {
+        video.focus({ preventScroll: true });
+      } catch {
+        // Fall through to the host-owned reading surface below.
+      }
+      if (document.activeElement === video) return;
+    }
+    const stage = reading.querySelector<HTMLElement>('.reader-stage');
+    if (!stage) return;
+    if (!stage.hasAttribute('tabindex')) stage.tabIndex = -1;
+    try {
+      stage.focus({ preventScroll: true });
+    } catch {
+      // Focus is best-effort when embedded views reject programmatic focus.
+    }
+    return;
+  }
+  reading.querySelector<HTMLElement>('.reader-stage')?.focus({ preventScroll: true });
+}
+
 const STEPS = ['准备阅读器', '读取本地资料', '读取阅读记录', '打开资料'] as const;
 const STEP_LABELS: Record<(typeof STEPS)[number], string> = {
   准备阅读器: '正在准备阅读器组件',
@@ -94,6 +124,7 @@ function MountedReader({
     let disposed = false;
     let controller: ReturnType<ReaderModule['mount']> | undefined;
     let writes = Promise.resolve();
+    let focusFrame: number | null = null;
     const dispose = () => {
       if (disposed) return;
       disposed = true;
@@ -177,9 +208,19 @@ function MountedReader({
       },
     });
     onStarted();
+    // Loading dialog focus falls back to <body> when its modal closes. Deliver
+    // initial focus once, after the reader's synchronous surface exists, without
+    // overriding any focus that already entered the reader (panels/notes/user).
+    focusFrame = requestAnimationFrame(() => {
+      focusFrame = null;
+      if (!active || disposed) return;
+      focusReaderSurface(root, source.kind);
+    });
 
     return () => {
       active = false;
+      if (focusFrame !== null) cancelAnimationFrame(focusFrame);
+      focusFrame = null;
       observer.disconnect();
       stopPreferences();
       dispose();
