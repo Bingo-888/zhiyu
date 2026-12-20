@@ -1,3 +1,13 @@
+## 0.11.0
+
+原生 Android/Windows 对齐：单步评分撤回已从 Web 补齐到原生项目专注与 Today。复用 0.10.0 共享仓储能力，无表/迁移/持久历史；旧原生功能、导航、AI、搜索、测验和阅读器保持。
+
+- 原生实现：新增纯 `review-undo.ts`（文案/错误分类/单槽、根刷新闸门）与共享 `review-undo-control.tsx`（低权重文字按钮、持久行内 `role=alert`/notice、不弹 Alert/Modal、不新增颜色或动画）；`review-section.tsx`、`today-review.tsx` 只存组件内存一个 opaque handle，成功评分替换、失败保留旧、成功撤回/冲突/不可用清空，不持久化。成功撤回只返回上一张正面未揭晓、取消换卡动画/重置进度、焦点题面；重新评分才追加真实日志，再次完成任务点只计一次。Today 摘要按已提交前缀，完成牌组仅移除 `taskPointRestored.id`；Today 焦点修复完成页→末张与第二张→首卡（cursor→0）。`AppButton` 新增可选 testID 供设备定位。
+- 返回与刷新：Center/Android BackHandler/App 导航只在 `kind=undo` 撤回在途拦截，普通项目评分仍可离开；Today 评分/撤回共用同步 pending 保护。项目评分/撤回落盘在 unmounted 早退前通知 App 刷新 overviews/Today/insights；Today 活跃会话内 no-op，不重载冻结队列，退出后正常刷新。独立审校 P2：项目评分在途离开根页可能先读旧计数，已加纯 `ProjectReviewRefreshGate`：pending 时使旧概览读取失效、清空旧值进入加载并挂起真实刷新，写入 finally settle（成功/失败/卸载均通知平衡）后读一次真实新状态；撤回提交后可直接刷新。
+- 审校与加固：原生撤销审校无 P0/P1；P2 根刷新已修复；P3 删除只写不读 `undoingRef`、Today 焦点 gate 用 try/finally 复位、`focusNativeView` 兜底吞平台焦点异常、`onPendingChange` 安全通知避免父回调异常卡死 busy。共享事务与错误码仍由 0.10.0 真实 Turso 11 项回归覆盖；原生新增纯 helper/闸门真单测+组件/App 源码集成契约，根测试 **529 项通过**（原生 typecheck 通过）。
+- 真实设备验收：扩展 `scripts/smoke-native-android.py` 与 `scripts/smoke-native-windows.ps1`，保留全部旧流程，末尾真实 UI 播种独立项目/牌组/到期卡后覆盖：项目专注评分第一张→撤回→正面未揭晓/进度回0/按钮消失→重评完成→完成页撤回末张/提示消失→Again 重评只完成一次→卡片页真实摘要；追加卡强杀/重启后旧撤回不复活；Today 跨两个项目真实首张评分→撤回回正确卡→重评完成→完成页撤最后一张仅移除本次恢复任务点→重评恢复只列一次→退出/重启后无到期入口且任务完成持久。两端按钮命中区、截图/XML留档。CI 原生 job timeout 45→60 分钟以容纳真实新增流程。
+- 本机验证边界：根 `pnpm test` 通过、Android Python 编译与 Windows UTF-8 PowerShell AST 校对通过；本机 Android 新 APK 因 Windows 非 ASCII 工作路径阻断 CMake/prefab 无法构建，旧缓存 APK 仅用于真实播种/定位 helper 探测，不声称新撤回设备通过；Windows 本机未构建运行。最终真机结论由 PR Build 与 Release 的 Android/Windows job artifacts 证明；若失败按首错停排查，未在本机记录预填通过。详见 [验收记录](./agents/release-0.11.0.md)。
+
 ## 0.10.1
 
 阅读器可访问性小补丁：修复 Web 打开 PDF、电子书、视频就绪后焦点落回 `body` 的问题。独立审校 P3 由真实浏览器复验确认并修复，不改变阅读内容或数据。
