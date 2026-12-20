@@ -1419,7 +1419,7 @@ try {
         $null = Wait-ControlLike $app '已完成 0 /*'
         Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
         $null = Save-WindowScreenshot $app 'windows-today-undo-fresh-reentry'
-        Invoke-Control (Wait-Control $app '退出今日复习' ([System.Windows.Automation.ControlType]::Button))
+        Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
         $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
         $exitDetail = '返回项目后 Today 可重新进入全新 0 起点会话，无旧撤回按钮'
     } else {

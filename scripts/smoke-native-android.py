@@ -1114,7 +1114,7 @@ def check_review_undo_android():
         find_contains('已完成 0 /')
         wait_gone(REVIEW_UNDO_LABEL, timeout=3)
         screenshot('android-today-undo-fresh-reentry')
-        tap_stable('退出今日复习')
+        tap_stable('返回项目')
         find('新建项目', control=True)
         detail = '返回项目列表后 Today 重新进入为全新 0 起点会话，无旧撤回按钮'
     else:
