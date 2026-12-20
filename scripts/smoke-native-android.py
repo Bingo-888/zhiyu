@@ -855,9 +855,18 @@ def create_undo_project_android(project, chapter, deck, cards):
 
 def return_to_projects_android():
     adb('shell', 'am', 'force-stop', APP)
-    # 项目数多于首屏时，直接等到根页顶部的新建入口可用再开始下一步，
-    # 避免在加载/滚动惯性期间调用 scroll_to_top 仍停在列表下方而看不到 Today 提示。
-    start('新建项目')
+    # 进程重启后可能恢复先前的列表滚动位置；先确认应用已绘制，再显式回到顶部并
+    # 重试到「新建项目」真实可见，避免在挂载/惯性滚动间隙漏掉 Today 入口断言。
+    adb('shell', 'am', 'start', '-W', '-n', f'{APP}/.MainActivity')
+    find('知屿', timeout=20)
+    for _ in range(5):
+        scroll_to_top()
+        try:
+            find('新建项目', control=True, timeout=3)
+            return
+        except AssertionError:
+            time.sleep(0.5)
+    raise AssertionError('重启后未回到项目列表顶部：找不到新建项目')
 
 
 def show_and_rate_good_android(front, back):
@@ -1126,8 +1135,7 @@ def check_review_undo_android():
         detail = '返回项目列表后 Today 今天没有到期卡片且不再提供开始按钮'
     record('android-today-undo-exit-clears-queue', True, detail)
 
-    adb('shell', 'am', 'force-stop', APP)
-    start('新建项目')
+    return_to_projects_android()
     scroll_to_top()
     find('新建项目', control=True)
     wait_gone(REVIEW_UNDO_LABEL, timeout=3)
