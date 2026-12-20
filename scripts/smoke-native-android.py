@@ -855,7 +855,18 @@ def create_undo_project_android(project, chapter, deck, cards):
 
 def return_to_projects_android():
     adb('shell', 'am', 'force-stop', APP)
-    start('ProjectA-v2')
+    # 进程重启后可能恢复先前的列表滚动位置；先确认应用已绘制，再显式回到顶部并
+    # 重试到「新建项目」真实可见，避免在挂载/惯性滚动间隙漏掉 Today 入口断言。
+    adb('shell', 'am', 'start', '-W', '-n', f'{APP}/.MainActivity')
+    find('知屿', timeout=20)
+    for _ in range(5):
+        scroll_to_top()
+        try:
+            find('新建项目', control=True, timeout=3)
+            return
+        except AssertionError:
+            time.sleep(0.5)
+    raise AssertionError('重启后未回到项目列表顶部：找不到新建项目')
 
 
 def show_and_rate_good_android(front, back):
@@ -1008,9 +1019,20 @@ def check_review_undo_android():
         )
         return_to_projects_android()
 
-    scroll_to_top()
-    find_with_scroll('有 2 张卡片等你复习', max_swipes=12)
-    attrs = reveal_control('开始今日复习')
+    # 根页可能在重启/数据刷新后恢复旧滚动偏移或仍有惯性；多次显式回到顶部，
+    # 直到 Today 提示真实可见，再直接从当前可点击控件取 bounds。
+    cue = None
+    for attempt in range(6):
+        scroll_to_top()
+        time.sleep(0.6 if attempt else 0.3)
+        try:
+            cue = find('有 2 张卡片等你复习', timeout=4)
+            break
+        except AssertionError:
+            continue
+    if cue is None:
+        find_with_scroll('有 2 张卡片等你复习', max_swipes=12)
+    attrs = find('开始今日复习', control=True, timeout=8)
     assert_hit_target('开始今日复习')
     tap_bounds(attrs['bounds'])
     find('今日复习')
@@ -1124,8 +1146,7 @@ def check_review_undo_android():
         detail = '返回项目列表后 Today 今天没有到期卡片且不再提供开始按钮'
     record('android-today-undo-exit-clears-queue', True, detail)
 
-    adb('shell', 'am', 'force-stop', APP)
-    start('ProjectA-v2')
+    return_to_projects_android()
     scroll_to_top()
     find('新建项目', control=True)
     wait_gone(REVIEW_UNDO_LABEL, timeout=3)
@@ -1196,8 +1217,10 @@ def choose_appearance(style, theme, motion, expected_outcome):
     scroll_to_top()
     for option in (theme, style, motion):
         # “当前生效”摘要也包含选项名；必须滚到真正的可点击选项，不能命中文案。
-        find_with_scroll(option, exact=True, control=True)
-        tap(option)
+        attrs = find_with_scroll(option, exact=True, control=True)
+        # 直接点击精确可点击控件的当前 bounds；通用 tap() 会重新按文案查找，
+        # 在 150% 字号/跨主题布局下可能命中同名摘要文本，导致切页或漏选。
+        tap_bounds(attrs['bounds'])
         find(option, checked=True)
     scroll_to_top()
     find_contains(f'当前生效：{expected_outcome}')
