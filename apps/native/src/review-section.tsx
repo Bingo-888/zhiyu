@@ -23,7 +23,17 @@ import {
   type ProjectRepository,
   type Workspace,
 } from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
 import { animationFallbackDelayMs } from './motion-fallback';
+import {
+  classifyReviewUndoFailure,
+  pendingUndoFromResult,
+  reviewUndoAnnouncement,
+  reviewUndoStableFocusTarget,
+  type PendingReviewUndo,
+  type ReviewUndoFocusTarget,
+} from './review-undo';
+import { ReviewUndoControl } from './review-undo-control';
 import type { ThemeColors } from './theme';
 import { AppButton, SurfaceCard } from './ui';
 
@@ -43,6 +53,8 @@ export function NativeReviewSection({
   motion,
   theme,
   onBackToCards,
+  onPendingChange,
+  onReviewPersisted,
 }: {
   project: Project;
   data: Workspace;
@@ -54,6 +66,10 @@ export function NativeReviewSection({
   motion: DesignMotion;
   theme: 'light' | 'dark';
   onBackToCards: () => void;
+  /** 评分或撤回同步开始/结束通知；父级仅在 kind === 'undo' 时锁返回与导航。 */
+  onPendingChange?: (pending: boolean, kind: 'rate' | 'undo') => void;
+  /** 评分或撤回已落盘；即使本组件已卸载也通知宿主刷新根数据。 */
+  onReviewPersisted?: () => void;
 }) {
   const decks = storedSortDecks(data.decks);
   const deck = deckId ? decks.find((item) => item.id === deckId) ?? null : null;
@@ -69,12 +85,19 @@ export function NativeReviewSection({
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
+  const undoingRef = useRef(false);
   const mountedRef = useRef(true);
+  const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
+  const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
+  const [undoError, setUndoError] = useState('');
+  const [undoNotice, setUndoNotice] = useState('');
+  const [taskCompletionOverrides, setTaskCompletionOverrides] = useState<Record<string, boolean>>({});
+  const [completedNotices, setCompletedNotices] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [failedRating, setFailedRating] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
-  const [completedNotice, setCompletedNotice] = useState('');
   const [swapFrom, setSwapFrom] = useState<Card | null>(null);
   const [progressWidth, setProgressWidth] = useState(0);
   const progressAnim = useRef(new Animated.Value(0)).current;
@@ -82,6 +105,15 @@ export function NativeReviewSection({
   const outgoingOpacity = useRef(new Animated.Value(0)).current;
   const animationRef = useRef<Animated.CompositeAnimation | null>(null);
   const swapFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const questionRef = useRef<View>(null);
+  const answerRef = useRef<View>(null);
+  const completeHeadingRef = useRef<View>(null);
+  const undoButtonRef = useRef<View>(null);
+  const focusNonceRef = useRef(0);
+  const [focusRequest, setFocusRequest] = useState<{
+    target: ReviewUndoFocusTarget;
+    nonce: number;
+  } | null>(null);
   const effective = motionTokens(appearanceStyle, motion);
   const tokens = styleTokens[appearanceStyle];
   const row = {
@@ -107,10 +139,35 @@ export function NativeReviewSection({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      pendingUndoRef.current = null;
+      undoingRef.current = false;
       clearSwapFallback();
       animationRef.current?.stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      const target =
+        focusRequest.target === 'complete'
+          ? completeHeadingRef.current
+          : focusRequest.target === 'answer'
+            ? answerRef.current
+            : focusRequest.target === 'undo'
+              ? undoButtonRef.current
+              : questionRef.current;
+      focusNativeView(target);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
+  const stableFocusTarget = reviewUndoStableFocusTarget(cursor, snapshot.length, shown);
+
+  function focusAfterStateChange(target: ReviewUndoFocusTarget) {
+    focusNonceRef.current += 1;
+    setFocusRequest({ target, nonce: focusNonceRef.current });
+  }
 
   useEffect(() => {
     if (!effective.reduced) return;
@@ -217,19 +274,46 @@ export function NativeReviewSection({
     const current = snapshot[cursor];
     if (!current || busyRef.current) return;
     busyRef.current = true;
+    undoingRef.current = false;
     setBusy(true);
+    setUndoing(false);
+    onPendingChange?.(true, 'rate');
     setError('');
     setFailedRating(null);
     try {
-      const result = await commit(async () => {
-        const reviewed = await repo.reviewCard(project.id, current.id, rating);
-        if (reviewed.taskPointCompleted && mountedRef.current) {
-          const title = reviewed.deck?.title || deck?.title || '牌组';
-          setCompletedNotice(`「${title}」牌组任务点已完成`);
-        }
-        return reviewed;
-      }, 'background');
+      const result = await commit(
+        () => repo.reviewCard(project.id, current.id, rating),
+        'background',
+      );
+      try {
+        onReviewPersisted?.();
+      } catch {
+        // 评分已经落盘；宿主刷新通知失败不能误报为评分保存失败。
+      }
       if (!mountedRef.current) return;
+      const title = result.deck?.title || deck?.title || '牌组';
+      const nextPending = pendingUndoFromResult(
+        result,
+        project.id,
+        current.id,
+        cursor,
+        title,
+      );
+      pendingUndoRef.current = nextPending;
+      setPendingUndo(nextPending);
+      setUndoError('');
+      setUndoNotice('');
+      if (result.taskPointCompleted) {
+        const completedId = result.taskPointCompleted.id;
+        setTaskCompletionOverrides((currentOverrides) => ({
+          ...currentOverrides,
+          [completedId]: true,
+        }));
+        setCompletedNotices((currentNotices) => ({
+          ...currentNotices,
+          [completedId]: `「${title}」牌组任务点已完成`,
+        }));
+      }
       const nextCursor = cursor + 1;
       moveTo(
         current,
@@ -250,7 +334,83 @@ export function NativeReviewSection({
       }
     } finally {
       busyRef.current = false;
-      if (mountedRef.current) setBusy(false);
+      onPendingChange?.(false, 'rate');
+      if (mountedRef.current) {
+        setBusy(false);
+        setUndoing(false);
+      }
+    }
+  }
+
+  async function handleUndo() {
+    const pending = pendingUndoRef.current;
+    if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
+    busyRef.current = true;
+    undoingRef.current = true;
+    setBusy(true);
+    setUndoing(true);
+    onPendingChange?.(true, 'undo');
+    setUndoError('');
+    setUndoNotice('');
+    try {
+      const result = await commit(
+        () => repo.undoLastReview(pending.projectId, pending.cardId, pending.handle),
+        'background',
+      );
+      try {
+        onReviewPersisted?.();
+      } catch {
+        // 撤回已经落盘；宿主刷新通知失败不能改写真实结果。
+      }
+      if (!mountedRef.current) return;
+      pendingUndoRef.current = null;
+      setPendingUndo(null);
+      stopSwap();
+      setError('');
+      setFailedRating(null);
+      if (result.taskPointRestored) {
+        const restoredId = result.taskPointRestored.id;
+        setTaskCompletionOverrides((currentOverrides) => ({
+          ...currentOverrides,
+          [restoredId]: false,
+        }));
+        setCompletedNotices((currentNotices) => {
+          const nextNotices = { ...currentNotices };
+          delete nextNotices[restoredId];
+          return nextNotices;
+        });
+      }
+      setCursor(pending.submittedCursor);
+      setShown(false);
+      setUndoError('');
+      setUndoNotice('');
+      setAnnouncement(reviewUndoAnnouncement(pending.submittedCursor, snapshot.length));
+      focusAfterStateChange('question');
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      const failure = classifyReviewUndoFailure(cause);
+      if (failure.clearPending) {
+        pendingUndoRef.current = null;
+        setPendingUndo(null);
+      }
+      if (failure.kind === 'conflict' || failure.kind === 'unavailable') {
+        stopSwap();
+        setUndoError(failure.level === 'error' ? failure.message : '');
+        setUndoNotice(failure.level === 'notice' ? failure.message : '');
+        focusAfterStateChange(stableFocusTarget);
+      } else {
+        setUndoNotice('');
+        setUndoError(failure.message);
+        focusAfterStateChange('undo');
+      }
+    } finally {
+      busyRef.current = false;
+      undoingRef.current = false;
+      onPendingChange?.(false, 'undo');
+      if (mountedRef.current) {
+        setBusy(false);
+        setUndoing(false);
+      }
     }
   }
 
@@ -314,11 +474,27 @@ export function NativeReviewSection({
   const taskPoint = deck ? data.tasks.find((task) => task.id === deck.taskPointId) : null;
   const progressDone = Math.min(cursor, total);
   const progressPercent = total ? Math.round((progressDone / total) * 100) : 0;
+  const undoAvailable = Boolean(pendingUndo && pendingUndo.submittedCursor === cursor - 1);
+  const undoControl = (
+    <ReviewUndoControl
+      visible={undoAvailable}
+      busy={busy}
+      undoing={undoing}
+      error={undoError}
+      notice={undoNotice}
+      onUndo={() => void handleUndo()}
+      colors={colors}
+      appearanceStyle={appearanceStyle}
+      motion={motion}
+      actionRef={undoButtonRef}
+      testID="review-undo-action"
+    />
+  );
 
   function header(done: number, count: string) {
     return (
       <View style={[row, { justifyContent: 'space-between', gap: space.sm }]}>
-        {action('返回卡片', onBackToCards, { variant: 'text' })}
+        {action('返回卡片', onBackToCards, { variant: 'text', disabled: undoing })}
         <View style={{ flex: 1, minWidth: 140, alignItems: 'center' }}>
           <Text style={{ color: colors.inkTertiary, fontSize: typography.meta.size }}>
             {scopeLabel}
@@ -416,12 +592,11 @@ export function NativeReviewSection({
 
   if (cursor >= total) {
     const next = storedNextDueCard(data.cards, deck?.id);
-    const summary = storedReviewDoneSummary(
-      total,
-      deck,
-      Boolean(taskPoint?.completed || completedNotice),
-      next,
-    );
+    const taskCompleted = taskPoint
+      ? (taskCompletionOverrides[taskPoint.id] ?? Boolean(taskPoint.completed))
+      : false;
+    const summary = storedReviewDoneSummary(total, deck, taskCompleted, next);
+    const completionNotices = Object.entries(completedNotices);
     return (
       <View style={{ gap: tokens.density.pageGap }}>
         {header(total, `${total} / ${total}`)}
@@ -432,22 +607,31 @@ export function NativeReviewSection({
           style={{ gap: space.md }}
         >
           <Text style={{ color: colors.accent, fontWeight: '600' }}>本轮结束</Text>
-          <Text
+          <View
+            ref={completeHeadingRef}
+            accessible
             accessibilityRole="header"
-            style={{
-              color: colors.ink,
-              fontSize: typography.section.size,
-              lineHeight: typography.section.lineHeight,
-              fontWeight: '600',
-            }}
+            accessibilityLabel="本轮复习完成"
           >
-            本轮复习完成
-          </Text>
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={{
+                color: colors.ink,
+                fontSize: typography.section.size,
+                lineHeight: typography.section.lineHeight,
+                fontWeight: '600',
+              }}
+            >
+              本轮复习完成
+            </Text>
+          </View>
           <Text style={{ color: colors.inkSecondary }}>{summary}</Text>
-          {!!completedNotice && (
-            <Text style={{ color: colors.ink }}>{completedNotice}</Text>
-          )}
-          {action('返回卡片页', onBackToCards, { variant: 'primary' })}
+          {completionNotices.map(([id, notice]) => (
+            <Text key={id} style={{ color: colors.ink }}>{notice}</Text>
+          ))}
+          {undoControl}
+          {action('返回卡片页', onBackToCards, { variant: 'primary', disabled: undoing })}
         </SurfaceCard>
         <Text accessibilityLiveRegion="polite" style={{ opacity: 0, height: 1 }}>
           {announcement}
@@ -518,19 +702,34 @@ export function NativeReviewSection({
               第 {cursor + 1} / {total} 张
             </Text>
           </View>
-          <Text
+          <View
+            ref={questionRef}
+            accessible
+            accessibilityLabel={current.front}
             accessibilityLiveRegion="polite"
-            style={{
-              color: colors.ink,
-              fontSize: typography.section.size,
-              lineHeight: typography.section.lineHeight,
-              fontWeight: '600',
-            }}
           >
-            {current.front}
-          </Text>
+            <Text
+              accessible={false}
+              importantForAccessibility="no"
+              style={{
+                color: colors.ink,
+                fontSize: typography.section.size,
+                lineHeight: typography.section.lineHeight,
+                fontWeight: '600',
+              }}
+            >
+              {current.front}
+            </Text>
+          </View>
           {shown && (
             <View
+              ref={answerRef}
+              accessible
+              accessibilityLabel={
+                current.basis
+                  ? `答案：${current.back}。依据：${current.basis}`
+                  : `答案：${current.back}`
+              }
               style={{
                 gap: space.sm,
                 padding: space.md,
@@ -538,14 +737,26 @@ export function NativeReviewSection({
                 backgroundColor: colors.inset,
               }}
             >
-              <Text style={{ color: colors.ink }}>{current.back}</Text>
+              <Text
+                accessible={false}
+                importantForAccessibility="no"
+                style={{ color: colors.ink }}
+              >
+                {current.back}
+              </Text>
               {!!current.basis && (
-                <Text style={{ color: colors.inkTertiary }}>依据：{current.basis}</Text>
+                <Text
+                  accessible={false}
+                  importantForAccessibility="no"
+                  style={{ color: colors.inkTertiary }}
+                >
+                  依据：{current.basis}
+                </Text>
               )}
             </View>
           )}
           {!shown ? (
-            action('显示答案', showAnswer, { variant: 'primary' })
+            action('显示答案', showAnswer, { variant: 'primary', disabled: busy })
           ) : (
             <View style={row}>
               {STORED_FSRS_GRADES.map(([grade, label]) => (
@@ -562,6 +773,7 @@ export function NativeReviewSection({
               ))}
             </View>
           )}
+          {undoControl}
           {!!error && (
             <View
               accessibilityRole="alert"
@@ -580,8 +792,9 @@ export function NativeReviewSection({
                 <AppButton
                   label="重试保存"
                   variant="secondary"
-                  busy={busy}
-                  disabled={failedRating === null}
+                  busy={busy && !undoing && failedRating !== null}
+                  busyLabel="正在重试…"
+                  disabled={failedRating === null || busy}
                   onPress={() => {
                     if (failedRating !== null) void handleRate(failedRating);
                   }}

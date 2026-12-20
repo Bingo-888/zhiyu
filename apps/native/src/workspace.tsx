@@ -102,6 +102,8 @@ export function Center({
   refreshToken,
   initialLanding,
   onInitialLandingConsumed,
+  onReviewPendingChange,
+  onReviewPersisted,
 }: {
   repo: ProjectRepository;
   project: Project;
@@ -124,6 +126,10 @@ export function Center({
   refreshToken: number;
   initialLanding?: NativeWorkspaceLanding | null;
   onInitialLandingConsumed?: () => void;
+  /** 项目评分或撤回在途通知；只有 kind === 'undo' 锁本地返回与 App 导航。 */
+  onReviewPendingChange?: (pending: boolean, kind: 'rate' | 'undo') => void;
+  /** 项目评分或撤回已落盘，通知 App 刷新根概览、Today 与 insights。 */
+  onReviewPersisted?: () => void;
 }) {
   const initialLandingRef = useRef<NativeWorkspaceLanding | null>(
     initialLanding && initialLanding.projectId === project.id ? initialLanding : null,
@@ -179,7 +185,15 @@ export function Center({
   const settingsReturnRef = useRef<View>(null);
   const settingsNameRef = useRef<TextInput>(null);
   const deleteNavigationRef = useRef(false);
+  const reviewUndoPendingRef = useRef(false);
   const projectHeadingRef = useRef<Text>(null);
+  const handleReviewPending = useCallback(
+    (pending: boolean, kind: 'rate' | 'undo') => {
+      if (kind === 'undo') reviewUndoPendingRef.current = pending;
+      onReviewPendingChange?.(pending, kind);
+    },
+    [onReviewPendingChange],
+  );
   useEffect(() => {
     if (!initialLandingApplied.current || landingConsumedRef.current) return;
     landingConsumedRef.current = true;
@@ -539,6 +553,7 @@ export function Center({
     if (Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (readingOpen || settingsOpen) return false;
+      if (reviewUndoPendingRef.current) return true;
       navigateBack();
       return true;
     });
@@ -742,7 +757,12 @@ export function Center({
           appearanceStyle={appearanceStyle}
           motion={motion}
           theme={theme}
-          onBackToCards={navigateHierarchy}
+          onPendingChange={handleReviewPending}
+          onReviewPersisted={onReviewPersisted}
+          onBackToCards={() => {
+            if (reviewUndoPendingRef.current) return;
+            navigateHierarchy();
+          }}
         />
         <Text accessibilityLiveRegion="polite" style={{ opacity: 0, height: 1 }}>
           {liveMessage}

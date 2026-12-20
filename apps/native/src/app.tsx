@@ -114,6 +114,7 @@ export function App() {
   const searchRequestRef = useRef(0);
   const todaySessionRef = useRef<TodayReviewQueue | null>(null);
   const reviewPendingRef = useRef(false);
+  const projectReviewUndoRef = useRef(false);
   const dialogReturnFocusRef = useRef<View | null>(null);
   const dialogOpenRef = useRef(false);
   const createButtonRef = useRef<View | null>(null);
@@ -336,6 +337,19 @@ export function App() {
     if (!todaySessionRef.current && repo) refreshProjectData(repo);
   }, [repo, refreshProjectData]);
 
+  const handleProjectReviewPending = useCallback(
+    (pending: boolean, kind: 'rate' | 'undo') => {
+      // 项目专注仅在撤回在途拦截导航；普通评分在途保留原有的可离开语义。
+      if (kind === 'undo') projectReviewUndoRef.current = pending;
+    },
+    [],
+  );
+
+  const handleProjectReviewPersisted = useCallback(() => {
+    // 评分或撤回已提交；即使 Center 已卸载也要让根概览、Today 与 insights 读到真实状态。
+    if (repo) refreshProjectData(repo);
+  }, [repo, refreshProjectData]);
+
   const loadSearchCorpus = useCallback(async (targetRepo: ProjectRepository) => {
     const request = ++searchRequestRef.current;
     setSearchLoading(true);
@@ -447,6 +461,8 @@ export function App() {
   function navigate(next: typeof page) {
     // 评分事务尚未返回时不让底部导航/品牌入口切走，避免在旧队列上重新进入。
     if (reviewPendingRef.current) return;
+    // 项目专注的撤回写入在途也不得离开；项目普通评分不写入这个锁。
+    if (projectReviewUndoRef.current) return;
     if (next === page) {
       if (next !== '项目') return;
       if (searchOpen) {
@@ -892,6 +908,8 @@ export function App() {
                       );
                     }}
                     refreshToken={refreshToken}
+                    onReviewPendingChange={handleProjectReviewPending}
+                    onReviewPersisted={handleProjectReviewPersisted}
                     initialLanding={
                       searchLanding?.projectId === active.id ? searchLanding : null
                     }
