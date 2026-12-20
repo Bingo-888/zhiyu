@@ -807,7 +807,9 @@ def add_card_android(deck, front, back, first):
     time.sleep(0.4)
     adb('shell', 'input', 'text', back)
     time.sleep(0.4)
-    submit_modal('新增', '背面', front)
+    # 卡片列表可能已滚过首屏：新增成功的判据先只等弹窗字段卸载，
+    # 随后用 find_with_scroll 定位真实新卡，不要求它恰好在当前视口。
+    submit_modal('新增', '背面', None)
     wait_gone('背面', timeout=10)
     find_with_scroll(front, max_swipes=12, exact=True)
 
