@@ -24,6 +24,46 @@ export type ReviewUndoFailure = {
 
 export type ReviewUndoFocusTarget = 'question' | 'answer' | 'complete' | 'undo';
 
+/** App 根数据刷新的同步闸门：评分允许离开，但不能在事务落盘前读旧计数。 */
+export type ProjectReviewRefreshGate = {
+  pendingRates: number;
+  deferred: boolean;
+};
+
+export function createProjectReviewRefreshGate(): ProjectReviewRefreshGate {
+  return { pendingRates: 0, deferred: false };
+}
+
+/** 根数据刷新是否可立即读取；有项目评分在途时只挂起，等待 finally 结算。 */
+export function requestProjectReviewRefresh(gate: ProjectReviewRefreshGate): boolean {
+  if (gate.pendingRates > 0) {
+    gate.deferred = true;
+    return false;
+  }
+  gate.deferred = false;
+  return true;
+}
+
+/**
+ * 同步结算项目评分/撤回通知。撤回提交后可直接刷新；评分只有在最后一个在途写入
+ * settle（含失败）且此前确有挂起刷新时，才允许触发一次真实根数据读取。
+ */
+export function settleProjectReviewWrite(
+  gate: ProjectReviewRefreshGate,
+  pending: boolean,
+  kind: 'rate' | 'undo',
+): boolean {
+  if (kind !== 'rate') return false;
+  if (pending) {
+    gate.pendingRates += 1;
+    return false;
+  }
+  gate.pendingRates = Math.max(0, gate.pendingRates - 1);
+  if (gate.pendingRates > 0 || !gate.deferred) return false;
+  gate.deferred = false;
+  return true;
+}
+
 export const REVIEW_UNDO_CONFLICT_MESSAGE =
   '撤回未完成：这张卡片或所在牌组的复习状态在评分后已经变化，本次评分没有回退。当前界面保持不变。';
 export const REVIEW_UNDO_UNAVAILABLE_MESSAGE =

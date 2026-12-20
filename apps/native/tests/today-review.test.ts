@@ -256,8 +256,9 @@ test('原生今日复习专注会话使用快照、FSRS 评分与四档防重，
   );
   assert.doesNotMatch(source, /getTodayReviewQueue/);
   assert.match(source, /useState<TodayReviewItem\[\]>\(\(\) => queue\.items\)/);
-  assert.match(source, /onPendingChange\?\.\(true\)/);
-  assert.match(source, /onPendingChange\?\.\(false\)/);
+  assert.match(source, /function notifyPending\(pending: boolean\) \{\s*try \{\s*onPendingChange\?\.\(pending\);\s*\} catch \{/);
+  assert.match(source, /notifyPending\(true\)/);
+  assert.match(source, /notifyPending\(false\)/);
   assert.match(source, /repo\.reviewCard\(current\.projectId, current\.id, rating\)/);
   assert.match(source, /if \(!current \|\| busyRef\.current\) return;/);
   assert.match(source, /STORED_FSRS_GRADES/);

@@ -73,7 +73,6 @@ export function NativeTodayReview({
   const [busy, setBusy] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
-  const undoingRef = useRef(false);
   const mountedRef = useRef(true);
   const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
   const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
@@ -124,12 +123,19 @@ export function NativeTodayReview({
     outgoingOpacity.setValue(0);
   }
 
+  function notifyPending(pending: boolean) {
+    try {
+      onPendingChange?.(pending);
+    } catch {
+      // 宿主通知异常不能卡住 busyRef，也不能跳过 finally 的释放与平衡通知。
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       pendingUndoRef.current = null;
-      undoingRef.current = false;
       clearSwapFallback();
       animationRef.current?.stop();
       animationRef.current = null;
@@ -148,8 +154,12 @@ export function NativeTodayReview({
             : focusRequest.target === 'undo'
               ? undoButtonRef.current
               : questionRef.current;
-      focusNativeView(target);
-      explicitFocusRef.current = false;
+      try {
+        focusNativeView(target);
+      } finally {
+        // 即使平台焦点调用抛错，也必须解除自动聚焦 gate，不能让后续评分永远失焦。
+        explicitFocusRef.current = false;
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [focusRequest]);
@@ -321,10 +331,9 @@ export function NativeTodayReview({
     const current = snapshot[cursor];
     if (!current || busyRef.current) return;
     busyRef.current = true;
-    undoingRef.current = false;
     setBusy(true);
     setUndoing(false);
-    onPendingChange?.(true);
+    notifyPending(true);
     setError('');
     setFailedRating(null);
     try {
@@ -373,10 +382,13 @@ export function NativeTodayReview({
       }
     } finally {
       busyRef.current = false;
-      onPendingChange?.(false);
-      if (mountedRef.current) {
-        setBusy(false);
-        setUndoing(false);
+      try {
+        if (mountedRef.current) {
+          setBusy(false);
+          setUndoing(false);
+        }
+      } finally {
+        notifyPending(false);
       }
     }
   }
@@ -385,10 +397,9 @@ export function NativeTodayReview({
     const pending = pendingUndoRef.current;
     if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
     busyRef.current = true;
-    undoingRef.current = true;
     setBusy(true);
     setUndoing(true);
-    onPendingChange?.(true);
+    notifyPending(true);
     setUndoError('');
     setUndoNotice('');
     try {
@@ -439,11 +450,13 @@ export function NativeTodayReview({
       }
     } finally {
       busyRef.current = false;
-      undoingRef.current = false;
-      onPendingChange?.(false);
-      if (mountedRef.current) {
-        setBusy(false);
-        setUndoing(false);
+      try {
+        if (mountedRef.current) {
+          setBusy(false);
+          setUndoing(false);
+        }
+      } finally {
+        notifyPending(false);
       }
     }
   }

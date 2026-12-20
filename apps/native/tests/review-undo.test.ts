@@ -11,10 +11,13 @@ import {
   REVIEW_UNDO_TEMP_MESSAGE,
   REVIEW_UNDO_UNAVAILABLE_MESSAGE,
   classifyReviewUndoFailure,
+  createProjectReviewRefreshGate,
   pendingUndoFromResult,
+  requestProjectReviewRefresh,
   reviewUndoAnnouncement,
   reviewUndoErrorCode,
   reviewUndoStableFocusTarget,
+  settleProjectReviewWrite,
   type PendingReviewUndo,
 } from '../src/review-undo.ts';
 import { todayReviewSummary } from '../src/today-cue.ts';
@@ -27,6 +30,7 @@ const review = source('review-section.tsx');
 const today = source('today-review.tsx');
 const control = source('review-undo-control.tsx');
 const ui = source('ui.tsx');
+const accessibilityFocus = source('accessibility-focus.ts');
 
 function between(text: string, start: string, end: string): string {
   const from = text.indexOf(start);
@@ -181,6 +185,52 @@ test('失败回焦落在当前仍存在的区域，摘要只统计真实已提�
   ]);
 });
 
+test('根刷新闸门在项目评分在途时只挂起，settle 后仅触发一次真实刷新，撤回不误计数', () => {
+  const gate = createProjectReviewRefreshGate();
+  assert.equal(requestProjectReviewRefresh(gate), true);
+  assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
+  assert.deepEqual(gate, { pendingRates: 1, deferred: false });
+  // 用户评分在途离开根页，或 onReviewPersisted 在 finally 前触发：都不得立即读取旧值。
+  assert.equal(requestProjectReviewRefresh(gate), false);
+  assert.equal(requestProjectReviewRefresh(gate), false);
+  assert.deepEqual(gate, { pendingRates: 1, deferred: true });
+  // finally 的 false 通知结算最后一个评分，即使评分失败也释放挂起读取。
+  assert.equal(settleProjectReviewWrite(gate, false, 'rate'), true);
+  assert.deepEqual(gate, { pendingRates: 0, deferred: false });
+  assert.equal(requestProjectReviewRefresh(gate), true, '结算后的真实刷新可以立即读取');
+
+  assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
+  assert.equal(settleProjectReviewWrite(gate, false, 'rate'), false, '没有挂起需求时不额外刷新');
+  assert.equal(requestProjectReviewRefresh(gate), true);
+
+  // 失败路径没有 onReviewPersisted：离开根页时挂起，finally 仍会触发一次刷新。
+  assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
+  assert.equal(requestProjectReviewRefresh(gate), false);
+  assert.equal(settleProjectReviewWrite(gate, false, 'rate'), true);
+  assert.equal(gate.deferred, false);
+
+  // 两个项目评分重叠时计数，只有最后一个 settle 才放行一次。
+  assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
+  assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
+  assert.equal(requestProjectReviewRefresh(gate), false);
+  assert.equal(settleProjectReviewWrite(gate, false, 'rate'), false);
+  assert.equal(gate.pendingRates, 1);
+  assert.equal(settleProjectReviewWrite(gate, false, 'rate'), true);
+  assert.equal(settleProjectReviewWrite(gate, false, 'rate'), false, '重复 false 不会变成负数或额外刷新');
+  assert.equal(gate.pendingRates, 0);
+
+  // 撤回不写入评分计数；即使与其他评分重叠，也等评分结算才放行挂起刷新。
+  const undoGate = createProjectReviewRefreshGate();
+  assert.equal(settleProjectReviewWrite(undoGate, true, 'undo'), false);
+  assert.equal(requestProjectReviewRefresh(undoGate), true);
+  assert.equal(settleProjectReviewWrite(undoGate, false, 'undo'), false);
+  assert.equal(settleProjectReviewWrite(undoGate, true, 'rate'), false);
+  assert.equal(requestProjectReviewRefresh(undoGate), false);
+  assert.equal(settleProjectReviewWrite(undoGate, false, 'undo'), false);
+  assert.equal(undoGate.deferred, true);
+  assert.equal(settleProjectReviewWrite(undoGate, false, 'rate'), true);
+});
+
 test('共享撤回控件低权重、具稳定可访问名称与持久行内 live region，不使用弹窗或字面量样式', () => {
   assert.match(control, /if \(!visible && !error && !notice\) return null;/);
   assert.match(control, /label="撤回上一张评分"/);
@@ -211,22 +261,34 @@ test('项目专注只保存内存 pending，共用同步 busy/undoing，并在�
   assert.match(review, /const pendingUndoRef = useRef<PendingReviewUndo \| null>\(null\);/);
   assert.match(review, /const \[pendingUndo, setPendingUndo\] = useState<PendingReviewUndo \| null>\(null\);/);
   assert.match(review, /pendingUndoRef\.current = null;[\s\S]*?animationRef\.current\?\.stop\(\);/);
+  assert.match(
+    review,
+    /function notifyPending\(pending: boolean, kind: 'rate' \| 'undo'\) \{\s*try \{\s*onPendingChange\?\.\(pending, kind\);\s*\} catch \{/,
+  );
+  assert.doesNotMatch(review, /undoingRef/, '同步保护来自 busyRef、按钮 state 与父级 ref，不保留只写死变量');
+  assert.equal((review.match(/notifyPending\(true, 'rate'\)/g) ?? []).length, 1);
+  assert.equal((review.match(/notifyPending\(false, 'rate'\)/g) ?? []).length, 1);
+  assert.equal((review.match(/notifyPending\(true, 'undo'\)/g) ?? []).length, 1);
+  assert.equal((review.match(/notifyPending\(false, 'undo'\)/g) ?? []).length, 1);
 
   const rate = between(review, 'async function handleRate', 'async function handleUndo');
   assert.match(
     rate,
-    /busyRef\.current = true;[\s\S]*?onPendingChange\?\.\(true, 'rate'\);[\s\S]*?await commit\([\s\S]*?repo\.reviewCard/,
+    /busyRef\.current = true;[\s\S]*?notifyPending\(true, 'rate'\);[\s\S]*?await commit\([\s\S]*?repo\.reviewCard/,
   );
   assert.match(rate, /onReviewPersisted\?\.\(\);[\s\S]*?if \(!mountedRef\.current\) return;[\s\S]*?pendingUndoFromResult\(/);
   assert.match(rate, /pendingUndoRef\.current = nextPending;[\s\S]*?setPendingUndo\(nextPending\);/);
-  assert.match(rate, /onPendingChange\?\.\(false, 'rate'\);/);
+  assert.match(
+    rate,
+    /finally \{\s*busyRef\.current = false;\s*try \{\s*if \(mountedRef\.current\) \{\s*setBusy\(false\);\s*setUndoing\(false\);\s*\}\s*\} finally \{\s*notifyPending\(false, 'rate'\);\s*\}\s*\}/,
+  );
   assert.match(rate, /setTaskCompletionOverrides[\s\S]*?\[completedId\]: true/);
   assert.match(rate, /setCompletedNotices[\s\S]*?\[completedId\]: `「\$\{title\}」牌组任务点已完成`/);
   assert.doesNotMatch(rate, /setPendingUndo\(null\)/, '新评分失败或开始都不能清掉旧的上一张能力');
 
   const undo = between(review, 'async function handleUndo', 'function action(');
   assert.match(undo, /if \(!pending \|\| busyRef\.current \|\| pending\.submittedCursor !== cursor - 1\) return;/);
-  assert.match(undo, /busyRef\.current = true;[\s\S]*?undoingRef\.current = true;[\s\S]*?setBusy\(true\);[\s\S]*?setUndoing\(true\);[\s\S]*?onPendingChange\?\.\(true, 'undo'\);/);
+  assert.match(undo, /busyRef\.current = true;[\s\S]*?setBusy\(true\);[\s\S]*?setUndoing\(true\);[\s\S]*?notifyPending\(true, 'undo'\);[\s\S]*?repo\.undoLastReview/);
   assert.match(undo, /repo\.undoLastReview\(pending\.projectId, pending\.cardId, pending\.handle\)/);
   const persistedAt = undo.indexOf('onReviewPersisted?.()');
   const mountedAt = undo.indexOf('if (!mountedRef.current) return;');
@@ -240,7 +302,10 @@ test('项目专注只保存内存 pending，共用同步 busy/undoing，并在�
   assert.match(undo, /focusAfterStateChange\(stableFocusTarget\)/);
   assert.match(undo, /setUndoError\(failure\.message\);[\s\S]*?focusAfterStateChange\('undo'\)/);
   assert.doesNotMatch(undo, /cause\.message|cause\.stack|setInterval/);
-  assert.match(undo, /finally \{\s*busyRef\.current = false;\s*undoingRef\.current = false;\s*onPendingChange\?\.\(false, 'undo'\);\s*if \(mountedRef\.current\)/);
+  assert.match(
+    undo,
+    /finally \{\s*busyRef\.current = false;\s*try \{\s*if \(mountedRef\.current\) \{\s*setBusy\(false\);\s*setUndoing\(false\);\s*\}\s*\} finally \{\s*notifyPending\(false, 'undo'\);\s*\}\s*\}/,
+  );
 
   assert.match(review, /const undoAvailable = Boolean\(pendingUndo && pendingUndo\.submittedCursor === cursor - 1\);/);
   assert.match(review, /taskCompletionOverrides\[taskPoint\.id\] \?\? Boolean\(taskPoint\.completed\)/);
@@ -256,13 +321,19 @@ test('项目专注只保存内存 pending，共用同步 busy/undoing，并在�
   assert.match(review, /focusNativeView\(target\)/);
   assert.match(review, /return \(\) => cancelAnimationFrame\(frame\)/);
   assert.match(review, /const target = Math\.min\(cursor, snapshot\.length\);/);
+  assert.match(accessibilityFocus, /try \{\s*const handle = findNodeHandle\(target\);\s*if \(!handle\) return false;\s*AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*return true;\s*\} catch \{[\s\S]*?return false;/);
 });
 
 test('今日复习保持冻结快照与真实摘要前缀，撤回只移除被恢复的任务点并让题面接管焦点', () => {
   assert.doesNotMatch(today, /AsyncStorage|localStorage|sessionStorage|MMKV|window\.|document\.|getTodayReviewQueue/);
+  assert.doesNotMatch(today, /undoingRef/, '同步保护来自 busyRef、按钮 state 与父级 App ref');
+  assert.match(
+    today,
+    /function notifyPending\(pending: boolean\) \{\s*try \{\s*onPendingChange\?\.\(pending\);\s*\} catch \{/,
+  );
   assert.equal((today.match(/repo\.undoLastReview\(/g) ?? []).length, 1);
-  assert.equal((today.match(/onPendingChange\?\.\(true\)/g) ?? []).length, 2);
-  assert.equal((today.match(/onPendingChange\?\.\(false\)/g) ?? []).length, 2);
+  assert.equal((today.match(/notifyPending\(true\)/g) ?? []).length, 2);
+  assert.equal((today.match(/notifyPending\(false\)/g) ?? []).length, 2);
   assert.match(today, /if \(pending\.submittedCursor !== cursor - 1\) return;|if \(!pending \|\| busyRef\.current \|\| pending\.submittedCursor !== cursor - 1\) return;/);
   assert.match(today, /const \[snapshot\] = useState<TodayReviewItem\[\]>\(\(\) => queue\.items\)/);
   assert.match(today, /const submittedSummary = todayReviewSummary\(snapshot\.slice\(0, progressDone\)\);/);
@@ -276,10 +347,13 @@ test('今日复习保持冻结快照与真实摘要前缀，撤回只移除被�
   assert.match(rate, /pendingUndoRef\.current = nextPending;[\s\S]*?setPendingUndo\(nextPending\);/);
   assert.match(rate, /list\.some\(\(item\) => item\.id === completedId\)/);
   assert.doesNotMatch(rate, /setPendingUndo\(null\)/);
-  assert.match(rate, /onPendingChange\?\.\(false\);/);
+  assert.match(
+    rate,
+    /finally \{\s*busyRef\.current = false;\s*try \{\s*if \(mountedRef\.current\) \{\s*setBusy\(false\);\s*setUndoing\(false\);\s*\}\s*\} finally \{\s*notifyPending\(false\);\s*\}\s*\}/,
+  );
 
   const undo = between(today, 'async function handleUndo', 'function action(');
-  assert.match(undo, /busyRef\.current = true;[\s\S]*?undoingRef\.current = true;[\s\S]*?setBusy\(true\);[\s\S]*?setUndoing\(true\);[\s\S]*?onPendingChange\?\.\(true\);/);
+  assert.match(undo, /busyRef\.current = true;[\s\S]*?setBusy\(true\);[\s\S]*?setUndoing\(true\);[\s\S]*?notifyPending\(true\);[\s\S]*?repo\.undoLastReview/);
   const persistedAt = undo.indexOf('onReviewPersisted?.()');
   const mountedAt = undo.indexOf('if (!mountedRef.current) return;');
   const cursorAt = undo.indexOf('setCursor(pending.submittedCursor)');
@@ -291,13 +365,20 @@ test('今日复习保持冻结快照与真实摘要前缀，撤回只移除被�
   assert.match(undo, /failure\.clearPending/);
   assert.match(undo, /reviewUndoStableFocusTarget\(cursor, total, shown\)/);
   assert.match(undo, /focusAfterStateChange\('undo'\)/);
-  assert.match(undo, /finally \{\s*busyRef\.current = false;\s*undoingRef\.current = false;\s*onPendingChange\?\.\(false\);\s*if \(mountedRef\.current\)/);
+  assert.match(
+    undo,
+    /finally \{\s*busyRef\.current = false;\s*try \{\s*if \(mountedRef\.current\) \{\s*setBusy\(false\);\s*setUndoing\(false\);\s*\}\s*\} finally \{\s*notifyPending\(false\);\s*\}\s*\}/,
+  );
   assert.doesNotMatch(undo, /cause\.message|setInterval|setCompletedDecks\(\[\]/);
 
   assert.match(today, /const \[completedDecks, setCompletedDecks\] = useState[\s\S]*?\(\[\]\);/);
   assert.match(today, /const explicitFocusRef = useRef\(false\);/);
   assert.match(today, /function focusAfterStateChange\(target: ReviewUndoFocusTarget\) \{\s*explicitFocusRef\.current = true;/);
-  assert.match(today, /focusNativeView\(target\);\s*explicitFocusRef\.current = false;/);
+  assert.match(
+    today,
+    /try \{\s*focusNativeView\(target\);\s*\} finally \{[\s\S]*?explicitFocusRef\.current = false;\s*\}/,
+    '平台焦点抛错也必须复位 gate',
+  );
   assert.ok((today.match(/if \(explicitFocusRef\.current\) return undefined;/g) ?? []).length >= 4);
   assert.match(today, /ref=\{questionRef\}[\s\S]*?accessibilityLabel=\{current\.front\}[\s\S]*?ref=\{answerRef\}/);
   assert.match(today, /BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{[\s\S]*?if \(busyRef\.current\) return true;[\s\S]*?onExit\(\);/);
@@ -333,14 +414,58 @@ test('Workspace 的同步本地锁仅在撤回时吞 Android Back 与页头返�
 });
 
 test('App 接线项目落盘刷新与仅撤回导航锁，同时保留 Today 活跃会话不重载的语义', () => {
-  assert.match(app, /const reviewPendingRef = useRef\(false\);\s*const projectReviewUndoRef = useRef\(false\);/);
+  assert.match(
+    app,
+    /import \{[\s\S]*?createProjectReviewRefreshGate,[\s\S]*?requestProjectReviewRefresh,[\s\S]*?settleProjectReviewWrite,[\s\S]*?type ProjectReviewRefreshGate,[\s\S]*?\} from '\.\/review-undo';/,
+  );
+  assert.match(
+    app,
+    /const reviewPendingRef = useRef\(false\);\s*const projectReviewUndoRef = useRef\(false\);\s*const projectRefreshGateRef = useRef<ProjectReviewRefreshGate>\(createProjectReviewRefreshGate\(\)\);/,
+  );
   assert.match(
     app,
     /const handleReviewPersisted = useCallback\(\(\) => \{\s*\/\/[^\n]*\n\s*if \(!todaySessionRef\.current && repo\) refreshProjectData\(repo\);\s*\}, \[repo, refreshProjectData\]\);/,
   );
+
+  const overviewsLoad = between(app, 'const loadProjectOverviews = useCallback', 'const loadTodayQueue = useCallback');
+  assert.match(
+    overviewsLoad,
+    /setProjectsStatus\(\(status\) =>\s*mode === 'initial' \|\| status === 'loading' \? 'error' : status,?\s*\);/,
+    '挂起刷新进入 loading 后若读取失败，必须退出 loading 到可重试错误态',
+  );
+
+  const refresh = between(app, 'const refreshProjectData = useCallback', 'const exitTodayReview = useCallback');
+  const deferAt = refresh.indexOf('if (!requestProjectReviewRefresh(projectRefreshGateRef.current))');
+  const invalidateAt = refresh.indexOf('overviewRequestRef.current += 1;');
+  const hideAt = refresh.indexOf('setOverviews([]);');
+  const loadingAt = refresh.indexOf("setProjectsStatus('loading');");
+  const firstLoadAt = refresh.indexOf("void loadProjectOverviews(targetRepo, 'refresh');");
+  assert.ok(
+    deferAt >= 0 &&
+      invalidateAt > deferAt &&
+      hideAt > invalidateAt &&
+      loadingAt > hideAt &&
+      firstLoadAt > loadingAt,
+  );
+  assert.match(
+    refresh,
+    /if \(!requestProjectReviewRefresh\(projectRefreshGateRef\.current\)\) \{[\s\S]*?overviewRequestRef\.current \+= 1;[\s\S]*?setOverviews\(\[\]\);\s*setProjectsStatus\('loading'\);\s*return;\s*\}\s*void loadProjectOverviews\(targetRepo, 'refresh'\);\s*void loadTodayQueue\(targetRepo, 'refresh'\);\s*void loadInsights\(targetRepo, 'refresh'\);/,
+  );
+  assert.equal((refresh.match(/requestProjectReviewRefresh/g) ?? []).length, 1);
+
   const projectPending = between(app, 'const handleProjectReviewPending = useCallback', 'const handleProjectReviewPersisted');
-  assert.match(projectPending, /if \(kind === 'undo'\) projectReviewUndoRef\.current = pending;/);
-  assert.doesNotMatch(projectPending, /reviewPendingRef|setState|set[A-Z]|refreshProjectData/);
+  assert.match(
+    projectPending,
+    /if \(kind === 'undo'\) \{\s*projectReviewUndoRef\.current = pending;\s*return;\s*\}/,
+    '撤回只锁导航，不进入评分刷新计数',
+  );
+  assert.match(
+    projectPending,
+    /if \(settleProjectReviewWrite\(projectRefreshGateRef\.current, pending, kind\) && repo\) \{\s*refreshProjectData\(repo\);\s*\}/,
+    'finally 的 rate=false 只在挂起时调用一次真实刷新',
+  );
+  assert.match(projectPending, /\},\s*\[repo, refreshProjectData\],\s*\);/);
+  assert.doesNotMatch(projectPending, /reviewPendingRef|setO|setT|setI|setP|setA|setS/);
   assert.match(
     app,
     /const handleProjectReviewPersisted = useCallback\(\(\) => \{[\s\S]*?if \(repo\) refreshProjectData\(repo\);[\s\S]*?\}, \[repo, refreshProjectData\]\);/,

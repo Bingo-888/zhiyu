@@ -87,7 +87,6 @@ export function NativeReviewSection({
   const [busy, setBusy] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
-  const undoingRef = useRef(false);
   const mountedRef = useRef(true);
   const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
   const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
@@ -135,12 +134,19 @@ export function NativeReviewSection({
     outgoingOpacity.setValue(0);
   }
 
+  function notifyPending(pending: boolean, kind: 'rate' | 'undo') {
+    try {
+      onPendingChange?.(pending, kind);
+    } catch {
+      // 宿主通知异常不能卡住 busyRef，也不能跳过 finally 的释放与平衡通知。
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       pendingUndoRef.current = null;
-      undoingRef.current = false;
       clearSwapFallback();
       animationRef.current?.stop();
     };
@@ -274,10 +280,9 @@ export function NativeReviewSection({
     const current = snapshot[cursor];
     if (!current || busyRef.current) return;
     busyRef.current = true;
-    undoingRef.current = false;
     setBusy(true);
     setUndoing(false);
-    onPendingChange?.(true, 'rate');
+    notifyPending(true, 'rate');
     setError('');
     setFailedRating(null);
     try {
@@ -334,10 +339,13 @@ export function NativeReviewSection({
       }
     } finally {
       busyRef.current = false;
-      onPendingChange?.(false, 'rate');
-      if (mountedRef.current) {
-        setBusy(false);
-        setUndoing(false);
+      try {
+        if (mountedRef.current) {
+          setBusy(false);
+          setUndoing(false);
+        }
+      } finally {
+        notifyPending(false, 'rate');
       }
     }
   }
@@ -346,10 +354,9 @@ export function NativeReviewSection({
     const pending = pendingUndoRef.current;
     if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
     busyRef.current = true;
-    undoingRef.current = true;
     setBusy(true);
     setUndoing(true);
-    onPendingChange?.(true, 'undo');
+    notifyPending(true, 'undo');
     setUndoError('');
     setUndoNotice('');
     try {
@@ -405,11 +412,13 @@ export function NativeReviewSection({
       }
     } finally {
       busyRef.current = false;
-      undoingRef.current = false;
-      onPendingChange?.(false, 'undo');
-      if (mountedRef.current) {
-        setBusy(false);
-        setUndoing(false);
+      try {
+        if (mountedRef.current) {
+          setBusy(false);
+          setUndoing(false);
+        }
+      } finally {
+        notifyPending(false, 'undo');
       }
     }
   }

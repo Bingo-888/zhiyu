@@ -65,13 +65,13 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.doesNotMatch(appearance, /\n\s*tap\('外观'\)/);
   assert.equal(
     [...android.matchAll(/^\s+open_appearance_panel\(\)$/gm)].length,
-    7,
+    8,
   );
   assert.match(android, /MORE_PAGE_DESCRIPTION = '资料、抽认卡和测验/);
   assert.doesNotMatch(android, /\n\s*tap\('更多'\)/);
   assert.equal(
     [...android.matchAll(/tap_expect\('更多', MORE_PAGE_DESCRIPTION\)/g)].length,
-    2,
+    3,
   );
   assert.match(android, /'settings_wide': \[\]/);
   assert.match(android, /def capture_settings_wide\(/);
