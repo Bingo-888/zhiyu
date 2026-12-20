@@ -1407,16 +1407,33 @@ try {
 
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
     $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
-    $null = Wait-Control $app '今天没有到期卡片'
-    Wait-ControlGone $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 30
-    Assert-Check 'windows-today-undo-exit-clears-queue' $true '返回项目列表后 Today 入口显示今天没有到期卡片且不再提供开始按钮'
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app '本轮今日复习完成' $null 12
+    # 其他牌组的新卡可能真实到期；若入口仍可用，重新进入应为全新 0 起点会话，不能复活旧能力。
+    $reopen = $null
+    try {
+        $reopen = Wait-Control $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 3
+    } catch { $reopen = $null }
+    if ($null -ne $reopen) {
+        Invoke-Control $reopen
+        $null = Wait-ControlLike $app '已完成 0 /*'
+        Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+        $null = Save-WindowScreenshot $app 'windows-today-undo-fresh-reentry'
+        Invoke-Control (Wait-Control $app '退出今日复习' ([System.Windows.Automation.ControlType]::Button))
+        $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+        $exitDetail = '返回项目后 Today 可重新进入全新 0 起点会话，无旧撤回按钮'
+    } else {
+        $null = Wait-Control $app '今天没有到期卡片'
+        Wait-ControlGone $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 25
+        $exitDetail = '返回项目后 Today 为无到期卡，无开始按钮与旧撤回'
+    }
+    Assert-Check 'windows-today-undo-exit-clears-queue' $true $exitDetail
 
     $app = Restart-SmokeApp $app '新建项目'
-    $null = Wait-Control $app '今天没有到期卡片'
-    Wait-ControlGone $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 25
     Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app '本轮今日复习完成' $null 12
     $null = Save-WindowScreenshot $app 'windows-today-undo-persisted-clear'
-    Assert-Check 'windows-today-undo-persisted-clear-after-restart' $true '重启后 Today 仍为今天没有到期卡片，项目列表无撤回入口'
+    Assert-Check 'windows-today-undo-persisted-clear-after-restart' $true '重启后根页无旧撤回/完成会话残留，新会话从真实到期数据重新开始'
 
     $script:Matrix.status = 'passed'
     Save-Results

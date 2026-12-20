@@ -1095,19 +1095,43 @@ def check_review_undo_android():
 
     tap_stable('返回项目')
     find('新建项目', control=True)
-    find('今天没有到期卡片')
-    wait_gone('开始今日复习', timeout=15)
-    record('android-today-undo-exit-clears-queue', True, '返回项目列表后 Today 入口显示今天没有到期卡片且不再提供开始按钮')
+    wait_gone(REVIEW_UNDO_LABEL, timeout=3)
+    wait_text_gone('本轮今日复习完成', timeout=12)
+    # 新卡在真实时钟下可能已再次到期（并非上一轮撤回残留）；若入口可点，
+    # 重新进入必须是全新的 0 起点会话，不能恢复旧撤回能力。无到期卡则验证零到期文案。
+    scroll_to_top()
+    reopen = None
+    for _ in range(18):
+        try:
+            reopen = find('开始今日复习', control=True, timeout=1)
+            break
+        except AssertionError:
+            if scroll_screen('down'):
+                continue
+            break
+    if reopen is not None:
+        tap_bounds(reopen['bounds'])
+        find_contains('已完成 0 /')
+        wait_gone(REVIEW_UNDO_LABEL, timeout=3)
+        screenshot('android-today-undo-fresh-reentry')
+        tap_stable('退出今日复习')
+        find('新建项目', control=True)
+        detail = '返回项目列表后 Today 重新进入为全新 0 起点会话，无旧撤回按钮'
+    else:
+        find('今天没有到期卡片')
+        wait_gone('开始今日复习', timeout=15)
+        detail = '返回项目列表后 Today 今天没有到期卡片且不再提供开始按钮'
+    record('android-today-undo-exit-clears-queue', True, detail)
 
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
-    find('今天没有到期卡片')
-    wait_gone('开始今日复习', timeout=10)
-    wait_gone(REVIEW_UNDO_LABEL, timeout=2)
+    find('新建项目', control=True)
+    wait_gone(REVIEW_UNDO_LABEL, timeout=3)
+    wait_text_gone('本轮今日复习完成', timeout=12)
     scroll_to_top()
     find_with_scroll('已完成 1 / 1 个任务点', max_swipes=15)
     screenshot('android-today-undo-persisted-clear')
-    record('android-today-undo-persisted-clear-after-restart', True, '强杀重启后 Today 仍为今天没有到期卡片，项目概览保留已完成任务点，根页无撤回入口')
+    record('android-today-undo-persisted-clear-after-restart', True, '强杀重启后根页无旧撤回/完成会话残留，项目概览保留已完成任务点')
 
 
 def close_dialog_if_open():
