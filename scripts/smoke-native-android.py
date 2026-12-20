@@ -855,7 +855,9 @@ def create_undo_project_android(project, chapter, deck, cards):
 
 def return_to_projects_android():
     adb('shell', 'am', 'force-stop', APP)
-    start('ProjectA-v2')
+    # 项目数多于首屏时，直接等到根页顶部的新建入口可用再开始下一步，
+    # 避免在加载/滚动惯性期间调用 scroll_to_top 仍停在列表下方而看不到 Today 提示。
+    start('新建项目')
 
 
 def show_and_rate_good_android(front, back):
@@ -1125,7 +1127,7 @@ def check_review_undo_android():
     record('android-today-undo-exit-clears-queue', True, detail)
 
     adb('shell', 'am', 'force-stop', APP)
-    start('ProjectA-v2')
+    start('新建项目')
     scroll_to_top()
     find('新建项目', control=True)
     wait_gone(REVIEW_UNDO_LABEL, timeout=3)
