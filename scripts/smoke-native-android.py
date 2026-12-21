@@ -1459,7 +1459,8 @@ def seed_linked_card_android(spec):
 
 
 def assert_provenance_entry_android():
-    attrs = reveal_control(PROVENANCE_ACTION)
+    # 真实出处按钮可能在卡片/答案卡片底部被底栏部分裁切；先滚动到完整可见再测命中区。
+    attrs = reveal_visible_control(PROVENANCE_ACTION)
     assert_hit_target(PROVENANCE_ACTION)
     count = clickable_occurrences(PROVENANCE_ACTION)
     if count != 1:
