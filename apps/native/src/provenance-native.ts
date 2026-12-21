@@ -16,6 +16,9 @@ export type ProvenanceOpenRequest = {
   source: CardProvenanceSource;
 };
 
+/** 同一宿主已有出处阅读会话时返回 busy，被拒绝的请求不得在关闭后抢焦点。 */
+export type ProvenanceOpenResult = 'opened' | 'busy';
+
 export type ProvenanceOutcome =
   | {
       status: 'available';

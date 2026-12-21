@@ -28,7 +28,7 @@ import { focusNativeView } from './accessibility-focus';
 import { ankiExportFilename, exportNativeAnkiFile, pickNativeAnkiFile } from './anki';
 import { NativeCardProvenance } from './card-provenance';
 import { FeedbackPressable } from './feedback';
-import type { ProvenanceOpenRequest } from './provenance-native';
+import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -155,7 +155,7 @@ export function NativeCardsSection({
   windowHeight: number;
   onGoOutline: () => void;
   onStartReview: (deckId?: string) => void;
-  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<void>;
+  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
   /** 根级出处阅读器打开期间冻结其它卡的入口，独立阅读窗口不阻塞主窗口时尤其重要。 */
   provenanceLocked?: boolean;
   onNavigateTrigger?: (key: string) => void;
@@ -213,6 +213,7 @@ export function NativeCardsSection({
   ) {
     const nodeKey = options.focusKey || options.accessibilityLabel || label;
     const press = () => {
+      if (provenanceLocked) return;
       if (options.focusKey) onNavigateTrigger?.(options.focusKey);
       if (options.modalTrigger) activeTriggerRef.current = buttonNodesRef.current[nodeKey] ?? null;
       onPress();
@@ -230,7 +231,7 @@ export function NativeCardsSection({
         variant={options.variant}
         busy={options.busy}
         busyLabel={options.busyLabel}
-        disabled={options.disabled}
+        disabled={options.disabled || provenanceLocked}
         onPress={press}
         appearanceStyle={appearanceStyle}
         motion={motion}
@@ -241,6 +242,7 @@ export function NativeCardsSection({
   }
 
   function showModal(next: ModalState) {
+    if (provenanceLocked) return;
     setStatus('');
     setModal(next);
     modalOpenRef.current = true;
@@ -275,7 +277,7 @@ export function NativeCardsSection({
   }
 
   async function toggleSuspend(card: Card) {
-    if (pendingCardsRef.current.has(card.id)) return;
+    if (provenanceLocked || pendingCardsRef.current.has(card.id)) return;
     pendingCardsRef.current.add(card.id);
     setPendingCards(new Set(pendingCardsRef.current));
     setRowError(null);
@@ -296,7 +298,7 @@ export function NativeCardsSection({
   }
 
   async function pickAnki() {
-    if (!modal || modal.kind !== 'importAnki' || busyRef.current) return;
+    if (provenanceLocked || !modal || modal.kind !== 'importAnki' || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     try {
@@ -325,7 +327,7 @@ export function NativeCardsSection({
 
   async function submitModal() {
     const current = modal;
-    if (!current || busyRef.current) return;
+    if (provenanceLocked || !current || busyRef.current) return;
     if (
       (current.kind === 'deleteDeck' || current.kind === 'deleteCard') &&
       !current.acknowledged

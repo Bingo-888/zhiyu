@@ -27,7 +27,7 @@ import {
 import { focusNativeView } from './accessibility-focus';
 import { NativeCardProvenance } from './card-provenance';
 import { animationFallbackDelayMs } from './motion-fallback';
-import type { ProvenanceOpenRequest } from './provenance-native';
+import type { ProvenanceOpenResult, ProvenanceOpenRequest } from './provenance-native';
 import {
   classifyReviewUndoFailure,
   pendingUndoFromResult,
@@ -71,7 +71,7 @@ export function NativeTodayReview({
   /** 评分或撤回事务开始/结束通知，宿主据此在落盘前阻止切换页或重新进入旧队列。 */
   onPendingChange?: (pending: boolean) => void;
   /** 按该队列项真实 projectId/cardId 打开根层阅读器；不退出今日会话或重载队列。 */
-  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<void>;
+  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
   /** 根级出处阅读器打开期间，锁住评分、撤回、返回会话与硬件返回键。 */
   provenanceLocked?: boolean;
 }) {
@@ -140,11 +140,11 @@ export function NativeTodayReview({
     }
   }
 
-  async function openProvenance(request: ProvenanceOpenRequest) {
-    if (provenanceLockRef.current) return;
+  async function openProvenance(request: ProvenanceOpenRequest): Promise<ProvenanceOpenResult> {
+    if (provenanceLockRef.current) return 'busy';
     provenanceLockRef.current = true;
     try {
-      await onOpenProvenance(request);
+      return await onOpenProvenance(request);
     } finally {
       provenanceLockRef.current = false;
     }

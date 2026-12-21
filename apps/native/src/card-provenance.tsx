@@ -15,6 +15,7 @@ import {
   PROVENANCE_UNAVAILABLE_MESSAGE,
   provenanceFocusTarget,
   resolveProvenanceOutcome,
+  type ProvenanceOpenResult,
   type ProvenanceOpenRequest,
 } from './provenance-native';
 import type { ThemeColors } from './theme';
@@ -30,7 +31,7 @@ export type NativeCardProvenanceProps = {
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
   /** 打开该摘录所在资料的根层 Reader；返回的 Promise 在阅读器关闭后结束。 */
-  openSource: (request: ProvenanceOpenRequest) => Promise<void>;
+  openSource: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
   /** 原文/摘录已失效时落到的卡面答案或卡片标题。 */
   fallbackTarget: () => View | null;
 };
@@ -106,13 +107,15 @@ export function NativeCardProvenance({
         setError(PROVENANCE_READ_FAILURE_MESSAGE);
         return;
       }
-      await openRef.current({
+      const opened = await openRef.current({
         projectId,
         cardId,
         annotationId: outcome.annotationId,
         source: outcome.source,
       });
       if (!mountedRef.current || request !== requestRef.current) return;
+      // 另一张卡已真正打开根级 Reader：本次只解除自身忙碌，不参与关闭后的复核与归焦。
+      if (opened === 'busy') return;
       // 阅读器关闭后重新核对真实关系：摘录被删则撤下入口，仍存活才归还触发焦点。
       const after = await repo.getCardProvenance(projectId, cardId);
       if (!mountedRef.current || request !== requestRef.current) return;

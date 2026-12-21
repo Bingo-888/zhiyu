@@ -47,7 +47,7 @@ import { AssistantPanel } from './assistant-panel';
 import { Center } from './workspace';
 import { NativeInsights } from './insights';
 import { ProjectsSection, type ProjectDialogState } from './projects-section';
-import type { ProvenanceOpenRequest } from './provenance-native';
+import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
 import { Reader } from './reader';
 import { NativeSearch } from './search';
 import { SettingsSection } from './settings-section';
@@ -484,11 +484,11 @@ export function App() {
     }
   }
 
-  function openTodayProvenance(request: ProvenanceOpenRequest): Promise<void> {
-    if (!repo || provenanceReadingRef.current) return Promise.resolve();
+  function openTodayProvenance(request: ProvenanceOpenRequest): Promise<ProvenanceOpenResult> {
+    if (!repo || provenanceReadingRef.current) return Promise.resolve('busy');
     provenanceReadingRef.current = true;
     setProvenanceReading(true);
-    return new Promise<void>((resolve) => {
+    return new Promise<ProvenanceOpenResult>((resolve) => {
       let finished = false;
       const finish = () => {
         if (finished) return;
@@ -496,7 +496,7 @@ export function App() {
         provenanceReadingRef.current = false;
         setProvenanceReading(false);
         showReader(undefined);
-        resolve();
+        resolve('opened');
       };
       const key = `today-provenance:${++readerOpenSequence.current}`;
       showReader(

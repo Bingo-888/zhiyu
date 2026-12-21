@@ -47,7 +47,7 @@ import { FeedbackPressable } from './feedback';
 import { NativeProjectHome } from './project-home';
 import { NativeProjectMore } from './project-more';
 import { NativeOutlineSection } from './outline-section';
-import type { ProvenanceOpenRequest } from './provenance-native';
+import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
 import { NativeSourcesSection } from './sources-section';
 import { NativeQuizSession, NativeQuizzesSection } from './quizzes-section';
 import { NativeReviewSection } from './review-section';
@@ -727,11 +727,9 @@ export function Center({
     }
   }, []);
 
-  function openProvenance(request: ProvenanceOpenRequest): Promise<void> {
-    if (provenanceReadingRef.current) {
-      return activeProvenanceCloseRef.current ?? Promise.resolve();
-    }
-    return setReading(request.source, request.annotationId, 'provenance');
+  function openProvenance(request: ProvenanceOpenRequest): Promise<ProvenanceOpenResult> {
+    if (provenanceReadingRef.current) return Promise.resolve('busy');
+    return setReading(request.source, request.annotationId, 'provenance').then(() => 'opened');
   }
 
   function setReading(
@@ -740,6 +738,8 @@ export function Center({
     origin: 'excerpt' | 'provenance' = 'excerpt',
   ): Promise<void> {
     if (origin === 'provenance') {
+      // Windows 独立窗口不遮住主窗口；收起已停靠的助手，避免其写操作改变冻结会话所依赖的数据。
+      if (assistantOpen) onToggleAssistant();
       provenanceReadingRef.current = true;
       setProvenanceReading(true);
       notifyProvenanceReading(true);
@@ -764,7 +764,10 @@ export function Center({
         excerptReturnFocusRef.current = pendingReturn;
       }
     };
-    const close = () => {
+    let finished = false;
+    const finish = (draft?: string) => {
+      if (finished) return;
+      finished = true;
       setReadingOpen(false);
       showReader();
       if (provenanceReadingRef.current) {
@@ -776,6 +779,11 @@ export function Center({
       settleReaderClose();
       const returnKey = excerptReturnFocusRef.current;
       excerptReturnFocusRef.current = null;
+      if (draft !== undefined) {
+        // 用摘录开启助手同样结束本次阅读：释放根锁、结算等待并让旧 Reader 卸载。
+        onAssistantExcerpt(id, draft);
+        return;
+      }
       if (returnKey) {
         setExcerptFocusRequest({ key: returnKey, seq: ++excerptFocusSeq.current });
       }
@@ -783,6 +791,7 @@ export function Center({
       setReaderCloseTick((tick) => tick + 1);
       void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
     };
+    const close = () => finish();
     if (source.kind === 'video' && Platform.OS === 'android') {
       showReader(<VideoPlayer key={readerKey} source={source} project={id} repo={repo}
         playlist={videos}
@@ -802,7 +811,7 @@ export function Center({
       onOpenSource={openById}
       onSync={syncWorkspace}
       onPreferencesSynced={onPreferencesSynced}
-      onAssistantExcerpt={(draft) => onAssistantExcerpt(id, draft)}
+      onAssistantExcerpt={(draft) => finish(draft)}
       close={close} />);
     return closed;
   }
