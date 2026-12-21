@@ -22,7 +22,8 @@
 
 - 项目工作区 `Center.setReading` 仍只创建根级 Reader，并返回一个在关闭时结算的 Promise；读者切换资料时所有等待者由共享 waiter 集合结算一次。出处 `origin='provenance'` 不设置摘录本返回焦点；普通打开、摘录本回原文与视频路径保持原行为。`openProvenance` 对同一根宿主单飞，重复调用复用活动会话；卸载时结算等待并通知 App 解除锁。
 - `Center` 与 `App` 的 Today 分别以 `provenanceReading` 状态驱动 `provenanceLocked`：在独立阅读窗口存续期间，答案揭晓、评分、撤回、返回、硬件返回、顶部导航、底部导航/品牌与设置/AI 开关被锁定或吞掉，避免 Windows 主窗口在独立阅读窗口仍活动时推进游标或退出会话。关闭后解锁，仍是同一卡、同一答案、同一游标/冻结队列/完成摘要，不调用 `exitTodayReview` 或重新汇总今日队列。Android 正常返回由 Reader 先关闭面板/全屏再退出 Reader；宿主锁在 Reader 活动期间不退出 Today。
-- `Reader` 在 Windows 校验原生 `openWindow` 的布尔结果与拒绝路径，失败进入既有可重试宿主错误态而不是永久忙碌；错误态「返回项目」先卸载 Reader/监听并结算等待，再请求关闭可能仍存在的独立原生窗口，避免孤儿窗口。PDF/电子书/视频的真实定位仍复用既有 `focusAnnotationId → openAnnotationId` 契约，任何失败不 dispose 正在进行的原生会话。
+- `Reader` 在 Windows 校验原生 `openWindow` 的布尔结果与拒绝路径，失败进入既有可重试宿主错误态而不是永久忙碌；错误态「返回项目」先卸载 Reader/监听并结算等待，再请求关闭可能仍存在的独立原生窗口，避免孤儿窗口。窗口打开回调同时核对唯一所有者令牌，旧实例的迟到成功不会关闭新 Reader 已复用的原生窗口。PDF/电子书/视频的真实定位仍复用既有 `focusAnnotationId → openAnnotationId` 契约，任何失败不 dispose 正在进行的原生会话。
+- 独立审校再确认两个会话缺口并已修复：从项目出处 Reader 选择「用 AI 学习」时，Android/Windows 的摘录转交不经过普通 `close`，现在共用幂等收口函数释放根锁、结算等待后再交助手；开始出处阅读时收起已停靠助手，卡片页在根锁期间禁用所有管理/开始复习/导入导出入口。宿主单飞以 `'opened' | 'busy'` 明确拒绝重复请求，被拒绝的控件立即解除忙碌且不参加关闭后的复核与归焦。
 
 ## 验证与边界
 
