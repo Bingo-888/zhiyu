@@ -544,6 +544,53 @@ def type_into(label, text, append=False):
     adb('shell', 'input', 'text', text)
 
 
+def hide_ime():
+    """仅当系统确认输入法可见时发送返回，避免误触 Modal 的返回关闭语义。"""
+    for _ in range(4):
+        state = adb('shell', 'dumpsys', 'input_method')
+        if 'mInputShown=true' not in state:
+            return
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(0.35)
+    raise AssertionError('输入法未能收起')
+
+
+def visible_modal_field(label, attempts=8):
+    """在 AppModal 自己的滚动区露出真实 EditText，避免命中被输入法遮住的无效 bounds。"""
+    for _ in range(attempts):
+        for node in app_nodes():
+            if node.get('content-desc') != label or node.get('class') != 'android.widget.EditText':
+                continue
+            match = re.findall(r'\d+', node.get('bounds', ''))
+            if len(match) == 4:
+                _, top, _, bottom = map(int, match)
+                if bottom > top and top >= 80 and bottom <= 950:
+                    return node
+        adb('shell', 'input', 'swipe', '360', '840', '360', '380', '320')
+        time.sleep(0.4)
+    raise AssertionError(f'弹窗字段 {label} 未能滚动到输入法上方')
+
+
+def fill_excerpt_modal_field(label, value):
+    hide_ime()
+    attrs = visible_modal_field(label)
+    tap_bounds(attrs['bounds'])
+    time.sleep(0.45)
+    adb('shell', 'input', 'text', value)
+    time.sleep(0.35)
+    hide_ime()
+    actual = next(
+        (
+            node.get('text')
+            for node in app_nodes()
+            if node.get('content-desc') == label and node.get('class') == 'android.widget.EditText'
+        ),
+        None,
+    )
+    if actual != value:
+        raise AssertionError(f'弹窗字段 {label} 实际写入 {actual!r}，预期 {value!r}')
+
+
 def tap_stable(label, timeout=5):
     # 输入法弹出或界面布局调整时对话框可能位移：等连续两次 dump 的按钮 bounds 一致再点。
     try:
@@ -1172,10 +1219,11 @@ PROVENANCE_FOCUS = {
     'file': 'ProvenanceFocus.pdf',
     'anchor': 'ProvFocusAnchor',
     'second': 'Second Focus Page',
-    'ord_front': 'ProvOrd-Front',
-    'ord_back': 'ProvOrd-Back',
-    'front': 'ProvLink-Front',
-    'back': 'ProvLink-Back',
+    # 纯小写 ASCII 字母数字，避免部分模拟器 Gboard 把带连字符的驼峰词自动改写。
+    'ord_front': 'qvpf7a2x',
+    'ord_back': 'qvpf8b4m',
+    'front': 'qvpl9c3k',
+    'back': 'qvpl6d8n',
 }
 PROVENANCE_TODAY = [
     {
@@ -1185,8 +1233,8 @@ PROVENANCE_TODAY = [
         'file': 'SharedBook.pdf',
         'anchor': 'ProvAlphaAnchor',
         'second': 'Second Alpha Page',
-        'front': 'ProvAlphaLink-Front',
-        'back': 'ProvAlphaLink-Back',
+        'front': 'qvta2e5r',
+        'back': 'qvta7f9t',
     },
     {
         'project': 'ProvTodayB',
@@ -1195,8 +1243,8 @@ PROVENANCE_TODAY = [
         'file': 'SharedBook.pdf',
         'anchor': 'ProvBetaAnchor',
         'second': 'Second Beta Page',
-        'front': 'ProvBetaLink-Front',
-        'back': 'ProvBetaLink-Back',
+        'front': 'qvtb4g6u',
+        'back': 'qvtb8h2v',
     },
 ]
 
@@ -1363,14 +1411,9 @@ def convert_excerpt_to_card_android(spec):
     tap_bounds(attrs['bounds'])
     find('正面', timeout=10)
     find('背面', timeout=10)
-    time.sleep(0.4)
-    type_into('正面', spec['front'])
-    time.sleep(0.4)
-    back_input = find_with_scroll('背面', max_swipes=8, exact=True, control=True)
-    tap_bounds(back_input['bounds'])
-    time.sleep(0.4)
-    adb('shell', 'input', 'text', spec['back'])
-    time.sleep(0.4)
+    # 软键盘会把背面/提交按钮压到视口下方；每条输入后先 Hidden IME，再在弹窗内滚动。
+    fill_excerpt_modal_field('正面', spec['front'])
+    fill_excerpt_modal_field('背面', spec['back'])
     submit_modal('加入牌组', '背面', f'已加入牌组「{spec["deck"]}」')
     wait_gone('背面', timeout=10)
     attrs = find('查看卡片', control=True, timeout=15)
