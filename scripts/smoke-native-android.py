@@ -1257,13 +1257,16 @@ def pick_provenance_pdf(filename, timeout=25):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         xml = dump_tree()
+        fallback = None
         for node in xml.iter('node'):
             attrs = node.attrib
-            if attrs.get('clickable') != 'true':
-                continue
             values = (attrs.get('text', ''), attrs.get('content-desc', ''))
             if any(filename in value for value in values):
-                return attrs
+                if attrs.get('clickable') == 'true':
+                    return attrs
+                fallback = fallback if fallback is not None else attrs
+        if fallback is not None:
+            return fallback
         time.sleep(0.3)
     raise AssertionError(f'系统文件选择器找不到 {filename}')
 
@@ -1295,10 +1298,12 @@ def import_and_annotate_pdf_android(spec):
     tap_bounds(attrs['bounds'])
 
     # 默认连续布局、720x1600@280、圆润浅色减弱：PDF 第一页首行在屏幕约 y350。
-    find('退出阅读', control=True, timeout=30)
-    find(spec['file'], timeout=20)
-    find('第 1 / 2 页', timeout=20)
-    find(spec['anchor'], timeout=20)
+    # 先等正文绘制，再轻点正文唤出可能已自动隐藏的工具栏，验证资料名与真实第 1 页。
+    page = find(spec['anchor'], timeout=30)
+    tap_bounds(page['bounds'])
+    find('退出阅读', control=True, timeout=15)
+    find(spec['file'], timeout=15)
+    find('第 1 / 2 页', timeout=15)
     time.sleep(0.5)
     adb('shell', 'input', 'touchscreen', 'swipe', '150', '366', '150', '366', '1000')
     highlight = find('高亮黄色', control=True, timeout=12)
@@ -1361,10 +1366,12 @@ def assert_provenance_entry_android():
 def open_provenance_reader_android(spec, other=None):
     attrs = assert_provenance_entry_android()
     tap_bounds(attrs['bounds'])
-    find('退出阅读', control=True, timeout=30)
-    find(spec['file'], timeout=20)
-    find('第 1 / 2 页', timeout=20)
-    find(spec['anchor'], timeout=20)
+    page = find(spec['anchor'], timeout=30)
+    # 工具栏自动隐藏时页码不在无障碍树里；轻点正文唤出后再核对当前页与命名资料。
+    tap_bounds(page['bounds'])
+    find('退出阅读', control=True, timeout=15)
+    find(spec['file'], timeout=15)
+    find('第 1 / 2 页', timeout=15)
     if other is not None and text_present(other['anchor']):
         raise AssertionError(
             f'打开 {spec["project"]} 的出处时出现了另一项目的原文锚点 {other["anchor"]}'
@@ -1423,13 +1430,8 @@ def check_card_provenance_android():
 
     tap_stable('显示答案')
     find_contains(f'答案：{focus["back"]}')
-    attrs = assert_provenance_entry_android()
     screenshot('android-provenance-focus-linked-revealed')
-    tap_bounds(attrs['bounds'])
-    find('退出阅读', control=True, timeout=30)
-    find(focus['file'], timeout=20)
-    find('第 1 / 2 页', timeout=20)
-    find(focus['anchor'], timeout=20)
+    open_provenance_reader_android(focus)
     screenshot('android-provenance-focus-reader-open')
     close_provenance_reader_android()
     find(focus['front'])
@@ -1490,14 +1492,7 @@ def check_card_provenance_android():
 
     tap_stable('显示答案')
     find_contains(f'答案：{first["back"]}')
-    attrs = assert_provenance_entry_android()
-    tap_bounds(attrs['bounds'])
-    find('退出阅读', control=True, timeout=30)
-    find(first['file'], timeout=20)
-    find('第 1 / 2 页', timeout=20)
-    find(first['anchor'], timeout=20)
-    if text_present(second['anchor']):
-        raise AssertionError('Today 第一张打开出处时读到了另一项目的同名资料内容')
+    open_provenance_reader_android(first, second)
     screenshot('android-provenance-today-first-reader-open')
     close_provenance_reader_android()
     find(first['front'])
@@ -1518,14 +1513,7 @@ def check_card_provenance_android():
     wait_gone(PROVENANCE_ACTION, timeout=3)
     tap_stable('显示答案')
     find_contains(f'答案：{second["back"]}')
-    attrs = assert_provenance_entry_android()
-    tap_bounds(attrs['bounds'])
-    find('退出阅读', control=True, timeout=30)
-    find(second['file'], timeout=20)
-    find('第 1 / 2 页', timeout=20)
-    find(second['anchor'], timeout=20)
-    if text_present(first['anchor']):
-        raise AssertionError('Today 第二张打开出处时串用了第一项目的同名资料内容')
+    open_provenance_reader_android(second, first)
     screenshot('android-provenance-today-second-reader-open')
     close_provenance_reader_android()
     find(second['front'])
