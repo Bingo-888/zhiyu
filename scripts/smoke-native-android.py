@@ -1243,10 +1243,18 @@ def push_provenance_pdf(spec):
 
 
 def pick_provenance_pdf(filename, timeout=25):
-    """在系统 DocumentsUI 选择 Downloads 中的测试 PDF；兼容 Recent 预览和抽屉。"""
+    """在系统 DocumentsUI 选择 Downloads 中的测试 PDF。
+
+    API 36 的 Recent 名称节点直接点会进入 Drive 的 PDF 预览（只有 Back/更多菜单），
+    不会把 URI 交回应用；必须先打开 Show roots → Downloads，再点 Downloads 列表项。
+    """
+    roots = find('Show roots', timeout=8, package=None)
+    tap_bounds(roots['bounds'])
+    time.sleep(0.8)
+    downloads = find('Downloads', timeout=6, package=None)
+    tap_bounds(downloads['bounds'])
+    time.sleep(0.8)
     deadline = time.monotonic() + timeout
-    roots_tried = False
-    first_seen = time.monotonic()
     while time.monotonic() < deadline:
         xml = dump_tree()
         for node in xml.iter('node'):
@@ -1256,17 +1264,6 @@ def pick_provenance_pdf(filename, timeout=25):
             values = (attrs.get('text', ''), attrs.get('content-desc', ''))
             if any(filename in value for value in values):
                 return attrs
-        if not roots_tried and time.monotonic() - first_seen > 3:
-            try:
-                roots = find('Show roots', timeout=2, package=None)
-                tap_bounds(roots['bounds'])
-                time.sleep(0.8)
-                downloads = find('Downloads', timeout=4, package=None)
-                tap_bounds(downloads['bounds'])
-                time.sleep(0.8)
-                roots_tried = True
-            except AssertionError:
-                roots_tried = True
         time.sleep(0.3)
     raise AssertionError(f'系统文件选择器找不到 {filename}')
 
