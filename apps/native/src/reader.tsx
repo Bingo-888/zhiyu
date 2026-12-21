@@ -122,9 +122,18 @@ export function Reader({
     });
 
     const windowTitle = `${source.title || source.filename} · 知屿阅读`;
-    NativeZhiyuReader.openWindow(windowTitle, initialUri).catch(() => {
-      if (active) fail('无法打开独立阅读窗口');
-    });
+    NativeZhiyuReader.openWindow(windowTitle, initialUri).then(
+      (opened) => {
+        if (!active) {
+          if (opened) NativeZhiyuReader?.closeWindow();
+          return;
+        }
+        if (!opened) fail('无法打开独立阅读窗口');
+      },
+      () => {
+        if (active) fail('无法打开独立阅读窗口');
+      },
+    );
 
     return () => {
       active = false;
@@ -146,8 +155,18 @@ export function Reader({
   }, [appearance, initialUri]);
 
   const exit = () => {
-    if (handlerRef.current) void handlerRef.current.flush().then(close);
-    else close();
+    const finish = () => {
+      close();
+      if (Platform.OS === 'windows' && NativeZhiyuReader) {
+        try {
+          NativeZhiyuReader.closeWindow();
+        } catch {
+          // 宿主已经退出；若独立窗口仍在，原生卸载路径也会回收它。
+        }
+      }
+    };
+    if (handlerRef.current) void handlerRef.current.flush().then(finish);
+    else finish();
   };
   const requestBack = () => {
     if (!webRef.current?.injectJavaScript) {

@@ -709,7 +709,10 @@ test('导航与页头：打开/退出/同页品牌与设置切换按顺序处理
   const navEnd = appSource.indexOf('function update(key:', navStart);
   assert.ok(navStart >= 0 && navEnd > navStart);
   const nav = appSource.slice(navStart, navEnd);
-  assert.match(nav, /function navigate\(next: typeof page\) \{\s*\/\/[^\n]*\n\s*if \(reviewPendingRef\.current\) return;/);
+  assert.match(
+    nav,
+    /function navigate\(next: typeof page\) \{[\s\S]*?if \(provenanceReadingRef\.current\) return;[\s\S]*?if \(reviewPendingRef\.current\) return;/,
+  );
 
   const sameStart = nav.indexOf('if (next === page) {');
   const insightBranchAt = nav.indexOf('if (insightsOpen) {', sameStart);

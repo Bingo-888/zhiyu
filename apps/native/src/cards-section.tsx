@@ -26,7 +26,9 @@ import {
 } from '@zhiyu/design';
 import { focusNativeView } from './accessibility-focus';
 import { ankiExportFilename, exportNativeAnkiFile, pickNativeAnkiFile } from './anki';
+import { NativeCardProvenance } from './card-provenance';
 import { FeedbackPressable } from './feedback';
+import type { ProvenanceOpenRequest } from './provenance-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -135,6 +137,8 @@ export function NativeCardsSection({
   windowHeight,
   onGoOutline,
   onStartReview,
+  onOpenProvenance,
+  provenanceLocked = false,
   onNavigateTrigger,
   restoreFocusKey,
   onFocusUnavailable,
@@ -151,6 +155,9 @@ export function NativeCardsSection({
   windowHeight: number;
   onGoOutline: () => void;
   onStartReview: (deckId?: string) => void;
+  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<void>;
+  /** 根级出处阅读器打开期间冻结其它卡的入口，独立阅读窗口不阻塞主窗口时尤其重要。 */
+  provenanceLocked?: boolean;
   onNavigateTrigger?: (key: string) => void;
   restoreFocusKey?: string | null;
   onFocusUnavailable?: () => void;
@@ -169,6 +176,7 @@ export function NativeCardsSection({
   const [openCardMenu, setOpenCardMenu] = useState('');
   const mountedRef = useRef(true);
   const focusTargets = useRef<Record<string, View | null>>({});
+  const cardTitleRefs = useRef<Record<string, View | null>>({});
   const buttonNodesRef = useRef<Record<string, View | null>>({});
   const activeTriggerRef = useRef<View | null>(null);
   const firstTextRef = useRef<TextInput | null>(null);
@@ -743,6 +751,9 @@ export function NativeCardsSection({
                         }}
                       >
                         <Text
+                          ref={(node) => {
+                            cardTitleRefs.current[card.id] = node;
+                          }}
                           style={{
                             color: colors.ink,
                             fontSize: typography.cardTitle.size,
@@ -753,10 +764,26 @@ export function NativeCardsSection({
                           {card.front}
                         </Text>
                         <Text style={{ color: colors.inkSecondary }}>背面：{card.back}</Text>
-                        {!!card.basis && (
-                          <Text style={{ color: colors.inkTertiary }}>
-                            依据：{card.basis}
-                          </Text>
+                        {(!!card.basis || !!card.sourceAnnotationId) && (
+                          <View style={{ gap: space.xxs, alignItems: 'flex-start' }}>
+                            {!!card.basis && (
+                              <Text style={{ color: colors.inkTertiary }}>
+                                依据：{card.basis}
+                              </Text>
+                            )}
+                            <NativeCardProvenance
+                              projectId={project.id}
+                              cardId={card.id}
+                              annotationId={card.sourceAnnotationId}
+                              disabled={pending || provenanceLocked}
+                              repo={repo}
+                              colors={colors}
+                              appearanceStyle={appearanceStyle}
+                              motion={motion}
+                              openSource={onOpenProvenance}
+                              fallbackTarget={() => cardTitleRefs.current[card.id] ?? null}
+                            />
+                          </View>
                         )}
                         <View style={[row, { justifyContent: 'space-between' }]}>
                           <Badge

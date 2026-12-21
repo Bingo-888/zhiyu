@@ -47,6 +47,8 @@ import { AssistantPanel } from './assistant-panel';
 import { Center } from './workspace';
 import { NativeInsights } from './insights';
 import { ProjectsSection, type ProjectDialogState } from './projects-section';
+import type { ProvenanceOpenRequest } from './provenance-native';
+import { Reader } from './reader';
 import { NativeSearch } from './search';
 import { SettingsSection } from './settings-section';
 import { getNativeStorage } from './storage';
@@ -87,6 +89,9 @@ export function App() {
   const workspaceScrollRef = useRef<ScrollView>(null);
   const workspaceScrollY = useRef(0);
   const [reader, showReader] = useState<React.ReactElement>();
+  const readerOpenSequence = useRef(0);
+  const [provenanceReading, setProvenanceReading] = useState(false);
+  const provenanceReadingRef = useRef(false);
   const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
   const [projectsStatus, setProjectsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [projectsError, setProjectsError] = useState('');
@@ -310,6 +315,7 @@ export function App() {
   );
 
   const exitTodayReview = useCallback(() => {
+    if (provenanceReadingRef.current) return;
     if (reviewPendingRef.current) return;
     todaySessionRef.current = null;
     setTodaySession(null);
@@ -478,11 +484,55 @@ export function App() {
     }
   }
 
+  function openTodayProvenance(request: ProvenanceOpenRequest): Promise<void> {
+    if (!repo || provenanceReadingRef.current) return Promise.resolve();
+    provenanceReadingRef.current = true;
+    setProvenanceReading(true);
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        provenanceReadingRef.current = false;
+        setProvenanceReading(false);
+        showReader(undefined);
+        resolve();
+      };
+      const key = `today-provenance:${++readerOpenSequence.current}`;
+      showReader(
+        <Reader
+          key={key}
+          source={request.source}
+          project={request.projectId}
+          repo={repo}
+          appearance={readerAppearance}
+          preferencesStore={readerPreferences}
+          focusAnnotationId={request.annotationId}
+          windowWidth={width}
+          windowHeight={height}
+          onPreferencesSynced={setReaderPreferences}
+          onAssistantExcerpt={(draft) => {
+            finish();
+            void openAssistantExcerpt(request.projectId, draft);
+          }}
+          close={finish}
+        />,
+      );
+    });
+  }
+
   function changeAssistantInput(projectId: string, update: (current: string) => string) {
     setAssistantDrafts((current) => ({ ...current, [projectId]: update(current[projectId] ?? '') }));
   }
 
+  const setRootProvenanceReading = useCallback((active: boolean) => {
+    provenanceReadingRef.current = active;
+    setProvenanceReading(active);
+  }, []);
+
   function navigate(next: typeof page) {
+    // 出处阅读器在 Windows 独立窗口中打开时主窗口仍可见；整个会话锁住导航与重进。
+    if (provenanceReadingRef.current) return;
     // 评分事务尚未返回时不让底部导航/品牌入口切走，避免在旧队列上重新进入。
     if (reviewPendingRef.current) return;
     // 项目专注的撤回写入在途也不得离开；项目普通评分不写入这个锁。
@@ -897,6 +947,8 @@ export function App() {
                     onExit={exitTodayReview}
                     onReviewPersisted={handleReviewPersisted}
                     onPendingChange={handleReviewPending}
+                    onOpenProvenance={openTodayProvenance}
+                    provenanceLocked={provenanceReading}
                   />
                 ) : active && repo ? (
                   <Center
@@ -934,6 +986,7 @@ export function App() {
                     refreshToken={refreshToken}
                     onReviewPendingChange={handleProjectReviewPending}
                     onReviewPersisted={handleProjectReviewPersisted}
+                    onProvenanceReadingChange={setRootProvenanceReading}
                     initialLanding={
                       searchLanding?.projectId === active.id ? searchLanding : null
                     }

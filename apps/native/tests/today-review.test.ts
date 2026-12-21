@@ -216,7 +216,7 @@ test('原生 App 并发读取今日队列并独立保留错误重试与刷新路
   );
   assert.match(
     appSource,
-    /function navigate\(next: typeof page\) \{\s*\/\/[^\n]*\n\s*if \(reviewPendingRef\.current\) return;/,
+    /function navigate\(next: typeof page\) \{[\s\S]*?if \(provenanceReadingRef\.current\) return;[\s\S]*?if \(reviewPendingRef\.current\) return;/,
   );
   assert.match(appSource, /if \(next === page\) \{\s*if \(next !== '项目'\) return;[\s\S]*?if \(todaySession\) \{[\s\S]*?exitTodayReview\(\);\s*return;/);
   assert.match(appSource, /if \(todaySession\) exitTodayReview\(\);\s*setPage\(next\);/);
@@ -260,7 +260,7 @@ test('原生今日复习专注会话使用快照、FSRS 评分与四档防重，
   assert.match(source, /notifyPending\(true\)/);
   assert.match(source, /notifyPending\(false\)/);
   assert.match(source, /repo\.reviewCard\(current\.projectId, current\.id, rating\)/);
-  assert.match(source, /if \(!current \|\| busyRef\.current\) return;/);
+  assert.match(source, /if \(!current \|\| busyRef\.current \|\| provenanceLockRef\.current\) return;/);
   assert.match(source, /STORED_FSRS_GRADES/);
   assert.match(source, /storedReviewChoices\(current, now\)/);
   assert.match(source, /storedIntervalLabel\(choices\[grade\]\.card\.due, now\)/);

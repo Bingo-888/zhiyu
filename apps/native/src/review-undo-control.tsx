@@ -16,6 +16,8 @@ export type ReviewUndoControlProps = {
   busy: boolean;
   /** 仅撤回写入在途；按钮保留可访问名称并显示进度。 */
   undoing: boolean;
+  /** 出处阅读器独立窗口打开期间禁用，避免离开尚未归还的卡面。 */
+  disabled?: boolean;
   error: string;
   notice: string;
   onUndo: () => void;
@@ -34,6 +36,7 @@ export function ReviewUndoControl({
   visible,
   busy,
   undoing,
+  disabled = false,
   error,
   notice,
   onUndo,
@@ -59,7 +62,7 @@ export function ReviewUndoControl({
           variant="text"
           busy={undoing}
           busyLabel="正在撤回…"
-          disabled={busy}
+          disabled={busy || disabled}
           onPress={onUndo}
           appearanceStyle={appearanceStyle}
           motion={motion}

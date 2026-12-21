@@ -238,7 +238,7 @@ test('共享撤回控件低权重、具稳定可访问名称与持久行内 live
   assert.match(control, /variant="text"/);
   assert.match(control, /busy=\{undoing\}/);
   assert.match(control, /busyLabel="正在撤回…"/);
-  assert.match(control, /disabled=\{busy\}/);
+  assert.match(control, /disabled=\{busy \|\| disabled\}/);
   assert.match(control, /testID=\{testID\}/);
   assert.match(control, /accessibilityRole="alert"/);
   assert.match(control, /accessibilityLiveRegion="assertive"/);
@@ -287,7 +287,10 @@ test('项目专注只保存内存 pending，共用同步 busy/undoing，并在�
   assert.doesNotMatch(rate, /setPendingUndo\(null\)/, '新评分失败或开始都不能清掉旧的上一张能力');
 
   const undo = between(review, 'async function handleUndo', 'function action(');
-  assert.match(undo, /if \(!pending \|\| busyRef\.current \|\| pending\.submittedCursor !== cursor - 1\) return;/);
+  assert.match(
+    undo,
+    /if \(\s*!pending\s*\|\| busyRef\.current\s*\|\| provenanceLockRef\.current\s*\|\| pending\.submittedCursor !== cursor - 1\s*\) return;/,
+  );
   assert.match(undo, /busyRef\.current = true;[\s\S]*?setBusy\(true\);[\s\S]*?setUndoing\(true\);[\s\S]*?notifyPending\(true, 'undo'\);[\s\S]*?repo\.undoLastReview/);
   assert.match(undo, /repo\.undoLastReview\(pending\.projectId, pending\.cardId, pending\.handle\)/);
   const persistedAt = undo.indexOf('onReviewPersisted?.()');
@@ -311,10 +314,10 @@ test('项目专注只保存内存 pending，共用同步 busy/undoing，并在�
   assert.match(review, /taskCompletionOverrides\[taskPoint\.id\] \?\? Boolean\(taskPoint\.completed\)/);
   assert.doesNotMatch(review, /taskPoint\?\.completed \|\| completedNotice/);
   assert.match(review, /completionNotices\.map\(\(\[id, notice\]\) =>/);
-  assert.match(review, /\{undoControl\}[\s\S]*?action\('返回卡片页', onBackToCards, \{ variant: 'primary', disabled: undoing \}\)/);
-  assert.match(review, /action\('返回卡片', onBackToCards, \{ variant: 'text', disabled: undoing \}\)/);
-  assert.match(review, /action\('显示答案', showAnswer, \{ variant: 'primary', disabled: busy \}\)/);
-  assert.match(review, /busy=\{busy && !undoing && failedRating !== null\}[\s\S]*?disabled=\{failedRating === null \|\| busy\}/);
+  assert.match(review, /\{undoControl\}[\s\S]*?action\('返回卡片页', requestBack, \{[\s\S]*?variant: 'primary',[\s\S]*?disabled: undoing \|\| provenanceLocked,/);
+  assert.match(review, /action\('返回卡片', requestBack, \{[\s\S]*?variant: 'text',[\s\S]*?disabled: undoing \|\| provenanceLocked,/);
+  assert.match(review, /action\('显示答案', showAnswer, \{[\s\S]*?variant: 'primary',[\s\S]*?disabled: busy \|\| provenanceLocked,/);
+  assert.match(review, /busy=\{busy && !undoing && failedRating !== null\}[\s\S]*?disabled=\{failedRating === null \|\| busy \|\| provenanceLocked\}/);
   assert.match(review, /ref=\{questionRef\}[\s\S]*?accessibilityLabel=\{current\.front\}[\s\S]*?ref=\{answerRef\}/);
   assert.match(review, /ref=\{completeHeadingRef\}[\s\S]*?accessibilityLabel="本轮复习完成"/);
   assert.match(review, /const stableFocusTarget = reviewUndoStableFocusTarget\(cursor, snapshot\.length, shown\)/);
@@ -334,7 +337,10 @@ test('今日复习保持冻结快照与真实摘要前缀，撤回只移除被�
   assert.equal((today.match(/repo\.undoLastReview\(/g) ?? []).length, 1);
   assert.equal((today.match(/notifyPending\(true\)/g) ?? []).length, 2);
   assert.equal((today.match(/notifyPending\(false\)/g) ?? []).length, 2);
-  assert.match(today, /if \(pending\.submittedCursor !== cursor - 1\) return;|if \(!pending \|\| busyRef\.current \|\| pending\.submittedCursor !== cursor - 1\) return;/);
+  assert.match(
+    today,
+    /if \(\s*!pending\s*\|\| busyRef\.current\s*\|\| provenanceLockRef\.current\s*\|\| pending\.submittedCursor !== cursor - 1\s*\) return;/,
+  );
   assert.match(today, /const \[snapshot\] = useState<TodayReviewItem\[\]>\(\(\) => queue\.items\)/);
   assert.match(today, /const submittedSummary = todayReviewSummary\(snapshot\.slice\(0, progressDone\)\);/);
   assert.match(today, /if \(cursor >= total\) \{\s*const summary = submittedSummary;/);
@@ -381,10 +387,10 @@ test('今日复习保持冻结快照与真实摘要前缀，撤回只移除被�
   );
   assert.ok((today.match(/if \(explicitFocusRef\.current\) return undefined;/g) ?? []).length >= 4);
   assert.match(today, /ref=\{questionRef\}[\s\S]*?accessibilityLabel=\{current\.front\}[\s\S]*?ref=\{answerRef\}/);
-  assert.match(today, /BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{[\s\S]*?if \(busyRef\.current\) return true;[\s\S]*?onExit\(\);/);
-  assert.match(today, /\{undoControl\}[\s\S]*?action\('返回项目', onExit, \{ variant: 'primary', disabled: busy \}\)/, '完成页撤回后仍出现持久错误/notice');
-  assert.match(today, /busy: busy && !undoing && failedRating !== null,[\s\S]*?disabled: failedRating === null \|\| busy/);
-  assert.match(today, /action\('返回项目', onExit, \{ variant: 'text', disabled: busy \}\)/);
+  assert.match(today, /BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{[\s\S]*?if \(busyRef\.current \|\| provenanceLockRef\.current\) return true;[\s\S]*?onExit\(\);/);
+  assert.match(today, /\{undoControl\}[\s\S]*?action\('返回项目', requestExit, \{[\s\S]*?variant: 'primary',[\s\S]*?disabled: busy \|\| provenanceLocked,/, '完成页撤回后仍出现持久错误/notice');
+  assert.match(today, /busy: busy && !undoing && failedRating !== null,[\s\S]*?disabled: failedRating === null \|\| busy \|\| provenanceLocked/);
+  assert.match(today, /action\('返回项目', requestExit, \{[\s\S]*?variant: 'text',[\s\S]*?disabled: busy \|\| provenanceLocked,/);
   assert.match(today, /testID="today-review-undo-action"/);
 });
 
@@ -405,7 +411,7 @@ test('Workspace 的同步本地锁仅在撤回时吞 Android Back 与页头返�
   assert.match(child, /onPendingChange=\{handleReviewPending\}/);
   assert.match(
     workspace,
-    /onBackToCards=\{\(\) => \{\s*if \(reviewUndoPendingRef\.current\) return;\s*navigateHierarchy\(\);\s*\}\}/,
+    /onBackToCards=\{\(\) => \{\s*if \(reviewUndoPendingRef\.current \|\| provenanceReadingRef\.current\) return;\s*navigateHierarchy\(\);\s*\}\}/,
   );
   assert.doesNotMatch(
     between(workspace, 'onBackToCards={() => {', '}}'),

@@ -24,7 +24,9 @@ import {
   type Workspace,
 } from '@zhiyu/storage';
 import { focusNativeView } from './accessibility-focus';
+import { NativeCardProvenance } from './card-provenance';
 import { animationFallbackDelayMs } from './motion-fallback';
+import type { ProvenanceOpenRequest } from './provenance-native';
 import {
   classifyReviewUndoFailure,
   pendingUndoFromResult,
@@ -55,6 +57,8 @@ export function NativeReviewSection({
   onBackToCards,
   onPendingChange,
   onReviewPersisted,
+  onOpenProvenance,
+  provenanceLocked = false,
 }: {
   project: Project;
   data: Workspace;
@@ -70,6 +74,10 @@ export function NativeReviewSection({
   onPendingChange?: (pending: boolean, kind: 'rate' | 'undo') => void;
   /** 评分或撤回已落盘；即使本组件已卸载也通知宿主刷新根数据。 */
   onReviewPersisted?: () => void;
+  /** 答案揭晓后按真实摘录关系打开根层阅读器；不提交评分或重建冻结队列。 */
+  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<void>;
+  /** 宿主根级出处阅读器打开期间，锁住评分、撤回、返回与重复入口。 */
+  provenanceLocked?: boolean;
 }) {
   const decks = storedSortDecks(data.decks);
   const deck = deckId ? decks.find((item) => item.id === deckId) ?? null : null;
@@ -88,6 +96,7 @@ export function NativeReviewSection({
   const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const provenanceLockRef = useRef(false);
   const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
   const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
   const [undoError, setUndoError] = useState('');
@@ -142,10 +151,26 @@ export function NativeReviewSection({
     }
   }
 
+  async function openProvenance(request: ProvenanceOpenRequest) {
+    if (provenanceLockRef.current) return;
+    provenanceLockRef.current = true;
+    try {
+      await onOpenProvenance(request);
+    } finally {
+      provenanceLockRef.current = false;
+    }
+  }
+
+  function requestBack() {
+    if (provenanceLockRef.current || undoing) return;
+    onBackToCards();
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      provenanceLockRef.current = false;
       pendingUndoRef.current = null;
       clearSwapFallback();
       animationRef.current?.stop();
@@ -269,7 +294,7 @@ export function NativeReviewSection({
   }
 
   function showAnswer() {
-    if (busyRef.current) return;
+    if (busyRef.current || provenanceLockRef.current) return;
     stopSwap();
     setShown(true);
     setError('');
@@ -278,7 +303,7 @@ export function NativeReviewSection({
 
   async function handleRate(rating: number) {
     const current = snapshot[cursor];
-    if (!current || busyRef.current) return;
+    if (!current || busyRef.current || provenanceLockRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setUndoing(false);
@@ -352,7 +377,12 @@ export function NativeReviewSection({
 
   async function handleUndo() {
     const pending = pendingUndoRef.current;
-    if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
+    if (
+      !pending
+      || busyRef.current
+      || provenanceLockRef.current
+      || pending.submittedCursor !== cursor - 1
+    ) return;
     busyRef.current = true;
     setBusy(true);
     setUndoing(true);
@@ -472,7 +502,7 @@ export function NativeReviewSection({
           找不到这个牌组
         </Text>
         <Text style={{ color: colors.inkSecondary }}>该牌组可能已被删除，或这个复习链接已经失效。</Text>
-        {action('返回卡片', onBackToCards, { variant: 'primary' })}
+        {action('返回卡片', requestBack, { variant: 'primary' })}
       </SurfaceCard>
     );
   }
@@ -491,6 +521,7 @@ export function NativeReviewSection({
       undoing={undoing}
       error={undoError}
       notice={undoNotice}
+      disabled={provenanceLocked}
       onUndo={() => void handleUndo()}
       colors={colors}
       appearanceStyle={appearanceStyle}
@@ -503,7 +534,10 @@ export function NativeReviewSection({
   function header(done: number, count: string) {
     return (
       <View style={[row, { justifyContent: 'space-between', gap: space.sm }]}>
-        {action('返回卡片', onBackToCards, { variant: 'text', disabled: undoing })}
+        {action('返回卡片', requestBack, {
+          variant: 'text',
+          disabled: undoing || provenanceLocked,
+        })}
         <View style={{ flex: 1, minWidth: 140, alignItems: 'center' }}>
           <Text style={{ color: colors.inkTertiary, fontSize: typography.meta.size }}>
             {scopeLabel}
@@ -591,7 +625,7 @@ export function NativeReviewSection({
               : paused > 0
                 ? '返回卡片恢复暂停卡片'
                 : '返回卡片查看下次到期',
-            onBackToCards,
+            requestBack,
             { variant: 'primary' },
           )}
         </SurfaceCard>
@@ -640,7 +674,10 @@ export function NativeReviewSection({
             <Text key={id} style={{ color: colors.ink }}>{notice}</Text>
           ))}
           {undoControl}
-          {action('返回卡片页', onBackToCards, { variant: 'primary', disabled: undoing })}
+          {action('返回卡片页', requestBack, {
+            variant: 'primary',
+            disabled: undoing || provenanceLocked,
+          })}
         </SurfaceCard>
         <Text accessibilityLiveRegion="polite" style={{ opacity: 0, height: 1 }}>
           {announcement}
@@ -732,13 +769,6 @@ export function NativeReviewSection({
           </View>
           {shown && (
             <View
-              ref={answerRef}
-              accessible
-              accessibilityLabel={
-                current.basis
-                  ? `答案：${current.back}。依据：${current.basis}`
-                  : `答案：${current.back}`
-              }
               style={{
                 gap: space.sm,
                 padding: space.md,
@@ -746,26 +776,52 @@ export function NativeReviewSection({
                 backgroundColor: colors.inset,
               }}
             >
-              <Text
-                accessible={false}
-                importantForAccessibility="no"
-                style={{ color: colors.ink }}
+              <View
+                ref={answerRef}
+                accessible
+                accessibilityLabel={
+                  current.basis
+                    ? `答案：${current.back}。依据：${current.basis}`
+                    : `答案：${current.back}`
+                }
+                style={{ gap: space.sm }}
               >
-                {current.back}
-              </Text>
-              {!!current.basis && (
                 <Text
                   accessible={false}
                   importantForAccessibility="no"
-                  style={{ color: colors.inkTertiary }}
+                  style={{ color: colors.ink }}
                 >
-                  依据：{current.basis}
+                  {current.back}
                 </Text>
-              )}
+                {!!current.basis && (
+                  <Text
+                    accessible={false}
+                    importantForAccessibility="no"
+                    style={{ color: colors.inkTertiary }}
+                  >
+                    依据：{current.basis}
+                  </Text>
+                )}
+              </View>
+              <NativeCardProvenance
+                projectId={project.id}
+                cardId={current.id}
+                annotationId={current.sourceAnnotationId}
+                disabled={busy || provenanceLocked}
+                repo={repo}
+                colors={colors}
+                appearanceStyle={appearanceStyle}
+                motion={motion}
+                openSource={openProvenance}
+                fallbackTarget={() => answerRef.current}
+              />
             </View>
           )}
           {!shown ? (
-            action('显示答案', showAnswer, { variant: 'primary', disabled: busy })
+            action('显示答案', showAnswer, {
+              variant: 'primary',
+              disabled: busy || provenanceLocked,
+            })
           ) : (
             <View style={row}>
               {STORED_FSRS_GRADES.map(([grade, label]) => (
@@ -775,7 +831,7 @@ export function NativeReviewSection({
                     () => void handleRate(grade),
                     {
                       variant: grade === 3 ? 'primary' : 'secondary',
-                      disabled: busy,
+                      disabled: busy || provenanceLocked,
                     },
                   )}
                 </View>
@@ -803,7 +859,7 @@ export function NativeReviewSection({
                   variant="secondary"
                   busy={busy && !undoing && failedRating !== null}
                   busyLabel="正在重试…"
-                  disabled={failedRating === null || busy}
+                  disabled={failedRating === null || busy || provenanceLocked}
                   onPress={() => {
                     if (failedRating !== null) void handleRate(failedRating);
                   }}
