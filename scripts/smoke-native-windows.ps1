@@ -833,7 +833,8 @@ function Add-SmokeCard($Process, [string]$Deck, [string]$Front, [string]$Back, [
 
 function Show-SmokeAnswer($Process, [string]$Back) {
     Invoke-Control (Wait-Control $Process '显示答案' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $Process "答案：$Back"
+    # 普通卡的可访问名称是「答案：…」；带真实摘录依据的卡还附带「。依据：…」。
+    $null = Wait-ControlLike $Process "答案：$Back*"
 }
 
 function Invoke-GoodRating($Process) {
