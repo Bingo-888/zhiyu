@@ -1716,7 +1716,8 @@ try {
     $provReader = Open-ProvenanceReader $app $provFocus
     Close-ReaderWindow $app $provReader
     $null = Wait-Control $app $provFocus.Front
-    $null = Wait-Control $app "答案：$($provFocus.Back)"
+    # 有关联依据的答案节点可访问名称包含「答案：…。依据：…」；按真实完整可访问名称取前缀。
+    $null = Wait-ControlLike $app "答案：$($provFocus.Back)*"
     $null = Wait-Control $app '已完成 1 / 2'
     $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
     Wait-ControlGone $app '显示答案' ([System.Windows.Automation.ControlType]::Button) 3
@@ -1766,7 +1767,7 @@ try {
     $provReader = Open-ProvenanceReader $app $first $second
     Close-ReaderWindow $app $provReader
     $null = Wait-Control $app $first.Front
-    $null = Wait-Control $app "答案：$($first.Back)"
+    $null = Wait-ControlLike $app "答案：$($first.Back)*"
     $null = Wait-Control $app '已完成 0 / 2'
     Wait-ControlGone $app $second.Front $null 3
     Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
@@ -1786,7 +1787,7 @@ try {
     $provReader = Open-ProvenanceReader $app $second $first
     Close-ReaderWindow $app $provReader
     $null = Wait-Control $app $second.Front
-    $null = Wait-Control $app "答案：$($second.Back)"
+    $null = Wait-ControlLike $app "答案：$($second.Back)*"
     $null = Wait-Control $app '已完成 1 / 2'
     $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
     Wait-ControlGone $app '本轮今日复习完成' $null 3
