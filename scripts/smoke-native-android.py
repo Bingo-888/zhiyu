@@ -365,6 +365,37 @@ def find_with_scroll(label, max_swipes=20, exact=False, control=False, checked=F
     raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
 
 
+def reveal_visible_control(label, max_swipes=16):
+    """滚动到目标可点击控件真实露出在滚动视口内。
+
+    放大字号后目标可能已出现在无障碍树但 bounds 仍在底栏之下；直接按该坐标
+    注入会命中底栏导航。此 helper 不把“节点存在”当作“可点”。
+    """
+    scroll_to_top()
+    for _ in range(max_swipes + 1):
+        xml = dump_tree()
+        root = xml.find('node')
+        bottom = 1600
+        if root is not None:
+            match = re.findall(r'\d+', root.attrib.get('bounds', ''))
+            if len(match) == 4:
+                bottom = int(match[3])
+        for node in xml.iter('node'):
+            attrs = node.attrib
+            if attrs.get('package') != APP or attrs.get('clickable') != 'true':
+                continue
+            if label not in (attrs.get('text'), attrs.get('content-desc')):
+                continue
+            match = re.findall(r'\d+', attrs.get('bounds', ''))
+            if len(match) == 4:
+                _, top, _, end = map(int, match)
+                if end > top and top >= 84 and end <= bottom - 150:
+                    return attrs
+        if not scroll_screen('down', xml):
+            break
+    raise AssertionError(f'控件 {label} 未能滚动到安全可点击区域')
+
+
 def reveal(label, max_swipes=20):
     """从项目列表顶部向下找到目标，适配 Today/复盘/检索入口新增后的滚动位置。"""
     scroll_to_top()
@@ -1666,7 +1697,7 @@ def choose_appearance(style, theme, motion, expected_outcome):
     scroll_to_top()
     for option in (theme, style, motion):
         # “当前生效”摘要也包含选项名；必须滚到真正的可点击选项，不能命中文案。
-        attrs = find_with_scroll(option, exact=True, control=True)
+        attrs = reveal_visible_control(option)
         # 直接点击精确可点击控件的当前 bounds；通用 tap() 会重新按文案查找，
         # 在 150% 字号/跨主题布局下可能命中同名摘要文本，导致切页或漏选。
         tap_bounds(attrs['bounds'])
