@@ -1248,20 +1248,49 @@ def pick_provenance_pdf(filename, timeout=25):
     API 36 的 Recent 名称节点直接点会进入 Drive 的 PDF 预览（只有 Back/更多菜单），
     不会把 URI 交回应用；必须先打开 Show roots → Downloads，再点 Downloads 列表项。
     """
-    roots = find('Show roots', timeout=8, package=None)
-    tap_bounds(roots['bounds'])
-    time.sleep(0.8)
-    downloads = find('Downloads', timeout=6, package=None)
-    tap_bounds(downloads['bounds'])
-    time.sleep(0.8)
+    def on_downloads(xml):
+        return any(
+            node.attrib.get('text') == 'Files in Downloads'
+            or (
+                node.attrib.get('resource-id', '').endswith(':id/breadcrumb_text')
+                and node.attrib.get('text') == 'Downloads'
+            )
+            for node in xml.iter('node')
+        )
+
+    reached = False
+    for _ in range(3):
+        xml = dump_tree()
+        if not on_downloads(xml):
+            roots = find('Show roots', timeout=8, package=None)
+            tap_bounds(roots['bounds'])
+            time.sleep(0.9)
+            downloads = find('Downloads', timeout=6, package=None)
+            for _ in range(6):
+                time.sleep(0.25)
+                current = find('Downloads', timeout=2, package=None)['bounds']
+                if current == downloads['bounds']:
+                    break
+                downloads['bounds'] = current
+            tap_bounds(downloads['bounds'])
+        for _ in range(12):
+            time.sleep(0.3)
+            if on_downloads(dump_tree()):
+                reached = True
+                break
+        if reached:
+            break
+    if not reached:
+        raise AssertionError('未能切换到系统文件选择器的 Downloads 根')
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         xml = dump_tree()
         fallback = None
         for node in xml.iter('node'):
             attrs = node.attrib
-            values = (attrs.get('text', ''), attrs.get('content-desc', ''))
-            if any(filename in value for value in values):
+            # DocumentsUI 的预览图标 content-desc 也包含文件名（Preview the file …），
+            # 点它会在 Drive 预览而不是选择文件；只点文件列表项自己的标题文本。
+            if filename in attrs.get('text', ''):
                 if attrs.get('clickable') == 'true':
                     return attrs
                 fallback = fallback if fallback is not None else attrs
@@ -1310,12 +1339,12 @@ def import_and_annotate_pdf_android(spec):
     tap_bounds(highlight['bounds'])
     find('已添加高亮', timeout=15)
     wait_gone('高亮黄色', timeout=10)
-    # 切到第 2 页并留下保存的阅读位置；稍后从卡片查看原文必须重新定位到第 1 页摘录。
-    time.sleep(2.6)
-    page_text = find(spec['anchor'], timeout=10)
-    tap_bounds(page_text['bounds'])
-    next_button = find('下一页', control=True, timeout=10)
-    tap_bounds(next_button['bounds'])
+    # 连续布局里直接向上滑动到第 2 页并留下保存的阅读位置；稍后从卡片查看原文
+    # 必须重新定位到第 1 页摘录。下一页箭头的 WebView 命中在无头模拟器上不稳定。
+    adb('shell', 'input', 'swipe', '360', '1250', '360', '300', '500')
+    time.sleep(0.8)
+    second_page = find(spec['second'], timeout=15)
+    tap_bounds(second_page['bounds'])
     find('第 2 / 2 页', timeout=15)
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     wait_gone('退出阅读', timeout=20)
@@ -1329,7 +1358,8 @@ def convert_excerpt_to_card_android(spec):
     tap_bounds(attrs['bounds'])
     find('摘录本', timeout=15)
     find(spec['anchor'], timeout=15)
-    attrs = find('转为卡片', control=True, timeout=15)
+    # 摘录行位于筛选器下方，初始可能在底栏之后；滚动到真实可点击按钮。
+    attrs = find_with_scroll('转为卡片', max_swipes=10, exact=True, control=True)
     tap_bounds(attrs['bounds'])
     find('正面', timeout=10)
     find('背面', timeout=10)
@@ -1346,7 +1376,7 @@ def convert_excerpt_to_card_android(spec):
     attrs = find('查看卡片', control=True, timeout=15)
     tap_bounds(attrs['bounds'])
     find('按牌组整理，再专注复习', timeout=15)
-    find(spec['front'], timeout=15)
+    find_with_scroll(spec['front'], max_swipes=12, exact=True)
 
 
 def seed_linked_card_android(spec):
