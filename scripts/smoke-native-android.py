@@ -575,41 +575,54 @@ def type_into(label, text, append=False):
     adb('shell', 'input', 'text', text)
 
 
-def hide_ime():
-    """仅当系统确认输入法可见时发送返回，避免误触 Modal 的返回关闭语义。"""
-    for _ in range(4):
-        state = adb('shell', 'dumpsys', 'input_method')
-        if 'mInputShown=true' not in state:
-            return
-        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-        time.sleep(0.35)
-    raise AssertionError('输入法未能收起')
+def modal_visible_bottom():
+    ime = 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method')
+    # 实测软键盘顶边约在 y=1000；底部操作完整露出到 977 仍可直接点击。
+    return 990 if ime else 1585
 
 
-def visible_modal_field(label, attempts=8):
+def visible_modal_field(label, attempts=10):
     """在 AppModal 自己的滚动区露出真实 EditText，避免命中被输入法遮住的无效 bounds。"""
     for _ in range(attempts):
+        limit = modal_visible_bottom()
         for node in app_nodes():
             if node.get('content-desc') != label or node.get('class') != 'android.widget.EditText':
                 continue
             match = re.findall(r'\d+', node.get('bounds', ''))
             if len(match) == 4:
                 _, top, _, bottom = map(int, match)
-                if bottom > top and top >= 80 and bottom <= 950:
+                if bottom > top and top >= 80 and bottom <= limit:
                     return node
         adb('shell', 'input', 'swipe', '360', '840', '360', '380', '320')
         time.sleep(0.4)
     raise AssertionError(f'弹窗字段 {label} 未能滚动到输入法上方')
 
 
+def visible_modal_control(label, attempts=12):
+    """不收起输入法，直接把弹窗底部操作滚到键盘上方真实可点位置。"""
+    for _ in range(attempts):
+        limit = modal_visible_bottom()
+        for node in app_nodes():
+            if node.get('clickable') != 'true' or label not in node_texts(node):
+                continue
+            match = re.findall(r'\d+', node.get('bounds', ''))
+            if len(match) == 4:
+                _, top, _, bottom = map(int, match)
+                if bottom > top and top >= 80 and bottom <= limit:
+                    return node
+        adb('shell', 'input', 'swipe', '360', '840', '360', '380', '320')
+        time.sleep(0.4)
+    raise AssertionError(f'弹窗操作 {label} 未能滚动到输入法上方')
+
+
 def fill_excerpt_modal_field(label, value):
-    hide_ime()
+    # 全程不发送 BACK：在部分模拟器上 IME 未消费返回会直接关掉 AppModal。
+    # 保持键盘打开，只把目标输入/提交滚到键盘上方。
     attrs = visible_modal_field(label)
     tap_bounds(attrs['bounds'])
-    time.sleep(0.45)
+    time.sleep(0.6)
     adb('shell', 'input', 'text', value)
-    time.sleep(0.35)
-    hide_ime()
+    time.sleep(0.5)
     actual = next(
         (
             node.get('text')
@@ -1442,11 +1455,13 @@ def convert_excerpt_to_card_android(spec):
     tap_bounds(attrs['bounds'])
     find('正面', timeout=10)
     find('背面', timeout=10)
-    # 软键盘会把背面/提交按钮压到视口下方；每条输入后先 Hidden IME，再在弹窗内滚动。
+    # 软键盘会把背面/提交按钮压到视口下方；不发送 BACK，只在弹窗滚动区把目标带到键盘上方。
     fill_excerpt_modal_field('正面', spec['front'])
     fill_excerpt_modal_field('背面', spec['back'])
-    submit_modal('加入牌组', '背面', f'已加入牌组「{spec["deck"]}」')
+    action_attrs = visible_modal_control('加入牌组')
+    tap_bounds(action_attrs['bounds'])
     wait_gone('背面', timeout=10)
+    find(f'已加入牌组「{spec["deck"]}」', timeout=12)
     attrs = find('查看卡片', control=True, timeout=15)
     tap_bounds(attrs['bounds'])
     find('按牌组整理，再专注复习', timeout=15)
