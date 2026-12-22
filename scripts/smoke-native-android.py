@@ -1523,6 +1523,9 @@ def close_provenance_reader_android():
 
 
 def check_card_provenance_android():
+    # 前面的撤回流程会留下数分钟内重新到期的卡片；本段用真实清空应用数据隔离，
+    # 防止旧项目混入 Today 的 2 张快照断言（设备端清理，不是写库或改 Release）。
+    adb('shell', 'pm', 'clear', APP)
     return_to_projects_android()
     focus = PROVENANCE_FOCUS
     create_undo_project_android(focus['project'], focus['chapter'], focus['deck'], [])
@@ -1593,6 +1596,9 @@ def check_card_provenance_android():
     tap_stable('返回卡片页')
     find('按牌组整理，再专注复习')
     find_contains('待复习 0 · 已复习 2')
+    # Focus 的两张卡约 10 分钟后会真实再次到期；Project 段已验收完毕，
+    # 清空本轮数据后另建 Today 两项，保证最终队列确为 2 张预期关联卡。
+    adb('shell', 'pm', 'clear', APP)
 
     # 跨项目 Today：两个项目导入同名 SharedBook.pdf，各自第 1 页锚点内容不同。
     for spec in PROVENANCE_TODAY:
