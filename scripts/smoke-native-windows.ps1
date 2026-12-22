@@ -20,6 +20,8 @@ public static class Win32Click {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 '@
@@ -831,11 +833,222 @@ function Add-SmokeCard($Process, [string]$Deck, [string]$Front, [string]$Back, [
 
 function Show-SmokeAnswer($Process, [string]$Back) {
     Invoke-Control (Wait-Control $Process '显示答案' ([System.Windows.Automation.ControlType]::Button))
-    $null = Wait-Control $Process "答案：$Back"
+    # 普通卡的可访问名称是「答案：…」；带真实摘录依据的卡还附带「。依据：…」。
+    $null = Wait-ControlLike $Process "答案：$Back*"
 }
 
 function Invoke-GoodRating($Process) {
     Invoke-Control (Wait-ButtonLike $Process '良好（*')
+}
+
+# ---------------------------------------------------------------------------
+# 0.12 原生卡片出处回查：真实 UI 导入自造 PDF、鼠标拖选文字高亮、摘录本转卡，
+# 再验证卡片列表 / 项目专注 / 跨项目 Today。不写库、不改 Release 逻辑。
+# 0.12 UI 合同：testID card-provenance-root / card-provenance-action /
+# card-provenance-unavailable / card-provenance-error，按钮名「查看原文」。
+# ---------------------------------------------------------------------------
+function Wait-ButtonCount($Process, [string]$Name, [int]$Expected, [int]$TimeoutSeconds = 15) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $window = Get-MainWindow $Process
+        $count = 0
+        if ($null -ne $window) {
+            $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button)
+            $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+            $condition = [System.Windows.Automation.AndCondition]::new($buttonCondition, $nameCondition)
+            $matches = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            $count = $matches.Count
+        }
+        if ($count -eq $Expected) { return }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "可见按钮「$Name」数量应为 $Expected，实际 $count"
+}
+
+function New-ProvenancePdf([string]$Path, [string]$Anchor, [string]$Second) {
+    $objects = @(
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+    )
+    foreach ($line in @($Anchor, $Second)) {
+        $stream = "BT /F1 14 Tf 24 300 Td ($line) Tj ET"
+        $objects += "<< /Length $([Text.Encoding]::ASCII.GetByteCount($stream)) >>`nstream`n$stream`nendstream"
+    }
+    $sb = [Text.StringBuilder]::new()
+    [void]$sb.Append("%PDF-1.4`n")
+    $offsets = @()
+    for ($i = 0; $i -lt $objects.Count; $i++) {
+        $offsets += $sb.Length
+        [void]$sb.Append("$($i + 1) 0 obj`n$($objects[$i])`nendobj`n")
+    }
+    $start = $sb.Length
+    [void]$sb.Append("xref`n0 $($objects.Count + 1)`n0000000000 65535 f `n")
+    foreach ($off in $offsets) {
+        [void]$sb.Append("$($off.ToString('D10')) 00000 n `n")
+    }
+    [void]$sb.Append("trailer`n<< /Size $($objects.Count + 1) /Root 1 0 R >>`nstartxref`n$start`n%%EOF")
+    [IO.File]::WriteAllBytes($Path, [Text.Encoding]::ASCII.GetBytes($sb.ToString()))
+}
+
+function Import-ProvenancePdf($Process, [string]$PdfPath, [string]$FileTitle) {
+    Invoke-Control (Wait-Control $Process '更多' ([System.Windows.Automation.ControlType]::Button))
+    $entry = Wait-Control $Process '导入资料' ([System.Windows.Automation.ControlType]::Button)
+    Invoke-Control $entry
+    $null = Wait-Control $Process '导入第一份资料' ([System.Windows.Automation.ControlType]::Button)
+    Invoke-Control (Wait-Control $Process '导入资料' ([System.Windows.Automation.ControlType]::Button))
+    $appScope = [System.Windows.Automation.AutomationElement]::RootElement
+    $pidCond = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $Process.Id)
+    $dialogWin = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $deadline -and $null -eq $dialogWin) {
+        $wins = $appScope.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.AndCondition]::new(
+            $pidCond,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+        ))
+        foreach ($w in $wins) {
+            if ($w.Current.Name -and $w.Current.Name -ne '知屿') {
+                $editCheck = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.AndCondition]::new(
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit),
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1148')
+                ))
+                if ($null -ne $editCheck) { $dialogWin = $w; break }
+            }
+        }
+        if ($null -eq $dialogWin) { Start-Sleep -Milliseconds 250 }
+    }
+    if ($null -eq $dialogWin) { throw '出处流程找不到文件选择对话框' }
+    $fileEdit = Wait-Descendant $dialogWin ([System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1148')
+    )) 10
+    $fileEdit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($PdfPath)
+    Start-Sleep -Milliseconds 300
+    $openBtn = Wait-Descendant $dialogWin ([System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
+    )) 10
+    $btnHwnd = [IntPtr]$openBtn.Current.NativeWindowHandle
+    if ($btnHwnd -ne [IntPtr]::Zero) {
+        [void][Win32Click]::PostMessage($btnHwnd, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    } else {
+        Invoke-Control $openBtn
+    }
+    $null = Wait-Control $Process $FileTitle $null 40
+}
+
+function Select-ReaderPdfText($Process, $ReaderWin, [string]$Anchor) {
+    $textNode = Wait-Descendant $ReaderWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Anchor)) 30
+    $rect = $textNode.Current.BoundingRectangle
+    if (-not (Test-UiRectFinite $rect) -or $rect.Width -lt 4 -or $rect.Height -lt 4) {
+        throw "无法定位 PDF 原文文字「$Anchor」：$(Format-UiRect $rect)"
+    }
+    $hwnd = [IntPtr]$ReaderWin.Current.NativeWindowHandle
+    [void][Win32Click]::ShowWindow($hwnd, [Win32Click]::SW_RESTORE)
+    [void][Win32Click]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 300
+    $y = [int]($rect.Top + $rect.Height / 2)
+    $x1 = [int]($rect.Left + [Math]::Min(4, $rect.Width / 4))
+    $x2 = [int]($rect.Right - [Math]::Min(4, $rect.Width / 4))
+    [void][Win32Click]::SetCursorPos($x1, $y)
+    Start-Sleep -Milliseconds 100
+    [Win32Click]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    for ($step = 1; $step -le 12; $step++) {
+        $x = [int]($x1 + ($x2 - $x1) * $step / 12)
+        [void][Win32Click]::SetCursorPos($x, $y)
+        Start-Sleep -Milliseconds 25
+    }
+    [Win32Click]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    $highlight = Wait-Descendant $ReaderWin ([System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '高亮黄色')
+    )) 15
+    Invoke-Control $highlight
+    $null = Wait-Descendant $ReaderWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, '已添加高亮')) 15
+}
+
+function Close-ReaderWindow($Process, $ReaderWin) {
+    try {
+        $ReaderWin.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    } catch {
+        $hwnd = [IntPtr]$ReaderWin.Current.NativeWindowHandle
+        if ($hwnd -ne [IntPtr]::Zero) { [void][Win32Click]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+    }
+    Wait-WindowGone $Process '知屿阅读' 20
+}
+
+function Import-Annotate-Close-ProvenancePdf($Process, [string]$PdfPath, [string]$FileTitle, [string]$Anchor) {
+    Import-ProvenancePdf $Process $PdfPath $FileTitle
+    Invoke-Control (Wait-Control $Process "阅读《$FileTitle》" ([System.Windows.Automation.ControlType]::Button))
+    $readerWin = Wait-ProcessWindow $Process '知屿阅读' 30
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Anchor)) 30
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, '第 1 / 2 页')) 15
+    Select-ReaderPdfText $Process $readerWin $Anchor
+    $next = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '下一页')
+    )) 15
+    Invoke-Control $next
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, '第 2 / 2 页')) 15
+    Close-ReaderWindow $Process $readerWin
+}
+
+function Convert-ProvenanceExcerpt($Process, $Spec) {
+    Invoke-Control (Wait-Control $Process '更多' ([System.Windows.Automation.ControlType]::Button))
+    Invoke-Control (Wait-Control $Process '查看摘录' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process '摘录本'
+    $null = Wait-Control $Process $Spec.Anchor
+    Invoke-Control (Wait-Control $Process '转为卡片' ([System.Windows.Automation.ControlType]::Button))
+    (Wait-Control $Process '正面' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern).SetValue($Spec.Front)
+    Start-Sleep -Milliseconds 200
+    (Wait-Control $Process '背面' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern).SetValue($Spec.Back)
+    Start-Sleep -Milliseconds 250
+    Invoke-Control (Wait-Control $Process '加入牌组' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process "已加入牌组「$($Spec.Deck)」"
+    Invoke-Control (Wait-Control $Process '查看卡片' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $Process '按牌组整理，再专注复习'
+    $null = Wait-Control $Process $Spec.Front
+    Start-Sleep -Milliseconds 300
+}
+
+function Seed-ProvenanceLinkedCard($Process, $Spec, [string]$PdfPath) {
+    New-ProvenancePdf $PdfPath $Spec.Anchor $Spec.Second
+    Import-Annotate-Close-ProvenancePdf $Process $PdfPath $Spec.File $Spec.Anchor
+    Convert-ProvenanceExcerpt $Process $Spec
+}
+
+function Open-ProvenanceReader($Process, $Spec, $Other = $null) {
+    Wait-ButtonCount $Process '查看原文' 1 15
+    $trigger = Wait-Control $Process '查看原文' ([System.Windows.Automation.ControlType]::Button)
+    Assert-HitTarget $trigger
+    Invoke-Control $trigger
+    $readerWin = Wait-ProcessWindow $Process '知屿阅读' 30
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Spec.File)) 20
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, '第 1 / 2 页')) 20
+    $null = Wait-Descendant $readerWin ([System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Spec.Anchor)) 20
+    if ($null -ne $Other) {
+        $wrong = $readerWin.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Other.Anchor))
+        if ($null -ne $wrong) { throw "打开 $($Spec.Project) 出处时出现另一项目原文 $($Other.Anchor)" }
+    }
+    return $readerWin
 }
 
 $previousSmoke = $env:ZHIYU_STORAGE_SMOKE
@@ -1434,6 +1647,160 @@ try {
     Wait-ControlGone $app '本轮今日复习完成' $null 12
     $null = Save-WindowScreenshot $app 'windows-today-undo-persisted-clear'
     Assert-Check 'windows-today-undo-persisted-clear-after-restart' $true '重启后根页无旧撤回/完成会话残留，新会话从真实到期数据重新开始'
+
+    # ===== 10. 原生卡片出处回查：真实 PDF 拖选高亮→摘录本转卡→三入口查看原文 =====
+    Write-Host '[smoke] card provenance: seed real PDF excerpts through UI'
+    $app = Restart-SmokeApp $app '新建项目'
+    $null = Maximize-AppWindow $app 1008
+    $provFocus = [ordered]@{
+        Project = 'ProvFocus'
+        Chapter = 'ProvFocusChapter'
+        Deck = 'ProvFocusDeck'
+        File = 'ProvenanceFocus.pdf'
+        Anchor = 'ProvFocusAnchor'
+        Second = 'Second Focus Page'
+        Front = 'ProvLink-Front'
+        Back = 'ProvLink-Back'
+    }
+    $provToday = @(
+        [ordered]@{
+            Project = 'ProvTodayA'; Chapter = 'ProvTodayChapterA'; Deck = 'ProvTodayDeckA'
+            File = 'SharedBook.pdf'; Anchor = 'ProvAlphaAnchor'; Second = 'Second Alpha Page'
+            Front = 'ProvAlphaLink-Front'; Back = 'ProvAlphaLink-Back'
+        },
+        [ordered]@{
+            Project = 'ProvTodayB'; Chapter = 'ProvTodayChapterB'; Deck = 'ProvTodayDeckB'
+            File = 'SharedBook.pdf'; Anchor = 'ProvBetaAnchor'; Second = 'Second Beta Page'
+            Front = 'ProvBetaLink-Front'; Back = 'ProvBetaLink-Back'
+        }
+    )
+
+    New-SmokeProject $app $provFocus.Project
+    Open-UndoProject $app $provFocus.Project
+    New-SmokeDeckTask $app $provFocus.Deck $provFocus.Chapter
+    Open-SmokeCards $app $false
+    Add-SmokeCard $app $provFocus.Deck 'ProvOrd-Front' 'ProvOrd-Back' $true
+    Wait-ControlGone $app '查看原文' ([System.Windows.Automation.ControlType]::Button) 3
+    Assert-Check 'windows-provenance-ordinary-card-no-entry' $true '普通手写卡片在卡片列表中不显示查看原文'
+
+    Seed-ProvenanceLinkedCard $app $provFocus (Join-Path $root $provFocus.File)
+    Wait-ButtonCount $app '查看原文' 1 15
+    $null = Wait-ControlLike $app '待复习 2*'
+    $null = Save-WindowScreenshot $app 'windows-provenance-cards-linked-row'
+    Assert-Check 'windows-provenance-cards-one-linked-entry' $true '同一牌组普通卡+真实摘录关联卡：仅关联卡出现一个「查看原文」'
+
+    $provReader = Open-ProvenanceReader $app $provFocus
+    Close-ReaderWindow $app $provReader
+    Wait-ButtonCount $app '查看原文' 1 15
+    $null = Wait-ControlLike $app '待复习 2*'
+    $null = Save-WindowScreenshot $app 'windows-provenance-cards-reader-return'
+    Assert-Check 'windows-provenance-cards-open-jumps-and-preserves-state' $true '卡片列表查看原文打开正确 PDF 并定位第 1 页摘录（保存位置原为第 2 页），关闭后卡片仍待复习 2'
+
+    Invoke-Control (Wait-Control $app "开始复习牌组「$($provFocus.Deck)」，2 张" ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app 'ProvOrd-Front'
+    $null = Wait-Control $app '已完成 0 / 2'
+    Wait-ControlGone $app '查看原文' ([System.Windows.Automation.ControlType]::Button) 3
+    Show-SmokeAnswer $app 'ProvOrd-Back'
+    Wait-ControlGone $app '查看原文' ([System.Windows.Automation.ControlType]::Button) 3
+    Assert-Check 'windows-provenance-focus-ordinary-never-entry' $true '项目专注的普通卡无论未揭晓还是揭晓后都不显示查看原文'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app $provFocus.Front
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '查看原文' ([System.Windows.Automation.ControlType]::Button) 3
+    $null = Save-WindowScreenshot $app 'windows-provenance-focus-linked-unrevealed'
+    Assert-Check 'windows-provenance-focus-hidden-before-reveal' $true '项目专注关联卡答案揭晓前不渲染查看原文，避免提示答案'
+
+    Show-SmokeAnswer $app $provFocus.Back
+    Wait-ButtonCount $app '查看原文' 1 15
+    $null = Save-WindowScreenshot $app 'windows-provenance-focus-linked-revealed'
+    $provReader = Open-ProvenanceReader $app $provFocus
+    Close-ReaderWindow $app $provReader
+    $null = Wait-Control $app $provFocus.Front
+    # 有关联依据的答案节点可访问名称包含「答案：…。依据：…」；按真实完整可访问名称取前缀。
+    $null = Wait-ControlLike $app "答案：$($provFocus.Back)*"
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '显示答案' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app '本轮复习完成' $null 3
+    Wait-ControlGone $app '答案：ProvOrd-Back' $null 3
+    $null = Save-WindowScreenshot $app 'windows-provenance-focus-reader-return'
+    Assert-Check 'windows-provenance-focus-open-close-keeps-answer-progress' $true '项目专注揭晓后查看原文定位正确摘录；关闭后同卡正面、答案、已完成 1 / 2 与上一张撤回入口保留，未提前完成评分'
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮复习完成'
+    $null = Wait-Control $app '2 / 2'
+    $null = Wait-Control $app "「$($provFocus.Deck)」牌组任务点已完成"
+    $null = Save-WindowScreenshot $app 'windows-provenance-focus-completed-after-real-score'
+    Assert-Check 'windows-provenance-focus-scores-normally-after-return' $true '关闭出处阅读器后点击良好才进入本轮复习完成 2 / 2 并完成任务点'
+    Invoke-Control (Wait-Control $app '返回卡片页' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '待复习 0 · 已复习 2 · 已暂停 0'
+
+    Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+    $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+    foreach ($spec in $provToday) {
+        New-SmokeProject $app $spec.Project
+        Open-UndoProject $app $spec.Project
+        New-SmokeDeckTask $app $spec.Deck $spec.Chapter
+        Seed-ProvenanceLinkedCard $app $spec (Join-Path $root $spec.File)
+        Wait-ButtonCount $app '查看原文' 1 15
+        $null = Save-WindowScreenshot $app "windows-provenance-$($spec.Project)-cards-linked"
+        Assert-Check "windows-provenance-$($spec.Project)-linked-card" $true "$($spec.Project) 通过真实 PDF 摘录转为关联卡，卡片列表出现查看原文"
+        Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+        $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+        $null = Wait-Control $app $spec.Project ([System.Windows.Automation.ControlType]::Button)
+    }
+
+    $null = Wait-Control $app '有 2 张卡片等你复习' $null 30
+    Invoke-Control (Wait-Control $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button))
+    $firstElement = Wait-ControlAny $app @($provToday[0].Front, $provToday[1].Front)
+    if ($firstElement.Current.Name -eq $provToday[0].Front) {
+        $first = $provToday[0]; $second = $provToday[1]
+    } else {
+        $first = $provToday[1]; $second = $provToday[0]
+    }
+    $null = Wait-Control $app '显示答案' ([System.Windows.Automation.ControlType]::Button)
+    $null = Wait-Control $app '已完成 0 / 2'
+    $null = Wait-Control $app "来自项目「$($first.Project)」· 牌组「$($first.Deck)」"
+    Wait-ControlGone $app '查看原文' ([System.Windows.Automation.ControlType]::Button) 3
+    Assert-Check 'windows-provenance-today-hidden-before-reveal' $true "Today 首张 $($first.Project) 关联卡揭晓前无查看原文"
+    Show-SmokeAnswer $app $first.Back
+    Wait-ButtonCount $app '查看原文' 1 15
+    $provReader = Open-ProvenanceReader $app $first $second
+    Close-ReaderWindow $app $provReader
+    $null = Wait-Control $app $first.Front
+    $null = Wait-ControlLike $app "答案：$($first.Back)*"
+    $null = Wait-Control $app '已完成 0 / 2'
+    Wait-ControlGone $app $second.Front $null 3
+    Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
+    Wait-ControlGone $app '本轮今日复习完成' $null 3
+    Wait-ButtonCount $app '查看原文' 1 15
+    $null = Save-WindowScreenshot $app 'windows-provenance-today-first-reader-return'
+    Assert-Check 'windows-provenance-today-first-project-reader' $true "Today 按真实 projectId 打开 $($first.Project) 同名资料并定位其自身锚点；未揭晓负例与关闭后原答案/进度保留"
+
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app $second.Front
+    $null = Wait-Control $app "来自项目「$($second.Project)」· 牌组「$($second.Deck)」"
+    Wait-ControlGone $app $first.Front $null 12
+    Wait-ControlGone $app '查看原文' ([System.Windows.Automation.ControlType]::Button) 3
+    Show-SmokeAnswer $app $second.Back
+    Wait-ButtonCount $app '查看原文' 1 15
+    $provReader = Open-ProvenanceReader $app $second $first
+    Close-ReaderWindow $app $provReader
+    $null = Wait-Control $app $second.Front
+    $null = Wait-ControlLike $app "答案：$($second.Back)*"
+    $null = Wait-Control $app '已完成 1 / 2'
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    Wait-ControlGone $app '本轮今日复习完成' $null 3
+    $null = Save-WindowScreenshot $app 'windows-provenance-today-second-reader-return'
+    Assert-Check 'windows-provenance-today-second-project-reader' $true "Today 第二张按真实 projectId 打开 $($second.Project) 同名资料且不串第一项目内容；关闭后答案、已完成 1 / 2 与撤回入口保留"
+    Invoke-GoodRating $app
+    $null = Wait-Control $app '本轮今日复习完成'
+    $null = Wait-Control $app '已完成 2 / 2'
+    $null = Wait-ControlLike $app '本轮完成 2 张卡片*来自 2 个项目*'
+    $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
+    $null = Save-WindowScreenshot $app 'windows-provenance-today-completed-after-real-score'
+    Assert-Check 'windows-provenance-today-scores-normally-after-return' $true 'Today 关闭两处出处阅读器后逐张真实评分，最终才进入本轮今日复习完成 2 / 2'
 
     $script:Matrix.status = 'passed'
     Save-Results

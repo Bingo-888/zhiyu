@@ -56,8 +56,15 @@ test('Android 冒烟按 dp 密度换算、稳定提交并可靠滚动定位长�
   assert.match(appearance, /for option in \(theme, style, motion\):/);
   assert.match(
     appearance,
-    /def choose_appearance[\s\S]*?find_with_scroll\(option, exact=True, control=True\)/,
+    /def choose_appearance[\s\S]*?reveal_visible_control\(option\)/,
+    '外观选项必须滚到可点击视口内，放大字号时不能把底栏下方节点当作可点击',
   );
+  assert.match(android, /def reveal_visible_control\(label, max_swipes=16\):/);
+  assert.match(android, /if end > top and top >= 84 and end <= bottom - 150:/);
+  assert.match(android, /def visible_modal_field\(label, attempts=10\):/);
+  assert.match(android, /def modal_visible_bottom\(\):/);
+  const modalFill = android.slice(android.indexOf('def fill_excerpt_modal_field('), android.indexOf('def tap_stable('));
+  assert.doesNotMatch(modalFill, /KEYCODE_BACK/, '摘录输入流程不得用 BACK 收起键盘以免关掉弹窗');
   assert.match(
     appearance,
     /def assert_appearance_persisted[\s\S]*?find_with_scroll\(option, exact=True, checked=True\)/,

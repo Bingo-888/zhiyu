@@ -11,6 +11,7 @@ import { AppButton, AppModal } from './ui';
 type Source = Workspace['sources'][number];
 
 let openSequence = 0;
+let activeNativeWindowOwner: symbol | null = null;
 
 export function Reader({
   source,
@@ -83,6 +84,8 @@ export function Reader({
     if (Platform.OS !== 'windows' || !initialUri || !NativeZhiyuReader) return;
     let active = true;
     let excerptDraft: string | undefined;
+    const owner = Symbol('native-reader-window');
+    activeNativeWindowOwner = owner;
     const handler = createReaderMessageHandler({
       source,
       project,
@@ -114,6 +117,7 @@ export function Reader({
     });
     const closeSub = DeviceEventEmitter.addListener('zhiyuReaderClosed', () => {
       if (!active) return;
+      if (activeNativeWindowOwner === owner) activeNativeWindowOwner = null;
       void handler.flush().then(() => {
         if (!active) return;
         if (excerptDraft) onAssistantExcerpt(excerptDraft);
@@ -122,9 +126,28 @@ export function Reader({
     });
 
     const windowTitle = `${source.title || source.filename} · 知屿阅读`;
-    NativeZhiyuReader.openWindow(windowTitle, initialUri).catch(() => {
-      if (active) fail('无法打开独立阅读窗口');
-    });
+    NativeZhiyuReader.openWindow(windowTitle, initialUri).then(
+      (opened) => {
+        if (!active) {
+          // 只回收自己仍持有的窗口；新 Reader 已接管复用的原生窗口时不得误关。
+          if (opened && activeNativeWindowOwner === owner) {
+            activeNativeWindowOwner = null;
+            NativeZhiyuReader?.closeWindow();
+          }
+          return;
+        }
+        if (!opened) {
+          if (activeNativeWindowOwner === owner) activeNativeWindowOwner = null;
+          fail('无法打开独立阅读窗口');
+        }
+      },
+      () => {
+        if (active) {
+          if (activeNativeWindowOwner === owner) activeNativeWindowOwner = null;
+          fail('无法打开独立阅读窗口');
+        }
+      },
+    );
 
     return () => {
       active = false;
@@ -146,8 +169,18 @@ export function Reader({
   }, [appearance, initialUri]);
 
   const exit = () => {
-    if (handlerRef.current) void handlerRef.current.flush().then(close);
-    else close();
+    const finish = () => {
+      close();
+      if (Platform.OS === 'windows' && NativeZhiyuReader) {
+        try {
+          NativeZhiyuReader.closeWindow();
+        } catch {
+          // 宿主已经退出；若独立窗口仍在，原生卸载路径也会回收它。
+        }
+      }
+    };
+    if (handlerRef.current) void handlerRef.current.flush().then(finish);
+    else finish();
   };
   const requestBack = () => {
     if (!webRef.current?.injectJavaScript) {

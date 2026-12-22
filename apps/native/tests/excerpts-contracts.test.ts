@@ -142,8 +142,14 @@ test('Workspace 接入 excerpts 路由、返回原文一次性目标与关闭后
   assert.match(workspace, /onGoSources=\{\(\) => navigateTo\('sources'\)\}/);
   assert.match(workspace, /onWorkspaceRefresh=\{async \(\) => \{\s*await run\(\);\s*\}\}/);
   assert.match(workspace, /const excerptReturnFocusRef = useRef<string \| null>\(null\);/);
-  assert.match(workspace, /function setReading\(source: Workspace\['sources'\]\[number\], focusAnnotationId\?: string\)/);
-  assert.match(workspace, /excerptReturnFocusRef\.current = focusAnnotationId\s*\?\s*excerptSourceFocusKey\(focusAnnotationId\)\s*:\s*null;/);
+  assert.match(
+    workspace,
+    /function setReading\(\s*source: Workspace\['sources'\]\[number\],\s*focusAnnotationId\?: string,\s*origin: 'excerpt' \| 'provenance' = 'excerpt',\s*\): Promise<void>/,
+  );
+  assert.match(
+    workspace,
+    /excerptReturnFocusRef\.current = focusAnnotationId && origin === 'excerpt'\s*\?\s*excerptSourceFocusKey\(focusAnnotationId\)\s*:\s*null;/,
+  );
   assert.match(workspace, /focusAnnotationId=\{focusAnnotationId\}[\s\S]*?close=\{close\} \/>\);/);
   assert.match(workspace, /if \(returnKey\) \{\s*setExcerptFocusRequest\(\{ key: returnKey, seq: \+\+excerptFocusSeq\.current \}\);\s*\}/);
   assert.match(workspace, /setReaderCloseTick\(\(tick\) => tick \+ 1\);/);

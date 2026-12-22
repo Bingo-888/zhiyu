@@ -398,7 +398,7 @@ test('导航锁与页头：searchOpen 优先显式退出、切设置只清状态
   const nav = between(appSource, 'function navigate(next: typeof page) {', 'function update(key:');
   assert.match(
     nav,
-    /^function navigate\(next: typeof page\) \{\s*\/\/[^\n]*\n\s*if \(reviewPendingRef\.current\) return;/,
+    /^function navigate\(next: typeof page\) \{[\s\S]*?if \(provenanceReadingRef\.current\) return;[\s\S]*?if \(reviewPendingRef\.current\) return;/,
   );
   const sameStart = nav.indexOf('if (next === page) {');
   const insightsAt = nav.indexOf('if (insightsOpen) {', sameStart);

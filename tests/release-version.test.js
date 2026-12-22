@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.11.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.12.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.11.0');
+  assert.equal(version, '0.12.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.11.0 发布版本在 workspace 包与原生发布元数据中保持一�
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 20, `Android versionCode 未随 0.11.0 递增：${versionCode}`);
+  assert.equal(versionCode, 21, `Android versionCode 未随 0.12.0 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -174,4 +174,34 @@ test('0.11.0 原生单步撤回文档、设备冒烟与发布门禁一致', () =
     assert.match(source, /today-undo/);
     assert.match(source, /撤回上一张评分/);
   }
+});
+
+test('0.12.0 原生出处回查文档、设备冒烟与发布门禁一致', () => {
+  const readme = text('README.md');
+  assert.match(readme, /^## 0\.12\.0：/m);
+  assert.match(readme, /ADR 0022/);
+  const changelog = text('docs/CHANGELOG.md');
+  assert.match(changelog, /^## 0\.12\.0/m);
+  const notes = text('docs/agents/release-0.12.0.md');
+  assert.match(notes, /0\.12\.0/);
+  assert.match(notes, /smoke-native-android\.py/);
+  assert.match(notes, /smoke-native-windows\.ps1/);
+  const adr = text('docs/agents/adr/0022-native-card-provenance-parity.md');
+  assert.match(adr, /getCardProvenance/);
+  assert.match(adr, /provenanceLocked|provenanceReading/);
+  assert.match(text('apps/native/src/provenance-native.ts'), /resolveProvenanceOutcome/);
+  assert.match(text('apps/native/src/card-provenance.tsx'), /getCardProvenance/);
+  assert.match(text('apps/native/tests/provenance-native.test.ts'), /答案标签是独立可访问节点/);
+  for (const script of ['scripts/smoke-native-android.py', 'scripts/smoke-native-windows.ps1']) {
+    const source = text(script);
+    assert.match(source, /查看原文/);
+    assert.match(source, /ProvFocus/);
+    assert.match(source, /SharedBook\.pdf/);
+    assert.match(source, /转为卡片/);
+    assert.doesNotMatch(source, /sqlite3|INSERT INTO cards|source_annotation_id\s*=/, '设备冒烟不得直写数据库播种');
+  }
+  const build = text('.github/workflows/build.yml');
+  const release = text('.github/workflows/release.yml');
+  assert.match(build, /name: Android · React Native[\s\S]*?timeout-minutes: 90/);
+  assert.match(release, /name: Android APK[\s\S]*?timeout-minutes: 90/);
 });

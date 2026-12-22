@@ -25,7 +25,9 @@ import {
   type TodayReviewQueue,
 } from '@zhiyu/storage';
 import { focusNativeView } from './accessibility-focus';
+import { NativeCardProvenance } from './card-provenance';
 import { animationFallbackDelayMs } from './motion-fallback';
+import type { ProvenanceOpenResult, ProvenanceOpenRequest } from './provenance-native';
 import {
   classifyReviewUndoFailure,
   pendingUndoFromResult,
@@ -54,6 +56,8 @@ export function NativeTodayReview({
   onExit,
   onReviewPersisted,
   onPendingChange,
+  onOpenProvenance,
+  provenanceLocked = false,
 }: {
   queue: TodayReviewQueue;
   repo: ProjectRepository;
@@ -66,6 +70,10 @@ export function NativeTodayReview({
   onReviewPersisted?: () => void;
   /** 评分或撤回事务开始/结束通知，宿主据此在落盘前阻止切换页或重新进入旧队列。 */
   onPendingChange?: (pending: boolean) => void;
+  /** 按该队列项真实 projectId/cardId 打开根层阅读器；不退出今日会话或重载队列。 */
+  onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
+  /** 根级出处阅读器打开期间，锁住评分、撤回、返回会话与硬件返回键。 */
+  provenanceLocked?: boolean;
 }) {
   const [snapshot] = useState<TodayReviewItem[]>(() => queue.items);
   const [cursor, setCursor] = useState(0);
@@ -74,6 +82,7 @@ export function NativeTodayReview({
   const [undoing, setUndoing] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const provenanceLockRef = useRef(false);
   const pendingUndoRef = useRef<PendingReviewUndo | null>(null);
   const [pendingUndo, setPendingUndo] = useState<PendingReviewUndo | null>(null);
   const [undoError, setUndoError] = useState('');
@@ -131,10 +140,26 @@ export function NativeTodayReview({
     }
   }
 
+  async function openProvenance(request: ProvenanceOpenRequest): Promise<ProvenanceOpenResult> {
+    if (provenanceLockRef.current) return 'busy';
+    provenanceLockRef.current = true;
+    try {
+      return await onOpenProvenance(request);
+    } finally {
+      provenanceLockRef.current = false;
+    }
+  }
+
+  function requestExit() {
+    if (busyRef.current || provenanceLockRef.current) return;
+    onExit();
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      provenanceLockRef.current = false;
       pendingUndoRef.current = null;
       clearSwapFallback();
       animationRef.current?.stop();
@@ -181,7 +206,7 @@ export function NativeTodayReview({
     if (Platform.OS !== 'android') return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       // 评分写入途中先不退出，避免父页在写入落盘前刷新出旧计数。
-      if (busyRef.current) return true;
+      if (busyRef.current || provenanceLockRef.current) return true;
       onExit();
       return true;
     });
@@ -320,7 +345,7 @@ export function NativeTodayReview({
   }
 
   function showAnswer() {
-    if (busyRef.current) return;
+    if (busyRef.current || provenanceLockRef.current) return;
     stopSwap();
     setShown(true);
     setError('');
@@ -329,7 +354,7 @@ export function NativeTodayReview({
 
   async function handleRate(rating: number) {
     const current = snapshot[cursor];
-    if (!current || busyRef.current) return;
+    if (!current || busyRef.current || provenanceLockRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setUndoing(false);
@@ -395,7 +420,12 @@ export function NativeTodayReview({
 
   async function handleUndo() {
     const pending = pendingUndoRef.current;
-    if (!pending || busyRef.current || pending.submittedCursor !== cursor - 1) return;
+    if (
+      !pending
+      || busyRef.current
+      || provenanceLockRef.current
+      || pending.submittedCursor !== cursor - 1
+    ) return;
     busyRef.current = true;
     setBusy(true);
     setUndoing(true);
@@ -498,6 +528,7 @@ export function NativeTodayReview({
       visible={undoAvailable}
       busy={busy}
       undoing={undoing}
+      disabled={provenanceLocked}
       error={undoError}
       notice={undoNotice}
       onUndo={() => void handleUndo()}
@@ -513,7 +544,10 @@ export function NativeTodayReview({
     return (
       <View style={{ gap: space.xs }}>
         <View style={todayStyles.headerRow}>
-          {action('返回项目', onExit, { variant: 'text', disabled: busy })}
+          {action('返回项目', requestExit, {
+            variant: 'text',
+            disabled: busy || provenanceLocked,
+          })}
           <View
             ref={titleRef}
             accessible
@@ -604,7 +638,10 @@ export function NativeTodayReview({
             {copy.description}
           </Text>
           <View style={todayStyles.actionStart}>
-            {action('返回项目', onExit, { variant: 'primary', disabled: busy })}
+            {action('返回项目', requestExit, {
+              variant: 'primary',
+              disabled: busy || provenanceLocked,
+            })}
           </View>
         </SurfaceCard>
         <Text accessibilityLiveRegion="polite" style={todayStyles.liveRegion}>
@@ -681,7 +718,10 @@ export function NativeTodayReview({
           )}
           {undoControl}
           <View style={todayStyles.actionStart}>
-            {action('返回项目', onExit, { variant: 'primary', disabled: busy })}
+            {action('返回项目', requestExit, {
+              variant: 'primary',
+              disabled: busy || provenanceLocked,
+            })}
           </View>
         </SurfaceCard>
         <Text accessibilityLiveRegion="polite" style={todayStyles.liveRegion}>
@@ -779,41 +819,57 @@ export function NativeTodayReview({
           </View>
           {shown && (
             <View
-              ref={answerRef}
-              accessible
-              accessibilityLabel={
-                current.basis
-                  ? `答案：${current.back}。依据：${current.basis}`
-                  : `答案：${current.back}`
-              }
               style={[
                 todayStyles.answerBox,
                 { borderRadius: tokens.radii.inset, backgroundColor: colors.inset },
               ]}
             >
-              <Text
-                accessible={false}
-                importantForAccessibility="no"
-                style={[todayStyles.backText, { color: colors.ink }]}
+              <View
+                ref={answerRef}
+                accessible
+                accessibilityLabel={
+                  current.basis
+                    ? `答案：${current.back}。依据：${current.basis}`
+                    : `答案：${current.back}`
+                }
+                style={{ gap: space.sm }}
               >
-                {current.back}
-              </Text>
-              {!!current.basis && (
                 <Text
                   accessible={false}
                   importantForAccessibility="no"
-                  style={[todayStyles.basisText, { color: colors.inkTertiary }]}
+                  style={[todayStyles.backText, { color: colors.ink }]}
                 >
-                  依据：{current.basis}
+                  {current.back}
                 </Text>
-              )}
+                {!!current.basis && (
+                  <Text
+                    accessible={false}
+                    importantForAccessibility="no"
+                    style={[todayStyles.basisText, { color: colors.inkTertiary }]}
+                  >
+                    依据：{current.basis}
+                  </Text>
+                )}
+              </View>
+              <NativeCardProvenance
+                projectId={current.projectId}
+                cardId={current.id}
+                annotationId={current.sourceAnnotationId}
+                disabled={busy || provenanceLocked}
+                repo={repo}
+                colors={colors}
+                appearanceStyle={appearanceStyle}
+                motion={motion}
+                openSource={openProvenance}
+                fallbackTarget={() => answerRef.current}
+              />
             </View>
           )}
           {!shown ? (
             <View style={todayStyles.actionStart}>
               {action('显示答案', showAnswer, {
                 variant: 'primary',
-                disabled: busy,
+                disabled: busy || provenanceLocked,
                 ref: showAnswerButtonRef,
               })}
             </View>
@@ -826,7 +882,7 @@ export function NativeTodayReview({
                     () => void handleRate(grade),
                     {
                       variant: grade === 3 ? 'primary' : 'secondary',
-                      disabled: busy,
+                      disabled: busy || provenanceLocked,
                       ref: grade === 3 ? goodButtonRef : undefined,
                     },
                   )}
@@ -860,7 +916,7 @@ export function NativeTodayReview({
                       variant: 'secondary',
                       busy: busy && !undoing && failedRating !== null,
                       busyLabel: '正在重试…',
-                      disabled: failedRating === null || busy,
+                      disabled: failedRating === null || busy || provenanceLocked,
                     },
                   )}
                 </View>

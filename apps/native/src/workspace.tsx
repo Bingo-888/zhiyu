@@ -47,6 +47,7 @@ import { FeedbackPressable } from './feedback';
 import { NativeProjectHome } from './project-home';
 import { NativeProjectMore } from './project-more';
 import { NativeOutlineSection } from './outline-section';
+import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
 import { NativeSourcesSection } from './sources-section';
 import { NativeQuizSession, NativeQuizzesSection } from './quizzes-section';
 import { NativeReviewSection } from './review-section';
@@ -104,6 +105,7 @@ export function Center({
   onInitialLandingConsumed,
   onReviewPendingChange,
   onReviewPersisted,
+  onProvenanceReadingChange,
 }: {
   repo: ProjectRepository;
   project: Project;
@@ -130,6 +132,8 @@ export function Center({
   onReviewPendingChange?: (pending: boolean, kind: 'rate' | 'undo') => void;
   /** 项目评分或撤回已落盘，通知 App 刷新根概览、Today 与 insights。 */
   onReviewPersisted?: () => void;
+  /** 根级出处阅读器打开/关闭，通知 App 在独立阅读窗口期间锁住全局导航。 */
+  onProvenanceReadingChange?: (active: boolean) => void;
 }) {
   const initialLandingRef = useRef<NativeWorkspaceLanding | null>(
     initialLanding && initialLanding.projectId === project.id ? initialLanding : null,
@@ -156,6 +160,11 @@ export function Center({
   const tabPosition = useRef(new Animated.Value(0)).current;
   const [tabWidth, setTabWidth] = useState(0);
   const [readingOpen, setReadingOpen] = useState(false);
+  const [provenanceReading, setProvenanceReading] = useState(false);
+  const provenanceReadingRef = useRef(false);
+  const activeProvenanceCloseRef = useRef<Promise<void> | null>(null);
+  const onProvenanceReadingChangeRef = useRef(onProvenanceReadingChange);
+  onProvenanceReadingChangeRef.current = onProvenanceReadingChange;
   const [readerCloseTick, setReaderCloseTick] = useState(0);
   const [excerptFocusRequest, setExcerptFocusRequest] = useState<ExcerptFocusRequest | null>(null);
   const excerptReturnFocusRef = useRef<string | null>(null);
@@ -211,6 +220,7 @@ export function Center({
   }, []);
   const settingsBusyMessage = settingsBusy ? '正在保存，请稍候…' : '';
   const readerOpen = useRef(0);
+  const readerCloseWaitersRef = useRef<Array<() => void>>([]);
   const id = project.id;
   const appearanceStyle = appearance.style;
   const theme = appearance.theme;
@@ -291,10 +301,19 @@ export function Center({
     });
   }
 
+  function notifyProvenanceReading(active: boolean) {
+    try {
+      onProvenanceReadingChangeRef.current?.(active);
+    } catch {
+      // 宿主通知失败不能卡住出处阅读状态与 Promise 结算。
+    }
+  }
+
   function navigateTo(
     destination: NativeWorkspaceDestination,
     targetId?: string,
   ) {
+    if (provenanceReadingRef.current) return;
     setExcerptFocusRequest(null);
     if (destination === 'review' && assistantOpen) onToggleAssistant();
     const nextRoute: NativeWorkspaceRoute = {
@@ -326,6 +345,7 @@ export function Center({
   }
 
   function navigateBack() {
+    if (provenanceReadingRef.current) return;
     setExcerptFocusRequest(null);
     routeScroll.current[routeKey] = readWorkspaceScroll();
     const previous = backWorkspaceStack(routeStackRef.current);
@@ -349,6 +369,7 @@ export function Center({
   }
 
   function navigateHierarchy() {
+    if (provenanceReadingRef.current) return;
     setExcerptFocusRequest(null);
     const current = routeStackRef.current.at(-1) as NativeWorkspaceRoute;
     const parent = parentWorkspaceRoute(current);
@@ -391,6 +412,7 @@ export function Center({
   }
 
   function openSettings() {
+    if (provenanceReadingRef.current) return;
     settingsBusyRef.current = false;
     setSettingsBusy(false);
     setSettingsMode('settings');
@@ -658,6 +680,10 @@ export function Center({
     if (!assistantOpen) onToggleAssistant();
     setLiveMessage('已打开 AI 助手');
   }
+  function toggleAssistant() {
+    if (provenanceReadingRef.current) return;
+    onToggleAssistant();
+  }
   const reviewDeckId = route.destination === 'review' ? route.targetId : undefined;
   const quizId = route.destination === 'quiz' ? route.targetId : undefined;
   const activeQuiz = data?.quizzes.find((quiz) => quiz.id === quizId);
@@ -680,13 +706,52 @@ export function Center({
     );
   }
   const syncWorkspace = useCallback(() => { void run(); }, [run]);
-  function setReading(source: Workspace['sources'][number], focusAnnotationId?: string) {
+  function waitForReaderClose() {
+    return new Promise<void>((resolve) => {
+      readerCloseWaitersRef.current.push(resolve);
+    });
+  }
+
+  function settleReaderClose() {
+    const waiters = readerCloseWaitersRef.current;
+    readerCloseWaitersRef.current = [];
+    for (const resolve of waiters) resolve();
+  }
+
+  useEffect(() => () => {
+    settleReaderClose();
+    if (provenanceReadingRef.current) {
+      provenanceReadingRef.current = false;
+      activeProvenanceCloseRef.current = null;
+      notifyProvenanceReading(false);
+    }
+  }, []);
+
+  function openProvenance(request: ProvenanceOpenRequest): Promise<ProvenanceOpenResult> {
+    if (provenanceReadingRef.current) return Promise.resolve('busy');
+    return setReading(request.source, request.annotationId, 'provenance').then(() => 'opened');
+  }
+
+  function setReading(
+    source: Workspace['sources'][number],
+    focusAnnotationId?: string,
+    origin: 'excerpt' | 'provenance' = 'excerpt',
+  ): Promise<void> {
+    if (origin === 'provenance') {
+      // Windows 独立窗口不遮住主窗口；收起已停靠的助手，避免其写操作改变冻结会话所依赖的数据。
+      if (assistantOpen) onToggleAssistant();
+      provenanceReadingRef.current = true;
+      setProvenanceReading(true);
+      notifyProvenanceReading(true);
+    }
     setReadingOpen(true);
     setExcerptFocusRequest(null);
     // 仅由摘录本「回到原文」打开时记录行内触发键；普通打开阅读器清空，避免误恢复。
-    excerptReturnFocusRef.current = focusAnnotationId
+    excerptReturnFocusRef.current = focusAnnotationId && origin === 'excerpt'
       ? excerptSourceFocusKey(focusAnnotationId)
       : null;
+    const closed = waitForReaderClose();
+    if (origin === 'provenance') activeProvenanceCloseRef.current = closed;
     const readerKey = `${source.id}:${++readerOpen.current}`;
     const videos = data?.sources.filter((s) => s.kind === 'video') ?? [];
     const playlist = videos.map((s) => ({ id: s.id, title: s.title }));
@@ -699,11 +764,26 @@ export function Center({
         excerptReturnFocusRef.current = pendingReturn;
       }
     };
-    const close = () => {
+    let finished = false;
+    const finish = (draft?: string) => {
+      if (finished) return;
+      finished = true;
       setReadingOpen(false);
       showReader();
+      if (provenanceReadingRef.current) {
+        provenanceReadingRef.current = false;
+        activeProvenanceCloseRef.current = null;
+        setProvenanceReading(false);
+        notifyProvenanceReading(false);
+      }
+      settleReaderClose();
       const returnKey = excerptReturnFocusRef.current;
       excerptReturnFocusRef.current = null;
+      if (draft !== undefined) {
+        // 用摘录开启助手同样结束本次阅读：释放根锁、结算等待并让旧 Reader 卸载。
+        onAssistantExcerpt(id, draft);
+        return;
+      }
       if (returnKey) {
         setExcerptFocusRequest({ key: returnKey, seq: ++excerptFocusSeq.current });
       }
@@ -711,6 +791,7 @@ export function Center({
       setReaderCloseTick((tick) => tick + 1);
       void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
     };
+    const close = () => finish();
     if (source.kind === 'video' && Platform.OS === 'android') {
       showReader(<VideoPlayer key={readerKey} source={source} project={id} repo={repo}
         playlist={videos}
@@ -718,7 +799,7 @@ export function Center({
         onSync={syncWorkspace}
         onOpenSource={openById}
         close={close} />);
-      return;
+      return closed;
     }
     showReader(<Reader key={readerKey} source={source} project={id} repo={repo}
       appearance={appearance}
@@ -730,8 +811,9 @@ export function Center({
       onOpenSource={openById}
       onSync={syncWorkspace}
       onPreferencesSynced={onPreferencesSynced}
-      onAssistantExcerpt={(draft) => onAssistantExcerpt(id, draft)}
+      onAssistantExcerpt={(draft) => finish(draft)}
       close={close} />);
+    return closed;
   }
   function openExcerptSource(item: ProjectExcerpt) {
     const source = data?.sources.find((entry) => entry.id === item.sourceId);
@@ -759,8 +841,10 @@ export function Center({
           theme={theme}
           onPendingChange={handleReviewPending}
           onReviewPersisted={onReviewPersisted}
+          onOpenProvenance={openProvenance}
+          provenanceLocked={provenanceReading}
           onBackToCards={() => {
-            if (reviewUndoPendingRef.current) return;
+            if (reviewUndoPendingRef.current || provenanceReadingRef.current) return;
             navigateHierarchy();
           }}
         />
@@ -890,7 +974,7 @@ export function Center({
             variant="text"
             accessibilityLabel="AI 助手"
             expanded={assistantOpen}
-            onPress={onToggleAssistant}
+            onPress={toggleAssistant}
             appearanceStyle={appearanceStyle}
             motion={motion}
             colors={colors}
@@ -1065,6 +1149,8 @@ export function Center({
               windowHeight={windowHeight}
               onGoOutline={() => navigateTo('outline')}
               onStartReview={(deckId) => navigateTo('review', deckId)}
+              onOpenProvenance={openProvenance}
+              provenanceLocked={provenanceReading}
               onNavigateTrigger={rememberNavigationTrigger}
               restoreFocusKey={restoreFocusKey}
               onFocusUnavailable={navigationTargetMissing}

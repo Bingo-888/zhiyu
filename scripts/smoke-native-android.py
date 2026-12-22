@@ -365,6 +365,37 @@ def find_with_scroll(label, max_swipes=20, exact=False, control=False, checked=F
     raise AssertionError(f'滚动后仍找不到控件 {label}；当前界面文本：{seen[:25]}')
 
 
+def reveal_visible_control(label, max_swipes=16):
+    """滚动到目标可点击控件真实露出在滚动视口内。
+
+    放大字号后目标可能已出现在无障碍树但 bounds 仍在底栏之下；直接按该坐标
+    注入会命中底栏导航。此 helper 不把“节点存在”当作“可点”。
+    """
+    scroll_to_top()
+    for _ in range(max_swipes + 1):
+        xml = dump_tree()
+        root = xml.find('node')
+        bottom = 1600
+        if root is not None:
+            match = re.findall(r'\d+', root.attrib.get('bounds', ''))
+            if len(match) == 4:
+                bottom = int(match[3])
+        for node in xml.iter('node'):
+            attrs = node.attrib
+            if attrs.get('package') != APP or attrs.get('clickable') != 'true':
+                continue
+            if label not in (attrs.get('text'), attrs.get('content-desc')):
+                continue
+            match = re.findall(r'\d+', attrs.get('bounds', ''))
+            if len(match) == 4:
+                _, top, _, end = map(int, match)
+                if end > top and top >= 84 and end <= bottom - 150:
+                    return attrs
+        if not scroll_screen('down', xml):
+            break
+    raise AssertionError(f'控件 {label} 未能滚动到安全可点击区域')
+
+
 def reveal(label, max_swipes=20):
     """从项目列表顶部向下找到目标，适配 Today/复盘/检索入口新增后的滚动位置。"""
     scroll_to_top()
@@ -542,6 +573,86 @@ def type_into(label, text, append=False):
     if append:
         adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
     adb('shell', 'input', 'text', text)
+
+
+def modal_visible_bottom():
+    ime = 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method')
+    # 实测软键盘顶边约在 y=1000；底部操作完整露出到 977 仍可直接点击。
+    return 990 if ime else 1585
+
+
+def visible_modal_field(label, attempts=10):
+    """在 AppModal 自己的滚动区露出真实 EditText，避免命中被输入法遮住的无效 bounds。"""
+    for _ in range(attempts):
+        limit = modal_visible_bottom()
+        for node in app_nodes():
+            if node.get('content-desc') != label or node.get('class') != 'android.widget.EditText':
+                continue
+            match = re.findall(r'\d+', node.get('bounds', ''))
+            if len(match) == 4:
+                _, top, _, bottom = map(int, match)
+                if bottom > top and top >= 80 and bottom <= limit:
+                    return node
+        adb('shell', 'input', 'swipe', '360', '840', '360', '380', '320')
+        time.sleep(0.4)
+    raise AssertionError(f'弹窗字段 {label} 未能滚动到输入法上方')
+
+
+def visible_modal_control(label, attempts=12):
+    """不收起输入法，直接把弹窗底部操作滚到键盘上方真实可点位置。"""
+    for _ in range(attempts):
+        limit = modal_visible_bottom()
+        for node in app_nodes():
+            if node.get('clickable') != 'true' or label not in node_texts(node):
+                continue
+            match = re.findall(r'\d+', node.get('bounds', ''))
+            if len(match) == 4:
+                _, top, _, bottom = map(int, match)
+                if bottom > top and top >= 80 and bottom <= limit:
+                    return node
+        adb('shell', 'input', 'swipe', '360', '840', '360', '380', '320')
+        time.sleep(0.4)
+    raise AssertionError(f'弹窗操作 {label} 未能滚动到输入法上方')
+
+
+def fill_excerpt_modal_field(label, value):
+    # 全程不发送 BACK：在部分模拟器上 IME 未消费返回会直接关掉 AppModal。
+    # 保持键盘打开，只把目标输入/提交滚到键盘上方。
+    attrs = visible_modal_field(label)
+    tap_bounds(attrs['bounds'])
+    time.sleep(0.6)
+    adb('shell', 'input', 'text', value)
+    time.sleep(0.5)
+    actual = next(
+        (
+            node.get('text')
+            for node in app_nodes()
+            if node.get('content-desc') == label and node.get('class') == 'android.widget.EditText'
+        ),
+        None,
+    )
+    if actual != value:
+        raise AssertionError(f'弹窗字段 {label} 实际写入 {actual!r}，预期 {value!r}')
+
+
+def press_visible_modal_control(label, attempts=5):
+    """输入法自动收起会改变弹窗底部操作的位置；每次点击前重测并确认操作已消失。"""
+    for _ in range(attempts):
+        attrs = visible_modal_control(label)
+        time.sleep(0.25)
+        stable = visible_modal_control(label)
+        tap_bounds(stable['bounds'])
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            still_there = any(
+                node.get('clickable') == 'true' and label in node_texts(node)
+                for node in app_nodes()
+            )
+            if not still_there:
+                return
+            time.sleep(0.2)
+        time.sleep(0.25)
+    raise AssertionError(f'弹窗操作「{label}」点击后仍未完成')
 
 
 def tap_stable(label, timeout=5):
@@ -1157,6 +1268,416 @@ def check_review_undo_android():
     record('android-today-undo-persisted-clear-after-restart', True, '强杀重启后根页无旧撤回/完成会话残留，项目概览保留已完成任务点')
 
 
+# ---------------------------------------------------------------------------
+# 0.12 原生卡片出处回查：全部经真实 UI 导入 PDF、长按选词高亮、摘录本转卡，
+# 再验证卡片列表 / 项目专注 / 跨项目 Today 的「查看原文」。
+# 不写数据库、不改 Release 逻辑；定位依赖稳定的可访问名称与文字。
+# 0.12 UI 合同：testID card-provenance-root / card-provenance-action /
+# card-provenance-unavailable / card-provenance-error，按钮可访问名「查看原文」。
+# ---------------------------------------------------------------------------
+PROVENANCE_ACTION = '查看原文'
+PROVENANCE_FOCUS = {
+    'project': 'ProvFocus',
+    'chapter': 'ProvFocusChapter',
+    'deck': 'ProvFocusDeck',
+    'file': 'ProvenanceFocus.pdf',
+    'anchor': 'ProvFocusAnchor',
+    'second': 'Second Focus Page',
+    # 纯小写 ASCII 字母数字，避免部分模拟器 Gboard 把带连字符的驼峰词自动改写。
+    'ord_front': 'qvpf7a2x',
+    'ord_back': 'qvpf8b4m',
+    'front': 'qvpl9c3k',
+    'back': 'qvpl6d8n',
+}
+PROVENANCE_TODAY = [
+    {
+        'project': 'ProvTodayA',
+        'chapter': 'ProvTodayChapterA',
+        'deck': 'ProvTodayDeckA',
+        'file': 'SharedBook.pdf',
+        'anchor': 'ProvAlphaAnchor',
+        'second': 'Second Alpha Page',
+        'front': 'qvta2e5r',
+        'back': 'qvta7f9t',
+    },
+    {
+        'project': 'ProvTodayB',
+        'chapter': 'ProvTodayChapterB',
+        'deck': 'ProvTodayDeckB',
+        'file': 'SharedBook.pdf',
+        'anchor': 'ProvBetaAnchor',
+        'second': 'Second Beta Page',
+        'front': 'qvtb4g6u',
+        'back': 'qvtb8h2v',
+    },
+]
+
+
+def clickable_occurrences(label):
+    return sum(
+        1
+        for attrs in app_nodes()
+        if attrs.get('clickable') == 'true' and label in node_texts(attrs)
+    )
+
+
+def write_provenance_pdf(path, anchor, second):
+    """两页 PDF：第一页首行锚点在固定坐标，第二页用于保存阅读位置。"""
+    objects = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] '
+        '/Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] '
+        '/Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    for line in (anchor, second):
+        stream = f'BT /F1 14 Tf 24 300 Td ({line}) Tj ET'
+        objects.append(f'<< /Length {len(stream)} >>\nstream\n{stream}\nendstream')
+    pdf = '%PDF-1.4\n'
+    offsets = []
+    for index, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f'{index} 0 obj\n{body}\nendobj\n'
+    xref = len(pdf)
+    pdf += f'xref\n0 {len(objects) + 1}\n0000000000 65535 f \n'
+    pdf += ''.join(f'{offset:010d} 00000 n \n' for offset in offsets)
+    pdf += f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'
+    path.write_bytes(pdf.encode('ascii'))
+
+
+def push_provenance_pdf(spec):
+    with TemporaryDirectory() as folder:
+        file = Path(folder) / spec['file']
+        write_provenance_pdf(file, spec['anchor'], spec['second'])
+        adb('push', str(file), f'/sdcard/Download/{spec["file"]}')
+
+
+def pick_provenance_pdf(filename, timeout=25):
+    """在系统 DocumentsUI 选择 Downloads 中的测试 PDF。
+
+    API 36 的 Recent 名称节点直接点会进入 Drive 的 PDF 预览（只有 Back/更多菜单），
+    不会把 URI 交回应用；必须先打开 Show roots → Downloads，再点 Downloads 列表项。
+    """
+    def on_downloads(xml):
+        return any(
+            node.attrib.get('text') == 'Files in Downloads'
+            or (
+                node.attrib.get('resource-id', '').endswith(':id/breadcrumb_text')
+                and node.attrib.get('text') == 'Downloads'
+            )
+            for node in xml.iter('node')
+        )
+
+    reached = False
+    for _ in range(3):
+        xml = dump_tree()
+        if not on_downloads(xml):
+            roots = find('Show roots', timeout=8, package=None)
+            tap_bounds(roots['bounds'])
+            time.sleep(0.9)
+            downloads = find('Downloads', timeout=6, package=None)
+            for _ in range(6):
+                time.sleep(0.25)
+                current = find('Downloads', timeout=2, package=None)['bounds']
+                if current == downloads['bounds']:
+                    break
+                downloads['bounds'] = current
+            tap_bounds(downloads['bounds'])
+        for _ in range(12):
+            time.sleep(0.3)
+            if on_downloads(dump_tree()):
+                reached = True
+                break
+        if reached:
+            break
+    if not reached:
+        raise AssertionError('未能切换到系统文件选择器的 Downloads 根')
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        xml = dump_tree()
+        fallback = None
+        for node in xml.iter('node'):
+            attrs = node.attrib
+            # DocumentsUI 的预览图标 content-desc 也包含文件名（Preview the file …），
+            # 点它会在 Drive 预览而不是选择文件；只点文件列表项自己的标题文本。
+            if filename in attrs.get('text', ''):
+                if attrs.get('clickable') == 'true':
+                    return attrs
+                fallback = fallback if fallback is not None else attrs
+        if fallback is not None:
+            return fallback
+        time.sleep(0.3)
+    raise AssertionError(f'系统文件选择器找不到 {filename}')
+
+
+def import_and_annotate_pdf_android(spec):
+    """从当前项目的卡片页/工作区进入资料导入，真实长按选词并高亮。"""
+    push_provenance_pdf(spec)
+    tap_stable('更多')
+    attrs = find_with_scroll('导入资料', max_swipes=15, exact=True, control=True)
+    tap_bounds(attrs['bounds'])
+    find_contains('阅读、播放和管理这个项目中的全部学习资料', timeout=15)
+    picker_ready = False
+    for _ in range(4):
+        attrs = find_with_scroll('导入资料', max_swipes=8, exact=True, control=True)
+        tap_bounds(attrs['bounds'])
+        time.sleep(1.0)
+        try:
+            find('Show roots', timeout=4, package=None)
+            picker_ready = True
+            break
+        except AssertionError:
+            continue
+    if not picker_ready:
+        raise AssertionError('未能打开系统文件选择器')
+    tap_bounds(pick_provenance_pdf(spec['file'])['bounds'])
+    find(spec['file'], timeout=30)
+    open_label = f'阅读《{spec["file"]}》'
+    attrs = find_with_scroll(open_label, max_swipes=15, exact=True, control=True)
+    tap_bounds(attrs['bounds'])
+
+    # 默认连续布局、720x1600@280、圆润浅色减弱：PDF 第一页首行在屏幕约 y350。
+    # 先等正文绘制，再轻点正文唤出可能已自动隐藏的工具栏，验证资料名与真实第 1 页。
+    page = find(spec['anchor'], timeout=30)
+    tap_bounds(page['bounds'])
+    find('退出阅读', control=True, timeout=15)
+    find(spec['file'], timeout=15)
+    find('第 1 / 2 页', timeout=15)
+    time.sleep(0.5)
+    adb('shell', 'input', 'touchscreen', 'swipe', '150', '366', '150', '366', '1000')
+    highlight = find('高亮黄色', control=True, timeout=12)
+    tap_bounds(highlight['bounds'])
+    find('已添加高亮', timeout=15)
+    wait_gone('高亮黄色', timeout=10)
+    # 连续布局里直接向上滑动到第 2 页并留下保存的阅读位置；稍后从卡片查看原文
+    # 必须重新定位到第 1 页摘录。下一页箭头的 WebView 命中在无头模拟器上不稳定。
+    adb('shell', 'input', 'swipe', '360', '1250', '360', '300', '500')
+    time.sleep(0.8)
+    second_page = find(spec['second'], timeout=15)
+    tap_bounds(second_page['bounds'])
+    find('第 2 / 2 页', timeout=15)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('退出阅读', timeout=20)
+    find(open_label, control=True, timeout=15)
+    screenshot(f'android-provenance-{spec["project"]}-annotated-reader-closed')
+
+
+def convert_excerpt_to_card_android(spec):
+    tap_stable('更多')
+    attrs = find_with_scroll('查看摘录', max_swipes=15, exact=True, control=True)
+    tap_bounds(attrs['bounds'])
+    find('摘录本', timeout=15)
+    find(spec['anchor'], timeout=15)
+    # 摘录行位于筛选器下方，初始可能在底栏之后；滚动到真实可点击按钮。
+    attrs = find_with_scroll('转为卡片', max_swipes=10, exact=True, control=True)
+    tap_bounds(attrs['bounds'])
+    find('正面', timeout=10)
+    find('背面', timeout=10)
+    # 软键盘会把背面/提交按钮压到视口下方；不发送 BACK，只在弹窗滚动区把目标带到键盘上方。
+    fill_excerpt_modal_field('正面', spec['front'])
+    fill_excerpt_modal_field('背面', spec['back'])
+    press_visible_modal_control('加入牌组')
+    wait_gone('背面', timeout=10)
+    find(f'已加入牌组「{spec["deck"]}」', timeout=12)
+    attrs = find('查看卡片', control=True, timeout=15)
+    tap_bounds(attrs['bounds'])
+    find('按牌组整理，再专注复习', timeout=15)
+    find_with_scroll(spec['front'], max_swipes=12, exact=True)
+
+
+def seed_linked_card_android(spec):
+    import_and_annotate_pdf_android(spec)
+    convert_excerpt_to_card_android(spec)
+
+
+def assert_provenance_entry_android():
+    # 真实出处按钮可能在卡片/答案卡片底部被底栏部分裁切；先滚动到完整可见再测命中区。
+    attrs = reveal_visible_control(PROVENANCE_ACTION)
+    assert_hit_target(PROVENANCE_ACTION)
+    count = clickable_occurrences(PROVENANCE_ACTION)
+    if count != 1:
+        raise AssertionError(f'真实关联卡应只有一个「查看原文」入口：{count}')
+    return attrs
+
+
+def open_provenance_reader_android(spec, other=None):
+    attrs = assert_provenance_entry_android()
+    tap_bounds(attrs['bounds'])
+    page = find(spec['anchor'], timeout=30)
+    # 工具栏自动隐藏时页码不在无障碍树里；轻点正文唤出后再核对当前页与命名资料。
+    tap_bounds(page['bounds'])
+    find('退出阅读', control=True, timeout=15)
+    find(spec['file'], timeout=15)
+    find('第 1 / 2 页', timeout=15)
+    if other is not None and text_present(other['anchor']):
+        raise AssertionError(
+            f'打开 {spec["project"]} 的出处时出现了另一项目的原文锚点 {other["anchor"]}'
+        )
+
+
+def close_provenance_reader_android():
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    wait_gone('退出阅读', timeout=20)
+
+
+def check_card_provenance_android():
+    # 前面的撤回流程会留下数分钟内重新到期的卡片；本段用真实清空应用数据隔离，
+    # 防止旧项目混入 Today 的 2 张快照断言（设备端清理，不是写库或改 Release）。
+    adb('shell', 'pm', 'clear', APP)
+    return_to_projects_android()
+    focus = PROVENANCE_FOCUS
+    create_undo_project_android(focus['project'], focus['chapter'], focus['deck'], [])
+    add_card_android(focus['deck'], focus['ord_front'], focus['ord_back'], first=True)
+    find_contains('待复习 1')
+    wait_gone(PROVENANCE_ACTION, timeout=3)
+    record('android-provenance-ordinary-card-no-entry', True, '普通手写卡片在卡片列表中不显示查看原文')
+
+    seed_linked_card_android(focus)
+    if clickable_occurrences(PROVENANCE_ACTION) != 1:
+        raise AssertionError('转卡后卡片列表应有且仅有一个已链接卡片的查看原文入口')
+    find_contains('待复习 2')
+    screenshot('android-provenance-cards-linked-row')
+    record('android-provenance-cards-one-linked-entry', True, '同一牌组普通卡+真实摘录关联卡：仅关联卡出现一个「查看原文」')
+
+    open_provenance_reader_android(focus)
+    screenshot('android-provenance-cards-reader-open')
+    close_provenance_reader_android()
+    assert_provenance_entry_android()
+    find_contains('待复习 2')
+    screenshot('android-provenance-cards-reader-return')
+    record('android-provenance-cards-open-jumps-and-preserves-state', True, '卡片列表查看原文打开正确资料并定位第 1 页摘录（保存位置原为第 2 页），关闭后卡片仍待复习 2')
+
+    # 项目专注：先普通卡，后关联卡；未揭晓不显示入口，揭晓后打开/关闭不丢答案与进度。
+    attrs = reveal_control(f'开始复习牌组「{focus["deck"]}」，2 张')
+    tap_bounds(attrs['bounds'])
+    find(focus['ord_front'])
+    find('已完成 0 / 2')
+    wait_gone(PROVENANCE_ACTION, timeout=3)
+    tap_stable('显示答案')
+    find(f'答案：{focus["ord_back"]}')
+    wait_gone(PROVENANCE_ACTION, timeout=3)
+    record('android-provenance-focus-ordinary-never-entry', True, '项目专注的普通卡无论未揭晓还是揭晓后都不显示查看原文')
+
+    attrs = reveal_prefix_button('良好（')
+    tap_bounds(attrs['bounds'])
+    find('已完成 1 / 2')
+    find(focus['front'])
+    wait_text_gone(focus['ord_front'], timeout=12)
+    find('显示答案', control=True)
+    wait_gone(PROVENANCE_ACTION, timeout=3)
+    screenshot('android-provenance-focus-linked-unrevealed')
+    record('android-provenance-focus-hidden-before-reveal', True, '项目专注关联卡答案揭晓前不渲染查看原文，避免提示答案')
+
+    tap_stable('显示答案')
+    find_contains(f'答案：{focus["back"]}')
+    screenshot('android-provenance-focus-linked-revealed')
+    open_provenance_reader_android(focus)
+    screenshot('android-provenance-focus-reader-open')
+    close_provenance_reader_android()
+    find(focus['front'])
+    find_contains(f'答案：{focus["back"]}')
+    find('已完成 1 / 2')
+    find('撤回上一张评分', control=True)
+    wait_gone('显示答案', timeout=3)
+    wait_text_gone('本轮复习完成', timeout=3)
+    wait_text_gone('答案：' + focus['ord_back'], timeout=3)
+    record('android-provenance-focus-open-close-keeps-answer-progress', True, '项目专注揭晓后查看原文定位正确摘录；关闭后同卡正面、答案、已完成 1 / 2 与上一张撤回入口保留，未提前完成评分')
+
+    # 只有真正点评分才推进到完成页，证明查看/关闭没有替代评分写入。
+    attrs = reveal_prefix_button('良好（')
+    tap_bounds(attrs['bounds'])
+    find('本轮复习完成')
+    find('2 / 2')
+    find(f'「{focus["deck"]}」牌组任务点已完成')
+    screenshot('android-provenance-focus-completed-after-real-score')
+    record('android-provenance-focus-scores-normally-after-return', True, '关闭出处阅读器后点击良好才进入本轮复习完成 2 / 2 并完成任务点')
+    tap_stable('返回卡片页')
+    find('按牌组整理，再专注复习')
+    find_contains('待复习 0 · 已复习 2')
+    # Focus 的两张卡约 10 分钟后会真实再次到期；Project 段已验收完毕，
+    # 清空本轮数据后另建 Today 两项，保证最终队列确为 2 张预期关联卡。
+    adb('shell', 'pm', 'clear', APP)
+
+    # 跨项目 Today：两个项目导入同名 SharedBook.pdf，各自第 1 页锚点内容不同。
+    for spec in PROVENANCE_TODAY:
+        return_to_projects_android()
+        create_undo_project_android(spec['project'], spec['chapter'], spec['deck'], [])
+        seed_linked_card_android(spec)
+        assert_provenance_entry_android()
+        screenshot(f'android-provenance-{spec["project"]}-cards-linked')
+        record(f'android-provenance-{spec["project"]}-linked-card', True, f'{spec["project"]} 通过真实 PDF 摘录转为关联卡，卡片列表出现查看原文')
+
+    return_to_projects_android()
+    cue = None
+    for attempt in range(6):
+        scroll_to_top()
+        time.sleep(0.5 if attempt else 0.2)
+        try:
+            cue = find('有 2 张卡片等你复习', timeout=4)
+            break
+        except AssertionError:
+            continue
+    if cue is None:
+        find_with_scroll('有 2 张卡片等你复习', max_swipes=15)
+    attrs = find('开始今日复习', control=True, timeout=10)
+    assert_hit_target('开始今日复习')
+    tap_bounds(attrs['bounds'])
+    find('今日复习')
+    find('显示答案', control=True)
+    find('已完成 0 / 2')
+    first = next((spec for spec in PROVENANCE_TODAY if text_present(spec['front'])), None)
+    if first is None:
+        raise AssertionError('Today 首张不是任何一个出处测试项目的关联卡')
+    second = PROVENANCE_TODAY[1] if first is PROVENANCE_TODAY[0] else PROVENANCE_TODAY[0]
+    find(f'来自项目「{first["project"]}」· 牌组「{first["deck"]}」')
+    wait_gone(PROVENANCE_ACTION, timeout=3)
+    record('android-provenance-today-hidden-before-reveal', True, f'Today 首张 {first["project"]} 关联卡揭晓前无查看原文')
+
+    tap_stable('显示答案')
+    find_contains(f'答案：{first["back"]}')
+    open_provenance_reader_android(first, second)
+    screenshot('android-provenance-today-first-reader-open')
+    close_provenance_reader_android()
+    find(first['front'])
+    find_contains(f'答案：{first["back"]}')
+    find('已完成 0 / 2')
+    wait_text_gone(second['front'], timeout=3)
+    wait_gone('撤回上一张评分', timeout=3)
+    wait_text_gone('本轮今日复习完成', timeout=3)
+    assert_provenance_entry_android()
+    record('android-provenance-today-first-project-reader', True, f'Today 按真实 projectId 打开 {first["project"]} 同名资料并定位其自身锚点；未揭晓负例与关闭后原答案/进度保留')
+
+    attrs = reveal_prefix_button('良好（')
+    tap_bounds(attrs['bounds'])
+    find('已完成 1 / 2')
+    find(second['front'])
+    find(f'来自项目「{second["project"]}」· 牌组「{second["deck"]}」')
+    wait_text_gone(first['front'], timeout=12)
+    wait_gone(PROVENANCE_ACTION, timeout=3)
+    tap_stable('显示答案')
+    find_contains(f'答案：{second["back"]}')
+    open_provenance_reader_android(second, first)
+    screenshot('android-provenance-today-second-reader-open')
+    close_provenance_reader_android()
+    find(second['front'])
+    find_contains(f'答案：{second["back"]}')
+    find('已完成 1 / 2')
+    find('撤回上一张评分', control=True)
+    wait_text_gone('本轮今日复习完成', timeout=3)
+    record('android-provenance-today-second-project-reader', True, f'Today 第二张按真实 projectId 打开 {second["project"]} 同名资料且不串第一项目内容；关闭后答案、已完成 1 / 2 与撤回入口保留')
+
+    attrs = reveal_prefix_button('良好（')
+    tap_bounds(attrs['bounds'])
+    find('本轮今日复习完成')
+    find('已完成 2 / 2')
+    find_contains('本轮完成 2 张卡片')
+    find(REVIEW_UNDO_LABEL, control=True)
+    screenshot('android-provenance-today-completed-after-real-score')
+    record('android-provenance-today-scores-normally-after-return', True, 'Today 关闭两处出处阅读器后逐张真实评分，最终才进入本轮今日复习完成 2 / 2')
+
+
 def close_dialog_if_open():
     try:
         find('项目名称', timeout=2)
@@ -1217,7 +1738,7 @@ def choose_appearance(style, theme, motion, expected_outcome):
     scroll_to_top()
     for option in (theme, style, motion):
         # “当前生效”摘要也包含选项名；必须滚到真正的可点击选项，不能命中文案。
-        attrs = find_with_scroll(option, exact=True, control=True)
+        attrs = reveal_visible_control(option)
         # 直接点击精确可点击控件的当前 bounds；通用 tap() 会重新按文案查找，
         # 在 150% 字号/跨主题布局下可能命中同名摘要文本，导致切页或漏选。
         tap_bounds(attrs['bounds'])
@@ -1557,6 +2078,9 @@ try:
 
     # 9. 原生单步评分撤回：独立项目真实 UI 播种，覆盖项目专注与跨项目 Today。
     check_review_undo_android()
+
+    # 10. 原生卡片出处回查：真实 PDF 高亮→摘录本→关联卡，三入口回看原文。
+    check_card_provenance_android()
 
     MATRIX['status'] = 'passed'
     write_results()
