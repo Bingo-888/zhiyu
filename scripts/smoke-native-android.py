@@ -635,6 +635,26 @@ def fill_excerpt_modal_field(label, value):
         raise AssertionError(f'弹窗字段 {label} 实际写入 {actual!r}，预期 {value!r}')
 
 
+def press_visible_modal_control(label, attempts=5):
+    """输入法自动收起会改变弹窗底部操作的位置；每次点击前重测并确认操作已消失。"""
+    for _ in range(attempts):
+        attrs = visible_modal_control(label)
+        time.sleep(0.25)
+        stable = visible_modal_control(label)
+        tap_bounds(stable['bounds'])
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            still_there = any(
+                node.get('clickable') == 'true' and label in node_texts(node)
+                for node in app_nodes()
+            )
+            if not still_there:
+                return
+            time.sleep(0.2)
+        time.sleep(0.25)
+    raise AssertionError(f'弹窗操作「{label}」点击后仍未完成')
+
+
 def tap_stable(label, timeout=5):
     # 输入法弹出或界面布局调整时对话框可能位移：等连续两次 dump 的按钮 bounds 一致再点。
     try:
@@ -1458,8 +1478,7 @@ def convert_excerpt_to_card_android(spec):
     # 软键盘会把背面/提交按钮压到视口下方；不发送 BACK，只在弹窗滚动区把目标带到键盘上方。
     fill_excerpt_modal_field('正面', spec['front'])
     fill_excerpt_modal_field('背面', spec['back'])
-    action_attrs = visible_modal_control('加入牌组')
-    tap_bounds(action_attrs['bounds'])
+    press_visible_modal_control('加入牌组')
     wait_gone('背面', timeout=10)
     find(f'已加入牌组「{spec["deck"]}」', timeout=12)
     attrs = find('查看卡片', control=True, timeout=15)
