@@ -545,3 +545,11 @@
     max-height: calc(100dvh - 26px - env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* 检索抵达摘录时只强调真实表面卡；外层可聚焦列表行不再叠加第二层框。 */
+.excerpts-item[data-search-arrival='true'] > .excerpts-card {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background-color: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}

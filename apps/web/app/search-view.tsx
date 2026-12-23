@@ -24,8 +24,10 @@ import {
   type UnifiedSearchOutcome,
   type UnifiedSearchResult,
   UNIFIED_SEARCH_QUERY_RULE,
+  searchArrivalActionLabel,
 } from '@zhiyu/storage';
 import { projectPath } from './lib/project-route';
+import { projectArrivalPath } from './lib/search-arrival';
 import { getWebRepository } from './lib/storage';
 import { Button } from './ui/button';
 import { SelectField, TextField } from './ui/field';
@@ -102,11 +104,17 @@ function SearchResultLink({
     result.kind === 'project'
       ? ''
       : [`项目「${result.projectTitle}」`, ...result.context].filter(Boolean).join(' · ');
+  const href = result.arrival
+    ? projectArrivalPath(result.target.projectId, result.target.destination, result.arrival)
+    : projectPath(result.target.projectId, result.target.destination);
+  const openLabel = result.arrival
+    ? searchArrivalActionLabel(result.arrival)
+    : DESTINATION_OPEN_LABELS[result.target.destination];
 
   return (
     <li className="search-result-item">
       <Link
-        href={projectPath(result.target.projectId, result.target.destination)}
+        href={href}
         prefetch={false}
         className="search-result-link"
         data-result-key={result.key}
@@ -142,7 +150,16 @@ function SearchResultLink({
             {snippetText}
           </span>
         )}{' '}
-        <span className="sr-only">{DESTINATION_OPEN_LABELS[result.target.destination]}</span>
+        {result.arrival && (
+          <span
+            className="search-result-arrival"
+            data-search-arrival-action
+            aria-hidden="true"
+          >
+            {searchArrivalActionLabel(result.arrival)}
+          </span>
+        )}
+        <span className="sr-only">{openLabel}</span>
       </Link>
     </li>
   );

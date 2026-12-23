@@ -4,6 +4,7 @@ import {
   Animated,
   Easing,
   Image,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -21,13 +22,21 @@ import {
   buildProjectSources,
   sourceCoverImageError,
   sourceDeletionSummary,
+  type SearchArrival,
   type SourceCoverImageError,
   type ProjectRepository,
   type ProjectSourceItem,
   type Workspace,
 } from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
 import { FeedbackPressable } from './feedback';
 import { generate } from './materials';
+import {
+  scheduleSearchArrivalFocus,
+  searchArrivalHighlight,
+  sourceArrivalExists,
+  type ArrivalFocusScheduler,
+} from './search-arrival-native';
 import { material } from './storage';
 import type { ThemeColors } from './theme';
 import {
@@ -37,6 +46,11 @@ import {
   EmptyState,
   SurfaceCard,
 } from './ui';
+
+const arrivalFrameScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
+};
 
 type Source = Workspace['sources'][number];
 type StagedSource = { filename: string; size: number; stage: string };
@@ -387,6 +401,10 @@ export function NativeSourcesSection({
   onOpenSource,
   onNotify,
   onError,
+  arrival,
+  onArrivalResult,
+  onHeadingNode,
+  revealRow,
 }: {
   projectId: string;
   workspace: Workspace;
@@ -401,6 +419,10 @@ export function NativeSourcesSection({
   onOpenSource: (source: Source) => void;
   onNotify: (message: string) => void;
   onError: (message: string) => void;
+  arrival?: SearchArrival | null;
+  onArrivalResult?: (found: boolean) => void;
+  onHeadingNode?: (node: View | null) => void;
+  revealRow?: (row: View | null | undefined) => void;
 }) {
   const tokens = styleTokens[appearanceStyle];
   const [busy, setBusy] = useState(false);
@@ -417,6 +439,13 @@ export function NativeSourcesSection({
   const [deleteSucceeded, setDeleteSucceeded] = useState(false);
   const deleteBusyRef = useRef(false);
   const headingRef = useRef<View>(null);
+  const [arrivalTarget, setArrivalTarget] = useState<SearchArrival | null>(null);
+  const arrivalHandledRef = useRef<SearchArrival | null>(null);
+  const sourceTitleRefs = useRef<Record<string, View | null>>({});
+  const revealRowRef = useRef(revealRow);
+  revealRowRef.current = revealRow;
+  const onArrivalResultRef = useRef(onArrivalResult);
+  onArrivalResultRef.current = onArrivalResult;
   const deleteReturnFocusRef = useRef<View | null>(null);
   const removeTriggerRefs = useRef(new Map<string, View>());
   const model = buildProjectSources(workspace);
@@ -427,6 +456,28 @@ export function NativeSourcesSection({
   const wide = windowWidth >= 760;
   const messageOf = (cause: unknown) =>
     cause instanceof Error && cause.message ? cause.message : '操作失败';
+
+  // 资料清单来自真实的 workspace；就绪后高亮资料行、滚入视野并聚焦资料标题（不打开阅读器）。
+  useEffect(() => {
+    if (!arrival || arrival.kind !== 'source') return undefined;
+    if (arrivalHandledRef.current === arrival) return undefined;
+    arrivalHandledRef.current = arrival;
+    if (!sourceArrivalExists(workspace.sources, arrival)) {
+      onArrivalResultRef.current?.(false);
+      return undefined;
+    }
+    setArrivalTarget(arrival);
+    const readNode = () => sourceTitleRefs.current[arrival.id] ?? null;
+    revealRowRef.current?.(readNode());
+    return scheduleSearchArrivalFocus(
+      () => focusNativeView(readNode()),
+      (found) => {
+        if (!found) setArrivalTarget(null);
+        onArrivalResultRef.current?.(found);
+      },
+      { scheduler: arrivalFrameScheduler },
+    );
+  }, [arrival]);
 
   async function refreshWorkspace() {
     const next = await repo.workspace(projectId);
@@ -559,9 +610,13 @@ export function NativeSourcesSection({
 
   return (
     <View style={{ gap: tokens.density.pageGap }}>
-      <View
-        ref={headingRef}
-        accessible
+        <View
+          ref={(node) => {
+            headingRef.current = node;
+            onHeadingNode?.(node);
+          }}
+          {...(Platform.OS === 'windows' ? { focusable: true } : null)}
+          accessible
         accessibilityRole="header"
         accessibilityLabel="资料清单"
         style={styles.heading}
@@ -652,6 +707,11 @@ export function NativeSourcesSection({
               appearanceStyle={appearanceStyle}
               theme={theme}
               colors={colors}
+              style={
+                arrivalTarget?.kind === 'source' && arrivalTarget.id === item.id
+                  ? searchArrivalHighlight(colors)
+                  : undefined
+              }
             >
               <View style={[styles.sourceRow, { flexDirection: wide ? 'row' : 'column' }]}>
                 <View style={[styles.sourceMain, wide && { flex: 1 }]}>
@@ -666,17 +726,24 @@ export function NativeSourcesSection({
                     colors={colors}
                   />
                   <View style={styles.sourceCopy}>
-                    <FeedbackPressable
-                      feedbackStyle={appearanceStyle}
-                      motion={motion}
-                      rippleColor={colors.ripple}
-                      accessibilityRole="button"
-                      accessibilityLabel={`打开《${item.title}》`}
-                      onPress={() => onOpenSource(source)}
-                      style={styles.titleButton}
-                    >
-                      <Text style={[styles.cardTitle, { color: colors.ink }]}>{item.title}</Text>
-                    </FeedbackPressable>
+                    {/* 标题是真实行的可访问标题；打开阅读交给下方明确的「阅读/打开」按钮。 */}
+                    <View style={styles.titleButton}>
+                      <Text
+                        ref={(node) => {
+                          sourceTitleRefs.current[item.id] = node;
+                        }}
+                        {...(Platform.OS === 'windows' &&
+                        arrivalTarget?.kind === 'source' &&
+                        arrivalTarget.id === item.id
+                          ? { focusable: true }
+                          : null)}
+                        accessible
+                        accessibilityRole="header"
+                        style={[styles.cardTitle, { color: colors.ink }]}
+                      >
+                        {item.title}
+                      </Text>
+                    </View>
                     <View style={styles.badgeRow}>
                       <Badge
                         label={item.kindLabel}

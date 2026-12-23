@@ -235,3 +235,58 @@ test('Windows CI 在原生冒烟前设置可验证展开侧栏的 1920×1080 显
     );
   }
 });
+
+test('原生冒烟在既有流程之后追加真实检索抵达与回查会话检查，不删除旧项', () => {
+  assert.match(android, /def check_search_arrival_android\(\):/);
+  const androidFlow = android.slice(
+    android.indexOf("if '--review-undo-only' in sys.argv[2:]"),
+  );
+  const provenanceAt = androidFlow.indexOf('check_card_provenance_android()');
+  const searchAt = androidFlow.indexOf('check_search_arrival_android()');
+  const passedAt = androidFlow.indexOf("MATRIX['status'] = 'passed'", Math.max(searchAt, 0));
+  assert.ok(provenanceAt >= 0, '既有出处回查流程必须保留');
+  assert.ok(searchAt > provenanceAt, '检索抵达检查应追加在既有流程之后');
+  assert.ok(passedAt > searchAt, '检索抵达检查必须在最终 passed 之前执行');
+  for (const marker of [
+    "record(\n        'android-search-arrival-card',",
+    "record(\n        'android-search-return-restores-session',",
+    "record(\n        'android-search-explicit-leave-clears-origin',",
+    "find('已定位到卡片', timeout=20)",
+    "find_edit('搜索学习内容')",
+    "assert_absent('显示答案'",
+    "assert_absent('正面'",
+    "visible_modal_control(result_label, attempts=16)",
+  ]) {
+    assert.ok(android.replace(/\r\n/g, '\n').includes(marker), `Android 检索冒烟缺少 ${marker}`);
+  }
+  assert.match(android, /def assert_absent\(label, timeout=2\.0, detail=''\):/);
+
+  const windowsFlow = windows.slice(windows.indexOf("Write-Host '[smoke] search arrival"));
+  assert.ok(windowsFlow.length > 0);
+  for (const marker of [
+    "'windows-search-arrival-card-in-view'",
+    "'windows-search-arrival-card'",
+    "'windows-search-return-restores-session'",
+    "'windows-search-explicit-leave-clears-origin'",
+    "Wait-Control $app '已定位到卡片' $null 20",
+    "'windows-search-return-restored-result-visible'",
+    "Wait-Control $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit) 30",
+    "Wait-ControlGone $app '显示答案'",
+    "Wait-ControlGone $app '正面'",
+  ]) {
+    assert.ok(windowsFlow.includes(marker), `Windows 检索冒烟缺少 ${marker}`);
+  }
+  const backUpAt = windowsFlow.indexOf("Invoke-Control (Wait-Control $app '返回上一级'");
+  const restoredInputAt = windowsFlow.indexOf(
+    "$restoredInput = Wait-Control $app '搜索学习内容'",
+  );
+  assert.ok(
+    backUpAt >= 0 && restoredInputAt > backUpAt,
+    'Windows 回查流程应先从卡片返回上一级到更多，再通过顶层返回触发 Workspace.back 回到搜索',
+  );
+  assert.ok(
+    windows.indexOf("Write-Host '[smoke] search arrival") >
+      windows.indexOf("'windows-provenance-today-scores-normally-after-return'"),
+    'Windows 检索检查追加在既有出处回查流程之后',
+  );
+});

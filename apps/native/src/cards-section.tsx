@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   buildCardUpdatePatch,
   buildProjectCards,
@@ -15,6 +15,7 @@ import {
   type GenericFlashcard,
   type Project,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import {
@@ -29,6 +30,12 @@ import { ankiExportFilename, exportNativeAnkiFile, pickNativeAnkiFile } from './
 import { NativeCardProvenance } from './card-provenance';
 import { FeedbackPressable } from './feedback';
 import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
+import {
+  cardsArrivalExists,
+  scheduleSearchArrivalFocus,
+  searchArrivalHighlight,
+  type ArrivalFocusScheduler,
+} from './search-arrival-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -39,6 +46,11 @@ import {
   SurfaceCard,
   type AppButtonVariant,
 } from './ui';
+
+const arrivalFrameScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
+};
 
 type Commit = <T>(action: () => Promise<T>) => Promise<T>;
 
@@ -139,6 +151,10 @@ export function NativeCardsSection({
   onStartReview,
   onOpenProvenance,
   provenanceLocked = false,
+  arrival,
+  onArrivalResult,
+  onHeadingNode,
+  revealRow,
   onNavigateTrigger,
   restoreFocusKey,
   onFocusUnavailable,
@@ -158,6 +174,10 @@ export function NativeCardsSection({
   onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
   /** 根级出处阅读器打开期间冻结其它卡的入口，独立阅读窗口不阻塞主窗口时尤其重要。 */
   provenanceLocked?: boolean;
+  arrival?: SearchArrival | null;
+  onArrivalResult?: (found: boolean) => void;
+  onHeadingNode?: (node: View | null) => void;
+  revealRow?: (row: View | null | undefined) => void;
   onNavigateTrigger?: (key: string) => void;
   restoreFocusKey?: string | null;
   onFocusUnavailable?: () => void;
@@ -177,6 +197,13 @@ export function NativeCardsSection({
   const mountedRef = useRef(true);
   const focusTargets = useRef<Record<string, View | null>>({});
   const cardTitleRefs = useRef<Record<string, View | null>>({});
+  const deckTitleRefs = useRef<Record<string, View | null>>({});
+  const [arrivalTarget, setArrivalTarget] = useState<SearchArrival | null>(null);
+  const arrivalHandledRef = useRef<SearchArrival | null>(null);
+  const revealRowRef = useRef(revealRow);
+  revealRowRef.current = revealRow;
+  const onArrivalResultRef = useRef(onArrivalResult);
+  onArrivalResultRef.current = onArrivalResult;
   const buttonNodesRef = useRef<Record<string, View | null>>({});
   const activeTriggerRef = useRef<View | null>(null);
   const firstTextRef = useRef<TextInput | null>(null);
@@ -195,6 +222,34 @@ export function NativeCardsSection({
     if (!restoreFocusKey?.startsWith('cards:')) return;
     if (!focusNativeView(focusTargets.current[restoreFocusKey])) onFocusUnavailable?.();
   }, [restoreFocusKey, onFocusUnavailable]);
+
+  // 牌组抵达聚焦牌组标题并高亮整张牌组卡；卡片抵达聚焦真实卡片行标题，
+  // 两者都不打开编辑/删除/复习会话，静态高亮不依赖动效。
+  useEffect(() => {
+    if (!arrival || (arrival.kind !== 'deck' && arrival.kind !== 'card')) {
+      return undefined;
+    }
+    if (arrivalHandledRef.current === arrival) return undefined;
+    arrivalHandledRef.current = arrival;
+    if (!cardsArrivalExists(model, arrival)) {
+      onArrivalResultRef.current?.(false);
+      return undefined;
+    }
+    setArrivalTarget(arrival);
+    const readNode = () =>
+      arrival.kind === 'deck'
+        ? deckTitleRefs.current[arrival.id] ?? null
+        : cardTitleRefs.current[arrival.id] ?? null;
+    revealRowRef.current?.(readNode());
+    return scheduleSearchArrivalFocus(
+      () => focusNativeView(readNode()),
+      (found) => {
+        if (!found) setArrivalTarget(null);
+        onArrivalResultRef.current?.(found);
+      },
+      { scheduler: arrivalFrameScheduler },
+    );
+  }, [arrival]);
 
   function button(
     label: string,
@@ -499,6 +554,8 @@ export function NativeCardsSection({
             卡片
           </Text>
           <Text
+            ref={onHeadingNode}
+            {...(Platform.OS === 'windows' ? { focusable: true } : null)}
             accessibilityRole="header"
             style={{
               color: colors.ink,
@@ -606,13 +663,18 @@ export function NativeCardsSection({
 
           {model.decks.map((deck) => {
             const deckMenuOpen = openDeckMenu === deck.id;
+            const deckArrival =
+              arrivalTarget?.kind === 'deck' && arrivalTarget.id === deck.id;
             return (
               <SurfaceCard
                 key={deck.id}
                 appearanceStyle={appearanceStyle}
                 theme={theme}
                 colors={colors}
-                style={{ gap: space.md }}
+                style={[
+                  { gap: space.md },
+                  deckArrival ? searchArrivalHighlight(colors) : null,
+                ]}
               >
                 <View
                   style={[
@@ -623,6 +685,14 @@ export function NativeCardsSection({
                   <View style={{ flex: 1, minWidth: 180, gap: space.xxs }}>
                     <View style={row}>
                       <Text
+                        ref={(node) => {
+                          deckTitleRefs.current[deck.id] = node;
+                        }}
+                        {...(Platform.OS === 'windows' &&
+                        arrivalTarget?.kind === 'deck' &&
+                        arrivalTarget.id === deck.id
+                          ? { focusable: true }
+                          : null)}
                         accessibilityRole="header"
                         style={{
                           color: colors.ink,
@@ -742,20 +812,39 @@ export function NativeCardsSection({
                     const label = shortText(card.front);
                     const pending = pendingCards.has(card.id);
                     const cardMenuOpen = openCardMenu === card.id;
+                    const cardArrival =
+                      arrivalTarget?.kind === 'card' && arrivalTarget.id === card.id;
                     return (
                       <View
                         key={card.id}
-                        style={{
-                          gap: space.xs,
-                          paddingTop: space.md,
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: colors.line,
-                        }}
+                        style={[
+                          {
+                            gap: space.xs,
+                            paddingTop: space.md,
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: colors.line,
+                          },
+                          cardArrival
+                            ? [
+                                searchArrivalHighlight(colors),
+                                {
+                                  paddingHorizontal: space.xs,
+                                  paddingBottom: space.xs,
+                                  borderRadius: tokens.radii.inset,
+                                },
+                              ]
+                            : null,
+                        ]}
                       >
                         <Text
                           ref={(node) => {
                             cardTitleRefs.current[card.id] = node;
                           }}
+                          {...(Platform.OS === 'windows' &&
+                          arrivalTarget?.kind === 'card' &&
+                          arrivalTarget.id === card.id
+                            ? { focusable: true }
+                            : null)}
                           style={{
                             color: colors.ink,
                             fontSize: typography.cardTitle.size,

@@ -28,8 +28,10 @@ import {
   type QuizQuestion,
   type QuizQuestionInput,
   type QuizQuestionType,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
+import { useSearchArrivalFocus, type SearchArrivalOutcome } from './lib/use-search-arrival-focus';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { SelectField, TextAreaField } from './ui/field';
@@ -506,11 +508,17 @@ export function QuizzesSection({
   onStart,
   onGoOutline,
   onCreateDeck,
+  arrival = null,
+  arrivalHit = null,
+  onArrivalHandled,
 }: QuizContext & {
   data: Workspace;
   onStart: (quizId: string) => void;
   onGoOutline: () => void;
   onCreateDeck: () => void;
+  arrival?: SearchArrival | null;
+  arrivalHit?: SearchArrival | null;
+  onArrivalHandled?: (arrival: SearchArrival, outcome: SearchArrivalOutcome) => void;
 }) {
   const model = useMemo(() => buildProjectQuizzes(data), [data]);
   const [editor, setEditor] = useState<EditorState>();
@@ -518,12 +526,45 @@ export function QuizzesSection({
   const [wrong, setWrong] = useState<WrongState>();
   const [status, setStatus] = useState('');
 
+  const arrivalScope =
+    arrival && (arrival.kind === 'quiz' || arrival.kind === 'question') ? arrival : null;
+  useSearchArrivalFocus({
+    arrival: arrivalScope,
+    ready: true,
+    missing: Boolean(
+      arrivalScope &&
+        (arrivalScope.kind === 'quiz'
+          ? !data.quizzes.some((quiz) => quiz.id === arrivalScope.id)
+          : !data.quizzes.some(
+              (quiz) =>
+                quiz.id === arrivalScope.parentId &&
+                quiz.questions.some((question) => question.id === arrivalScope.id),
+            )),
+    ),
+    prepare: (target) => {
+      if (target.kind !== 'question') return;
+      const details = document.querySelector<HTMLDetailsElement>(
+        `details[data-quiz-manage="${CSS.escape(target.parentId)}"]`,
+      );
+      if (details) details.open = true;
+    },
+    selector: (target) => {
+      if (target.kind === 'question') {
+        return `article[data-quiz-id="${CSS.escape(target.parentId)}"] li[data-question-id="${CSS.escape(target.id)}"]`;
+      }
+      return target.kind === 'quiz'
+        ? `article[data-quiz-id="${CSS.escape(target.id)}"]`
+        : '';
+    },
+    onHandled: (target, outcome) => onArrivalHandled?.(target, outcome),
+  });
+
   return (
     <section className="quiz-panel" aria-labelledby="quizzes-title">
       <header className="quiz-heading">
         <div>
           <p className="quiz-eyebrow">练习与反馈</p>
-          <h2 id="quizzes-title">项目测验</h2>
+          <h2 id="quizzes-title" tabIndex={-1}>项目测验</h2>
           <p>每个测验单独保留题目、最高分、最近成绩与作答历史。</p>
         </div>
         {model.quizCount > 0 && (
@@ -555,6 +596,11 @@ export function QuizzesSection({
             <article
               className="ui-card quiz-card"
               key={view.id}
+              data-quiz-id={view.id}
+              data-search-arrival={
+                arrivalHit?.kind === 'quiz' && arrivalHit.id === view.id ? 'true' : undefined
+              }
+              tabIndex={-1}
               aria-labelledby={`quiz-card-title-${view.id}`}
             >
               <header className="quiz-card-header">
@@ -619,11 +665,23 @@ export function QuizzesSection({
                   还没有题目。先添加第一道题，作答入口会在题目保存后出现。
                 </p>
               ) : (
-                <details className="quiz-disclosure">
+                <details className="quiz-disclosure" data-quiz-manage={view.id}>
                   <summary>管理题目（{view.questionCount}）</summary>
                   <ol className="quiz-question-list">
                     {view.quiz.questions.map((question, index) => (
-                      <li className="quiz-question-row" key={question.id}>
+                      <li
+                        className="quiz-question-row"
+                        key={question.id}
+                        data-question-id={question.id}
+                        data-search-arrival={
+                          arrivalHit?.kind === 'question' &&
+                          arrivalHit.id === question.id &&
+                          arrivalHit.parentId === view.id
+                            ? 'true'
+                            : undefined
+                        }
+                        tabIndex={-1}
+                      >
                         <div>
                           <p className="quiz-question-meta">
                             第 {index + 1} 题 · {questionTypeLabels[question.type]}

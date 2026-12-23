@@ -22,9 +22,13 @@ import {
 } from '@zhiyu/design';
 import {
   buildProjectHome,
+  buildProjectOutline,
   formatProjectDeletionLines,
   PERMISSION_MODE_LABELS,
   PERMISSION_MODES,
+  searchArrivalDestination,
+  searchArrivalMissingAnnouncement,
+  searchArrivalSuccessMessage,
   validateProjectTitle,
   type PermissionMode,
   type ProjectDeletionSummary,
@@ -33,6 +37,7 @@ import {
   type ProjectOutlineAction,
   type ProjectRepository,
   type ReaderPreferencesStore,
+  type SearchArrival,
   type Workspace,
   type Project,
 } from '@zhiyu/storage';
@@ -57,6 +62,7 @@ import type { NativeReaderAppearance } from './reader-bridge';
 import { generate } from './materials';
 import { animationFallbackDelayMs } from './motion-fallback';
 import { searchLandingAnnouncement } from './search-copy';
+import { outlineArrivalExpansion } from './search-arrival-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -95,11 +101,14 @@ export function Center({
   onToggleAssistant,
   onAssistantExcerpt,
   onProjectChanged,
+  onProjectDeleted,
   onNotify,
   windowWidth,
   windowHeight,
   readWorkspaceScroll,
   restoreWorkspaceScroll,
+  revealWorkspaceRow,
+  onCancelReveal,
   refreshToken,
   initialLanding,
   onInitialLandingConsumed,
@@ -120,11 +129,17 @@ export function Center({
   onToggleAssistant: () => void;
   onAssistantExcerpt: (projectId: string, draft: string) => void;
   onProjectChanged: (project: Project) => void;
+  /** 当前项目已在设置中删除：显式离开应回项目列表并清检索来源，不误返搜索。 */
+  onProjectDeleted?: (projectId: string) => void;
   onNotify: (message: string) => void;
   windowWidth: number;
   windowHeight: number;
   readWorkspaceScroll: () => number;
   restoreWorkspaceScroll: (offset: number) => void;
+  /** App 外层 ScrollView 的滚动能力：measureLayout + scrollTo，失败自带重试。 */
+  revealWorkspaceRow?: (row: View | null | undefined) => boolean;
+  /** 取消 App 尚在等待 measureLayout 的抵达滚动，避免卸载后滚动新页面。 */
+  onCancelReveal?: () => void;
   refreshToken: number;
   initialLanding?: NativeWorkspaceLanding | null;
   onInitialLandingConsumed?: () => void;
@@ -137,6 +152,14 @@ export function Center({
 }) {
   const initialLandingRef = useRef<NativeWorkspaceLanding | null>(
     initialLanding && initialLanding.projectId === project.id ? initialLanding : null,
+  );
+  const onCancelRevealRef = useRef(onCancelReveal);
+  onCancelRevealRef.current = onCancelReveal;
+  useEffect(
+    () => () => {
+      onCancelRevealRef.current?.();
+    },
+    [],
   );
   const [initialRouteStack] = useState<NativeWorkspaceStack>(() =>
     initialLandingRef.current
@@ -155,6 +178,16 @@ export function Center({
   const [direction, setDirection] = useState<'tab' | 'forward' | 'back'>('tab');
   const [liveMessage, setLiveMessage] = useState('');
   const [restoreFocusKey, setRestoreFocusKey] = useState<string | null>(null);
+  // 统一检索的一次性条目抵达：与 routeStack 完全分离，只在当前 Center 生命周期内有效。
+  const [arrivalRequest, setArrivalRequest] = useState<SearchArrival | null>(
+    () => initialLandingRef.current?.arrival ?? null,
+  );
+  const [arrivalArmed, setArrivalArmed] = useState(false);
+  const arrivalHandledRef = useRef<SearchArrival | null>(null);
+  const routeHeadingRef = useRef<View | null>(null);
+  const registerRouteHeading = useCallback((node: View | null) => {
+    routeHeadingRef.current = node;
+  }, []);
   const firstRoute = useRef(true);
   const contentProgress = useRef(new Animated.Value(1)).current;
   const tabPosition = useRef(new Animated.Value(0)).current;
@@ -172,6 +205,7 @@ export function Center({
   const excerptsHeadingRef = useRef<View>(null);
   const registerExcerptsHeading = useCallback((node: View | null) => {
     excerptsHeadingRef.current = node;
+    routeHeadingRef.current = node;
   }, []);
   const [name, rename] = useState(project.title);
   const [data, set] = useState<Workspace>();
@@ -206,18 +240,68 @@ export function Center({
   useEffect(() => {
     if (!initialLandingApplied.current || landingConsumedRef.current) return;
     landingConsumedRef.current = true;
-    const destination = initialLandingRef.current?.destination ?? 'home';
+    const landing = initialLandingRef.current;
+    if (landing?.arrival) {
+      // 到达条目：等真实面板就绪后只播报成功定位或缺失回退，绝不先播报页级「已打开…」。
+      onInitialLandingConsumed?.();
+      return;
+    }
+    const destination = landing?.destination ?? 'home';
     setLiveMessage(searchLandingAnnouncement(destination));
     onInitialLandingConsumed?.();
   }, []);
   useEffect(() => {
     if (!initialLandingApplied.current) return undefined;
+    // 到达条目由目标行的焦点接管；初始项目标题不得抢走这次聚焦。
+    if (initialLandingRef.current?.arrival) return undefined;
     const frame = requestAnimationFrame(() => {
       const handle = findNodeHandle(projectHeadingRef.current);
       if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
     });
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  // 数据就绪后先展开目录祖先（或由题目面板自己展开测验的题目管理区），再放行抵达。
+  // 折叠状态仍只存在本组件的会话内存中，不写数据库、不进 routeStack。
+  useEffect(() => {
+    if (!arrivalRequest || arrivalHandledRef.current === arrivalRequest) return;
+    if (!data) return;
+    if (arrivalRequest.kind === 'chapter' || arrivalRequest.kind === 'task') {
+      const outline = buildProjectOutline(data, Date.now());
+      const expand = outlineArrivalExpansion(outline.chapters, arrivalRequest);
+      if (expand.length > 0) {
+        setCollapsedOutline((current) => {
+          if (!expand.some((chapterId) => current.has(chapterId))) return current;
+          const next = new Set(current);
+          for (const chapterId of expand) next.delete(chapterId);
+          return next;
+        });
+      }
+    }
+    setArrivalArmed(true);
+  }, [arrivalRequest, data]);
+
+  // 项目内容本身读取失败时，抵达不可能成立：同样落到项目标题并播报缺失。
+  useEffect(() => {
+    if (arrivalRequest && !data && error) handleArrivalResult(false);
+  }, [arrivalRequest, data, error]);
+
+  function handleArrivalResult(found: boolean) {
+    const arrival = arrivalRequest;
+    if (!arrival) return;
+    arrivalHandledRef.current = arrival;
+    setArrivalRequest(null);
+    setArrivalArmed(false);
+    if (found) {
+      setLiveMessage(searchArrivalSuccessMessage(arrival));
+      return;
+    }
+    setLiveMessage(searchArrivalMissingAnnouncement(arrival));
+    requestAnimationFrame(() => {
+      if (!focusNativeView(routeHeadingRef.current)) focusWorkspaceHeading();
+    });
+  }
+
   const settingsBusyMessage = settingsBusy ? '正在保存，请稍候…' : '';
   const readerOpen = useRef(0);
   const readerCloseWaitersRef = useRef<Array<() => void>>([]);
@@ -314,6 +398,7 @@ export function Center({
     targetId?: string,
   ) {
     if (provenanceReadingRef.current) return;
+    onCancelRevealRef.current?.();
     setExcerptFocusRequest(null);
     if (destination === 'review' && assistantOpen) onToggleAssistant();
     const nextRoute: NativeWorkspaceRoute = {
@@ -323,6 +408,10 @@ export function Center({
     };
     const nextStack = pushWorkspaceStack(routeStackRef.current, nextRoute);
     if (nextStack === routeStackRef.current) return;
+    // 用户手动切页即取消尚未完成的条目抵达，避免之后回到该页被旧抵达抢焦点。
+    setArrivalRequest(null);
+    setArrivalArmed(false);
+    routeHeadingRef.current = null;
     routeScroll.current[routeKey] = readWorkspaceScroll();
     routeFocusKeys.current[routeKey] = pendingTriggerKey.current ?? '';
     pendingTriggerKey.current = null;
@@ -346,6 +435,7 @@ export function Center({
 
   function navigateBack() {
     if (provenanceReadingRef.current) return;
+    onCancelRevealRef.current?.();
     setExcerptFocusRequest(null);
     routeScroll.current[routeKey] = readWorkspaceScroll();
     const previous = backWorkspaceStack(routeStackRef.current);
@@ -353,6 +443,9 @@ export function Center({
       back();
       return;
     }
+    setArrivalRequest(null);
+    setArrivalArmed(false);
+    routeHeadingRef.current = null;
     routeStackRef.current = previous.stack;
     setRouteStack(previous.stack);
     setDirection('back');
@@ -370,6 +463,7 @@ export function Center({
 
   function navigateHierarchy() {
     if (provenanceReadingRef.current) return;
+    onCancelRevealRef.current?.();
     setExcerptFocusRequest(null);
     const current = routeStackRef.current.at(-1) as NativeWorkspaceRoute;
     const parent = parentWorkspaceRoute(current);
@@ -377,6 +471,9 @@ export function Center({
       back();
       return;
     }
+    setArrivalRequest(null);
+    setArrivalArmed(false);
+    routeHeadingRef.current = null;
     routeScroll.current[routeKey] = readWorkspaceScroll();
     routeFocusKeys.current[routeKey] = pendingTriggerKey.current ?? '';
     pendingTriggerKey.current = null;
@@ -688,6 +785,13 @@ export function Center({
   const quizId = route.destination === 'quiz' ? route.targetId : undefined;
   const activeQuiz = data?.quizzes.find((quiz) => quiz.id === quizId);
   const home = data ? buildProjectHome(data, Date.now()) : undefined;
+  // 抵达只交给真实目的地的面板；目录祖先已在本组件展开后才 armed，避免面板先判缺失。
+  const arrivalForRoute =
+    arrivalArmed &&
+    arrivalRequest &&
+    searchArrivalDestination(arrivalRequest) === route.destination
+      ? arrivalRequest
+      : null;
   function openTask(task: ProjectHomeTask) {
     if (task.action.destination === 'reader') {
       const target = data?.sources.find((item) => item.id === task.action.targetId);
@@ -1151,6 +1255,10 @@ export function Center({
               onStartReview={(deckId) => navigateTo('review', deckId)}
               onOpenProvenance={openProvenance}
               provenanceLocked={provenanceReading}
+              arrival={arrivalForRoute}
+              onArrivalResult={handleArrivalResult}
+              onHeadingNode={registerRouteHeading}
+              revealRow={revealWorkspaceRow}
               onNavigateTrigger={rememberNavigationTrigger}
               restoreFocusKey={restoreFocusKey}
               onFocusUnavailable={navigationTargetMissing}
@@ -1174,6 +1282,10 @@ export function Center({
               }}
               onGoCreateDeck={() => openOutlineIntent('deck')}
               onStart={(quizId) => navigateTo('quiz', quizId)}
+              arrival={arrivalForRoute}
+              onArrivalResult={handleArrivalResult}
+              onHeadingNode={registerRouteHeading}
+              revealRow={revealWorkspaceRow}
               onNavigateTrigger={rememberNavigationTrigger}
               restoreFocusKey={restoreFocusKey}
               onFocusUnavailable={navigationTargetMissing}
@@ -1194,6 +1306,9 @@ export function Center({
               focusRequest={excerptFocusRequest}
               onHeadingNode={registerExcerptsHeading}
               onFocusRequestResult={handleExcerptFocusResult}
+              arrival={arrivalForRoute}
+              onArrivalResult={handleArrivalResult}
+              revealRow={revealWorkspaceRow}
               onReturnToSource={openExcerptSource}
               onViewCards={() => navigateTo('cards')}
               onCreateDeck={() => openOutlineIntent('deck')}
@@ -1218,6 +1333,10 @@ export function Center({
               theme={theme}
               windowWidth={windowWidth}
               windowHeight={windowHeight}
+              arrival={arrivalForRoute}
+              onArrivalResult={handleArrivalResult}
+              onHeadingNode={registerRouteHeading}
+              revealRow={revealWorkspaceRow}
               onWorkspaceChange={set}
               onOpenSource={setReading}
               onNotify={onNotify}
@@ -1243,6 +1362,10 @@ export function Center({
               onAskAi={askAiForOutline}
               startIntent={outlineIntent}
               onStartIntentHandled={() => setOutlineIntent(null)}
+              arrival={arrivalForRoute}
+              onArrivalResult={handleArrivalResult}
+              onHeadingNode={registerRouteHeading}
+              revealRow={revealWorkspaceRow}
             />
           )}
         </Animated.View>
@@ -1264,7 +1387,8 @@ export function Center({
           setSettingsMode('settings');
           if (deleteNavigationRef.current) {
             deleteNavigationRef.current = false;
-            back();
+            if (onProjectDeleted) onProjectDeleted(id);
+            else back();
           }
         }}
         appearanceStyle={appearanceStyle}

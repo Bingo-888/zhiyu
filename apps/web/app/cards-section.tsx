@@ -19,9 +19,11 @@ import {
   type Project,
   type ProjectDeckView,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import { CardProvenance } from './card-provenance';
+import { useSearchArrivalFocus, type SearchArrivalOutcome } from './lib/use-search-arrival-focus';
 import {
   ankiExportFilename,
   exportWebAnkiBlob,
@@ -124,12 +126,18 @@ export function CardsSection({
   commit,
   onGoOutline,
   onStartReview,
+  arrival = null,
+  arrivalHit = null,
+  onArrivalHandled,
 }: {
   project: Project;
   data: Workspace;
   commit: Commit;
   onGoOutline: () => void;
   onStartReview: (deckId?: string) => void;
+  arrival?: SearchArrival | null;
+  arrivalHit?: SearchArrival | null;
+  onArrivalHandled?: (arrival: SearchArrival, outcome: SearchArrivalOutcome) => void;
 }) {
   const model = buildProjectCards(data, Date.now());
   const [modal, setModal] = useState<ModalState | null>(null);
@@ -142,6 +150,24 @@ export function CardsSection({
   const pendingCardsRef = useRef(new Set<string>());
   const [rowError, setRowError] = useState<{ cardId: string; message: string } | null>(null);
   const mountedRef = useRef(true);
+
+  const arrivalScope =
+    arrival && (arrival.kind === 'deck' || arrival.kind === 'card') ? arrival : null;
+  useSearchArrivalFocus({
+    arrival: arrivalScope,
+    ready: true,
+    missing: Boolean(
+      arrivalScope &&
+        (arrivalScope.kind === 'deck'
+          ? !data.decks.some((deck) => deck.id === arrivalScope.id)
+          : !data.cards.some((card) => card.id === arrivalScope.id)),
+    ),
+    selector: (target) =>
+      target.kind === 'deck'
+        ? `article[data-deck-id="${CSS.escape(target.id)}"]`
+        : `li[data-card-id="${CSS.escape(target.id)}"]`,
+    onHandled: (target, outcome) => onArrivalHandled?.(target, outcome),
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -481,6 +507,11 @@ export function CardsSection({
                 key={deck.id}
                 className="cards-deck-card"
                 labelledBy={`cards-deck-${deck.id}`}
+                data-deck-id={deck.id}
+                tabIndex={-1}
+                data-search-arrival={
+                  arrivalHit?.kind === 'deck' && arrivalHit.id === deck.id ? 'true' : undefined
+                }
               >
                 <header className="cards-deck-header">
                   <div className="cards-deck-identity">
@@ -596,6 +627,11 @@ export function CardsSection({
                           className="cards-row"
                           key={card.id}
                           data-card-id={card.id}
+                          data-search-arrival={
+                            arrivalHit?.kind === 'card' && arrivalHit.id === card.id
+                              ? 'true'
+                              : undefined
+                          }
                           data-provenance-fallback="true"
                           data-status={card.status}
                           tabIndex={-1}

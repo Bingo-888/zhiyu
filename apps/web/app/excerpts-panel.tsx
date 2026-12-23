@@ -21,9 +21,11 @@ import {
   type ProjectAnnotationRecord,
   type ProjectExcerpt,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import { getWebRepository } from './lib/storage';
+import { useSearchArrivalFocus, type SearchArrivalOutcome } from './lib/use-search-arrival-focus';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { SelectField, TextAreaField, TextField } from './ui/field';
@@ -80,6 +82,9 @@ export function ExcerptsSection({
   reloadTick = 0,
   readerReturn = null,
   onReaderReturnHandled,
+  arrival = null,
+  arrivalHit = null,
+  onArrivalHandled,
 }: {
   projectId: string;
   data: Workspace;
@@ -95,6 +100,9 @@ export function ExcerptsSection({
   /** 回到摘录本后的行内焦点目标；列表层等本次重读落定再恢复，避免聚焦即将被移除的旧行。 */
   readerReturn?: { focusKey?: string; scrollY: number } | null;
   onReaderReturnHandled?: () => void;
+  arrival?: SearchArrival | null;
+  arrivalHit?: SearchArrival | null;
+  onArrivalHandled?: (arrival: SearchArrival, outcome: SearchArrivalOutcome) => void;
 }) {
   const idPrefix = useId();
   const [records, setRecords] = useState<ProjectAnnotationRecord[] | null>(null);
@@ -279,6 +287,28 @@ export function ExcerptsSection({
   );
   const hasFilters =
     query.length > 0 || kind !== 'all' || effectiveSourceId !== 'all';
+  const arrivalScope = arrival?.kind === 'excerpt' ? arrival : null;
+  const arrivalReady =
+    Boolean(model) && !loading && !refreshing && !loadError;
+  useSearchArrivalFocus({
+    arrival: arrivalScope,
+    ready: arrivalReady,
+    missing: Boolean(
+      arrivalReady &&
+        arrivalScope &&
+        model &&
+        !model.items.some((item) => item.id === arrivalScope.id),
+    ),
+    prepare: () => {
+      // 目标可能被当前搜索/来源/类型筛选隐藏；抵达是显式意图，清掉筛选但不再抢搜索框焦点。
+      setQuery('');
+      setSourceId('all');
+      setKind('all');
+      setNotice('');
+    },
+    selector: (target) => `li[data-excerpt-id="${CSS.escape(target.id)}"]`,
+    onHandled: (target, outcome) => onArrivalHandled?.(target, outcome),
+  });
 
   function clearFilters() {
     setQuery('');
@@ -663,8 +693,14 @@ export function ExcerptsSection({
                         key={item.id}
                         className="excerpts-item"
                         data-excerpt-id={item.id}
+                        data-search-arrival={
+                          arrivalHit?.kind === 'excerpt' && arrivalHit.id === item.id
+                            ? 'true'
+                            : undefined
+                        }
                         data-kind={item.kind}
                         data-linked={item.linkedCard ? 'true' : 'false'}
+                        tabIndex={-1}
                       >
                         <SurfaceCard className="excerpts-card" labelledBy={titleId}>
                           <header className="excerpts-card-header">

@@ -1,0 +1,30 @@
+# 知屿 0.13.0 验收记录：检索抵达条目、原生回查保留与手机提交条修复
+
+- 版本：`0.13.0`；基线正式 `v0.12.0`（`80d3d32`），schema v5 不变，Android `versionCode=22`。
+- 设计：[ADR 0023](adr/0023-search-result-arrival-and-native-search-return.md)、[计划](plan-0.13.0.md)。
+- 状态：共享、Web 与原生实现、三轮独立审校修复、全仓回归与本机生产构建专项验收完成；真实 Android/Windows 设备 CI 与发布门禁尚待本分支推送后复验，不把本机测试写成真机结果。
+
+## 本机与生产构建已验证
+
+- 全仓回归：版本、测试与文档落定后执行 `pnpm test`，**564/564 通过，0 失败**（`.artifacts/root-test-0.13.0-final.log`）。包含新增共享 5 项抵达协议用例、Web 6 项纯函数/抵达用例、原生新增纯规则/源码约定用例及 0.13.0 版本门禁。修复前测量基线为 541 项。
+- 共享搜索：`search-arrival.test.ts` 覆盖八类编解码/特殊字符/非法 token/256 码点上限往返对称/结果逐一携带；`search.test.ts` 全部保留，证明不改匹配、排序、计数与只读边界。
+- Web 类型/构建：`.tools/pnpm-bin/pnpm.cmd --filter @zhiyu/web typecheck` 退出 0；`.tools/pnpm-bin/pnpm.cmd --filter @zhiyu/web build` 在最终代码/版本上退出 0（`.artifacts/web-build-0.13.0-r2.log`）。`build:web` 脚本里的 turbo 仍会调用宿主全局 pnpm 12 而报版本切换；以仓库固定 pnpm 11.25.0 执行 workspace build 通过，这是既有工具链环境限制，非代码失败。
+- Web 专项冒烟（当前构建、临时生产服务）：
+  - `acceptance.mjs` 定向运行 `search-smoke` **通过**（`.artifacts/acceptance-0.13.0-targeted-r5/summary.json`，最终版脚本连跑通过）：真实 UI 播种三级章节与 PDF 摘录，八类目标、折叠祖先展开、题目管理区展开且不进入作答、摘录读取失败重试与清除隐藏筛选、缺失回退与无假高亮、重复/非法 focus 保护、刷新/复制地址/新标签（先释原标签 OPFS 句柄）/浏览器后退恢复搜索/前进重定位、旧 `quiz:start` 返回兼容、390/1440 外观矩阵、200% 文本下重新加载并抵达、390×420 短视口长牌组对齐标题（先断言牌组卡高于 72% 视口）；高亮逐项比对解析后的 accent/accent-soft/2px 实线，不再以“背景非透明”充数；保存到达态截图 `.artifacts/search-smoke-arrival-*.png`，并捕获 console error。
+  - `quizzes-smoke` **通过**（`.artifacts/acceptance-0.13.0-targeted-r2/summary.json`）：修复前真实命中为 `nav.navigation`（`hitIsSubmit=false`，提交条高 398px、按钮底 811 与固定底栏 777–844 重叠）；修复后 390×844 真实 `elementFromPoint` 命中提交按钮，未答点击出现「还有 3 道题未作答」并聚焦第一道漏题，答完再次真实点击得到 `1 / 3` 结果；200% 文本与 1280×800 桌面单行保持回归通过。
+  - 其余旧 Web 冒烟在最终构建上通过 `ZHIYU_ACCEPTANCE_SKIP_MATRIX=1` 的 19 项全量复跑；结果见 `.artifacts/acceptance-0.13.0-smokes/summary.json`。完整 176 格矩阵未在本机重新执行，由 PR CI `acceptance:web` 复验。
+- 原生本机：`.tools/pnpm-bin/pnpm.cmd --filter @zhiyu/native typecheck` 退出 0；`node --test apps/native/tests/*.test.ts` **102/102 通过**；`node --test tests/native-acceptance.test.js` **2/2 通过**。Android 冒烟脚本 `py_compile` 通过；Windows 设备脚本以 UTF-8 `Parser::ParseInput` 校验 0 语法错误；`git diff --check` 无输出。
+
+## 独立审校与修复
+
+- **交付评审**（通过前须补证）确认原 P0 已实质修复，指出并发新标签承诺、AGENTS 返回快照优先级文案、显式删除来源、真实目标态截图与证据归档不足；均已按下述修复/改写，未删减测试或缩小承诺。
+- **Web 对抗审校**：发现 P1 高容器目标（长牌组/长摘录/测验卡）无条件居中会把标题滚出视口——已新增纯 `searchArrivalScrollBlock`（>72% 视口对齐 `start`）并在 390×420 长牌组真实浏览器验证标题完整可见；发现 P2 编解码声明上限不对称——改为可证明的 8192 原始串上界并加 256 码点中文/emoji 往返测试；发现 P2 重复 `focus` 服务端/客户端规则不一致——统一为“多于一个即无效”；发现 P2 模态打开期间异步摘录抵达会被误报缺失——hook 在 `dialog:modal` 打开时暂缓计时，关闭后继续；发现 P2 背景断言假阳性——改为真实解析 accent/accentSoft 与 2px 实线并对比高亮元素。复核后又把整棵章节子树与摘录父子双描边改为仅强调可识别行/对象头。
+- **原生对抗审校**：发现 P1 本机锁定 RNW Fabric 的 `schedulerDidSendAccessibilityEvent` 为 `assert(false)`/Release 空操作，原 `focusNativeView` 在 Windows 上并不真正移动焦点——已改为 Windows 宿主 `focus()` 命令，抵达标题/行与搜索恢复按钮标记可聚焦，并在 Windows 设备冒烟加入 `Wait-ElementFocused`/`HasKeyboardFocus`（尚待真实 CI 证明）；发现 P1 返回搜索时原结果已消失仍先恢复旧滚动，标题可能在屏外——现在先复位顶部、提示并聚焦标题；发现 P2 延迟测量无取消、旧回调可能滚新页面——新增代次/计时器取消并接入切页、返回、层级导航与卸载；发现显式删除当前项目可能误返搜索——增加 `onProjectDeleted` 清来源、收概览并回列表。Windows 真实焦点与设备行为未在本机证明，只能在 CI 结果中写成通过或继续修。
+- **未关闭的已知边界**：同一浏览器同时打开两个项目标签仍受既有 OPFS 独占句柄限制（文档已明确，新标签测试是顺序释放句柄后再直达）；Android/Windows 新增设备冒烟只覆盖卡片抵达、顶层返回搜索与显式离开，其余七类抵达/折叠/题目展开/摘录失败重试/缺失回退仍待真机矩阵或后续设备强化；200% 手机测验提交条较高但真实命中不重叠，完整 176 格矩阵与三端真实 CI 尚未执行。
+
+## 真实设备与发布边界
+
+- 本机未编译/运行 Android APK 或 Windows 桌面新构建；设备上的检索抵达、滚动与可访问焦点、`AccessibilityInfo.setAccessibilityFocus`、UIA live region、`measureLayout` 落点、Android 输入法/硬件返回与 Windows 真实窗口几何只能由当前分支的真实 CI artifacts 证明。仓库纯/契约测试和脚本 AST 检查不替代真机。
+- Web 同机同时打开两个项目标签会撞既有 OPFS 独占句柄限制，本切片不修改存储连接层；新标签行为以“原标签离开项目释放句柄后，新标签直达同一 `?focus=` 地址”验证。该既有边界在 0.13.0 保持明示。
+- 真实 Windows 焦点行为依赖 `focusable` 宿主 `focus` 命令在 RNW 0.85.4 新架构上的运行时表现，已在冒烟加入键盘焦点断言，但本机未执行 Windows 构建/运行；若 CI 失败须继续修复而非以静态契约放行。Android 辅助技术焦点路径同理以模拟器/真机 artifacts 为准。
+- 版本、文档与 CI artifacts 更新后补记最终 PR/Release 证据；未完成项不得写成已通过。

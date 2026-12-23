@@ -5,6 +5,7 @@ import {
   buildUnifiedSearch,
   clipUnifiedSearchQuery,
   MAX_UNIFIED_SEARCH_QUERY_LENGTH,
+  searchArrivalActionLabel,
   type UnifiedSearchDestination,
   type UnifiedSearchFacts,
   type UnifiedSearchOutcome,
@@ -27,6 +28,7 @@ import {
   SEARCH_PAGE_EYEBROW,
   SEARCH_PAGE_TITLE,
   SEARCH_RETRY_LABEL,
+  SEARCH_RESTORE_MISSING_MESSAGE,
   SEARCH_SCOPE_FALLBACK_MESSAGE,
   SEARCH_SWITCH_ALL_LABEL,
   searchGroupCountLabel,
@@ -213,27 +215,81 @@ test('搜索纯文案覆盖四态、真实计数、分组溢出、片段与页�
     ['excerpts', '打开摘录本', '已打开摘录本'],
   ];
   for (const [destination, action, announcement] of actions) {
-    assert.equal(searchOpenActionLabel(destination), action);
+    // 项目结果（无 arrival）仍打开项目/页级兜底；条目结果改为共享的条目级动作。
+    assert.equal(
+      searchOpenActionLabel({
+        kind: 'project',
+        target: { projectId: 'p1', destination },
+      }),
+      action,
+    );
     assert.equal(searchLandingAnnouncement(destination), announcement);
     assert.doesNotMatch(action, /定位|已找到|该卡|该题|具体条目/);
   }
-  const cardActionLabel = searchOpenActionAccessibilityLabel({
+  const arrivalActions = [
+    ['chapter', '定位到章节'],
+    ['task', '定位到任务点'],
+    ['deck', '定位到牌组'],
+    ['card', '定位到卡片'],
+    ['quiz', '定位到测验'],
+    ['question', '定位到题目'],
+    ['source', '定位到资料'],
+    ['excerpt', '定位到摘录'],
+  ] as const;
+  for (const [kind, action] of arrivalActions) {
+    assert.equal(searchArrivalActionLabel({ kind }), action);
+    assert.match(action, /^定位到/);
+  }
+  const cardArrivalResult: Pick<
+    UnifiedSearchResult,
+    'kind' | 'projectTitle' | 'title' | 'target' | 'arrival'
+  > = {
     kind: 'card',
     projectTitle: '线性代数',
     title: '矩阵的秩是什么？',
     target: { projectId: 'p1', destination: 'cards' },
-  });
-  assert.equal(cardActionLabel, '打开卡片页：项目「线性代数」的结果「矩阵的秩是什么？」');
+    arrival: { kind: 'card', id: 'card1' },
+  };
+  const cardActionLabel = searchOpenActionAccessibilityLabel(cardArrivalResult);
+  assert.equal(searchOpenActionLabel(cardArrivalResult), '定位到卡片');
+  assert.equal(
+    cardActionLabel,
+    '定位到卡片：项目「线性代数」的结果「矩阵的秩是什么？」',
+  );
+  assert.match(
+    searchOpenActionLabel({
+      kind: 'project',
+      target: { projectId: 'p1', destination: 'cards' },
+    }),
+    /^打开/,
+    '没有 arrival 的旧结果才走页级兜底文案',
+  );
   assert.notEqual(
     cardActionLabel,
     searchOpenActionAccessibilityLabel({
-      kind: 'card',
-      projectTitle: '线性代数',
+      ...cardArrivalResult,
       title: '矩阵乘法满足交换律吗？',
-      target: { projectId: 'p1', destination: 'cards' },
     }),
     '同页多个结果动作的可访问名称各不相同',
   );
+  assert.equal(
+    searchOpenActionAccessibilityLabel({
+      kind: 'question',
+      projectTitle: '线性代数',
+      title: '下列哪个矩阵一定可对角化？',
+      target: { projectId: 'p1', destination: 'quizzes' },
+      arrival: { kind: 'question', id: 'qq1', parentId: 'q1' },
+    }),
+    '定位到题目：项目「线性代数」的结果「下列哪个矩阵一定可对角化？」',
+  );
+  assert.match(SEARCH_RESTORE_MISSING_MESSAGE, /搜索结果/);
+  assert.match(SEARCH_RESTORE_MISSING_MESSAGE, /关键词/);
+  const excerptAction = searchOpenActionLabel({
+    kind: 'excerpt',
+    target: { projectId: 'p1', destination: 'excerpts' },
+    arrival: { kind: 'excerpt', id: 'e1' },
+  });
+  assert.equal(excerptAction, '定位到摘录');
   assert.equal(
     searchOpenActionAccessibilityLabel({
       kind: 'project',
@@ -282,8 +338,19 @@ test('原生接线使用共享即时检索：原文裁剪、空白/全角归一�
   assert.equal(searchSnippetText(card.snippet), `命中「${card.snippet?.label}」：${card.snippet?.text}`);
   const question = outcome.items.find((result) => result.kind === 'question');
   assert.ok(question);
-  assert.equal(searchOpenActionLabel(question.target.destination), '打开测验列表');
+  assert.equal(question.arrival?.kind, 'question');
+  assert.equal(
+    question.arrival?.kind === 'question' ? question.arrival.parentId : null,
+    'q1',
+  );
+  assert.equal(searchOpenActionLabel(question), '定位到题目');
   assert.equal(question.target.destination, 'quizzes');
+  assert.equal(card.arrival?.kind, 'card');
+  assert.equal(searchOpenActionLabel(card), '定位到卡片');
+  assert.equal(
+    searchOpenActionAccessibilityLabel(card),
+    '定位到卡片：项目「线性代数」的结果「什么是特征值？」',
+  );
 
   const projectOnly = buildUnifiedSearch(facts, { query: '英语精读' });
   assert.equal(projectOnly.total, 1);
@@ -335,6 +402,10 @@ test('App 独立维护搜索状态与请求代次：每次打开清旧重读、�
     "const [searchError, setSearchError] = useState('');",
     'const searchRequestRef = useRef(0);',
     'const [searchLanding, setSearchLanding] = useState<NativeWorkspaceLanding | null>(null);',
+    "const [searchQuery, setSearchQuery] = useState('');",
+    'const [searchScopeProjectId, setSearchScopeProjectId] = useState<string | null>(null);',
+    'const [searchOrigin, setSearchOrigin] = useState<NativeSearchOrigin | null>(null);',
+    'const [searchRestore, setSearchRestore] = useState<NativeSearchRestore | null>(null);',
   ]) {
     assert.ok(appSource.includes(line), `缺少独立搜索状态：${line}`);
   }
@@ -365,7 +436,11 @@ test('App 独立维护搜索状态与请求代次：每次打开清旧重读、�
   assert.doesNotMatch(loadSlice, /today|Today|insights|Insights|reviewPendingRef|setOverviews|setProjects|setPage|refreshProjectData/);
 
   const openSlice = between(appSource, 'function openSearch() {', 'function retrySearch() {');
-  assert.match(openSlice, /if \(!repo\) return;\s*setAssistantOpen\(false\);\s*setSearchLanding\(null\);\s*setSearchOpen\(true\);\s*workspaceScrollRef\.current\?\.scrollTo\(\{ y: 0, animated: false \}\);\s*workspaceScrollY\.current = 0;\s*void loadSearchCorpus\(repo\);/);
+  assert.match(
+    openSlice,
+    /if \(!repo\) return;\s*setAssistantOpen\(false\);\s*setSearchLanding\(null\);\s*\/\/[^\n]*\n\s*setSearchQuery\(''\);\s*setSearchScopeProjectId\(null\);\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*setSearchOpen\(true\);\s*workspaceScrollRef\.current\?\.scrollTo\(\{ y: 0, animated: false \}\);\s*workspaceScrollY\.current = 0;\s*void loadSearchCorpus\(repo\);/,
+    '根项目页主动打开搜索：查询与范围归零、清来源/回查会话并重读语料',
+  );
   assert.doesNotMatch(openSlice, /reviewPendingRef|today|Today|insights|Insights|getSearchCorpus|refreshProjectData/);
 
   const retrySlice = between(appSource, 'function retrySearch() {', 'function openProject(');
@@ -375,6 +450,11 @@ test('App 独立维护搜索状态与请求代次：每次打开清旧重读、�
   const exitSlice = between(appSource, 'const exitSearch = useCallback', 'const handleReviewPending');
   assert.match(exitSlice, /searchRequestRef\.current \+= 1;/);
   assert.match(exitSlice, /setSearchOpen\(false\);\s*setSearchLoading\(false\);\s*setSearchCorpus\(null\);\s*setSearchError\(''\);/);
+  assert.match(
+    exitSlice,
+    /setSearchQuery\(''\);\s*setSearchScopeProjectId\(null\);\s*setSearchRestore\(null\);\s*setSearchOrigin\(null\);/,
+    '搜索页自己的返回清查询/范围/来源/一次性恢复请求',
+  );
   assert.match(exitSlice, /workspaceScrollRef\.current\?\.scrollTo\(\{ y: 0, animated: false \}\);\s*workspaceScrollY\.current = 0;/);
   assert.match(exitSlice, /requestAnimationFrame\(\(\) => focusNativeView\(pageHeadingRef\.current\)\);/);
   assert.doesNotMatch(exitSlice, /reviewPendingRef|today|Today|insights|Insights|refreshProjectData|open\(/);
@@ -386,11 +466,15 @@ test('App 独立维护搜索状态与请求代次：每次打开清旧重读、�
   const retryProjectsSlice = between(appSource, 'function retryProjects()', 'function retryToday()');
   assert.doesNotMatch(retryProjectsSlice, /loadSearchCorpus|getSearchCorpus|setSearch/);
   const exitTodaySlice = between(appSource, 'const exitTodayReview = useCallback', 'const exitInsights = useCallback');
-  assert.doesNotMatch(exitTodaySlice, /loadSearchCorpus|getSearchCorpus|setSearch/);
+  assert.doesNotMatch(
+    exitTodaySlice,
+    /loadSearchCorpus|getSearchCorpus|setSearchOpen|setSearchCorpus|setSearchLoading|setSearchError|setSearchQuery|setSearchScopeProjectId|setSearchLanding/,
+  );
+  assert.match(exitTodaySlice, /setSearchOrigin\(null\);\s*setSearchRestore\(null\);/, 'Today 显式离开只清检索来源');
   assert.equal(
     (appSource.match(/loadSearchCorpus\(repo\)/g) ?? []).length,
-    2,
-    '仅打开与手动重试读取语料',
+    3,
+    '仅打开、手动重试与从项目顶层返回搜索时重新读取语料',
   );
 });
 
@@ -452,6 +536,13 @@ test('导航锁与页头：searchOpen 优先显式退出、切设置只清状态
     'onRetry={retrySearch}',
     'onExit={exitSearch}',
     'onOpenResult={openSearchResult}',
+    'query={searchQuery}',
+    'scopeProjectId={searchScopeProjectId}',
+    'onQueryChange={setSearchQuery}',
+    'onScopeChange={setSearchScopeProjectId}',
+    'restore={searchRestore}',
+    'onRestoreScroll={restoreWorkspaceScroll}',
+    'onRestoreSettled={() => setSearchRestore(null)}',
     'colors={colors}',
     'appearanceStyle={style}',
     'motion={motion}',
@@ -461,6 +552,8 @@ test('导航锁与页头：searchOpen 优先显式退出、切设置只清状态
     assert.ok(searchSlice.includes(prop), `NativeSearch 缺少接线 ${prop}`);
   }
   assert.doesNotMatch(searchSlice, /repo=\{repo\}|\brepo\b/);
+  assert.match(appSource, /back=\{workspaceTopBack\}/);
+  assert.match(appSource, /revealWorkspaceRow=\{revealWorkspaceRow\}/);
   assert.match(appSource, /insightsOpen \? \([\s\S]*?\) : searchOpen \? \(/);
 });
 
@@ -472,7 +565,15 @@ test('NativeSearch 是只读页：共享组件、四态互斥、即时过滤、�
   assert.match(propsBlock, /onRetry: \(\) => void;/);
   assert.match(propsBlock, /onExit: \(\) => void;/);
   assert.match(propsBlock, /onOpenResult: \(result: UnifiedSearchResult\) => void;/);
+  assert.match(propsBlock, /query: string;/);
+  assert.match(propsBlock, /scopeProjectId: string \| null;/);
+  assert.match(propsBlock, /onQueryChange: \(query: string\) => void;/);
+  assert.match(propsBlock, /onScopeChange: \(scopeProjectId: string \| null\) => void;/);
+  assert.match(propsBlock, /restore\?: \{ resultKey: string; scrollY: number \} \| null;/);
+  assert.match(propsBlock, /onRestoreScroll\?: \(scrollY: number\) => void;/);
+  assert.match(propsBlock, /onRestoreSettled\?: \(found: boolean\) => void;/);
   assert.doesNotMatch(propsBlock, /\brepo\b|ProjectRepository/);
+  assert.doesNotMatch(searchSource, /setQuery\(|setScopeProjectId\(/, '查询与范围由 App 受控持有');
 
   assert.doesNotMatch(
     searchSource,
@@ -524,17 +625,17 @@ test('NativeSearch 是只读页：共享组件、四态互斥、即时过滤、�
   assert.doesNotMatch(searchSource, /focusNativeView\(inputRef/);
 
   const clearSlice = between(searchSource, 'function clearQuery() {', 'function switchToAllProjects() {');
-  assert.match(clearSlice, /setQuery\(''\);\s*requestAnimationFrame\(\(\) => \{\s*inputRef\.current\?\.focus\(\);\s*\}\);/);
-  assert.doesNotMatch(clearSlice, /setScopeProjectId|Keyboard/);
+  assert.match(clearSlice, /onQueryChange\(''\);\s*requestAnimationFrame\(\(\) => \{\s*inputRef\.current\?\.focus\(\);\s*\}\);/);
+  assert.doesNotMatch(clearSlice, /onScopeChange|Keyboard/);
   const switchSlice = between(searchSource, 'function switchToAllProjects() {', 'let content;');
-  assert.match(switchSlice, /setScopeProjectId\(null\);\s*requestAnimationFrame\(\(\) => \{\s*inputRef\.current\?\.focus\(\);\s*\}\);/);
+  assert.match(switchSlice, /onScopeChange\(null\);\s*requestAnimationFrame\(\(\) => \{\s*inputRef\.current\?\.focus\(\);\s*\}\);/);
 
   const fields = between(searchSource, '<AppTextField', '/>');
   assert.match(fields, /ref=\{inputRef\}/);
   assert.match(fields, /label=\{SEARCH_INPUT_LABEL\}/);
   assert.match(fields, /accessibilityHint=\{SEARCH_INPUT_HINT\}/);
   assert.match(fields, /value=\{query\}/);
-  assert.match(fields, /onChangeText=\{\(value\) => setQuery\(clipUnifiedSearchQuery\(value\)\)\}/);
+  assert.match(fields, /onChangeText=\{\(value\) => onQueryChange\(clipUnifiedSearchQuery\(value\)\)\}/);
   assert.match(fields, /multiline=\{false\}/);
   assert.match(searchSource, /\{query\.length > 0 \? \(\s*<AppButton\s+label=\{SEARCH_CLEAR_LABEL\}\s+variant="text"\s+onPress=\{clearQuery\}/);
 
@@ -601,7 +702,11 @@ test('NativeSearch 是只读页：共享组件、四态互斥、即时过滤、�
   assert.match(itemSlice, /searchResultContext\(result\)/);
   assert.match(itemSlice, /result\.snippet \?/);
   assert.match(itemSlice, /searchSnippetText\(result\.snippet\)/);
-  assert.match(itemSlice, /label=\{searchOpenActionLabel\(result\.target\.destination\)\}\s+accessibilityLabel=\{searchOpenActionAccessibilityLabel\(result\)\}\s+variant="secondary"\s+onPress=\{\(\) => onOpenResult\(result\)\}/);
+  assert.match(
+    itemSlice,
+    /ref=\{\(node\) => \{\s*resultRefs\.current\[result\.key\] = node;\s*\}\}\s+label=\{searchOpenActionLabel\(result\)\}\s+accessibilityLabel=\{searchOpenActionAccessibilityLabel\(result\)\}\s+variant="secondary"\s+onPress=\{\(\) => onOpenResult\(result\)\}/,
+    '结果按钮按条目级动作命名并登记真实节点用于返回搜索后恢复焦点',
+  );
   assert.equal((itemSlice.match(/<AppButton/g) ?? []).length, 1, '每项只有一个真实操作按钮');
   assert.doesNotMatch(itemSlice, /<FeedbackPressable|<Pressable|onPress=.*onPress/);
 
@@ -609,10 +714,30 @@ test('NativeSearch 是只读页：共享组件、四态互斥、即时过滤、�
     searchSource,
     /const timer = setTimeout\(\(\) => \{\s*setAnnouncement\(searchResultAnnouncement\(outcome\)\);\s*\}, SEARCH_ANNOUNCEMENT_DELAY_MS\);\s*return \(\) => clearTimeout\(timer\);/,
   );
-  assert.match(searchSource, /<Text accessible accessibilityLiveRegion="polite" style=\{styles\.srOnly\}>\s*\{announcement\}\s*<\/Text>/);
+  assert.match(searchSource, /<Text accessible accessibilityLiveRegion="polite" style=\{styles\.srOnly\}>\s*\{restoreNotice \|\| announcement\}\s*<\/Text>/);
   assert.equal((searchSource.match(/setTimeout\(/g) ?? []).length, 1, '只防抖读屏播报，不防抖过滤');
   assert.match(searchSource, /const retryFocusPendingRef = useRef\(false\);/);
   assert.match(searchSource, /if \(loading \|\| !retryFocusPendingRef\.current \|\| \(!corpus && !error\)\)/);
+
+  // 返回搜索：等重新读取的新语料派生结果后，才滚回原位置并聚焦仍存在的原结果。
+  assert.match(searchSource, /if \(!restore \|\| loading \|\| error\) return undefined;/);
+  assert.match(
+    searchSource,
+    /const settleMissing = \(\) => \{[\s\S]*?onRestoreScroll\?\.\(0\);[\s\S]*?setRestoreNotice\(SEARCH_RESTORE_MISSING_MESSAGE\);[\s\S]*?requestAnimationFrame\(\(\) => focusNativeView\(headingRef\.current\)\);[\s\S]*?onRestoreSettled\?\.\(false\);/,
+    '原结果消失先回顶部、提示并聚焦标题，不同时保留旧滚动位置',
+  );
+  assert.match(
+    searchSource,
+    /if \(!outcome\) \{[\s\S]*?settleMissing\(\);/,
+    '重新读取成功但已没有可查内容时同样落标题并播报',
+  );
+  assert.match(searchSource, /const presentKey = restoredSearchResultKey\(outcome\.items, restore\.resultKey\);/);
+  assert.match(searchSource, /if \(presentKey === null\) \{\s*settleMissing\(\);/);
+  assert.match(searchSource, /scheduleSearchArrivalFocus\(/);
+  assert.match(searchSource, /onRestoreScroll\?\.\(restore\.scrollY\);/);
+  assert.match(searchSource, /setRestoreNotice\(SEARCH_RESTORE_MISSING_MESSAGE\);/);
+  assert.match(searchSource, /if \(found\) onRestoreSettled\?\.\(true\);\s*else settleMissing\(\);/);
+  assert.match(searchSource, /focusNativeView\(resultRefs\.current\[presentKey\] \?\? null\)/);
 });
 
 test('统一检索结果只做页级 landing：纯映射初始栈、Center 一次性消费、普通打开不继承', () => {
@@ -642,7 +767,11 @@ test('统一检索结果只做页级 landing：纯映射初始栈、Center 一�
   assert.deepEqual(backWorkspaceStack(backWorkspaceStack(cards)!.stack)?.route, { destination: 'home' });
   cards.pop();
   assert.equal(workspaceLandingStack('cards').length, 3, '每次返回新的栈，修改不污染共享定义');
-  assert.match(navigationSource, /export type NativeWorkspaceLanding = \{\s*projectId: string;\s*destination: UnifiedSearchDestination;\s*\};/);
+  assert.match(
+    navigationSource,
+    /export type NativeWorkspaceLanding = \{\s*projectId: string;\s*destination: UnifiedSearchDestination;\s*\/\*\*[\s\S]*?\*\/\s*arrival\?: SearchArrival;\s*\};/,
+  );
+  assert.match(navigationSource, /import type \{ SearchArrival, UnifiedSearchDestination \} from '@zhiyu\/storage';/);
   assert.match(navigationSource, /export function workspaceLandingStack\(\s*destination: UnifiedSearchDestination,\s*\): NativeWorkspaceStack/);
 
   assert.match(workspaceSource, /import \{ searchLandingAnnouncement \} from '\.\/search-copy';/);
@@ -654,24 +783,73 @@ test('统一检索结果只做页级 landing：纯映射初始栈、Center 一�
   assert.ok(centerStart >= 0 && centerEnd > centerStart);
   assert.match(center, /initialLanding\?: NativeWorkspaceLanding \| null;/);
   assert.match(center, /onInitialLandingConsumed\?: \(\) => void;/);
+  assert.match(center, /revealWorkspaceRow\?: \(row: View \| null \| undefined\) => boolean;/);
   assert.match(center, /const initialLandingRef = useRef<NativeWorkspaceLanding \| null>\(\s*initialLanding && initialLanding\.projectId === project\.id \? initialLanding : null,\s*\);/);
   assert.match(center, /const \[initialRouteStack\] = useState<NativeWorkspaceStack>\(\(\) =>\s*initialLandingRef\.current\s*\? workspaceLandingStack\(initialLandingRef\.current\.destination\)\s*: \[\{ destination: 'home' \}\],\s*\);/);
   assert.match(center, /const landingConsumedRef = useRef\(false\);/);
-  assert.match(center, /if \(!initialLandingApplied\.current \|\| landingConsumedRef\.current\) return;\s*landingConsumedRef\.current = true;\s*const destination = initialLandingRef\.current\?\.destination \?\? 'home';\s*setLiveMessage\(searchLandingAnnouncement\(destination\)\);\s*onInitialLandingConsumed\?\.\(\);/);
-  assert.match(center, /if \(!initialLandingApplied\.current\) return undefined;\s*const frame = requestAnimationFrame\(\(\) => \{\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);/);
+  assert.match(
+    center,
+    /if \(!initialLandingApplied\.current \|\| landingConsumedRef\.current\) return;\s*landingConsumedRef\.current = true;\s*const landing = initialLandingRef\.current;\s*if \(landing\?\.arrival\) \{\s*\/\/[^\n]*\n\s*onInitialLandingConsumed\?\.\(\);\s*return;\s*\}\s*const destination = landing\?\.destination \?\? 'home';\s*setLiveMessage\(searchLandingAnnouncement\(destination\)\);\s*onInitialLandingConsumed\?\.\(\);/,
+    '到达条目时不先播报页级“已打开…”，把播报交给真实抵达结果',
+  );
+  assert.match(
+    center,
+    /if \(!initialLandingApplied\.current\) return undefined;\s*\/\/[^\n]*\n\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;\s*const frame = requestAnimationFrame\(\(\) => \{\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);/,
+    '到达条目时初始项目标题不得抢走目标行焦点',
+  );
+  assert.match(center, /const \[arrivalRequest, setArrivalRequest\] = useState<SearchArrival \| null>\(\s*\(\) => initialLandingRef\.current\?\.arrival \?\? null,\s*\);/);
+  assert.match(center, /const \[arrivalArmed, setArrivalArmed\] = useState\(false\);/);
+  assert.match(center, /const outline = buildProjectOutline\(data, Date\.now\(\)\);\s*const expand = outlineArrivalExpansion\(outline\.chapters, arrivalRequest\);/);
+  assert.match(center, /setCollapsedOutline\(\(current\) => \{[\s\S]*?for \(const chapterId of expand\) next\.delete\(chapterId\);\s*return next;\s*\}\);/);
+  assert.match(center, /setArrivalArmed\(true\);/);
+  assert.match(workspaceSource, /const arrivalForRoute =\s*arrivalArmed &&\s*arrivalRequest &&\s*searchArrivalDestination\(arrivalRequest\) === route\.destination\s*\? arrivalRequest\s*: null;/);
+  assert.match(center, /if \(found\) \{\s*setLiveMessage\(searchArrivalSuccessMessage\(arrival\)\);\s*return;\s*\}\s*setLiveMessage\(searchArrivalMissingAnnouncement\(arrival\)\);\s*requestAnimationFrame\(\(\) => \{\s*if \(!focusNativeView\(routeHeadingRef\.current\)\) focusWorkspaceHeading\(\);\s*\}\);/);
+  assert.ok((workspaceSource.match(/arrival=\{arrivalForRoute\}/g) ?? []).length >= 5);
+  assert.ok((workspaceSource.match(/onArrivalResult=\{handleArrivalResult\}/g) ?? []).length >= 5);
+  assert.ok((workspaceSource.match(/revealRow=\{revealWorkspaceRow\}/g) ?? []).length >= 5);
+  assert.match(
+    workspaceSource,
+    /onHeadingNode=\{registerExcerptsHeading\}\s*onFocusRequestResult=\{handleExcerptFocusResult\}\s*arrival=\{arrivalForRoute\}\s*onArrivalResult=\{handleArrivalResult\}\s*revealRow=\{revealWorkspaceRow\}/,
+  );
+  assert.ok((workspaceSource.match(/onHeadingNode=\{registerRouteHeading\}/g) ?? []).length >= 4);
+  assert.match(workspaceSource, /import \{ outlineArrivalExpansion \} from '\.\/search-arrival-native';/);
+  assert.match(workspaceSource, /import \{\s*buildProjectHome,\s*buildProjectOutline,[\s\S]*?searchArrivalDestination,\s*searchArrivalMissingAnnouncement,\s*searchArrivalSuccessMessage,/);
 
-  const resultSlice = between(appSource, 'function openSearchResult(result: UnifiedSearchResult) {', 'async function submitDialog()');
+  const resultSlice = between(appSource, 'function openSearchResult(result: UnifiedSearchResult) {', 'function workspaceTopBack() {');
   assert.match(resultSlice, /const \{ projectId, destination \} = result\.target;/);
   assert.match(resultSlice, /overviews\.find\(\(row\) => row\.project\.id === projectId\)\?\.project/);
   assert.match(resultSlice, /if \(!project\) \{\s*setPage\('项目'\);\s*setStorageError\('这条结果所属的项目已不存在，已返回项目列表。'\);\s*exitSearch\(\);\s*return;\s*\}/);
-  assert.match(resultSlice, /setSearchLanding\(\{ projectId: project\.id, destination \}\);/);
+  assert.match(
+    resultSlice,
+    /const session = createSearchSession\(\{\s*query: searchQuery,\s*scopeProjectId: searchScopeProjectId,\s*resultKey: result\.key,\s*scrollY: workspaceScrollY\.current,\s*\}\);\s*setSearchOrigin\(createSearchOrigin\(project\.id, session\)\);\s*setSearchRestore\(null\);\s*setSearchLanding\(\{ projectId: project\.id, destination, arrival: result\.arrival \}\);/,
+    '点击结果时保存查询/范围/触发结果/滚动位置，并把 arrival 写入一次性 landing',
+  );
+  assert.ok(
+    resultSlice.indexOf('scrollY: workspaceScrollY.current') <
+      resultSlice.indexOf('workspaceScrollY.current = 0'),
+    '先记录滚动位置再回到顶部',
+  );
   assert.match(resultSlice, /setAssistantOpen\(false\);\s*open\(project\);/);
   assert.match(resultSlice, /searchRequestRef\.current \+= 1;\s*setSearchOpen\(false\);\s*setSearchLoading\(false\);\s*setSearchCorpus\(null\);\s*setSearchError\(''\);/);
   assert.match(resultSlice, /workspaceScrollRef\.current\?\.scrollTo\(\{ y: 0, animated: false \}\);\s*workspaceScrollY\.current = 0;/);
   assert.doesNotMatch(resultSlice, /reviewPendingRef|todaySession|todaySessionRef|insights|loadToday|loadInsights|refreshProjectData|quizId|reviewDeck/);
-  assert.match(appSource, /function openProject\(project: Project\) \{\s*setSearchLanding\(null\);\s*open\(project\);\s*\}/);
+  assert.match(
+    appSource,
+    /function openProject\(project: Project\) \{\s*setSearchLanding\(null\);\s*\/\/[^\n]*\n\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*open\(project\);\s*\}/,
+    '普通打开项目必须清掉检索来源',
+  );
   assert.match(
     appSource,
     /initialLanding=\{\s*searchLanding\?\.projectId === active\.id \? searchLanding : null\s*\}\s*onInitialLandingConsumed=\{\(\) => setSearchLanding\(null\)\}/,
   );
+
+  // 只有从检索结果进入的同一项目在顶层返回才回搜索；其余回项目列表并刷新。
+  const backSlice = between(appSource, 'function workspaceTopBack() {', 'async function submitDialog()');
+  assert.match(backSlice, /const origin = searchOrigin;/);
+  assert.match(backSlice, /if \(origin && workspaceBackTarget\(origin, active\?\.id\) === 'search'\) \{/);
+  assert.match(backSlice, /const returned = searchReturnState\(origin\);/);
+  assert.match(backSlice, /setSearchQuery\(returned\.query\);\s*setSearchScopeProjectId\(returned\.scopeProjectId\);\s*setSearchRestore\(returned\.restore\);/);
+  assert.match(backSlice, /open\(undefined\);\s*setSearchOpen\(true\);\s*setSearchLoading\(true\);\s*setSearchCorpus\(null\);\s*setSearchError\(''\);/);
+  assert.match(backSlice, /void loadSearchCorpus\(repo\);\s*return;\s*\}/, '返回搜索必须重新读取语料，不复用离开前的快照');
+  assert.match(backSlice, /clearSearchOrigin\(\);\s*open\(undefined\);\s*refreshProjectData\(repo\);/);
 });

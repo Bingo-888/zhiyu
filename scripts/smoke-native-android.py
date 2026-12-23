@@ -453,6 +453,15 @@ def wait_gone(label, timeout=20):
     raise AssertionError(f'控件仍存在：{label}')
 
 
+def assert_absent(label, timeout=2.0, detail=''):
+    """真实负例：若目标控件出现则失败，用于验证未自动打开编辑/复习等会话。"""
+    try:
+        find(label, timeout=timeout)
+    except AssertionError:
+        return
+    raise AssertionError(detail or f'不应出现控件：{label}')
+
+
 def center(bounds):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', bounds))
     return str((x1 + x2) // 2), str((y1 + y2) // 2)
@@ -1678,6 +1687,86 @@ def check_card_provenance_android():
     record('android-provenance-today-scores-normally-after-return', True, 'Today 关闭两处出处阅读器后逐张真实评分，最终才进入本轮今日复习完成 2 / 2')
 
 
+def check_search_arrival_android():
+    """统一检索原生抵达：卡片结果定位并静态高亮，顶层返回恢复搜索会话，显式离开清来源。"""
+    adb('shell', 'pm', 'clear', APP)
+    return_to_projects_android()
+    project = 'SearchProject'
+    chapter = 'SearchChapter'
+    deck = 'SearchDeck'
+    result_front = 'SearchTargetCard'
+    fillers = [f'SearchFiller{index}' for index in range(1, 6)]
+    create_undo_project_android(
+        project,
+        chapter,
+        deck,
+        [(front, f'FillerBack{index}') for index, front in enumerate(fillers, 1)]
+        + [(result_front, 'TargetBack')],
+    )
+
+    # 底栏「项目」是显式离开：回到根项目页，而不是进入任何检索来源。
+    tap_bounds(' '.join(str(value) for value in nav_nodes()['项目']))
+    find('新建项目', control=True, timeout=20)
+    tap_bounds(reveal_control('查找学习内容')['bounds'])
+    find('输入关键词开始查找')
+    type_into('搜索学习内容', result_front)
+    result_label = f'定位到卡片：项目「{project}」的结果「{result_front}」'
+    # 输入法占用下半屏：像既有弹窗流程一样把真实结果按钮滚到键盘上方再点击。
+    attrs = visible_modal_control(result_label, attempts=16)
+    tap_bounds(attrs['bounds'])
+
+    find('按牌组整理，再专注复习', timeout=30)
+    find('已定位到卡片', timeout=20)
+    card_attrs = find(result_front, timeout=20)
+    _, height, density = screen_metrics()
+    _, card_top, _, card_bottom = map(int, re.findall(r'\d+', card_attrs['bounds']))
+    if not (card_top >= 0 and card_bottom <= height - int(72 * density)):
+        raise AssertionError(f'检索抵达后目标卡片未滚入可视区：{card_attrs["bounds"]} / screen {height}')
+    assert_absent('显示答案', timeout=2.0, detail='检索抵达卡片不应自动开始复习')
+    assert_absent('正面', timeout=2.0, detail='检索抵达卡片不应自动打开编辑弹窗')
+    screenshot('android-search-arrival-card')
+    record(
+        'android-search-arrival-card',
+        True,
+        '搜索卡片结果进入卡片页：滚入可视区并聚焦真实卡片行，不自动打开编辑或复习',
+    )
+
+    # 到达页顶层「返回」：卡片 → 更多 → 首页 → Workspace.back → 回到搜索页。
+    for _ in range(3):
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(0.7)
+    find('搜索学习内容', timeout=25)
+    restored_input = find_edit('搜索学习内容')
+    if restored_input.get('text') != result_front:
+        raise AssertionError(f'返回搜索后查询未保留：{restored_input.get("text")!r}')
+    restored = find(result_label, timeout=30)
+    _, restored_top, _, restored_bottom = map(int, re.findall(r'\d+', restored['bounds']))
+    if not (restored_top >= 0 and restored_bottom <= height - int(72 * density)):
+        raise AssertionError(f'返回搜索后原结果未回到可视区：{restored["bounds"]} / screen {height}')
+    assert_absent('输入关键词开始查找', timeout=1.5, detail='恢复会话时不应重置为空查询')
+    screenshot('android-search-return-restored')
+    record(
+        'android-search-return-restores-session',
+        True,
+        '顶层返回搜索：查询保留、重新读取语料后恢复原结果滚动位置',
+    )
+
+    # 搜索页自己的返回按钮回项目列表并清来源；普通项目顶层返回也不得误返搜索。
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('新建项目', control=True, timeout=20)
+    assert_absent('搜索学习内容', timeout=2.0, detail='退出搜索后不应残留搜索页')
+    tap_bounds(reveal_control(project)['bounds'])
+    find('最近活动', timeout=20)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('新建项目', control=True, timeout=20)
+    assert_absent('搜索学习内容', timeout=2.0, detail='普通项目顶层返回不应误返搜索')
+    record(
+        'android-search-explicit-leave-clears-origin',
+        True,
+        '搜索页返回与普通项目顶层返回都回项目列表，不误返搜索',
+    )
+
+
 def close_dialog_if_open():
     try:
         find('项目名称', timeout=2)
@@ -2081,6 +2170,9 @@ try:
 
     # 10. 原生卡片出处回查：真实 PDF 高亮→摘录本→关联卡，三入口回看原文。
     check_card_provenance_android()
+
+    # 11. 原生统一检索抵达：卡片结果定位/静态高亮，顶层返回恢复搜索会话，显式离开清来源。
+    check_search_arrival_android()
 
     MATRIX['status'] = 'passed'
     write_results()

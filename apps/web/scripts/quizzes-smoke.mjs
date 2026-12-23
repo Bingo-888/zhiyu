@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
 const origin =
@@ -73,6 +74,122 @@ try {
       },
       { styleName: style, themeName: theme, motionName: motion },
     );
+  const waitForPaint = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+  // Collect the real layout of the quiz submit bar, the fixed bottom
+  // navigation and the pointer hit at the submit button's centre. The caller
+  // still performs a real pointer click at `center` — this is only the
+  // measurement/failure context, never a substitute for that click.
+  const inspectQuizSubmitBar = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector('.quiz-submit-bar');
+      const copy = bar?.querySelector('p');
+      const submit = bar?.querySelector('button[type="submit"]');
+      const navigation = document.querySelector('.navigation');
+      if (!bar || !copy || !submit || !navigation) return null;
+      const box = (node) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          left: rect.left,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+      const button = box(submit);
+      const center = {
+        x: button.left + button.width / 2,
+        y: button.top + button.height / 2,
+      };
+      const hit = document.elementFromPoint(center.x, center.y);
+      const barStyle = getComputedStyle(bar);
+      const copyStyle = getComputedStyle(copy);
+      return {
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        scrollY: window.scrollY,
+        maxScrollY: document.documentElement.scrollHeight - window.innerHeight,
+        bar: box(bar),
+        copy: box(copy),
+        button,
+        navigation: box(navigation),
+        center,
+        hit: hit
+          ? `${hit.tagName.toLowerCase()}${hit.classList?.length ? `.${[...hit.classList].join('.')}` : ''}`
+          : null,
+        hitIsSubmit: hit === submit || Boolean(hit && submit.contains(hit)),
+        style: {
+          position: barStyle.position,
+          bottom: barStyle.bottom,
+          direction: barStyle.flexDirection,
+          copyFlex: copyStyle.flex,
+          copyBasis: copyStyle.flexBasis,
+        },
+      };
+    });
+  // 390×844 regression for the mobile submit bar: a reader scrolls down the
+  // question list while the bar sticks above the fixed bottom navigation. The
+  // button must be fully visible above that bar and its centre must be hit by
+  // the real submit control, not by the navigation layer.
+  const assertMobileSubmitBarReachable = async (
+    label,
+    { scrollFraction = 0.6, maxBarHeight = 220 } = {},
+  ) => {
+    // Stop inside the scrollable question list so the footer is in its sticky
+    // state; a fraction of 1 inspects the natural position at the page end.
+    await page.evaluate((fraction) => {
+      const maxScrollY = document.documentElement.scrollHeight - window.innerHeight;
+      window.scrollTo(0, Math.max(0, Math.round(maxScrollY * fraction)));
+    }, scrollFraction);
+    await waitForPaint();
+    const layout = await inspectQuizSubmitBar();
+    const context = JSON.stringify(layout);
+    assert.ok(layout, `${label}：未找到测验提交条或固定底栏`);
+    assert.deepEqual(layout.viewport, { width: 390, height: 844 }, `${label}：视口`);
+    assert.ok(
+      scrollFraction === 1
+        ? layout.scrollY >= layout.maxScrollY - 1
+        : layout.scrollY > 0 && layout.scrollY < layout.maxScrollY - 1,
+      `${label}：滚动未落在预期位置 ${context}`,
+    );
+    assert.equal(layout.style.position, 'sticky', `${label}：提交条应保持吸底 ${context}`);
+    if (scrollFraction < 1) {
+      const pinnedBottom = layout.viewport.height - parseFloat(layout.style.bottom);
+      assert.ok(
+        Math.abs(layout.bar.bottom - pinnedBottom) <= 1,
+        `${label}：中途滚动时提交条应吸附在底栏上方 ${context}`,
+      );
+    }
+    assert.ok(
+      layout.bar.bottom <= layout.navigation.top,
+      `${label}：提交条与固定底栏重叠 ${context}`,
+    );
+    assert.ok(
+      layout.button.top >= 0 && layout.button.bottom <= layout.navigation.top,
+      `${label}：提交按钮未完整位于固定底栏上方 ${context}`,
+    );
+    assert.ok(
+      layout.button.left >= 0 && layout.button.right <= 390,
+      `${label}：提交按钮超出视口 ${context}`,
+    );
+    assert.ok(
+      layout.copy.height < 280,
+      `${label}：提示文字仍被拉成约 300px 高 ${context}`,
+    );
+    assert.ok(layout.bar.height <= maxBarHeight, `${label}：提交条异常过高 ${context}`);
+    assert.equal(
+      layout.hitIsSubmit,
+      true,
+      `${label}：提交按钮中心应命中真实提交按钮 ${context}`,
+    );
+    return layout;
+  };
 
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
@@ -659,8 +776,68 @@ try {
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   assert.ok(focusZoomOverflow <= 1, `作答页 200% 文本横向溢出 ${focusZoomOverflow}px`);
+  await assertMobileSubmitBarReachable('390×844 200% 文本', { maxBarHeight: 380 });
   await page.locator('#quiz-focus-text-zoom').evaluate((node) => node.remove());
-  await button('返回测验').click();
+
+  // Desktop keeps the single-row bar: the action trails the copy without the
+  // mobile bottom-navigation offset.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setAppearance('md3', 'light', 'standard');
+  const desktopSubmitBar = await inspectQuizSubmitBar();
+  const desktopBarContext = JSON.stringify(desktopSubmitBar);
+  assert.ok(desktopSubmitBar, '桌面端未找到提交条');
+  assert.equal(desktopSubmitBar.style.direction, 'row', `桌面端提交条应保持横向布局 ${desktopBarContext}`);
+  assert.equal(desktopSubmitBar.style.bottom, '16px', `桌面端不应套用移动端底栏偏移 ${desktopBarContext}`);
+  assert.ok(
+    desktopSubmitBar.button.left >= desktopSubmitBar.copy.right + 8,
+    `桌面端按钮应在提示文字右侧 ${desktopBarContext}`,
+  );
+  assert.ok(
+    Math.abs(
+      desktopSubmitBar.button.top +
+        desktopSubmitBar.button.height / 2 -
+        (desktopSubmitBar.copy.top + desktopSubmitBar.copy.height / 2),
+    ) < 2,
+    `桌面端按钮应与提示文字同排居中对齐 ${desktopBarContext}`,
+  );
+
+  // 390×844 P0 regression: the submit bar sticks above the fixed bottom
+  // navigation, stays compact, and accepts a real pointer click at the
+  // submit button's centre. Without answers the click must surface the
+  // missing-answer guide and focus its first question; with every question
+  // answered, the same real hit must submit and reveal the result.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setAppearance('md3', 'light', 'standard');
+  const unansweredBar = await assertMobileSubmitBarReachable('390×844 未答提交');
+  await mkdir('.artifacts', { recursive: true });
+  await page.screenshot({ path: '.artifacts/quizzes-smoke-submit-390x844.png' });
+  await page.mouse.click(unansweredBar.center.x, unansweredBar.center.y);
+  await page.getByRole('alert').getByText('还有 3 道题未作答', { exact: true }).waitFor();
+  assert.equal(await page.locator('.quiz-question-card[data-invalid=true]').count(), 3);
+  const mobileMissingFocus = await page
+    .waitForFunction(
+      () =>
+        document.activeElement?.classList.contains('quiz-question-card') &&
+        document.activeElement?.getAttribute('data-invalid') === 'true',
+      null,
+      { timeout: 5000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  assert.equal(mobileMissingFocus, true, '窄屏命中提交后应聚焦第一道漏题');
+  await page.getByRole('checkbox', { name: /^第 1 题A：/ }).check();
+  await page.getByRole('checkbox', { name: /^第 1 题B：/ }).check();
+  await page.getByRole('radio', { name: /^第 2 题A：/ }).check();
+  await page.getByRole('radio', { name: /^第 3 题B：/ }).check();
+  await page.getByText('还有 3 道题未作答', { exact: true }).waitFor({ state: 'detached' });
+  await assertMobileSubmitBarReachable('390×844 页尾提交条', { scrollFraction: 1 });
+  const answeredBar = await assertMobileSubmitBarReachable('390×844 答完提交');
+  await page.mouse.click(answeredBar.center.x, answeredBar.center.y);
+  await page.locator('.quiz-result-score').filter({ hasText: '1 / 3' }).waitFor();
+  assert.equal(await page.locator('.quiz-result-hero').count(), 1);
+  await button('返回测验列表').click();
   await heading('项目测验').waitFor();
 
   // A project without decks explicitly gives the next step instead of dead-ending.

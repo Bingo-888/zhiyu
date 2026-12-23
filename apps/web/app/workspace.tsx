@@ -15,6 +15,8 @@ import {
   formatProjectDeletionLines,
   PERMISSION_MODE_LABELS,
   PERMISSION_MODES,
+  searchArrivalMissingAnnouncement,
+  searchArrivalSuccessMessage,
   validateProjectTitle,
   type PermissionMode,
   type Project,
@@ -22,6 +24,7 @@ import {
   type ProjectHomeTask,
   type ProjectOutlineAction,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import { AssistantPanel } from './assistant-panel';
@@ -45,6 +48,11 @@ import {
   type ProjectRoute,
   type ProjectTab,
 } from './lib/project-route';
+import {
+  arrivalFromSearchString,
+  searchArrivalFitsDestination,
+} from './lib/search-arrival';
+import type { SearchArrivalOutcome } from './lib/use-search-arrival-focus';
 import {
   parseStoredReturnEdge,
   pendingReturnStorageKey,
@@ -85,6 +93,17 @@ const PERMISSION_MODE_HELP: Record<PermissionMode, string> = {
   confirm: '删除或跨父章节移动需要确认；其他操作直接执行。',
   review: '由模型独立审核，未通过时不执行。',
   trust: '通过校验的操作直接执行，不再确认或审核。',
+};
+
+const ARRIVAL_HEADING_IDS: Record<SearchArrival['kind'], string> = {
+  chapter: 'outline-page-title',
+  task: 'outline-page-title',
+  deck: 'cards-page-title',
+  card: 'cards-page-title',
+  quiz: 'quizzes-title',
+  question: 'quizzes-title',
+  source: 'sources-page-title',
+  excerpt: 'excerpts-page-title',
 };
 
 function routePathFor(route: ProjectRoute): string {
@@ -189,10 +208,12 @@ function clearProjectReturnState(projectId: string) {
 export function Center({
   project,
   initialRoute,
+  initialArrival = null,
   back,
 }: {
   project: Project;
   initialRoute: ProjectRoute;
+  initialArrival?: SearchArrival | null;
   back: () => void;
 }) {
   const router = useRouter();
@@ -209,6 +230,16 @@ export function Center({
     pop: boolean;
   } | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  // 待定位的抵达意图与「已定位」静态高亮分开：前者在面板成功/缺失后消费，
+  // 后者保留到下一次内部导航或新的前进/后退，不会因数据刷新再次抢焦点。
+  const initialPendingArrival =
+    initialArrival && searchArrivalFitsDestination(initialArrival, initialRoute.destination)
+      ? initialArrival
+      : null;
+  const [arrival, setArrival] = useState<SearchArrival | null>(initialPendingArrival);
+  const arrivalRef = useRef<SearchArrival | null>(initialPendingArrival);
+  const [arrivalHit, setArrivalHit] = useState<SearchArrival | null>(null);
+  const arrivalHitRef = useRef<SearchArrival | null>(null);
   const firstRoute = useRef(true);
   const restoreRef = useRef(restore);
   restoreRef.current = restore;
@@ -290,6 +321,45 @@ export function Center({
                     : '更多';
   const reviewDeckId = route.destination === 'review' ? route.targetId : undefined;
   const quizId = route.destination === 'quiz' ? route.targetId ?? '' : '';
+
+  function setPendingArrival(next: SearchArrival | null) {
+    arrivalRef.current = next;
+    setArrival(next);
+  }
+
+  function setArrivalHighlight(next: SearchArrival | null) {
+    arrivalHitRef.current = next;
+    setArrivalHit(next);
+  }
+
+  function clearSearchArrival() {
+    setPendingArrival(null);
+    setArrivalHighlight(null);
+  }
+
+  const handleArrivalHandled = useCallback(
+    (handled: SearchArrival, outcome: SearchArrivalOutcome) => {
+      // 过期面板 / 旧地址的迟到回报不能覆盖当前导航或错误目的地。
+      if (arrivalRef.current !== handled) return;
+      arrivalRef.current = null;
+      setArrival(null);
+      if (outcome === 'found') {
+        arrivalHitRef.current = handled;
+        setArrivalHit(handled);
+        setAnnouncement(searchArrivalSuccessMessage(handled));
+        return;
+      }
+      arrivalHitRef.current = null;
+      setArrivalHit(null);
+      const heading =
+        document.getElementById(ARRIVAL_HEADING_IDS[handled.kind]) ??
+        document.getElementById('workspace-page-title');
+      heading?.scrollIntoView({ block: 'center', inline: 'nearest' });
+      heading?.focus({ preventScroll: true });
+      setAnnouncement(searchArrivalMissingAnnouncement(handled));
+    },
+    [],
+  );
 
   // Pending restore records are removed shortly after a stable restore. If
   // Next remounts this shell during its own popstate navigation, cancelling
@@ -434,7 +504,10 @@ export function Center({
       destination,
       destination === 'quiz' || destination === 'review' ? targetId : undefined,
     );
-    if (path === window.location.pathname) return;
+    const hasFocusQuery = new URLSearchParams(window.location.search).has('focus');
+    // 同一页签上仅有 `?focus=` 时仍需清理：去掉抵达查询、清空待定位/高亮并留下干净历史。
+    if (path === window.location.pathname && !hasFocusQuery) return;
+    clearSearchArrival();
     cancelPendingReturnClear();
     removeStoredPendingReturn(id);
     const previousPath = window.location.pathname;
@@ -561,6 +634,7 @@ export function Center({
       }
       const parsed = parseProjectPath(window.location.pathname);
       if (!parsed || parsed.projectId !== id) {
+        clearSearchArrival();
         pendingBackRef.current = null;
         cancelPendingReturnClear();
         clearProjectReturnState(id);
@@ -574,6 +648,14 @@ export function Center({
           ? parsed.targetId
           : undefined,
       );
+      const nextArrival = arrivalFromSearchString(
+        window.location.search,
+        parsed.destination,
+      );
+      arrivalRef.current = null;
+      setArrival(null);
+      arrivalHitRef.current = null;
+      setArrivalHit(null);
       const pending = pendingBackRef.current ?? readStoredPendingReturn(id, parsedKey);
       pendingBackRef.current = null;
       const saved = resolvePopReturnSnapshot({
@@ -584,6 +666,23 @@ export function Center({
         edge: readStoredReturnEdge(id, leavingPath),
         pending,
       });
+      if (nextArrival && !saved) {
+        // 没有返回入口快照的带 focus 历史记录由条目定位接管；
+        // 持久化的待恢复记录也要清掉，避免随后挂载效应把它重新施加到本页。
+        cardFocusIntentRef.current = null;
+        setCardFocusIntent(null);
+        removeStoredPendingReturn(id);
+        arrivalRef.current = nextArrival;
+        setArrival(nextArrival);
+        setTransition(nextTransition(parsed));
+        routeRef.current = parsed;
+        setRoute(parsed);
+        setRestore(null);
+        setAnnouncement('');
+        return;
+      }
+      // 有旧 return snapshot（例如从作答返回 quiz:start 按钮）时恢复原入口，
+      // 即使该历史地址带 focus 也不让抵达重新抢焦点；前进到没有快照的新记录仍会定位。
       if (saved && leavingPath !== parsedKey) {
         writeStoredPendingReturn({
           projectId: id,
@@ -623,6 +722,11 @@ export function Center({
   // record survives in sessionStorage until the restore has been stable.
   useEffect(() => {
     if (!data) return;
+    if (arrivalRef.current) {
+      // 条目抵达优先于上一页保存的返回焦点；消费掉陈旧记录，防止挂载效应再抢焦点。
+      removeStoredPendingReturn(id);
+      return;
+    }
     const current = routeRef.current;
     const currentPath = routePathFor(current);
     if (window.location.pathname !== currentPath) return;
@@ -664,6 +768,8 @@ export function Center({
 
   useEffect(() => {
     if (!restore || restore.routeKey !== routeKey) return;
+    // 带 focus 的历史记录由条目定位接管，旧滚动/返回入口快照不能覆盖。
+    if (arrivalRef.current) return;
     const snapshot = restore;
     const requestedFocus = Boolean(snapshot.focusSelector || snapshot.focusText);
     let cancelled = false;
@@ -757,6 +863,7 @@ export function Center({
     if (transition !== 'forward' && transition !== 'back') return;
     if (restoreRef.current?.routeKey === routeKey) return;
     if (cardFocusIntentRef.current) return;
+    if (arrivalRef.current) return;
     const frame = requestAnimationFrame(() => {
       document.getElementById('workspace-page-title')?.focus({ preventScroll: true });
     });
@@ -769,6 +876,8 @@ export function Center({
   useEffect(() => {
     const intent = cardFocusIntent;
     if (!intent) return;
+    // 检索抵达与摘录「查看卡片」都是单次意图；到达时只允许一个焦点来源。
+    if (arrivalRef.current) return;
     if (!data || route.destination !== 'cards') {
       cardFocusIntentRef.current = null;
       setCardFocusIntent(null);
@@ -1521,6 +1630,9 @@ export function Center({
                   commit={commit}
                   onGoOutline={() => navigateTo('outline')}
                   onStartReview={(deckId) => navigateTo('review', deckId)}
+                  arrival={arrival}
+                  arrivalHit={arrivalHit}
+                  onArrivalHandled={handleArrivalHandled}
                 />
               )}
               {tab === '测验' && (
@@ -1531,6 +1643,9 @@ export function Center({
                   onStart={openQuiz}
                   onGoOutline={() => openOutlineFor('quiz')}
                   onCreateDeck={() => openOutlineFor('deck')}
+                  arrival={arrival}
+                  arrivalHit={arrivalHit}
+                  onArrivalHandled={handleArrivalHandled}
                 />
               )}
               {route.destination === 'excerpts' && (
@@ -1547,6 +1662,9 @@ export function Center({
                   reloadTick={readerCloseTick}
                   readerReturn={readerReturn?.origin === 'excerpts' ? readerReturn : null}
                   onReaderReturnHandled={() => setReaderReturn(undefined)}
+                  arrival={arrival}
+                  arrivalHit={arrivalHit}
+                  onArrivalHandled={handleArrivalHandled}
                 />
               )}
           {tab === '资料' && (
@@ -1558,6 +1676,9 @@ export function Center({
               onOpenSource={openSource}
               onAnnounce={setAnnouncement}
               onToast={showToast}
+              arrival={arrival}
+              arrivalHit={arrivalHit}
+              onArrivalHandled={handleArrivalHandled}
             />
           )}
           {tab === '目录' && (
@@ -1573,6 +1694,9 @@ export function Center({
               onAskAi={askAiForOutline}
               startIntent={outlineIntent}
               onStartIntentHandled={() => setOutlineIntent(null)}
+              arrival={arrival}
+              arrivalHit={arrivalHit}
+              onArrivalHandled={handleArrivalHandled}
             />
           )}
         </div>

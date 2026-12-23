@@ -17,8 +17,14 @@ import {
   type ProjectOutlineTask,
   type ProjectOutlineTaskKind,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
+import { arrivalOutlineChapterIds } from './lib/search-arrival';
+import {
+  useSearchArrivalFocus,
+  type SearchArrivalOutcome,
+} from './lib/use-search-arrival-focus';
 import { Badge } from './ui/primitives';
 import { Button, IconButton } from './ui/button';
 import { Dialog } from './ui/dialog';
@@ -152,6 +158,9 @@ export function OutlinePanel({
   onAskAi,
   startIntent,
   onStartIntentHandled,
+  arrival = null,
+  arrivalHit = null,
+  onArrivalHandled,
 }: {
   projectId: string;
   workspace: Workspace;
@@ -167,6 +176,9 @@ export function OutlinePanel({
   onAskAi: () => void;
   startIntent?: 'chapter' | 'deck' | 'quiz' | null;
   onStartIntentHandled?: () => void;
+  arrival?: SearchArrival | null;
+  arrivalHit?: SearchArrival | null;
+  onArrivalHandled?: (arrival: SearchArrival, outcome: SearchArrivalOutcome) => void;
 }) {
   const outline = useMemo(
     () => buildProjectOutline(workspace, Date.now()),
@@ -192,6 +204,29 @@ export function OutlinePanel({
     () => outline.chapters.flatMap(childrenOf),
     [outline],
   );
+  const arrivalScope =
+    arrival && (arrival.kind === 'chapter' || arrival.kind === 'task') ? arrival : null;
+  useSearchArrivalFocus({
+    arrival: arrivalScope,
+    ready: true,
+    missing: Boolean(
+      arrivalScope &&
+        (arrivalScope.kind === 'chapter'
+          ? !workspace.chapters.some((chapter) => chapter.id === arrivalScope.id)
+          : !workspace.tasks.some((task) => task.id === arrivalScope.id)),
+    ),
+    prepare: (target) => {
+      const ids = arrivalOutlineChapterIds(workspace.chapters, workspace.tasks, target);
+      for (const chapterId of ids) {
+        if (collapsed.has(chapterId)) onToggleCollapsed(chapterId);
+      }
+    },
+    selector: (target) =>
+      target.kind === 'chapter'
+        ? `li[data-chapter-id="${CSS.escape(target.id)}"]`
+        : `li[data-task-id="${CSS.escape(target.id)}"]`,
+    onHandled: (target, outcome) => onArrivalHandled?.(target, outcome),
+  });
 
   useEffect(() => {
     if (!menu) return;
@@ -604,6 +639,10 @@ export function OutlinePanel({
         className="outline-task"
         data-outline-kind={task.kind}
         data-outline-status={task.status}
+        data-task-id={task.id}
+        data-search-arrival={
+          arrivalHit?.kind === 'task' && arrivalHit.id === task.id ? 'true' : undefined
+        }
         data-flash={flashKey === task.id ? 'true' : undefined}
         data-completed={task.completed ? 'true' : undefined}
         tabIndex={-1}
@@ -678,6 +717,10 @@ export function OutlinePanel({
       <li
         className="outline-node"
         data-depth={chapter.depth}
+        data-chapter-id={chapter.id}
+        data-search-arrival={
+          arrivalHit?.kind === 'chapter' && arrivalHit.id === chapter.id ? 'true' : undefined
+        }
         data-flash={flashKey === chapter.id ? 'true' : undefined}
         tabIndex={-1}
         key={chapter.id}
@@ -813,7 +856,7 @@ export function OutlinePanel({
       <header className="outline-page-header">
         <div className="workspace-page-heading">
           <p className="outline-kicker">学习目录</p>
-          <h2 id="outline-page-title">按章节组织学习路径</h2>
+          <h2 id="outline-page-title" tabIndex={-1}>按章节组织学习路径</h2>
           <p>
             每一级章节和任务点都在同一棵树里。折叠状态只保留到本次打开期间。
           </p>

@@ -20,6 +20,11 @@ import {
 import { focusNativeView } from './accessibility-focus';
 import { FeedbackPressable } from './feedback';
 import {
+  scheduleSearchArrivalFocus,
+  type ArrivalFocusScheduler,
+} from './search-arrival-native';
+import { restoredSearchResultKey } from './search-session';
+import {
   SEARCH_ALL_PROJECTS_LABEL,
   SEARCH_ANNOUNCEMENT_DELAY_MS,
   SEARCH_BACK_LABEL,
@@ -39,6 +44,7 @@ import {
   SEARCH_PAGE_EYEBROW,
   SEARCH_PAGE_TITLE,
   SEARCH_RETRY_LABEL,
+  SEARCH_RESTORE_MISSING_MESSAGE,
   SEARCH_SCOPE_FALLBACK_MESSAGE,
   SEARCH_SCOPE_LABEL,
   SEARCH_SWITCH_ALL_LABEL,
@@ -71,11 +77,26 @@ export type NativeSearchProps = {
   onRetry: () => void;
   onExit: () => void;
   onOpenResult: (result: UnifiedSearchResult) => void;
+  /** 查询与项目范围由 App 持有：进入项目再回来时保留，根页主动打开时归零。 */
+  query: string;
+  scopeProjectId: string | null;
+  onQueryChange: (query: string) => void;
+  onScopeChange: (scopeProjectId: string | null) => void;
+  /** 从项目顶层返回搜索时的一次性恢复：滚动位置与仍要聚焦的原结果键。 */
+  restore?: { resultKey: string; scrollY: number } | null;
+  onRestoreScroll?: (scrollY: number) => void;
+  onRestoreSettled?: (found: boolean) => void;
   colors: ThemeColors;
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
   theme: 'light' | 'dark';
   windowWidth: number;
+};
+
+/** 原生下一帧调度；纯重试逻辑在 search-arrival-native.ts 中可单测。 */
+const frameArrivalScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
 };
 
 function SearchScopeChip({
@@ -139,6 +160,13 @@ export function NativeSearch({
   onRetry,
   onExit,
   onOpenResult,
+  query,
+  scopeProjectId,
+  onQueryChange,
+  onScopeChange,
+  restore,
+  onRestoreScroll,
+  onRestoreSettled,
   colors,
   appearanceStyle,
   motion,
@@ -147,10 +175,10 @@ export function NativeSearch({
 }: NativeSearchProps) {
   const headingRef = useRef<View>(null);
   const inputRef = useRef<TextInput>(null);
+  const resultRefs = useRef<Record<string, View | null>>({});
   const retryFocusPendingRef = useRef(false);
-  const [query, setQuery] = useState('');
-  const [scopeProjectId, setScopeProjectId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [restoreNotice, setRestoreNotice] = useState('');
   const compact = windowWidth < 600;
 
   const readyCorpus =
@@ -204,15 +232,58 @@ export function NativeSearch({
     return () => clearTimeout(timer);
   }, [outcome]);
 
+  // 查询或范围被用户改变后，旧的“原结果已消失”提示不再适用。
+  useEffect(() => {
+    setRestoreNotice('');
+  }, [query, scopeProjectId]);
+
+  // 从项目顶层返回搜索：等本次重新读取的语料派生结果后，滚回原位置并聚焦原结果。
+  // 原结果消失（或聚焦持续失败）则明确播报，焦点留在搜索标题上。
+  useEffect(() => {
+    if (!restore || loading || error) return undefined;
+    const settleMissing = () => {
+      // 先真正回到搜索标题所在的顶部，再聚焦；不能保留旧结果的滚动偏移，
+      // 否则焦点在屏外标题、画面停在已不存在的结果位置。
+      onRestoreScroll?.(0);
+      setRestoreNotice(SEARCH_RESTORE_MISSING_MESSAGE);
+      requestAnimationFrame(() => focusNativeView(headingRef.current));
+      onRestoreSettled?.(false);
+    };
+    if (!outcome) {
+      // 重新读取成功但已经没有任何可查内容：原结果自然不再存在，落标题并提示。
+      settleMissing();
+      return undefined;
+    }
+    const presentKey = restoredSearchResultKey(outcome.items, restore.resultKey);
+    if (presentKey === null) {
+      settleMissing();
+      return undefined;
+    }
+    onRestoreScroll?.(restore.scrollY);
+    const cancel = scheduleSearchArrivalFocus(
+      () => focusNativeView(resultRefs.current[presentKey] ?? null),
+      (found) => {
+        if (found) onRestoreSettled?.(true);
+        else settleMissing();
+      },
+      { scheduler: frameArrivalScheduler },
+    );
+    return () => {
+      cancel();
+      // onRestoreSettled(false) 会让父级移除 restore；该清理不能同时取消
+      // 刚刚排入的标题聚焦帧，否则缺失回退的焦点会永远不落地。
+    };
+  }, [restore, loading, error, outcome]);
+
   function clearQuery() {
-    setQuery('');
+    onQueryChange('');
     requestAnimationFrame(() => {
       inputRef.current?.focus();
     });
   }
 
   function switchToAllProjects() {
-    setScopeProjectId(null);
+    onScopeChange(null);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
     });
@@ -271,7 +342,7 @@ export function NativeSearch({
                 placeholder={SEARCH_INPUT_PLACEHOLDER}
                 accessibilityHint={SEARCH_INPUT_HINT}
                 value={query}
-                onChangeText={(value) => setQuery(clipUnifiedSearchQuery(value))}
+                onChangeText={(value) => onQueryChange(clipUnifiedSearchQuery(value))}
                 multiline={false}
                 returnKeyType="search"
                 enterKeyHint="search"
@@ -306,7 +377,7 @@ export function NativeSearch({
               <SearchScopeChip
                 label={SEARCH_ALL_PROJECTS_LABEL}
                 selected={selectedScope === null}
-                onPress={() => setScopeProjectId(null)}
+                onPress={() => onScopeChange(null)}
                 appearanceStyle={appearanceStyle}
                 motion={motion}
                 colors={colors}
@@ -316,7 +387,7 @@ export function NativeSearch({
                   key={project.id}
                   label={project.label}
                   selected={selectedScope === project.id}
-                  onPress={() => setScopeProjectId(project.id)}
+                  onPress={() => onScopeChange(project.id)}
                   appearanceStyle={appearanceStyle}
                   motion={motion}
                   colors={colors}
@@ -442,7 +513,10 @@ export function NativeSearch({
                         </Text>
                       ) : null}
                       <AppButton
-                        label={searchOpenActionLabel(result.target.destination)}
+                        ref={(node) => {
+                          resultRefs.current[result.key] = node;
+                        }}
+                        label={searchOpenActionLabel(result)}
                         accessibilityLabel={searchOpenActionAccessibilityLabel(result)}
                         variant="secondary"
                         onPress={() => onOpenResult(result)}
@@ -517,7 +591,7 @@ export function NativeSearch({
       </View>
       {content}
       <Text accessible accessibilityLiveRegion="polite" style={styles.srOnly}>
-        {announcement}
+        {restoreNotice || announcement}
       </Text>
     </View>
   );
