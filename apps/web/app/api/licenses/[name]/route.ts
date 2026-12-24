@@ -39,7 +39,7 @@ async function runtimeDependencies(root: string): Promise<string[]> {
         if (!name.startsWith('@zhiyu/')) names.add(name);
       }
     } catch {
-      // The root manifest remains authoritative if an app manifest is unavailable.
+
     }
   }
   return [...names].sort();
@@ -61,7 +61,7 @@ async function dependencyLicense(root: string, name: string): Promise<string> {
           ].join('\n');
         }
       } catch {
-        // Continue to the next common license filename.
+
       }
     }
     return `===== ${name}@${manifest.version ?? 'unknown'} · ${manifest.license ?? 'see package.json'} =====\n许可证原文见该依赖包。`;

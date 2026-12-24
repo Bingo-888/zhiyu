@@ -51,10 +51,10 @@ function resultsFromSnapshot(raw: unknown): InsightAttemptResult[] {
   return results;
 }
 
-/**
- * 四组批量只读事实：活跃项目、牌组、卡片（含应用内/导入标记的日志）与
- * 仍保留的测验提交（含提交时题目快照）。不读资料、章节、AI、设置，也不写入。
- */
+
+
+
+
 export async function readLearningInsights(db: SqlDatabase, range: InsightRange): Promise<LearningInsights> {
   const [projectRows, deckRows, cardRows, submissionRows] = await Promise.all([
     db.all<Record<string, unknown>>('SELECT id, title FROM projects ORDER BY updated_at DESC, created_at DESC, id ASC'),

@@ -188,9 +188,9 @@ export const DEFAULT_MIGRATIONS: readonly Migration[] = [
   },
 ];
 
-/**
- * 按版本号顺序执行未应用的 SQL 迁移；每个迁移版本在独立事务内原子执行。
- */
+
+
+
 export async function runMigrations(
   db: SqlDatabase,
   migrations: readonly Migration[] = DEFAULT_MIGRATIONS,

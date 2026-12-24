@@ -443,7 +443,7 @@ export function AssistantPanel({
     [project.id, repo],
   );
 
-  // Mount: load conversations, workspace and model settings.
+
   useEffect(() => {
     alive.current = true;
     let active = true;
@@ -473,7 +473,7 @@ export function AssistantPanel({
     };
   }, [project.id, repo]);
 
-  // Re-read settings and project data whenever the panel reopens.
+
   useEffect(() => {
     if (!open) {
       setManager({ kind: 'none' });
@@ -492,7 +492,7 @@ export function AssistantPanel({
     };
   }, [open, project.id, repo]);
 
-  // Switching conversations restores history without replaying entrance animations.
+
   useEffect(() => {
     if (!conversationId) {
       loadToken.current += 1;
@@ -522,7 +522,7 @@ export function AssistantPanel({
     });
   }, [conversationId, loadMessages]);
 
-  // Right-edge slide driven by shared presence; reduced motion lands directly on the final state.
+
   useEffect(() => {
     if (!mounted) {
       progress.setValue(0);
@@ -552,8 +552,8 @@ export function AssistantPanel({
     return () => animation.stop();
   }, [appearanceStyle, motion, mounted, phase, progress, reducedMotion]);
 
-  // Modal focus enters the composer and returns to the project header trigger on close.
-  // A docked panel never traps focus; only its explicit close button returns focus.
+
+
   useEffect(() => {
     if (phase === 'open') {
       wasOpenRef.current = true;
@@ -684,7 +684,7 @@ export function AssistantPanel({
         try {
           setSettings(await repo.getAiSettings());
         } catch {
-          // keep the last known provider state
+
         }
       }
       return { started, clean, failed, error: failure };
@@ -696,7 +696,7 @@ export function AssistantPanel({
         try {
           await loadMessages(currentId, { animateNew: false, resetFresh: false });
         } catch {
-          // preserve the original request error
+
         }
       }
       return { started, clean: false, failed, error: failure };

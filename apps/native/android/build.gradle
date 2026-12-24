@@ -30,7 +30,7 @@ subprojects { subproject ->
         }
         subproject.tasks.configureEach { task ->
             if (task.name == "buildRustLibrary") {
-                // npm 包已附带预编译的 libturso_sync_sdk_kit.so，无需执行缺失的 Makefile。
+
                 task.enabled = false
             }
         }

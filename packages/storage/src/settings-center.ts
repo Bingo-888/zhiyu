@@ -102,7 +102,7 @@ export interface SettingsView {
   isWide: boolean;
 }
 
-/** 宽屏始终左右分栏；窄屏无分类为 Hub，有分类为带返回的 Spoke。 */
+
 export function resolveSettingsView(
   viewportWidth: number,
   selectedCategory: unknown,
@@ -149,7 +149,7 @@ export function settingsTransitionDirection(
     : 'back';
 }
 
-/** 原生窄屏二级分类返回 Hub；Hub 与宽屏双栏把返回交还系统。 */
+
 export function settingsBackAction(
   viewportWidth: number,
   selectedCategory: unknown,
@@ -223,10 +223,10 @@ export interface AiProviderDisplay {
   videoTranscriptionLabel: string;
 }
 
-/**
- * 0.6.1 只读取已导入的 SRT/VTT 字幕或逐字稿，不新增自动转写协议；
- * 因此每个模型条目都如实显示视频转写尚未启用。
- */
+
+
+
+
 export function describeAiProvider(provider: AiProvider): AiProviderDisplay {
   const keySaved = Boolean(provider.apiKey.trim());
   return {
@@ -268,10 +268,10 @@ function roundPercent(part: number, total: number): number {
   return Math.min(100, Number(((part / total) * 100).toFixed(1)));
 }
 
-/**
- * 将浏览器估算用量、资料、封面与其他数据（数据库及运行数据）整理为
- * 可读的分段条；分段之和始终等于“已用空间”。
- */
+
+
+
+
 export function storageBreakdown(summary: StorageSummary | null | undefined): StorageBreakdown {
   const sourcesBytes = nonNegativeBytes(summary?.files?.sources?.bytes);
   const coversBytes = nonNegativeBytes(summary?.files?.covers?.bytes);

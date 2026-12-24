@@ -200,7 +200,7 @@ test('原生 App 并发读取今日队列并独立保留错误重试与刷新路
     appSource,
     /const refreshProjectData = useCallback\([\s\S]*?void loadProjectOverviews\(targetRepo, 'refresh'\);\s*void loadTodayQueue\(targetRepo, 'refresh'\);/,
   );
-  // 创建/重命名/删除/清理/离开项目等既有刷新路径统一刷新今日队列。
+
   assert.doesNotMatch(appSource, /void loadProjectOverviews\(repo, 'refresh'\)/);
   assert.ok(
     [...appSource.matchAll(/refreshProjectData\(repo\);/g)].length >= 5,

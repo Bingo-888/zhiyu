@@ -7,12 +7,12 @@ import {
   type DesignStyle,
 } from '@zhiyu/design';
 
-/**
- * Reads the navigation rail width from the rendered shell. Below 600px the
- * navigation is fixed to the bottom (`.nav-shell` has `display: contents`), so
- * it consumes no horizontal space. Above 600px the real rail/sidebar width is
- * used instead of duplicating breakpoints in a second place.
- */
+
+
+
+
+
+
 export function measuredWebNavigationWidth(): number {
   if (typeof document === 'undefined' || typeof window === 'undefined') return 0;
   const nav = document.querySelector<HTMLElement>('.nav-shell');

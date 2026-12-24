@@ -146,7 +146,7 @@ export function SettingsSection({
         const handle = findNodeHandle(node);
         if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
       } catch {
-        // Accessibility focus is best-effort across Android and Windows.
+
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -162,7 +162,7 @@ export function SettingsSection({
         const handle = findNodeHandle(node);
         if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
       } catch {
-        // Accessibility focus is best-effort across Android and Windows.
+
       }
     });
     return () => cancelAnimationFrame(frame);

@@ -59,7 +59,7 @@ test('presence 生命周期：closed→open→exiting→closed，不依赖 anima
   assert.equal(controller.beginExit(), true);
   assert.deepEqual(clock.delays(), [180], '圆润标准退出时长 180ms');
 
-  // 不触发 animationend，仅由计时器完成退场。
+
   clock.runNext();
   assert.equal(controller.getPhase(), 'closed');
   assert.equal(controller.isMounted(), false);
@@ -89,7 +89,7 @@ test('退场中重开可被打断，旧退场完成不会误关新实例', () =>
   controller.open();
   assert.equal(controller.getPhase(), 'open');
   assert.equal(clock.tasks.size, 0, '重开时清理旧退场计时器');
-  // 即使旧计时回调迟到，也不得关闭新实例。
+
   staleCallback();
   assert.equal(controller.getPhase(), 'open');
   assert.equal(controller.finishExit(staleToken), false);

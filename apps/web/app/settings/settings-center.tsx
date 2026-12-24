@@ -141,7 +141,7 @@ export function SettingsCenter({
       const state = historyState();
       window.history.replaceState({ ...state, zhiyuSettings: true }, '');
     } catch {
-      // History state is only a progressive enhancement for back/restore.
+
     }
     void refreshStorageSummary();
     void (async () => {
@@ -270,7 +270,7 @@ export function SettingsCenter({
           '',
         );
       } catch {
-        // The in-memory snapshot still restores the hub scroll position.
+
       }
     }
     const nextDirection = settingsTransitionDirection(previous, next);
@@ -290,7 +290,7 @@ export function SettingsCenter({
         settingsPathForCategory(next),
       );
     } catch {
-      // The in-memory category still updates even when History API is unavailable.
+
     }
   }
 
@@ -317,7 +317,7 @@ export function SettingsCenter({
         settingsPathForCategory(''),
       );
     } catch {
-      // State already returned to the hub.
+
     }
   }
 

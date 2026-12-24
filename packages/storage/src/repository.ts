@@ -278,7 +278,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
       return readTodayReviewQueue(db, now);
     },
 
-    /** 按项目与卡片实时回查同项目摘录/资料；无关联或已失效返回 unavailable，读故障向上抛。 */
+
     getCardProvenance(projectId: string, cardId: string): Promise<CardProvenance> {
       return readCardProvenance(db, projectId, cardId);
     },
@@ -287,7 +287,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
       return readLearningInsights(db, resolveInsightRange(now(), preset));
     },
 
-    /** 只读结构化检索语料；后续内存过滤由共享纯模型完成，不写搜索历史或缓存。 */
+
     async getSearchCorpus(): Promise<UnifiedSearchFacts> {
       try {
         return await readSearchCorpus(db);
@@ -500,7 +500,7 @@ export function createProjectRepository(db: SqlDatabase, options: RepositoryOpti
       if (!id) return;
       await db.transaction(async (tx) => {
         const project = await requireProject(tx, rawProjectId);
-        // 删标注不删除用户复习资产：关联卡只解除来源关系，保留正文、依据与 FSRS 状态。
+
         await tx.run(
           'UPDATE cards SET source_annotation_id = NULL WHERE project_id = ? AND source_annotation_id = ?',
           [project.id, id],

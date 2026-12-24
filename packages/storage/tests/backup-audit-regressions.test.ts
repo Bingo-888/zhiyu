@@ -217,7 +217,7 @@ test('BKP-02 INTEGER 列中 1e20/-1e20/越界整数型 REAL/极值合法往返�
       }
     }
 
-    // SQL REAL literals (not JS parameter binding) at the exact int64 affinity boundaries.
+
     const boundaryCases = [
       { literal: '9223372036854774784.0', type: 'integer', cell: ['int', '9223372036854774784'] },
       { literal: '-9223372036854774784.0', type: 'integer', cell: ['int', '-9223372036854774784'] },
@@ -401,7 +401,7 @@ test('BKP-05 非空摘录关联唯一性在读/stage 前拒绝且不 seal；rest
   assert.equal(staging.sealed, false);
   assert.equal(fs.installCalls, 0);
 
-  // NULL links never conflict; BLOB and TEXT with identical bytes are distinct storage classes.
+
   const nullLinks = withTableRows(base, 'cards', [
     cardRow('c1', 'p1', null),
     cardRow('c2', 'p1', null),
@@ -417,14 +417,14 @@ test('BKP-05 非空摘录关联唯一性在读/stage 前拒绝且不 seal；rest
     cardRow('c2', 'p1', ['blob', '61']),
   ]);
   assertThrowsCode(() => validateDatabaseSnapshot(duplicateBlobs), 'BACKUP_DUPLICATE_ANNOTATION_LINK');
-  // Bound TEXT is persisted as UTF-8: distinct lone surrogates both become U+FFFD and collide.
+
   const loneSurrogateCollision = withTableRows(base, 'cards', [
     cardRow('c1', 'p1', '\ud800'),
     cardRow('c2', 'p1', '\ud801'),
   ]);
   assertThrowsCode(() => validateDatabaseSnapshot(loneSurrogateCollision), 'BACKUP_DUPLICATE_ANNOTATION_LINK');
 
-  // Real driver NOT NULL constraint failure inside restore maps to a stable backup code and rolls back.
+
   const target = await freshDb();
   try {
     await target.run("INSERT INTO projects (id,title,permission_mode,created_at,updated_at) VALUES ('p_old','old','trust',1,1)");
@@ -441,7 +441,7 @@ test('BKP-05 非空摘录关联唯一性在读/stage 前拒绝且不 seal；rest
     await target.close?.();
   }
 
-  // Injected driver UNIQUE constraint error is also normalized (not leaked as GenericFailure text).
+
   const uniqueTarget = await freshDb();
   try {
     await uniqueTarget.run("INSERT INTO projects (id,title,permission_mode,created_at,updated_at) VALUES ('p_old','old','trust',1,1)");

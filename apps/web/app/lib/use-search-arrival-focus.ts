@@ -5,10 +5,10 @@ import type { SearchArrival } from '@zhiyu/storage';
 
 export type SearchArrivalOutcome = 'found' | 'missing';
 
-/**
- * 容器型目标（含多张卡片的牌组、很长的摘录或测验）高于视口大部分时，
- * 定位其起始边/可访问标题，而不是把中部居中导致名称滚出屏幕。
- */
+
+
+
+
 export function searchArrivalScrollBlock(
   targetHeight: number,
   viewportHeight: number,
@@ -28,11 +28,11 @@ function modalIsOpen(): boolean {
   }
 }
 
-/**
- * 页面数据就绪后的一次性条目定位。面板提供目标选择器与可选的展开准备；
- * 目标不在、被筛选隐藏或短暂延迟挂载时只在有限帧内重试，绝不靠动画结束。
- * 真正聚焦到目标后才回报 found；超时、缺失或不可见都回报 missing，由项目壳播报与落标题。
- */
+
+
+
+
+
 export function useSearchArrivalFocus({
   arrival,
   ready,
@@ -70,8 +70,8 @@ export function useSearchArrivalFocus({
 
     const attempt = () => {
       if (cancelled) return;
-      // 模态对话框打开时，浏览器会拒绝外部聚焦并屏蔽页面；此时目标并不
-      // 一定缺失，暂停尝试直到模态关闭，避免把锁定误报成“已删除”。
+
+
       if (modalIsOpen()) {
         frame = requestAnimationFrame(attempt);
         return;
@@ -108,7 +108,7 @@ export function useSearchArrivalFocus({
         }
       }
       attempts += 1;
-      // 展开 details / 折叠祖先或清除摘录筛选后，节点可能下一帧才出现。
+
       if (attempts < 24) {
         frame = requestAnimationFrame(attempt);
         return;

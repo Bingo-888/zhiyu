@@ -238,8 +238,8 @@ export function AssistantPanel({
           pendingScrollRef.current = null;
           setHasNewMessages(true);
         } else {
-          // A quick reply can arrive before the user's own message has painted.
-          // Preserve the pending instant scroll instead of downgrading to smooth.
+
+
           if (pendingScrollRef.current !== 'instant') {
             pendingScrollRef.current = 'smooth';
           }
@@ -282,7 +282,7 @@ export function AssistantPanel({
     [projectId],
   );
 
-  // Repository + conversation list.
+
   useEffect(() => {
     let active = true;
     void getWebRepository()
@@ -301,7 +301,7 @@ export function AssistantPanel({
     };
   }, [projectId]);
 
-  // Re-read provider availability whenever the panel opens (settings may have changed).
+
   useEffect(() => {
     if (!repo || !open) return;
     let active = true;
@@ -321,7 +321,7 @@ export function AssistantPanel({
     };
   }, [open, rememberSettings, repo]);
 
-  // Switching conversations restores history without replaying bubble entrances.
+
   useEffect(() => {
     if (!repo || !conversationId) {
       loadToken.current += 1;
@@ -364,13 +364,13 @@ export function AssistantPanel({
     const scroll = pendingScrollRef.current;
     if (!scroll || !messagesReady || !open) return;
     pendingScrollRef.current = null;
-    // Effects run after the message DOM has committed, so the target scroll
-    // height already includes the new bubble. No stale rAF can later pull a
-    // user back down after they scroll up.
+
+
+
     scrollToBottom(scroll);
   }, [freshIds, messages, messagesReady, open, scrollToBottom]);
 
-  // Native <dialog> lifecycle: non-modal dock uses show(), modal uses showModal().
+
   useEffect(() => {
     const node = panelRef.current;
     if (!node) return;
@@ -445,7 +445,7 @@ export function AssistantPanel({
     if (!open) setDialog(null);
   }, [open]);
 
-  // Non-modal Escape only closes when focus/event is inside the docked panel.
+
   useEffect(() => {
     if (!open || surface !== 'docked') return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -808,8 +808,8 @@ export function AssistantPanel({
     lastScrollTopRef.current = top;
     lastScrollHeightRef.current = height;
     if (movedUp) {
-      // Only an actual upward movement from the user abandons bottom-follow.
-      // Content growth or a shrinking pending card must not be mistaken for it.
+
+
       followBottomRef.current = false;
       pendingScrollRef.current = null;
       if (programmaticSmoothRef.current) {

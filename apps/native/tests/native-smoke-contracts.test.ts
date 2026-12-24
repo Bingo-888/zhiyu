@@ -178,7 +178,7 @@ test('Windows 冒烟安全序列化 UIA 边界并用真实窗口可见性判断�
     '宽布局取证后必须恢复既有后续断言所依赖的初始外观',
   );
   const fontScale = windows.slice(
-    windows.indexOf('系统字号放大'),
+    windows.indexOf("Assert-Check 'windows-appearance-persist-dark'"),
     windows.indexOf('Set-SystemTextScale $previousTextScale'),
   );
   const baselineMeasure = fontScale.indexOf('$baselineButtonRect');
@@ -263,7 +263,7 @@ test('原生冒烟在既有流程之后追加真实检索抵达与回查会话�
   assert.match(android, /def assert_absent\(label, timeout=2\.0, detail=''\):/);
   assert.match(
     android,
-    /record\('android-review-undo-followup-card-completed'[\s\S]*?adb\('shell', 'pm', 'clear', APP\)\s*# ---------- B\. Today/,
+    /record\('android-review-undo-followup-card-completed'[\s\S]*?adb\('shell', 'pm', 'clear', APP\)\s*return_to_projects_android\(\)\s*for spec in UNDO_TODAY_PROJECTS:/,
     '撤回 A 段结束后须清空模拟器应用数据隔离开约 10 分钟学习步骤后再断言 Today 恰为两项',
   );
 

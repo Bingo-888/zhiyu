@@ -28,7 +28,7 @@ const STAGING_MANIFEST_VERSION = 2;
 const STAGING_MANIFEST_VERSION_LEGACY = 1;
 const MAX_STAGING_MANIFEST_BYTES = 8 * 1024 * 1024;
 const COPY_CHUNK_BYTES = DEFAULT_BACKUP_LIMITS.chunkBytes;
-/** Abandoned staging and export temp files stay protected while recent, then are swept on startup. */
+
 export const BACKUP_ORPHAN_STAGING_TTL_MS = 24 * 60 * 60 * 1000;
 export const BACKUP_EXPORT_STALE_AGE_MS = 60_000;
 
@@ -75,11 +75,11 @@ type MovableFileHandle = FileSystemFileHandle & {
 };
 
 export type BackupTestHooks = {
-  /** Failure seam for the forward-recovery path. Absent in production unless a test installs it. */
+
   beforeInstall?: (token: string) => void | Promise<void>;
-  /** Optional shorter delayed cleanup for automated download tests; production defaults to 60s. */
+
   exportCleanupDelayMs?: number;
-  /** Optional shorter stale-export startup sweep for automated cleanup tests; production defaults to 60s. */
+
   exportStaleAgeMs?: number;
 };
 
@@ -118,7 +118,7 @@ async function writeUtf8File(
       if (typeof writer.abort === 'function') await writer.abort();
       else await writer.close();
     } catch {
-      // Preserve the original write failure.
+
     }
     throw error;
   }
@@ -250,7 +250,7 @@ function createStagingArea(state: StagingState): BackupStagingArea {
           if (typeof writer.abort === 'function') await writer.abort();
           else await writer.close();
         } catch {
-          // The temporary staging directory is discarded by the caller on failure.
+
         }
       }
       if (error instanceof StorageError) throw error;
@@ -377,7 +377,7 @@ async function streamFileToHandle(sourceFile: File, handle: FileSystemFileHandle
       if (typeof writer.abort === 'function') await writer.abort();
       else await writer.close();
     } catch {
-      // Preserve the original installation failure.
+
     }
     if (error instanceof StorageError) throw error;
     fail('BACKUP_FILE_INSTALL_FAILED', '无法流式写入本地文件');
@@ -404,7 +404,7 @@ async function copyIntoLivestreaming(
       const finalFile = await (await targetDir.getFileHandle(targetName)).getFile();
       if (finalFile.size === sourceFile.size) return;
     } catch {
-      // Older OPFS implementations (or an unsupported move) fall back to a streamed copy below.
+
     }
   }
 
@@ -504,7 +504,7 @@ async function createStaging(token: string): Promise<BackupStagingArea> {
     try {
       await removeEntryIfExists(dirs.workRoot, token, true);
     } catch {
-      // Preserve the staging creation failure.
+
     }
     fail('BACKUP_STAGING_CREATE_FAILED', '无法创建恢复暂存区');
   }
@@ -594,7 +594,7 @@ async function readChunk(key: string, offset: number, maxBytes: number): Promise
   }
 }
 
-/** OPFS backup filesystem: delegates listing/deletion to the existing live adapter and isolates staging. */
+
 export function createWebBackupFileSystem(fileStore: FileStoreAdapter): BackupFileSystem {
   return {
     listFiles(): Promise<FileEntry[]> {
@@ -626,12 +626,12 @@ function newExportToken(): string {
     const cryptoObj = globalThis.crypto as { randomUUID?: () => string } | undefined;
     if (typeof cryptoObj?.randomUUID === 'function') return `export_${cryptoObj.randomUUID().replace(/-/g, '')}`;
   } catch {
-    // Fall through to the non-crypto identifier below.
+
   }
   return `export_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
 }
 
-/** Bounded OPFS temp archive sink used only by the export download flow. */
+
 export function createOpfsBackupExportSink(): OpfsBackupExportSink {
   const token = newExportToken();
   const fileName = `${token}${BACKUP_FILE_EXTENSION}`;
@@ -708,7 +708,7 @@ export function createOpfsBackupExportSink(): OpfsBackupExportSink {
         try {
           await active.close();
         } catch {
-          // Best-effort rollback of an incomplete temporary export.
+
         }
       }
     }
@@ -717,7 +717,7 @@ export function createOpfsBackupExportSink(): OpfsBackupExportSink {
         try {
           await removeEntryIfExists(dir, candidate);
         } catch {
-          // The isolated work directory is never part of live data; a later cleanup can retry it.
+
         }
       }
     }
@@ -736,7 +736,7 @@ async function latestFileModifiedTime(dir: FileSystemDirectoryHandle): Promise<n
           const modified = (await (handle as FileSystemFileHandle).getFile()).lastModified;
           if (latest === null || modified > latest) latest = modified;
         } catch {
-          // A file removed concurrently is simply not considered.
+
         }
       } else if (handle.kind === 'directory') {
         const childLatest = await latestFileModifiedTime(handle as FileSystemDirectoryHandle);
@@ -744,7 +744,7 @@ async function latestFileModifiedTime(dir: FileSystemDirectoryHandle): Promise<n
       }
     }
   } catch {
-    // Fall back to the best timestamp already observed.
+
   }
   return latest;
 }
@@ -768,11 +768,11 @@ function validTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-/**
- * Logical age of a staging directory. Sealed manifests use their recorded seal time (sealed data is
- * immutable); unsealed drafts also account for the latest file write so an active multi-chunk write
- * in another tab is never mistaken for an abandoned directory.
- */
+
+
+
+
+
 async function stagingActivityTime(dir: FileSystemDirectoryHandle): Promise<number | null> {
   const sealed = await readBoundedMetadata(dir, STAGING_MANIFEST_FILE, MAX_STAGING_MANIFEST_BYTES);
   if (sealed) {
@@ -796,7 +796,7 @@ async function stagingActivityTime(dir: FileSystemDirectoryHandle): Promise<numb
         return latest ?? sealed.lastModified;
       }
     } catch {
-      // Corrupt sealed metadata: use actual file times below.
+
     }
     const latest = await latestFileModifiedTime(dir);
     return latest ?? sealed.lastModified;
@@ -817,7 +817,7 @@ async function stagingActivityTime(dir: FileSystemDirectoryHandle): Promise<numb
         metadataTime = Math.max(metadataTime, parsed.createdAt);
       }
     } catch {
-      // Keep the begun file's lastModified timestamp.
+
     }
   }
   const latest = await latestFileModifiedTime(dir);
@@ -825,10 +825,10 @@ async function stagingActivityTime(dir: FileSystemDirectoryHandle): Promise<numb
   return timestamps.length > 0 ? Math.max(...timestamps) : null;
 }
 
-/**
- * Startup-only sweep for staging directories that are not referenced by a pending-restore marker.
- * Callers must finish recoverPendingRestore() first and skip this sweep when recovery is blocked.
- */
+
+
+
+
 export async function cleanupOrphanedOpfsStaging(
   ttlMs: number = BACKUP_ORPHAN_STAGING_TTL_MS,
 ): Promise<void> {
@@ -856,15 +856,15 @@ export async function cleanupOrphanedOpfsStaging(
           await removeEntryIfExists(workRoot, name, true);
         }
       } catch {
-        // One unreadable directory must not block startup or other cleanup candidates.
+
       }
     }
   } catch {
-    // Orphan cleanup is best effort and never touches live data or pending markers.
+
   }
 }
 
-/** Best-effort startup cleanup for export temp files abandoned by an earlier page unload. */
+
 export async function cleanupStaleOpfsBackupExports(maxAgeMs?: number): Promise<void> {
   const hook = typeof window !== 'undefined' ? window.__zhiyuBackupTestHooks : undefined;
   const testAge = hook?.exportStaleAgeMs;
@@ -888,10 +888,10 @@ export async function cleanupStaleOpfsBackupExports(maxAgeMs?: number): Promise<
         const file = await (handle as FileSystemFileHandle).getFile();
         if (now - file.lastModified > effectiveAge) await exportsDir.removeEntry(name);
       } catch {
-        // An active export in another tab or a just-removed file is harmless here.
+
       }
     }
   } catch {
-    // Isolated export leftovers never block normal storage startup.
+
   }
 }

@@ -13,7 +13,7 @@ function reachedChapter(location: BookLocation, current: number, percent: number
   const start = location.starts[target - 1];
   if (start === undefined || current < target) return false;
   const end = location.starts[target] ?? 100;
-  // Anchors in the same spine item share its percentage. Wait for the next anchor.
+
   return current > target || percent === 100 || (end > start && percent >= end);
 }
 
@@ -42,10 +42,10 @@ export type Source = Entry & {
   created_at: number;
 };
 
-/**
- * sources 表到 Workspace 资料 DTO 的唯一映射。阅读器依赖位置、进度、封面状态、
- * 元信息与字幕等全部列，不能只挑当前列表用到的字段。
- */
+
+
+
+
 export function rowToSource(row: Record<string, unknown>): Source {
   return {
     id: String(row.id ?? ''),
@@ -327,7 +327,7 @@ export function learning(
       if (!result.changes && bytes) await files?.deleteFiles(['thumb:' + id]);
     },
     async removeSource(project: string, id: string) {
-      // Persist intent before touching either file. A failure or crash leaves a retryable row.
+
       const marked = await db.run("UPDATE sources SET thumb_state='deleting' WHERE project_id=? AND id=?", [
         project,
         id,
@@ -668,9 +668,9 @@ function outlineTask(
   };
 }
 
-/**
- * 学习目录的读取模型。层级编号来自同一父章节内的顺序，折叠与界面菜单不属于模型。
- */
+
+
+
 export function buildProjectOutline(
   view: Workspace,
   nowMs: number = Date.now(),

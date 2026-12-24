@@ -1,4 +1,4 @@
-/* 0.6.1 五区设置中心：只消费 @zhiyu/design 输出的语义令牌。 */
+
 
 .settings-center {
   display: grid;
@@ -1145,7 +1145,7 @@
   tab-size: 2;
 }
 
-/* Mirrors SETTINGS_WIDE_BREAKPOINT = 960 in @zhiyu/storage. */
+
 @media (max-width: 959.98px) {
   .settings-center[data-has-category='true'][data-direction='forward'] .settings-detail {
     animation: settings-enter-forward var(--motion-duration-enter) var(--motion-ease-decelerate) both;
@@ -1217,7 +1217,7 @@
   }
 }
 
-/* 0.8.0 整库备份与恢复：只消费共享语义令牌，不新增颜色或动画。 */
+
 .backup-restored-banner {
   min-width: 0;
   overflow-wrap: anywhere;

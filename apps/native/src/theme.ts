@@ -13,13 +13,13 @@ import {
   type ResolvedDesign,
 } from '@zhiyu/design';
 
-/** Legacy-compatible palette shape consumed by existing native components. */
+
 export type NativePalette = ColorTokens & {
-  /** Old alias for inkSecondary. */
+
   muted: string;
-  /** Old alias for accentSoft. */
+
   selected: string;
-  /** Old alias for dangerSoft. */
+
   dangerBg: string;
   focus: string;
 };
@@ -38,10 +38,10 @@ function nativePalette(scheme: ColorScheme): NativePalette {
 const light = nativePalette('light');
 const dark = nativePalette('dark');
 
-/**
- * The style key (`md3` / `winui`) still exists for compatibility; the 「屿线」
- * palette is shared by both visual styles and only shape/density/motion differ.
- */
+
+
+
+
 export const palettes = {
   md3: { light, dark },
   winui: { light, dark },

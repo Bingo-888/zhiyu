@@ -24,11 +24,11 @@ function messageOf(cause: unknown): string {
     : '保存阅读偏好失败';
 }
 
-/**
- * Serializes reading-preference writes outside a React component. An unmounted
- * settings page can therefore finish a debounced edit, retain a failed batch,
- * and hand that exact failure back when the page is opened again.
- */
+
+
+
+
+
 export function createReaderSettingsSaveQueue(saveBatch: SaveBatch) {
   let pending: ReaderPreferenceEditPatch[] = [];
   let active: Promise<ReaderSettingsSaveResult> | null = null;
@@ -79,8 +79,8 @@ export function createReaderSettingsSaveQueue(saveBatch: SaveBatch) {
         return result;
       },
       (cause) => {
-        // saveBatch should reject rather than throw outside the awaited call,
-        // but keep an unexpected implementation failure recoverable too.
+
+
         error = messageOf(cause);
         status = 'error';
         const result = resultOf(false, error);

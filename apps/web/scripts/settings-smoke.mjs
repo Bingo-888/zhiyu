@@ -255,7 +255,7 @@ async function phaseNavigationAndAppearance(browser) {
     await page.waitForURL(/\/settings$/);
     await hub.waitFor({ state: 'visible' });
 
-    // 快速切换：延迟首次阅读偏好读取并篡改其结果，第二次读取应立即显示真实值。
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${origin}/settings/appearance`);
     await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
@@ -294,7 +294,7 @@ async function phaseNavigationAndAppearance(browser) {
     );
     await clearHooks(page);
 
-    // 外观：三张真实明暗预览卡、即时生效与保存失败降级提示。
+
     await openCategory(page, 'appearance');
     await page.getByRole('group', { name: '主题', exact: true }).waitFor();
     const previewCards = page.locator('.theme-preview-choice');
@@ -412,9 +412,9 @@ async function phaseReading(browser) {
     await page.getByRole('button', { name: '重试保存', exact: true }).click();
     await page.getByText('已保存全局阅读偏好', { exact: true }).waitFor();
 
-    // A debounced edit made just before leaving must survive an unmount. If its
-    // detached save fails, reopening the category keeps the pending value and
-    // exposes a real retry action instead of silently falling back to old data.
+
+
+
     const savedLineHeight = await page.getByRole('slider', { name: '默认行高', exact: true }).inputValue();
     await page.evaluate(() => {
       window.__failReadingSave = true;
@@ -434,9 +434,9 @@ async function phaseReading(browser) {
       window.__failReadingSave = false;
     });
     await page.getByRole('button', { name: '重试保存', exact: true }).click();
-    // A detached retry is restored in a fresh component instance, so the
-    // generic saved message is expected here; the value assertion below
-    // proves the pending global edit was actually applied.
+
+
+
     await page.getByText('已保存阅读偏好', { exact: true }).waitFor();
     assert.equal(
       await page.getByRole('slider', { name: '默认行高', exact: true }).inputValue(),
@@ -472,7 +472,7 @@ async function phaseReading(browser) {
       true,
     );
 
-    // 翻页动画在全局减弱动效下保留选择并说明降级。
+
     await page.goto(`${origin}/settings/appearance`);
     await page.getByRole('group', { name: '动效', exact: true })
       .getByRole('radio', { name: '减弱动效', exact: true }).check();
@@ -487,7 +487,7 @@ async function phaseReading(browser) {
       true,
     );
 
-    // 恢复默认：取消不写入；失败不误报；成功只重置全局与 PDF 默认。
+
     await page.getByRole('button', { name: '恢复默认偏好', exact: true }).click();
     const resetDialog = page.getByRole('dialog', { name: '恢复默认偏好' });
     await resetDialog.waitFor();
@@ -694,7 +694,7 @@ async function phaseStorage(browser) {
     const quotaProgress = await page.getByRole('progressbar', { name: '本地存储配额使用比例' }).count();
     assert.ok(quotaProgress === 1 || storageText.includes('配额暂不可用'), '配额比例应显示或明确说明不可用');
 
-    // 模拟读取失败并就地重试。
+
     await page.evaluate(() => {
       window.__failStorage = true;
       window.__delayStorage = 0;
@@ -719,7 +719,7 @@ async function phaseStorage(browser) {
     await page.getByRole('button', { name: '重试', exact: true }).click();
     await page.getByText('存储统计已刷新', { exact: true }).waitFor();
 
-    // 快速刷新竞态：第一次延迟并注入过期数值，第二次立即返回真实结果。
+
     await page.evaluate(() => {
       window.__storageCalls = 0;
       window.__mutateNextStorage = false;
@@ -758,7 +758,7 @@ async function phaseStorage(browser) {
     );
     await clearHooks(page);
 
-    // 写入一个真实孤儿文件并验证发现、取消、失败重试与清理完成态。
+
     await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();
       const filesDir = await root.getDirectoryHandle('zhiyu-files', { create: true });
@@ -982,7 +982,7 @@ async function phaseResponsiveMatrix(browser) {
       }
     }
 
-    // 200% 文本放大：五类详情均不横向溢出，且弹窗不越界。
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${origin}/settings/appearance`);
     await page.getByRole('group', { name: '主题', exact: true }).waitFor();

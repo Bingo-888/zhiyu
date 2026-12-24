@@ -172,7 +172,7 @@ export function NativeCardsSection({
   onGoOutline: () => void;
   onStartReview: (deckId?: string) => void;
   onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
-  /** 根级出处阅读器打开期间冻结其它卡的入口，独立阅读窗口不阻塞主窗口时尤其重要。 */
+
   provenanceLocked?: boolean;
   arrival?: SearchArrival | null;
   onArrivalResult?: (found: boolean) => void;
@@ -223,8 +223,8 @@ export function NativeCardsSection({
     if (!focusNativeView(focusTargets.current[restoreFocusKey])) onFocusUnavailable?.();
   }, [restoreFocusKey, onFocusUnavailable]);
 
-  // 牌组抵达聚焦牌组标题并高亮整张牌组卡；卡片抵达聚焦真实卡片行标题，
-  // 两者都不打开编辑/删除/复习会话，静态高亮不依赖动效。
+
+
   useEffect(() => {
     if (!arrival || (arrival.kind !== 'deck' && arrival.kind !== 'card')) {
       return undefined;

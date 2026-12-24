@@ -95,15 +95,15 @@ test('resolveAppearance 输出风格、有效主题、有效动效与原始选�
 });
 
 test('升级迁移：旧 reduced 保留，旧 standard 归一为 auto', () => {
-  // 0.6.0 记录没有 version 字段。
+
   assert.equal(readAppearance(JSON.stringify({ style: 'md3', theme: 'light', motion: 'reduced' }), webDefaults).motion, 'reduced');
   assert.equal(readAppearance(JSON.stringify({ style: 'md3', theme: 'light', motion: 'standard' }), webDefaults).motion, 'auto');
   assert.equal(readAppearance(JSON.stringify({ style: 'md3', theme: 'light', motion: 'reduced' }), webDefaults).style, 'md3');
   assert.equal(readAppearance(JSON.stringify({ style: 'winui', theme: 'dark', motion: 'standard' }), webDefaults).theme, 'dark');
-  // 旧记录缺少 / 非法值回落到默认 auto，不会被误判成用户显式标准。
+
   assert.equal(readAppearance(JSON.stringify({ style: 'md3' }), webDefaults).motion, 'auto');
   assert.equal(readAppearance(JSON.stringify({ motion: 'fast' }), webDefaults).motion, 'auto');
-  // 旧记录里无法区分来源的 standard 即使在系统减弱下也必须有效减弱。
+
   const migrated = readAppearance(JSON.stringify({ style: 'winui', theme: 'system', motion: 'standard' }), webDefaults);
   assert.equal(resolveMotion(migrated.motion, true), 'reduced');
 });
@@ -115,7 +115,7 @@ test('版本 2 显式保存的 standard 被保留，不被系统减弱覆盖', (
   assert.deepEqual(read, { style: 'md3', theme: 'dark', motion: 'standard' });
   assert.equal(resolveMotion(read.motion, true), 'standard');
 
-  // 即使 legacy 记录也恰好写了 version 2，只有显式 standard 才保留。
+
   const explicitAuto = readAppearance(JSON.stringify({ version: 2, style: 'winui', theme: 'system', motion: 'auto' }), webDefaults);
   assert.equal(explicitAuto.motion, 'auto');
   const explicitReduced = readAppearance(JSON.stringify({ version: 2, style: 'winui', theme: 'system', motion: 'reduced' }), webDefaults);

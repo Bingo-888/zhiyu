@@ -21,7 +21,7 @@ export type NativeWorkspaceStack = NativeWorkspaceRoute[];
 export type NativeWorkspaceLanding = {
   projectId: string;
   destination: UnifiedSearchDestination;
-  /** 统一检索的一次性条目抵达；项目结果没有它，且它永不写入 routeStack。 */
+
   arrival?: SearchArrival;
 };
 
@@ -34,7 +34,7 @@ const LANDING_STACKS: Record<UnifiedSearchDestination, readonly NativeWorkspaceR
   excerpts: [{ destination: 'home' }, { destination: 'more' }, { destination: 'excerpts' }],
 };
 
-/** 统一检索结果只落到已有项目页：沿既有父链生成一次性初始路由栈，不新建路由。 */
+
 export function workspaceLandingStack(
   destination: UnifiedSearchDestination,
 ): NativeWorkspaceStack {

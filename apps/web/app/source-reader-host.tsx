@@ -37,11 +37,11 @@ type ReaderPayload = {
 };
 
 function focusReaderSurface(root: HTMLElement, kind: string) {
-  // reader/core adopts the host mount node itself as the .reading root.
+
   const reading = root.matches('.reading') ? root : root.querySelector<HTMLElement>('.reading');
   if (!reading) return;
   const current = document.activeElement;
-  // Core panels, dialogs or the user may already have moved focus inside the reader.
+
   if (current instanceof Element && reading.contains(current)) return;
   if (kind === 'video') {
     const video = reading.querySelector<HTMLVideoElement>('video.reader-video');
@@ -49,7 +49,7 @@ function focusReaderSurface(root: HTMLElement, kind: string) {
       try {
         video.focus({ preventScroll: true });
       } catch {
-        // Fall through to the host-owned reading surface below.
+
       }
       if (document.activeElement === video) return;
     }
@@ -59,7 +59,7 @@ function focusReaderSurface(root: HTMLElement, kind: string) {
     try {
       stage.focus({ preventScroll: true });
     } catch {
-      // Focus is best-effort when embedded views reject programmatic focus.
+
     }
     return;
   }
@@ -131,7 +131,7 @@ function MountedReader({
       try {
         controller?.();
       } catch {
-        // A loader can already be disposing after the same failure.
+
       }
       controller = undefined;
       root.replaceChildren();
@@ -208,9 +208,9 @@ function MountedReader({
       },
     });
     onStarted();
-    // Loading dialog focus falls back to <body> when its modal closes. Deliver
-    // initial focus once, after the reader's synchronous surface exists, without
-    // overriding any focus that already entered the reader (panels/notes/user).
+
+
+
     focusFrame = requestAnimationFrame(() => {
       focusFrame = null;
       if (!active || disposed) return;
@@ -332,7 +332,7 @@ export function SourceReaderHost({
       try {
         node.showModal();
       } catch {
-        // The component can unmount between the presence change and this effect.
+
       }
     }
   }, [presencePhase]);

@@ -22,7 +22,7 @@ function IconBase({ children, ...props }: IconProps) {
   );
 }
 
-/** 项目：档案轮廓里沿用品牌等深线的两圈层次。 */
+
 export function ProjectsIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -33,7 +33,7 @@ export function ProjectsIcon(props: IconProps) {
   );
 }
 
-/** 设置：两条带圆点的线性滑杆。 */
+
 export function SettingsIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -44,7 +44,7 @@ export function SettingsIcon(props: IconProps) {
   );
 }
 
-/** 关闭：两条交叉的线，用于弹窗右上角的关闭按钮。 */
+
 export function CloseIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -53,7 +53,7 @@ export function CloseIcon(props: IconProps) {
   );
 }
 
-/** 新建：加号。 */
+
 export function PlusIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -62,7 +62,7 @@ export function PlusIcon(props: IconProps) {
   );
 }
 
-/** 重试：环形箭头。 */
+
 export function RefreshIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -74,7 +74,7 @@ export function RefreshIcon(props: IconProps) {
   );
 }
 
-/** 成功：圆环内的对勾。 */
+
 export function CheckCircleIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -84,7 +84,7 @@ export function CheckCircleIcon(props: IconProps) {
   );
 }
 
-/** 失败：圆环内的感叹号。 */
+
 export function AlertCircleIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -140,7 +140,7 @@ export function QuizIcon(props: IconProps) {
   );
 }
 
-/** 摘录本：翻开的笔记本与左侧装订线。 */
+
 export function ExcerptIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -223,7 +223,7 @@ export function HomeIcon(props: IconProps) {
   );
 }
 
-/** AI 助手：对话气泡内的协作星点。 */
+
 export function AssistantIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -233,7 +233,7 @@ export function AssistantIcon(props: IconProps) {
   );
 }
 
-/** 外观：调色板与三枚色点。 */
+
 export function PaletteIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -245,7 +245,7 @@ export function PaletteIcon(props: IconProps) {
   );
 }
 
-/** 本地存储：叠放的存储层与容量线。 */
+
 export function StorageIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -256,7 +256,7 @@ export function StorageIcon(props: IconProps) {
   );
 }
 
-/** 关于与许可：信息圆环。 */
+
 export function InfoIcon(props: IconProps) {
   return (
     <IconBase {...props}>

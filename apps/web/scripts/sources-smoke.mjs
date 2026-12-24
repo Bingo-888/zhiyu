@@ -140,7 +140,7 @@ try {
   await button('导入资料').click();
   await page.waitForURL(new RegExp(`/project/${projectId}/sources$`));
 
-  // Empty state and file picker capabilities.
+
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   await page.getByRole('heading', { name: '还没有学习资料', exact: true }).waitFor();
   assert.equal(await page.locator('.sources-panel button.ui-button-primary:visible').count(), 1);
@@ -163,7 +163,7 @@ try {
   const longBook = { name: longTitle, mimeType: 'application/pdf', buffer: buildPdf(['长标题']) };
   const broken = { name: '坏文件.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a pdf') };
 
-  // A failed import keeps existing data (empty here) and retries the same file.
+
   await setHooks({
     failures: { importSource: 1 },
     messages: { importSource: '模拟磁盘空间不足' },
@@ -177,8 +177,8 @@ try {
   await rowFor('学习笔记.pdf').waitFor();
   await page.getByText(/5 页/).waitFor();
 
-  // Multiple selection exposes busy progress, blocks a second submission and
-  // lets covers arrive asynchronously with a matching skeleton.
+
+
   await setHooks({ delayOnce: { importSource: 450, cover: 500 } });
   const fileInput = input;
   await fileInput.setInputFiles([longBook, broken]);
@@ -200,8 +200,8 @@ try {
   await rowFor(longTitle).getByLabel(`打开《${longTitle}》`).waitFor();
   await rowFor(longTitle).getByText(/1 页/).waitFor();
 
-  // Failed cover keeps the row readable and retries in place. Reduced motion
-  // removes the skeleton shimmer.
+
+
   const brokenRow = rowFor('坏文件.pdf');
   await brokenRow.getByText('封面生成失败', { exact: true }).waitFor();
   assert.equal(await brokenRow.getByRole('button', { name: '阅读《坏文件.pdf》' }).isEnabled(), true);
@@ -223,9 +223,9 @@ try {
   );
   await brokenAgain.getByText('封面生成失败', { exact: true }).waitFor();
 
-  // Missing stored cover and undecodable image bytes are separate states.
-  // Retrying regenerates new bytes instead of reopening the same broken file;
-  // a failed generation keeps the row usable and can be retried in place.
+
+
+
   const lectureCoverRow = rowFor('学习笔记.pdf');
   await lectureCoverRow.locator('.source-cover-ready img').waitFor({ timeout: 20000 });
   const lectureCoverId = await lectureCoverRow.getAttribute('data-source-id');
@@ -254,7 +254,7 @@ try {
   await longCoverRow.getByRole('button', { name: `重新生成封面《${longTitle}》` }).click();
   await longCoverRow.locator('.source-cover-ready img').waitFor({ timeout: 20000 });
 
-  // Restore standard motion for the remaining interaction checks.
+
   await page.evaluate(
     ({ value }) => localStorage.setItem('zhiyu:appearance', value),
     { value: appearance('md3', 'light', 'standard') },
@@ -267,12 +267,12 @@ try {
   const beforeScroll = await page.evaluate(() => window.scrollY);
   const lectureId = await lectureRow.getAttribute('data-source-id');
 
-  // Cancelling an in-flight open removes the host and never mounts a reader.
+
   await setHooks({ delayOnce: { listAnnotations: 600 } });
   await lectureRow.getByRole('button', { name: '阅读《学习笔记.pdf》' }).click();
   const loadingDialog = page.locator('.reader-host-dialog[open]');
   await loadingDialog.getByRole('heading', { name: '《学习笔记.pdf》', exact: true }).waitFor();
-  // Loading copy advances through four steps; any of them is a valid named loading state.
+
   assert.match(
     await loadingDialog.innerText(),
     /正在(准备阅读器组件|读取本地资料文件|恢复标注与阅读偏好|打开资料内容)/,
@@ -287,7 +287,7 @@ try {
   );
   assert.ok(Math.abs((await page.evaluate(() => window.scrollY)) - beforeScroll) <= 2);
 
-  // Successful open, exit, scroll restoration and focus return.
+
   const rowBox = await lectureRow.boundingBox();
   await lectureRow.evaluate((row) => row.scrollIntoView({ block: 'center' }));
   const savedScroll = await page.evaluate(() => window.scrollY);
@@ -304,8 +304,8 @@ try {
   assert.ok(Math.abs((await page.evaluate(() => window.scrollY)) - savedScroll) <= 2);
   assert.ok(rowBox);
 
-  // If the source disappeared while the reader was open, the return path
-  // falls back to the list heading and announces the missing row.
+
+
   await setHooks({ omitSourceOnce: lectureId });
   await lectureRow.getByRole('button', { name: '阅读《学习笔记.pdf》' }).click();
   await page.locator('.reading').waitFor({ timeout: 20000 });
@@ -323,7 +323,7 @@ try {
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   await rowFor('学习笔记.pdf').waitFor();
 
-  // Invalid content reaches the host error view with reason, retry and return.
+
   await rowFor('坏文件.pdf').getByRole('button', { name: '阅读《坏文件.pdf》' }).click();
   const errorDialog = page.locator('.reader-host-dialog[open]');
   await errorDialog.getByRole('heading', { name: '无法打开《坏文件.pdf》', exact: true }).waitFor({
@@ -344,7 +344,7 @@ try {
   await errorDialog.getByRole('button', { name: '返回项目', exact: true }).click();
   await rowFor('坏文件.pdf').waitFor();
 
-  // Create a real task point so the remove confirmation derives its cascade.
+
   await tab('目录').click();
   await button('新建章节').click();
   let dialog = page.getByRole('dialog', { name: '新建章节' });
@@ -361,7 +361,7 @@ try {
   await page.goto(`${origin}/project/${projectId}/sources`);
   await page.getByText('关联 1 个任务点', { exact: true }).waitFor();
 
-  // Cancel does not write; failure keeps the row and dialog; retry succeeds.
+
   const removeCountBefore = await page.evaluate(
     () => window.__zhiyuRepositoryHooks.counts.removeSource || 0,
   );
@@ -392,7 +392,7 @@ try {
   await page.goto(`${origin}/project/${projectId}/outline`);
   assert.equal(await page.getByText('理解向量', { exact: true }).count(), 0);
 
-  // Four widths, both styles, both themes and both motions stay inside the viewport.
+
   await page.goto(`${origin}/project/${projectId}/sources`);
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   for (const style of ['md3', 'winui']) {
@@ -446,7 +446,7 @@ try {
     }
   }
 
-  // 200% text zoom reflows rows without losing actions or overflowing.
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(
     ({ value }) => localStorage.setItem('zhiyu:appearance', value),

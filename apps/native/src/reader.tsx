@@ -79,7 +79,7 @@ export function Reader({
     );
   }, [resolvedStore, initialUri, source, playlist, focusAnnotationId, session]);
 
-  // Windows independent native reader window path
+
   useEffect(() => {
     if (Platform.OS !== 'windows' || !initialUri || !NativeZhiyuReader) return;
     let active = true;
@@ -129,7 +129,7 @@ export function Reader({
     NativeZhiyuReader.openWindow(windowTitle, initialUri).then(
       (opened) => {
         if (!active) {
-          // 只回收自己仍持有的窗口；新 Reader 已接管复用的原生窗口时不得误关。
+
           if (opened && activeNativeWindowOwner === owner) {
             activeNativeWindowOwner = null;
             NativeZhiyuReader?.closeWindow();
@@ -157,7 +157,7 @@ export function Reader({
     };
   }, [initialUri, source, project, repo, onSync, onPreferencesSynced, onOpenSource, onAssistantExcerpt, session, close]);
 
-  // Live appearance sync into open Android WebView (Windows receives updates from App)
+
   useEffect(() => {
     if (!initialUri || Platform.OS === 'windows') return;
     if (webRef.current) {
@@ -175,7 +175,7 @@ export function Reader({
         try {
           NativeZhiyuReader.closeWindow();
         } catch {
-          // 宿主已经退出；若独立窗口仍在，原生卸载路径也会回收它。
+
         }
       }
     };
@@ -262,7 +262,7 @@ export function Reader({
   if (error || !initialUri) return hostModal;
   if (Platform.OS === 'windows' && NativeZhiyuReader) return null;
 
-  // Android (or fallback if NativeZhiyuReader unavailable)
+
   const sendToWebView = (payload: Record<string, unknown>) => {
     const serialized = JSON.stringify(payload);
     webRef.current?.injectJavaScript?.(

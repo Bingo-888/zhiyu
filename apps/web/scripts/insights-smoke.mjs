@@ -39,7 +39,7 @@ function installHooks() {
       sessionStorage.removeItem('zhiyu:insights-smoke-fail-message');
     }
   } catch {
-    // sessionStorage is available in this smoke context.
+
   }
   try {
     const pendingDelay = sessionStorage.getItem('zhiyu:insights-smoke-delay-once');
@@ -51,7 +51,7 @@ function installHooks() {
       sessionStorage.removeItem('zhiyu:insights-smoke-delay-once');
     }
   } catch {
-    // 延迟注水仅用于初始读取的回归场景。
+
   }
   window.__zhiyuRepositoryHooks = hooks;
 }
@@ -79,9 +79,9 @@ try {
   const ready = () => page.locator('.insights-page[data-insights-state="ready"]').waitFor();
   const section = (name) => page.locator(`[data-insights-section="${name}"]`);
 
-  // ---------------------------------------------------------------------
-  // 1. Empty database + direct /insights read failure -> retry -> honest no-project state.
-  // ---------------------------------------------------------------------
+
+
+
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-insights-entry]').count(), 0, '没有项目时不显示无意义的复盘入口');
@@ -133,11 +133,11 @@ try {
   await page.waitForFunction(() => document.activeElement?.tagName === 'H1' && document.activeElement.textContent?.includes('项目'));
   assert.equal(await page.evaluate(() => sessionStorage.getItem('zhiyu:insights-return-focus')), null, '返回标记一次性消费');
 
-  // ---------------------------------------------------------------------
-  // 2. Seed one project, a deck with four cards, then rate each real card
-  //    through /today with all four FSRS choices. Create a quiz and submit
-  //    one wrong answer through the real quiz focus UI.
-  // ---------------------------------------------------------------------
+
+
+
+
+
   await button('新建项目').click();
   let dialog = page.getByRole('dialog', { name: '新建项目' });
   await dialog.getByLabel('项目名称').fill('概率论');
@@ -224,7 +224,7 @@ try {
   await page.waitForURL((url) => url.pathname === '/');
   await page.locator('[data-insights-entry]').waitFor();
 
-  // Quiz: one single-choice question, submit the wrong option.
+
   await button('概率论').click();
   await page.waitForURL(/\/project\/[^/]+$/);
   await tab('更多').click();
@@ -250,10 +250,10 @@ try {
   await button('返回测验列表').waitFor();
   await button('返回测验列表').click();
 
-  // ---------------------------------------------------------------------
-  // 3. A slow Today read must not hide an already loaded project list, its
-  //    new-project action or the independent Insights entry.
-  // ---------------------------------------------------------------------
+
+
+
+
   await page.evaluate(() => {
     sessionStorage.setItem(
       'zhiyu:insights-smoke-delay-once',
@@ -292,7 +292,7 @@ try {
   assert.ok(widths.every((width) => width > 0), '四档均有真实分布段');
   const maxWidthDiff = Math.max(...widths) - Math.min(...widths);
   assert.ok(maxWidthDiff < 4, `四档各 1 次，四段宽度应近似相等：${widths.join(',')}`);
-  // Each card was rated once this week: threshold is not met, so no shaming labels/list appear.
+
   assert.equal(await section('attention').count(), 1);
   await page.locator('[data-insights-section="attention"] [data-insights-empty="no-attention"]').waitFor();
   assert.match(await section('attention').innerText(), /本周期暂未发现符合该阈值的评分记录/);
@@ -354,10 +354,10 @@ try {
     return JSON.stringify(actual) === JSON.stringify(order);
   }), true, '账本叙述顺序必须为本周记录→评分→线索→测验→接下来');
 
-  // ---------------------------------------------------------------------
-  // 4. Return restores the real root entry; retry with a delayed read shows
-  //    a real loading state, no stale numbers, then fresh ready content.
-  // ---------------------------------------------------------------------
+
+
+
+
   await button('返回项目').click();
   await page.waitForURL((url) => url.pathname === '/');
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-insights-entry'));
@@ -383,7 +383,7 @@ try {
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), '返回项目');
 
-  // 从复盘去设置再去项目：返回标记必须撤销，不能消费陈旧目标去抢主导航焦点。
+
   await page.locator('a.nav-link[href="/settings"]').click();
   await page.waitForURL((url) => url.pathname === '/settings');
   await page.waitForFunction(() => sessionStorage.getItem('zhiyu:insights-return-focus') === null);
@@ -400,7 +400,7 @@ try {
   assert.equal(await page.evaluate(() => sessionStorage.getItem('zhiyu:insights-return-focus')), null);
   await page.locator('[data-insights-entry]').click();
   await ready();
-  // 浏览器后退/前进与显式返回一样：到根仍恢复真实入口，回复盘仍聚焦 h1。
+
   await page.goBack();
   await page.waitForURL((url) => url.pathname === '/');
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-insights-entry'));
@@ -409,9 +409,9 @@ try {
   await ready();
   await page.waitForFunction(() => document.activeElement?.id === 'insights-title');
 
-  // ---------------------------------------------------------------------
-  // 5. Responsive/appearance matrix on real populated content + 200% text.
-  // ---------------------------------------------------------------------
+
+
+
   const combos = [];
   for (const [width, height] of [[390, 844], [1280, 900]]) {
     for (const style of ['md3', 'winui']) {
@@ -494,7 +494,7 @@ try {
     assert.equal(state.staticBar, 'none');
   }
 
-  // Restore a canonical desktop and mobile screenshot from the final populated build.
+
   await mkdir('.artifacts', { recursive: true });
   for (const [width, height, name] of [[1280, 900, 'desktop'], [390, 844, 'mobile']]) {
     await page.setViewportSize({ width, height });

@@ -5,9 +5,9 @@ export type ReaderPanelMode = 'docked' | 'modal' | 'sheet';
 export type ReaderPanelEdge = 'left' | 'right' | 'bottom';
 
 export type ReaderPanelPresentation = {
-  /** Docked wide sidebar, edge modal drawer, or rounded narrow bottom sheet. */
+
   readonly mode: ReaderPanelMode;
-  /** Edge the panel enters from and exits to. */
+
   readonly edge: ReaderPanelEdge;
   readonly modal: boolean;
   readonly scrim: boolean;
@@ -16,11 +16,11 @@ export type ReaderPanelPresentation = {
   readonly width: number;
 };
 
-/**
- * Reader panels follow the same viewport/style contract as the app shell:
- * wide screens use docked sidebars; rounded narrow screens use bottom sheets;
- * compact narrow screens use edge-attached side drawers.
- */
+
+
+
+
+
 export function readerPanelPresentation(
   style: DesignStyle,
   viewportWidth: number,
@@ -68,10 +68,10 @@ export type ReaderPanelFocusPolicy = {
   readonly restoreFocus: 'always' | 'if-contained';
 };
 
-/**
- * Modal drawers and unpinned wide overlays trap focus and isolate the stage.
- * A pinned wide sidebar is the only non-modal docked presentation.
- */
+
+
+
+
 export function readerPanelFocusPolicy(
   presentation: ReaderPanelPresentation,
   _pinned: boolean,
@@ -91,12 +91,12 @@ export type ReaderPageTurnResolution = {
   readonly reason: 'enabled' | 'disabled' | 'appearance-reduced';
 };
 
-/**
- * Page-turn motion is the conjunction of the reader preference and effective
- * app motion. Explicit saved standard arrives here as `standard`; `auto`
- * follows the system and therefore arrives as reduced when the system asks
- * for reduced motion.
- */
+
+
+
+
+
+
 export function readerPageTurnMotion(
   pageAnimation: 'slide' | 'none',
   effectiveMotion: DesignMotion,
@@ -122,11 +122,11 @@ export type ReaderFullscreenCapability = {
   readonly reason: string;
 };
 
-/**
- * Chooses the strongest available fullscreen capability and always explains
- * why a weaker mode is used. An unavailable capability must be presented with
- * its reason rather than a silent no-op button.
- */
+
+
+
+
+
 export function readerFullscreenCapability(
   environment: ReaderFullscreenEnvironment,
 ): ReaderFullscreenCapability {

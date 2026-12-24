@@ -28,7 +28,7 @@ export function storageContract(
       const applied1 = await runMigrations(db, DEFAULT_MIGRATIONS, () => 1000);
       assert.deepEqual(applied1, expectedVersions);
 
-      // 幂等重跑不应重复执行已应用的迁移
+
       const applied2 = await runMigrations(db, DEFAULT_MIGRATIONS, () => 2000);
       assert.deepEqual(applied2, []);
 
@@ -55,7 +55,7 @@ export function storageContract(
         assert.ok(tableNames.includes(expected), `缺少表 ${expected}`);
       }
 
-      // 模拟版本升级到下一版本，以及失败的再下一版本事务回滚
+
       const nextVersion = Math.max(0, ...expectedVersions) + 1;
       const brokenVersion = nextVersion + 1;
       const upgradeAndBroken: Migration[] = [
@@ -77,7 +77,7 @@ export function storageContract(
 
       await assert.rejects(() => runMigrations(db, upgradeAndBroken, () => 3000));
 
-      // 合法升级应成功保留，失败迁移应完整回滚（既无表也无迁移记录）
+
       const versions = await db.all<{ version: number; name: string }>(
         'SELECT version, name FROM schema_migrations ORDER BY version',
       );
@@ -88,7 +88,7 @@ export function storageContract(
       );
       assert.equal(afterRollbackTables.length, 0);
 
-      // 重新打开同一数据库文件应保留迁移版本与列
+
       await db.close?.();
       const reopened = await reopen();
       const repo = createProjectRepository(reopened);
@@ -320,13 +320,13 @@ export function storageContract(
 
       const live = await repo.createProject({ id: 'p-live', title: '现存项目' });
       await seedProjectGraph(db, live.id, 'live');
-      // 现存项目内部悬空父级：不应被视为孤儿误删
+
       await db.run(
         'INSERT INTO task_points (id, project_id, chapter_id, title, task_type, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         ['t-dangling', live.id, 'missing-chapter', '悬空任务', 'material', 1, 100, 100],
       );
 
-      // 属于已删除项目 'p-gone' 的残留记录 + 失主标注
+
       await seedProjectGraph(db, 'p-gone', 'orphan');
       await db.run(
         'INSERT INTO annotations (id, project_id, source_id, kind, locator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -372,7 +372,7 @@ export function storageContract(
       assert.equal(cleaned.freedBytes, 608);
       assert.equal(cleaned.removedRecords, 13);
 
-      // 清理后再次统计，残留应归零，现存项目及其内部悬空任务点保留完整
+
       const after = await repo.getStorageSummary();
       assert.equal(after.orphans.total, 0);
       assert.equal(after.orphans.bytes, 0);
@@ -397,7 +397,7 @@ export function storageContract(
       const s1 = await repo.importSource(p1.id, async () => ({ filename: '教材.pdf', size: 100 }));
       const s2 = await repo.importSource(p2.id, async () => ({ filename: '读本.epub', size: 200 }));
 
-      // 拒绝跨项目或无效标注
+
       await assert.rejects(
         () => repo.saveAnnotation(p1.id, { sourceId: s2, kind: 'bookmark', page: 1 }),
         /资料/,
@@ -407,7 +407,7 @@ export function storageContract(
         /标注/,
       );
 
-      // 创建并编辑 PDF 书签、高亮与笔记
+
       const bm = await repo.saveAnnotation(p1.id, {
         sourceId: s1,
         kind: 'bookmark',
@@ -462,7 +462,7 @@ export function storageContract(
       await repo.deleteAnnotation(p1.id, hl.id);
       assert.equal((await repo.listAnnotations(p1.id, s1)).length, 2);
 
-      // 全局与单文件阅读偏好持久化
+
       const prefs0 = await repo.getReaderPreferences();
       assert.equal(prefs0.global.fontSize, 18);
       const savedPrefs = await repo.saveReaderPreferences({
@@ -478,7 +478,7 @@ export function storageContract(
       assert.equal(savedPrefs.perResource[s1]?.fontSize, 24);
       assert.equal(savedPrefs.pdf.fit, 'page');
 
-      // 重开数据库验证持久化
+
       await db.close?.();
       const reopenedRaw = await reopen();
       const reopenedRepo = createProjectRepository(reopenedRaw);
@@ -488,7 +488,7 @@ export function storageContract(
       assert.equal(reloadedPrefs.global.theme, 'sepia');
       assert.equal(reloadedPrefs.perResource[s1]?.layout, 'double');
 
-      // 移除资料级联清理关联标注和单文件偏好
+
       await reopenedRepo.removeSource(p1.id, s1);
       const remainingAnnotations = await reopenedRaw.all('SELECT id FROM annotations WHERE source_id = ?', [s1]);
       assert.equal(remainingAnnotations.length, 0);
@@ -496,7 +496,7 @@ export function storageContract(
       assert.equal(prefsAfterRemoveSource.perResource[s1], undefined);
       assert.equal(prefsAfterRemoveSource.perResource[s2]?.theme, 'dark');
 
-      // 删除项目级联清理关联标注和单文件偏好
+
       await reopenedRepo.deleteProject(p2.id);
       const remainingBookAnnotations = await reopenedRaw.all('SELECT id FROM annotations WHERE source_id = ?', [s2]);
       assert.equal(remainingBookAnnotations.length, 0);

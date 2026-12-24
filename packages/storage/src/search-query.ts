@@ -26,10 +26,10 @@ function timestampOf(raw: unknown): number {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-/**
- * 统一找回的只读语料：白名单读取现有结构化字段，供纯模型在内存即时过滤。
- * 不读 AI 对话/设置/作答提交/FSRS 日志/资料正文或文件，也不写任何表或缓存。
- */
+
+
+
+
 export async function readSearchCorpus(db: SqlDatabase): Promise<UnifiedSearchFacts> {
   const [
     projectRows,

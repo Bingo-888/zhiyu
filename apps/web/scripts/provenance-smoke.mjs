@@ -73,7 +73,7 @@ function installHooks() {
           }
           probe.workspaces[args[0]] = JSON.parse(JSON.stringify(result));
         } catch {
-          // Snapshot capture is test-only evidence, never product behavior.
+
         }
       }
     },
@@ -262,7 +262,7 @@ try {
       await page.getByRole('status').filter({ hasText: '已添加高亮' }).first().waitFor();
       await selectionMenu.waitFor({ state: 'hidden' });
     }
-    // Save progress on page 1 so opening from a card must really jump to the annotation on page 2.
+
     await ensureChrome();
     await button('上一页').click();
     await progress(1);
@@ -308,10 +308,10 @@ try {
     };
   }
 
-  // -------------------------------------------------------------------
-  // 1. Seed two same-named PDFs in different projects + a third review project,
-  //    all through real PDF selection -> annotation -> excerpt -> card UI.
-  // -------------------------------------------------------------------
+
+
+
+
   const A = await seedProject({
     title: '项目甲',
     pages: ['Alpha Page One', 'AlphaProjectAAnchor', 'Alpha Page Three'],
@@ -340,10 +340,10 @@ try {
   });
   assert.equal(await probe(() => Object.keys(window.__zhiyuProbe.workspaces).length > 0), true);
 
-  // -------------------------------------------------------------------
-  // 2. Card list: only the true link renders the action. Read failure keeps
-  //    the entry and retries; available opens the real PDF at the highlight.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(`${origin}/project/${A.projectId}/cards`);
   await heading(A.deckTitle).waitFor();
   const rowA = page.locator(`.cards-row[data-card-id="${A.cardId}"]`);
@@ -388,11 +388,11 @@ try {
   assert.equal((await counts()).reviewCard || 0, 0, 'viewing from the card list never rates');
   await page.screenshot({ path: join(artifactsDir, 'provenance-smoke-cards-1280.png') });
 
-  // -------------------------------------------------------------------
-  // 3. Project focused review (project C, one linked card): no action before
-  //    reveal, remains same snapshot while reader overlay is open, Escape/exit
-  //    keeps answer/progress, rating busy disables provenance, one FSRS write.
-  // -------------------------------------------------------------------
+
+
+
+
+
   await page.goto(`${origin}/project/${C.projectId}/cards`);
   await heading(C.deckTitle).waitFor();
   await page.locator('.cards-panel .ui-button-primary').click();
@@ -451,12 +451,12 @@ try {
   assert.equal((await counts()).reviewCard || 0, 1, 'rating writes exactly once');
   await page.screenshot({ path: join(artifactsDir, 'provenance-smoke-review-complete.png') });
 
-  // -------------------------------------------------------------------
-  // 4. Cross-project Today: ordinary card is first; second is linked project A;
-  //    third is project B with the same source title but a different annotation.
-  //    Viewing never advances cursor; invalidating B while reading removes only
-  //    that entry, focuses the answer region and still allows rating to finish.
-  // -------------------------------------------------------------------
+
+
+
+
+
+
   await probe(() => { window.__zhiyuProbe.workspaces = window.__zhiyuProbe.workspaces || {}; });
   await page.goto(`${origin}/today`);
   await page.locator('[data-today-state="active"]').waitFor();
@@ -526,7 +526,7 @@ try {
   const marksBeforeDelete = await pageTwoMarks.count();
   assert.ok(marksBeforeDelete > 0, 'the linked PDF note is visibly drawn before deletion');
 
-  // Delete B's real annotation while its reader overlay is open; exit then re-resolve.
+
   await ensureChrome();
   await page.locator('.reading button[aria-label="阅读导航"]').click();
   const navPanel = page.locator('.reading .reader-panel[data-reader-panel="nav"]');
@@ -574,11 +574,11 @@ try {
   assert.equal(await probe(() => window.__zhiyuProbe.reviewResults.length), 3, 'Today records exactly three real rating results');
   await page.screenshot({ path: join(artifactsDir, 'provenance-smoke-today-complete.png') });
 
-  // -------------------------------------------------------------------
-  // 5. Stale snapshot click after real deletion: inject the old annotation id
-  //    into the next Workspace result as a test-only stale UI; resolver returns
-  //    unavailable, no reader opens, entry removed, row fallback focused.
-  // -------------------------------------------------------------------
+
+
+
+
+
   await probe(({ cardId, annotationId }) => {
     const map = { [cardId]: annotationId };
     window.__zhiyuProbe.staleLinks = map;
@@ -600,11 +600,11 @@ try {
   });
   assert.equal(await page.getByRole('button', { name: /编辑卡片/ }).count() > 0, true, 'card remains in the list and editable');
 
-  // -------------------------------------------------------------------
-  // 6. 390/1440 x md3/winui x light/dark x standard/reduced matrix plus
-  //    390 at 200% text: action visibility, >=44px target, no overflow/clip,
-  //    no nested button, focus reachable, no running animation on the surface.
-  // -------------------------------------------------------------------
+
+
+
+
+
   const matrix = [];
   for (const style of ['md3', 'winui']) {
     for (const theme of ['light', 'dark']) {
@@ -714,7 +714,7 @@ try {
     const pages = browser.contexts()[0]?.pages();
     if (pages?.[0]) await pages[0].screenshot({ path: join(artifactsDir, 'provenance-smoke-failure.png'), fullPage: true });
   } catch {
-    // Best-effort failure artifact only.
+
   }
 } finally {
   await browser.close();

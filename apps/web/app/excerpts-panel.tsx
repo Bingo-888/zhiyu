@@ -95,9 +95,9 @@ export function ExcerptsSection({
   onCreateDeck: () => void;
   onToast: (message: string) => void;
   onAnnounce: (message: string) => void;
-  /** Reader 关闭即递增，即使 Workspace 刷新失败也必须重读本页摘录。 */
+
   reloadTick?: number;
-  /** 回到摘录本后的行内焦点目标；列表层等本次重读落定再恢复，避免聚焦即将被移除的旧行。 */
+
   readerReturn?: { focusKey?: string; scrollY: number } | null;
   onReaderReturnHandled?: () => void;
   arrival?: SearchArrival | null;
@@ -189,9 +189,9 @@ export function ExcerptsSection({
     void loadAnnotations(true);
   }, [loadAnnotations]);
 
-  // Reader closes and successful writes produce a new workspace object. Reload
-  // the project annotation view on every such refresh, retaining the old list
-  // until the new response wins.
+
+
+
   useEffect(() => {
     const dataChanged = previousDataRef.current !== data;
     const reloadRequested = previousReloadTickRef.current !== reloadTick;
@@ -201,8 +201,8 @@ export function ExcerptsSection({
     void loadAnnotations(false);
   }, [data, reloadTick, loadAnnotations]);
 
-  // 「回到原文」关闭后由列表层等待最近一次重读落定，再决定聚焦原「回到原文」还是落标题。
-  // 不能只看 Workspace data：刷新失败时 data 可能保持旧引用，但摘录仍必须重读并显示错误。
+
+
   useEffect(() => {
     const request = readerReturn;
     if (!request || handledReaderReturnRef.current === request) return;
@@ -214,7 +214,7 @@ export function ExcerptsSection({
         frame = requestAnimationFrame(attempt);
         return;
       }
-      // 让最新 records/loadError 先提交到 DOM，再验证目标是否仍然存在。
+
       frame = requestAnimationFrame(() => {
         if (cancelled) return;
         if (inFlightRef.current !== 0) {
@@ -300,7 +300,7 @@ export function ExcerptsSection({
         !model.items.some((item) => item.id === arrivalScope.id),
     ),
     prepare: () => {
-      // 目标可能被当前搜索/来源/类型筛选隐藏；抵达是显式意图，清掉筛选但不再抢搜索框焦点。
+
       setQuery('');
       setSourceId('all');
       setKind('all');
@@ -464,9 +464,9 @@ export function ExcerptsSection({
     }
   }
 
-  // A successful conversion closes the dialog and then prefers the row's new
-  //「查看卡片」button. Wait for a pending refresh if the list has not caught
-  // up yet; if it cannot, fall back to the page heading without blocking.
+
+
+
   useEffect(() => {
     if (!linkedFocusId) return;
     let cancelled = false;

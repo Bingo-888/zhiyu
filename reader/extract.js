@@ -1,4 +1,4 @@
-// 无界面提取页：只读已有文字，不做 OCR 与转写。
+
 import { makeBook } from '../vendor/foliate/view.js';
 import { readSourceText } from '../packages/storage/dist/source-reading.js';
 import { createRangeFile } from './range-file.js';

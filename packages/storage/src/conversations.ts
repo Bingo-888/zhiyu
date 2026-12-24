@@ -1,4 +1,4 @@
-// 对话与消息的记录形状、排序与标题规则。
+
 
 import type { AiUndoStep } from './ai-undo.js';
 

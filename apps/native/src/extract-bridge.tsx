@@ -57,8 +57,8 @@ export function SourceExtractor({
       finish({ ok: false, code: 'READ_FAILED', error: '读取资料超时，请稍后重试' });
     }, EXTRACT_TIMEOUT_MS);
     return () => clearTimeout(timer);
-    // 结果由 timeout 与页面消息共同结算，只注册一次。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+
   }, []);
 
   function handleMessage(raw: string) {

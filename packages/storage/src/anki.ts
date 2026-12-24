@@ -193,11 +193,11 @@ export function unpackApkg(input: Uint8Array): Uint8Array {
   return entries['collection.anki21b'] ? decompress(collection) : collection;
 }
 
-/**
- * 将 SQLite 数据库字节打包为 `.apkg` 压缩包；若数据库在 WAL 模式下创建（如 Turso
- * 在 `PRAGMA wal_checkpoint(TRUNCATE)` 后仍保留文件头 WAL 版本标记 `2, 2`），
- * 规范化为标准回滚日志标记 `1, 1`，以兼容 Anki Desktop 与各类只读 SQLite 读取器。
- */
+
+
+
+
+
 export function packApkg(collectionDbBytes: Uint8Array): Uint8Array {
   const bytes = new Uint8Array(collectionDbBytes);
   if (bytes.length >= 20 && bytes[18] === 2 && bytes[19] === 2) {
@@ -327,7 +327,7 @@ function legacyDeck(id: number, name: string, mod: number) {
   };
 }
 
-/** 纯 JS SHA-1 前 32 位（无符号整数），用于无 `crypto.subtle` 的 React Native Hermes 环境。 */
+
 function sha1Checksum32(text: string): number {
   const input = strToU8(text);
   const bitLen = input.length * 8;

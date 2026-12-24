@@ -47,7 +47,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const action = (pattern) => page.getByRole('button', { name: pattern });
-  // Deck header action carries a deck-scoped aria-label; header primary is plain 「新增卡片」.
+
   const deckAdd = () => page.getByRole('button', { name: /^在牌组「.*」中新增卡片$/ });
   const button = (name) => page.getByRole('button', { name, exact: true });
   const tab = (name) => page.getByRole('tab', { name, exact: true });
@@ -91,7 +91,7 @@ try {
   await page.getByRole('button', { name: /^(查看卡片|查看牌组)$/ }).click();
   await page.waitForURL(new RegExp(`/project/${projectId}/cards$`));
 
-  // Empty deck gives a direct first action and one primary control.
+
   await page.getByRole('heading', { name: '复杂度牌组', exact: true }).waitFor();
   await page.getByText('这个牌组还没有卡片。', { exact: false }).waitFor();
   assert.equal(await page.locator('.cards-panel .ui-button-primary:visible').count(), 1);
@@ -117,7 +117,7 @@ try {
   await dialog.getByRole('button', { name: '新增', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
 
-  // Due cards promote review as the sole primary action.
+
   assert.equal(await page.locator('.cards-panel .ui-button-primary:visible').count(), 1);
   assert.match(await page.locator('.cards-panel .ui-button-primary:visible').innerText(), /开始复习/);
   await item('二分查找的时间复杂度是多少？')
@@ -127,7 +127,7 @@ try {
     .getByText('最坏情况下是 O(log n)。', { exact: true })
     .waitFor();
 
-  // Failed pause keeps the row and its values, then retry succeeds.
+
   await setHooks({ failOnce: 'suspendCard', failMessage: '暂停暂时失败' });
   await button('暂停卡片「二分查找的时间复杂度是多少？」').click();
   await item('二分查找的时间复杂度是多少？')
@@ -138,7 +138,7 @@ try {
     .getByText('已暂停', { exact: true })
     .waitFor();
 
-  // Rename through the deck overflow and keep the value after a failed write.
+
   await page.locator('summary[aria-label="管理牌组「复杂度牌组」"]').click();
   await button('重命名牌组「复杂度牌组」').click();
   dialog = page.getByRole('dialog', { name: '重命名牌组' });
@@ -151,7 +151,7 @@ try {
   await dialog.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: '算法复杂度', exact: true }).waitFor();
 
-  // Anki import retains its chosen file on failure and retries in place.
+
   await button('导入 Anki').click();
   dialog = page.getByRole('dialog', { name: '导入 Anki 卡片' });
   await dialog.locator('input[type=file]').setInputFiles({
@@ -168,12 +168,12 @@ try {
   await dialog.waitFor({ state: 'hidden' });
   await page.getByText('堆是稳定的排序吗？', { exact: true }).waitFor();
 
-  // A fresh browser load of the history-only review URL lands on cards.
+
   await page.goto(`${origin}/project/${encodeURIComponent(projectId)}/review`);
   await page.waitForURL(new RegExp(`/project/${encodeURIComponent(projectId)}/cards$`));
   await page.getByRole('heading', { name: '算法复杂度', exact: true }).waitFor();
 
-  // Focused review has no project tabs, settings, or assistant.
+
   await button('开始复习').click();
   await page.getByRole('button', { name: '显示答案', exact: true }).waitFor();
   assert.equal(await page.locator('.workspace-tabs').count(), 0);
@@ -190,7 +190,7 @@ try {
     await page.getByRole('button', { name: new RegExp(`^${label}`) }).waitFor();
   }
 
-  // A failed rating preserves the card and answer; retry uses the same rating.
+
   await setHooks({ failOnce: 'reviewCard', failMessage: '评分写入失败' });
   await page.getByRole('button', { name: /^良好/ }).click();
   await page.getByText(/评分写入失败。当前卡片和答案已保留/).waitFor();
@@ -202,7 +202,7 @@ try {
     currentQuestion,
   );
 
-  // Rapid duplicate activation while a delayed write is pending produces one review.
+
   const beforeCount = await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.reviewCard || 0);
   await button('显示答案').click();
   await setHooks({ delayFor: { reviewCard: 450 } });
@@ -219,7 +219,7 @@ try {
   await page.getByText(/本轮共复习 2 张卡片/).waitFor();
   await button('返回卡片页').click();
 
-  // Gallery deletion requires acknowledgement and explains the cascade.
+
   await page.locator('summary[aria-label="更多操作：卡片「堆是稳定的排序吗？」"]').click();
   await button('删除卡片「堆是稳定的排序吗？」').click();
   dialog = page.getByRole('dialog', { name: '删除卡片' });
@@ -232,7 +232,7 @@ try {
   assert.equal(await page.getByText('堆是稳定的排序吗？', { exact: true }).count(), 0);
   await setHooks({ delayFor: {} });
 
-  // Standard motion overlaps the departing and arriving cards within one enter duration.
+
   await addCard('第一次换卡后的题面', '第一次换卡后的答案');
   await addCard('第二次换卡后的题面', '第二次换卡后的答案');
   await page.evaluate(() => {
@@ -283,7 +283,7 @@ try {
   );
   await button('返回卡片页').click();
 
-  // Leaving during a delayed write clears the transition and only records that rating once.
+
   await addCard('离开时正在评分的卡片', '写入完成后不应留在复习页。');
   await button('开始复习').click();
   await button('显示答案').click();
@@ -303,7 +303,7 @@ try {
   await item('离开时正在评分的卡片').getByText('未到期', { exact: true }).waitFor();
   await setHooks({ delayFor: {} });
 
-  // Reduced motion advances immediately, still reports state, and leaves stable review layouts.
+
   await addCard('减弱动效第一张', '新卡同帧就绪。');
   await addCard('减弱动效第二张', '旧卡不保留退场节点。');
   await page.evaluate(() => {
@@ -378,7 +378,7 @@ try {
     }
   }
 
-  // 200% text on the revealed review page and reduced-motion failure/retry.
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => {
     Object.assign(document.documentElement.dataset, {
@@ -407,7 +407,7 @@ try {
   assert.equal(await page.locator('.review-progress').getAttribute('aria-valuenow'), '2');
   await button('返回卡片页').click();
 
-  // The same leave cleanup holds with reduced motion: unmount is immediate and no late transition remains.
+
   await addCard('减弱模式下离开的卡片', '只写入一次并回到卡片页。');
   await button('开始复习').click();
   await button('显示答案').click();
@@ -427,7 +427,7 @@ try {
   await item('减弱模式下离开的卡片').getByText('未到期', { exact: true }).waitFor();
   await setHooks({ delayFor: {} });
 
-  // Responsive and appearance matrix: no overflow and every visible control stays >=44.
+
   for (const width of [390, 600, 900, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     for (const style of ['md3', 'winui']) {

@@ -59,7 +59,7 @@ export function makeManifest(
   } as BackupManifest;
 }
 
-/** Test-only packer that always produces a valid footer for arbitrary manifest/snapshot bytes. */
+
 export function packArchive(
   manifest: BackupManifest,
   databaseBytes: Uint8Array,

@@ -260,7 +260,7 @@ test('真实 Turso v4→v5 仅新增可空关联列与同项目唯一索引，�
       () => assert.fail('同一项目不应允许两张卡关联同一条摘录'),
       (error: unknown) => assert.match(String(error), /UNIQUE|constraint/i),
     );
-    // SQLite/Turso 唯一索引允许多个 NULL，普通旧卡与导入卡不受影响。
+
     await db.run(
       "INSERT INTO cards (id,project_id,deck_id,front,back,created_at,updated_at) VALUES ('c3','p1','d1','普通卡','背面',3,3)",
     );
@@ -326,7 +326,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(buildProjectMoreSummary(await repo.workspace(project.id), clock).excerptCount, 2);
     assert.equal(records.some((row) => row.annotation.id === bookmark.id), true);
 
-    // 校验归属、草稿规则与重复；失败不写入。
+
     await assert.rejects(
       () =>
         repo.createCardFromAnnotation(project.id, {
@@ -397,7 +397,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(created.card.basis, '《高等数学》· 第 2 页');
     assert.equal(created.card.front, '怎样用 ε–δ 语言定义函数极限？');
 
-    // 已有真实关联：即使换牌组/换题面也不重复写入，返回既有卡。
+
     const again = await repo.createCardFromAnnotation(project.id, {
       annotationId: highlight.id,
       deckId: deckB.deckId,
@@ -410,7 +410,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(again.card.id, created.card.id);
     assert.equal((await repo.workspace(project.id)).cards.length, 1);
 
-    // 目标牌组同正反面去重也不写卡，另一条摘录保持未转卡。
+
     const duplicate = await repo.createCardFromAnnotation(project.id, {
       annotationId: note.id,
       deckId: deckA.deckId,
@@ -437,7 +437,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
       basis: '《习题册》· 第 5 页',
     });
     assert.equal(createdNote.created, true);
-    // 编辑、暂停、复习与改名不丢真实关联；关系不靠依据文本。
+
     await repo.updateCard(project.id, createdNote.card.id, { front: '连续的条件是什么？', basis: '新依据' });
     await repo.reviewCard(project.id, createdNote.card.id, 3);
     records = await repo.listProjectAnnotations(project.id);
@@ -446,7 +446,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(linkedNote?.linkedCard?.front, '连续的条件是什么？');
     assert.equal(buildProjectExcerpts(records, clock).linkedCount, 2);
 
-    // 删除标注：卡片与复习状态保留，只解除来源。
+
     await repo.deleteAnnotation(project.id, highlight.id);
     let cards = (await repo.workspace(project.id)).cards;
     const keptHighlightCard = cards.find((card) => card.id === created.card.id);
@@ -457,7 +457,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(records.some((row) => row.annotation.id === highlight.id), false);
     assert.equal(buildProjectExcerpts(records, clock).linkedCount, 1);
 
-    // 删除资料：关联卡保留且解除关系，FSRS 复习历史不被清空。
+
     const reviewedBefore = keptHighlightCard.reviews.length;
     await repo.reviewCard(project.id, createdNote.card.id, 3);
     await repo.removeSource(project.id, sourceB);
@@ -472,7 +472,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(buildProjectExcerpts(records, clock).total, 0, '高亮/笔记摘录已随来源移除');
     assert.equal((await repo.workspace(project.id)).excerptCount, 0);
 
-    // 删除卡后释放关系：同一标注仍可再次转卡（在新卡上）。
+
     const sourceC = await repo.importSource(project.id, async () => ({ filename: '第三册.pdf', size: 4 }));
     const third = await repo.saveAnnotation(project.id, {
       sourceId: sourceC,
@@ -502,7 +502,7 @@ test('项目摘录视图联结来源和关联卡，真实转卡校验归属/重�
     assert.equal(second.created, true);
     assert.notEqual(second.card.id, first.card.id);
 
-    // 异常残留：来源已丢失的标注被清理时同样先解除关系、保留卡片。
+
     await db.run("UPDATE annotations SET source_id = 'missing-source' WHERE id = ?", [third.id]);
     await repo.cleanupOrphans();
     const afterCleanup = (await repo.workspace(project.id)).cards.find((card) => card.id === second.card.id);
@@ -542,7 +542,7 @@ test('AI 撤销恢复被删章节的卡片时：标注已删则关联为空，�
     });
     assert.equal(converted.created, true);
 
-    // 模拟 AI 删除章节：快照包含 cards.source_annotation_id，随后章节/牌组/卡片被删除。
+
     const steps = await snapshotChapterDeletion(db, project.id, chapter);
     await repo.removeNode(project.id, chapter);
     await repo.deleteAnnotation(project.id, annotation.id);
@@ -554,7 +554,7 @@ test('AI 撤销恢复被删章节的卡片时：标注已删则关联为空，�
     assert.equal(restored.reviews.length, 0);
     assert.equal(restored.sourceAnnotationId, undefined, '已删除标注不可被撤销复活为悬空关联');
 
-    // 第二个章节：删除后用户把同一标注重新转到仍存在的牌组，再撤销旧删除必须整体冲突回滚。
+
     const chapterTwo = await repo.chapter(project.id, '第二章');
     const deckTwo = await repo.saveDeckTask(project.id, { chapter: chapterTwo, title: '现有牌组' });
     const annotationTwo = await repo.saveAnnotation(project.id, {

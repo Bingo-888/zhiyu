@@ -42,7 +42,7 @@ export interface VideoPlayerProps {
   project: string;
   repo: ProjectRepository;
   playlist: VideoPlaylistItem[];
-  /** Effective appearance kept live by App while the player is open. */
+
   appearance: NativeReaderAppearance;
   onSync?: () => void;
   close: () => void;
@@ -62,7 +62,7 @@ async function readSubtitleText(key: string, size: number): Promise<string> {
   return decodeUtf8(toByteArray(base64));
 }
 
-/** Hermes 运行时缺少 TextDecoder 固化类型；字幕为 UTF-8 文本，手写解码足够。 */
+
 function decodeUtf8(bytes: Uint8Array): string {
   let text = '';
   for (let i = 0; i < bytes.length;) {
@@ -92,11 +92,11 @@ function decodeUtf8(bytes: Uint8Array): string {
   return text;
 }
 
-/**
- * Android/Windows native video shell（Android 使用 react-native-video 原生播放，
- * Windows 由共享 WebView 阅读器承载）。原生播放、拖动、全屏与系统控件保持不变；
- * 外壳消费共享语义令牌，并在加载/失败时提供命名状态、重试与返回入口。
- */
+
+
+
+
+
 export function VideoPlayer({
   source,
   project,
@@ -221,7 +221,7 @@ export function VideoPlayer({
     if (next) void writes.current.then(() => onOpenSource(next.id));
   });
   useEvent(player, 'onError', (data) => {
-    try { player.pause(); } catch { /* player may already be released */ }
+    try { player.pause(); } catch {                                      }
     setLoading(false);
     const detail = (data as { error?: { message?: string } } | undefined)?.error?.message?.trim();
     const reason = detail && detail.length <= 160
@@ -238,8 +238,8 @@ export function VideoPlayer({
       }
       tempKeys.current = [];
     };
-    // 仅在卸载时补写最后一次进度
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+
   }, []);
 
   const exit = () => {
@@ -278,7 +278,7 @@ export function VideoPlayer({
   function changeRate(value: number) {
     setRate(value);
     rateRef.current = value;
-    try { player.rate = value; } catch { /* 播放器尚未就绪时由 setup 补设 */ }
+    try { player.rate = value; } catch {                          }
     persist(positionRef.current, durationRef.current || player.duration);
   }
 

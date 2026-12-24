@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Button } from './button';
 import { AlertCircleIcon, ProjectsIcon, RefreshIcon } from './icons';
 
-/** 加载状态：具名文字 + 低对比骨架，Shimmer 在减弱动效下由全局规则停止。 */
+
 export function LoadingState({ label, cards = 3 }: { label: string; cards?: number }) {
   return (
     <div className="ui-state-loading" role="status" aria-live="polite" aria-busy="true">

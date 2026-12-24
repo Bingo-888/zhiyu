@@ -1,7 +1,7 @@
-/**
- * 统一检索的条目抵达协议：结果只携带真实对象身份，页面在数据与展开状态
- * 就绪后负责定位；这里不读数据库、不触碰页面，也不生成 HTML。
- */
+
+
+
+
 export const SEARCH_ARRIVAL_KINDS = [
   'chapter',
   'task',
@@ -21,10 +21,10 @@ export type SearchArrivalDestination =
   | 'sources'
   | 'excerpts';
 
-/**
- * 题目必须带所属测验的 parentId（字段名固定，避免与章节父级混淆）。
- * 其余条目只带自身 id；一个目标永远只指向一条真实记录。
- */
+
+
+
+
 export type SearchArrival =
   | { kind: Exclude<SearchArrivalKind, 'question'>; id: string; parentId?: never }
   | { kind: 'question'; id: string; parentId: string };
@@ -65,11 +65,11 @@ export const SEARCH_ARRIVAL_DESTINATIONS: Readonly<
 };
 
 const MAX_SEARCH_ARRIVAL_TOKEN = 256;
-/**
- * encodeURIComponent 对一个码点最多产生 12 个 ASCII 字符（emoji），
- * 题目由 kind + 两个 token + 两个分隔符组成。保留足够上界，保证任何
- * 被 serialize 接受的值都能被 parse 原样读回，不出现“编得出、读不回”。
- */
+
+
+
+
+
 const MAX_SEARCH_ARRIVAL_RAW_LENGTH = 8192;
 
 function isArrivalKind(value: unknown): value is SearchArrivalKind {
@@ -99,12 +99,12 @@ export function searchArrivalLabel(arrival: Pick<SearchArrival, 'kind'>): string
   return SEARCH_ARRIVAL_LABELS[arrival.kind];
 }
 
-/** 可见按钮与结果链接的简短动作文案。 */
+
 export function searchArrivalActionLabel(arrival: Pick<SearchArrival, 'kind'>): string {
   return SEARCH_ARRIVAL_ACTIONS[arrival.kind];
 }
 
-/** live region 的成功播报；不含可能被截断的标题。 */
+
 export function searchArrivalSuccessMessage(arrival: Pick<SearchArrival, 'kind'>): string {
   return `已定位到${searchArrivalLabel(arrival)}`;
 }
@@ -119,10 +119,10 @@ export function searchArrivalMissingAnnouncement(
   return `未找到这条${searchArrivalLabel(arrival)}，可能已被删除或修改，已回到页面标题。`;
 }
 
-/**
- * 把一次检索抵达编成 URL 查询值：`kind:id`，题目为 `question:quizId:id`。
- * 已编码的 token 让 `:` 本身也可以出现在 id 中，解析时严格核对段数。
- */
+
+
+
+
 export function serializeSearchArrival(value: SearchArrival | null | undefined): string | null {
   if (!value || !isArrivalKind(value.kind) || !validToken(value.id)) return null;
   if (value.kind === 'question') {
@@ -133,7 +133,7 @@ export function serializeSearchArrival(value: SearchArrival | null | undefined):
   return `${value.kind}:${encodeURIComponent(value.id)}`;
 }
 
-/** 解析 URL 查询值或原生一次落地；未知类型、多余段、坏编码与超长 id 均拒绝。 */
+
 export function parseSearchArrival(raw: unknown): SearchArrival | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_SEARCH_ARRIVAL_RAW_LENGTH) {
     return null;

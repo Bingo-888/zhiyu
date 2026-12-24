@@ -20,7 +20,7 @@ test('AI 助手空间态按实际可用宽度、平台导轨与风格判定', ()
   assert.equal(webLayout(1440, 'md3').surface, 'docked');
   assert.equal(webLayout(1440, 'winui').surface, 'docked');
 
-  // 圆润的页边距与栏间距更大，因此停靠阈值略高于紧凑。
+
   assert.equal(webLayout(1431, 'md3').surface, 'modal');
   assert.equal(webLayout(1432, 'md3').surface, 'docked');
   assert.equal(webLayout(1419, 'winui').surface, 'modal');
@@ -50,7 +50,7 @@ test('平台骨架与实测导航宽度参与判定', () => {
     'Windows 1440 使用展开侧栏，不能误按窄导轨计算',
   );
 
-  // Web 传入从 DOM 测得的真实导航宽度；超过阈值才停靠。
+
   assert.equal(webLayout(1440, 'winui', 48).surface, 'docked');
   assert.equal(webLayout(1440, 'winui', 248).surface, 'docked');
   assert.equal(webLayout(1420, 'winui', 248).surface, 'docked');

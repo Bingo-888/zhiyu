@@ -1,7 +1,7 @@
 import { StorageError } from './project.js';
 
 export const MAX_QUIZ_OPTIONS = 4;
-/** 每份测验保留的最近作答上限；另以最高正确率记录替换其中一条。 */
+
 export const MAX_QUIZ_ATTEMPTS = 20;
 export const QUIZ_BOOLEAN_OPTIONS = ['正确', '错误'] as const;
 

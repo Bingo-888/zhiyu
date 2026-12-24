@@ -37,10 +37,10 @@ function wrapExecutor(target: TursoLikeExecutor): SqlQueryExecutor {
   };
 }
 
-/**
- * 将 `@tursodatabase/database`、`@tursodatabase/database-wasm` 或
- * `@tursodatabase/sync-react-native` 实例适配为统一的 `SqlDatabase` 接口。
- */
+
+
+
+
 export function adaptTursoDatabase(db: TursoLikeDatabase): SqlDatabase {
   const base = wrapExecutor(db);
   return {

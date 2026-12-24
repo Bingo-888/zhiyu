@@ -38,8 +38,8 @@ inline winrt::fire_and_forget readSourceRange(
     co_await winrt::resume_background();
     auto path = materials::storageRoot() / L"sources" / match[1].str();
     auto size = std::filesystem::file_size(path);
-    // Video players may send large or open-ended ranges: serve at most
-    // 8 MiB per 206 response instead of failing the whole request.
+
+
     long long start = 0, end = 0;
     constexpr long long maxSpan = 8388608;
     if (bytes[1].str().empty() && bytes[2].str().empty()) {
@@ -295,4 +295,4 @@ inline bool openOrNavigate(
   return true;
 }
 
-} // namespace reader_window
+}

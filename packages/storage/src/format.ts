@@ -66,10 +66,10 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-/**
- * 中文相对时间：一分钟内为「刚刚」，此后依次用分钟、小时、天，
- * 超过七天回退到本地日期。非法时间戳返回空字符串，未来时间按「刚刚」处理。
- */
+
+
+
+
 export function formatRelativeTime(timestamp: number, nowMs: number = Date.now()): string {
   const value = Number(timestamp);
   if (!Number.isFinite(value) || value <= 0) return '';

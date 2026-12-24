@@ -24,7 +24,7 @@ internal fun startupBackground(context: Context): Int {
     "dark" -> true
     else -> usesDarkTheme(context)
   }
-  // Mirrors @zhiyu/design colors.canvas: light #E9EFEA / dark #0B1714.
+
   return if (dark) 0xff0b1714.toInt() else 0xffe9efea.toInt()
 }
 

@@ -4,7 +4,7 @@ import type { SqlDatabase, SqlQueryExecutor, SqlValue } from './types.js';
 
 declare const reviewUndoHandleBrand: unique symbol;
 
-/** 不透明的内存能力，不携带旧值或后态。 */
+
 export interface ReviewUndoHandle {
   readonly [reviewUndoHandleBrand]: 'review-undo-handle';
 }
@@ -159,10 +159,10 @@ function arrayBuffersEqual(a: ArrayBuffer, b: ArrayBuffer): boolean {
   return bytesEqual(new Uint8Array(a), new Uint8Array(b));
 }
 
-/**
- * 原始数据库值严格比较：不做字符串/数字归一、不丢 bigint 精度，
- * undefined 值与缺失键也不相等；BLOB 按类型与逐字节比较。
- */
+
+
+
+
 export function rawValueEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;

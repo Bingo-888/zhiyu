@@ -20,12 +20,12 @@ export interface PressFeedback {
   readonly cancel: () => void;
 }
 
-/**
- * Shared press feedback: compact style animates a small Animated scale; rounded
- * style leaves scaling at 1 and relies on the native bounded Android ripple or
- * Web CSS ripple. Reduced effective motion always normalizes scale to 1 and
- * cancels any running animation immediately.
- */
+
+
+
+
+
+
 export function usePressFeedback(options: {
   style: DesignStyle;
   motion: DesignMotion;
@@ -85,21 +85,21 @@ export type FeedbackPressableProps = Omit<PressableProps, 'style' | 'children' |
   motion: DesignMotion;
   kind?: ControlKind;
   rippleColor?: string;
-  /** Layout and visual style of the pressable surface. */
+
   style?: StyleProp<ViewStyle>;
-  /** Style of the animated content wrapper (the part that scales). */
+
   contentStyle?: StyleProp<ViewStyle>;
   children?: ReactNode;
   onPressIn?: (event: GestureResponderEvent) => void;
   onPressOut?: (event: GestureResponderEvent) => void;
 };
 
-/**
- * Pressable shell with platform-appropriate feedback:
- * - Android + rounded: native bounded ripple (android_ripple, borderless: false);
- * - compact: ~0.985 button / ~0.95 icon Animated scale;
- * - reduced: no ripple and no scale animation.
- */
+
+
+
+
+
+
 export const FeedbackPressable = forwardRef<View, FeedbackPressableProps>(function FeedbackPressable({
   feedbackStyle,
   motion,
@@ -115,9 +115,9 @@ export const FeedbackPressable = forwardRef<View, FeedbackPressableProps>(functi
   const feedback = usePressFeedback({ style: feedbackStyle, motion, kind });
   const [pressed, setPressed] = useState(false);
   const useAndroidRipple = Platform.OS === 'android' && feedback.plan.ripple;
-  // Windows has no Material ripple primitive. When the user picks the rounded
-  // style there we keep the native selected pill and fall back to an
-  // immediate pressed-state dim instead of faking an arbitrary-origin ripple.
+
+
+
   const pressedFallback = Platform.OS !== 'android' && feedback.plan.ripple;
   return (
     <Pressable
