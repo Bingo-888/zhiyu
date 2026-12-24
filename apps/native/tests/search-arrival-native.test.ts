@@ -510,7 +510,19 @@ test('Windows 抵达焦点改用宿主 focus 命令与 focusable，设备冒烟�
     focus.indexOf('const handle = findNodeHandle'),
   );
   assert.match(windowsBranch, /const host = target as unknown as \{ focus\?: \(\) => void \};/);
-  assert.match(windowsBranch, /host\.focus\(\);/);
+  assert.match(windowsBranch, /const focus = host\.focus\.bind\(host\);/);
+  assert.match(windowsBranch, /focus\(\);/);
+  assert.match(
+    focus,
+    /const WINDOWS_FOCUS_RETRY_FRAMES = 4;[\s\S]*?remaining -= 1;\s*if \(remaining > 0\) requestAnimationFrame\(dispatch\);/,
+    'RNW 的 focusable prop 与 focus 命令跨线程提交：首帧派发后须随后续帧重申，避免首次空派发即假成功',
+  );
+  assert.match(focus, /if \(token !== windowsFocusDispatch\) return;/);
+  assert.match(
+    read('cards-section.tsx'),
+    /arrival\?\.kind === 'card' && arrival\.id === card\.id/,
+    '卡片目标在 arrival prop 首次渲染时就应带 Windows focusable，不等本地 arrivalTarget 状态二次提交',
+  );
   assert.doesNotMatch(
     windowsBranch.replace(/\/\/[^\n]*/g, ''),
     /AccessibilityInfo\.setAccessibilityFocus/,
@@ -527,13 +539,19 @@ test('Windows 抵达焦点改用宿主 focus 命令与 focusable，设备冒烟�
   }
   assert.match(
     read('search.tsx'),
-    /ref=\{headingRef\}\s+\{\.\.\.\(Platform\.OS === 'windows' \? \{ focusable: true \} : null\)\}\s+accessible\s+accessibilityRole="header"/,
-    '搜索标题须在 Windows 可聚焦，缺失恢复才能真的移动键盘焦点',
+    /ref=\{headingRef\}\s+\{\.\.\.\(Platform\.OS === 'windows' && headingFocusable \? \{ focusable: true \} : null\)\}\s+accessible\s+accessibilityRole="header"/,
+    '搜索标题只在缺失回退时按需可聚焦，不能抢返回恢复的原结果焦点',
+  );
+  assert.match(read('search.tsx'), /if \(restore\) return undefined;\s*setHeadingFocusable\(true\);/);
+  assert.match(
+    read('workspace.tsx'),
+    /ref=\{projectHeadingRef\}\s+\{\.\.\.\(Platform\.OS === 'windows' && projectHeadingFocusable\s+\? \{ focusable: true \}\s+: null\)\}\s+accessibilityRole="header"/,
+    '项目标题只在兜底聚焦时按需可聚焦，不能抢抵达目标焦点',
   );
   assert.match(
     read('workspace.tsx'),
-    /ref=\{projectHeadingRef\}\s+\{\.\.\.\(Platform\.OS === 'windows' \? \{ focusable: true \} : null\)\}\s+accessibilityRole="header"/,
-    '项目标题须在 Windows 可聚焦，缺失抵达回退才能真的移动键盘焦点',
+    /if \(initialLandingRef\.current\?\.arrival\) return undefined;\s*if \(Platform\.OS === 'windows'\) setProjectHeadingFocusable\(true\);/,
+    '抵达条目时不得提前启用项目标题焦点',
   );
   const windowsSmoke = readFileSync(
     new URL('../../../scripts/smoke-native-windows.ps1', import.meta.url),

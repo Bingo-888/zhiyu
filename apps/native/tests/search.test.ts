@@ -614,7 +614,7 @@ test('NativeSearch 是只读页：共享组件、四态互斥、即时过滤、�
 
   assert.match(
     searchSource,
-    /useEffect\(\(\) => \{\s*const frame = requestAnimationFrame\(\(\) => \{\s*focusNativeView\(headingRef\.current\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);\s*\}, \[\]\);/,
+    /useEffect\(\(\) => \{\s*if \(restore\) return undefined;\s*setHeadingFocusable\(true\);\s*const frame = requestAnimationFrame\(\(\) => \{\s*focusNativeView\(headingRef\.current\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);\s*\}, \[\]\);/, 
     '进入页面只把焦点交给标题，不弹软键盘',
   );
   assert.match(
@@ -723,7 +723,7 @@ test('NativeSearch 是只读页：共享组件、四态互斥、即时过滤、�
   assert.match(searchSource, /if \(!restore \|\| loading \|\| error\) return undefined;/);
   assert.match(
     searchSource,
-    /const settleMissing = \(\) => \{[\s\S]*?onRestoreScroll\?\.\(0\);[\s\S]*?setRestoreNotice\(SEARCH_RESTORE_MISSING_MESSAGE\);[\s\S]*?requestAnimationFrame\(\(\) => focusNativeView\(headingRef\.current\)\);[\s\S]*?onRestoreSettled\?\.\(false\);/,
+    /const settleMissing = \(\) => \{[\s\S]*?onRestoreScroll\?\.\(0\);[\s\S]*?setRestoreNotice\(SEARCH_RESTORE_MISSING_MESSAGE\);[\s\S]*?focusSearchHeading\(\);[\s\S]*?onRestoreSettled\?\.\(false\);/,
     '原结果消失先回顶部、提示并聚焦标题，不同时保留旧滚动位置',
   );
   assert.match(
@@ -794,12 +794,12 @@ test('统一检索结果只做页级 landing：纯映射初始栈、Center 一�
   );
   assert.match(
     center,
-    /if \(!initialLandingApplied\.current\) return undefined;\s*\/\/[^\n]*\n\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;\s*const frame = requestAnimationFrame\(\(\) => \{\s*if \(focusNativeView\(projectHeadingRef\.current\)\) return;\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);/,
+    /if \(!initialLandingApplied\.current\) return undefined;\s*\/\/[^\n]*\n\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;\s*if \(Platform\.OS === 'windows'\) setProjectHeadingFocusable\(true\);\s*const frame = requestAnimationFrame\(\(\) => \{\s*if \(focusNativeView\(projectHeadingRef\.current\)\) return;\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);/,
     '到达条目时初始项目标题不得抢走目标行焦点',
   );
   assert.match(
     workspaceSource,
-    /function focusWorkspaceHeading\(\) \{\s*requestAnimationFrame\(\(\) => \{\s*if \(focusNativeView\(projectHeadingRef\.current\)\) return;\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);/,
+    /function focusWorkspaceHeading\(\) \{\s*if \(Platform\.OS === 'windows'\) setProjectHeadingFocusable\(true\);\s*requestAnimationFrame\(\(\) => \{\s*if \(focusNativeView\(projectHeadingRef\.current\)\) return;\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);/,
     'Windows 缺失回退必须走宿主 focus 命令，不能只调用 Fabric 空操作的辅助技术入口',
   );
   assert.match(center, /const \[arrivalRequest, setArrivalRequest\] = useState<SearchArrival \| null>\(\s*\(\) => initialLandingRef\.current\?\.arrival \?\? null,\s*\);/);

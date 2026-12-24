@@ -689,8 +689,8 @@ export function NativeCardsSection({
                           deckTitleRefs.current[deck.id] = node;
                         }}
                         {...(Platform.OS === 'windows' &&
-                        arrivalTarget?.kind === 'deck' &&
-                        arrivalTarget.id === deck.id
+                        ((arrival?.kind === 'deck' && arrival.id === deck.id) ||
+                          (arrivalTarget?.kind === 'deck' && arrivalTarget.id === deck.id))
                           ? { focusable: true }
                           : null)}
                         accessibilityRole="header"
@@ -841,8 +841,8 @@ export function NativeCardsSection({
                             cardTitleRefs.current[card.id] = node;
                           }}
                           {...(Platform.OS === 'windows' &&
-                          arrivalTarget?.kind === 'card' &&
-                          arrivalTarget.id === card.id
+                          ((arrival?.kind === 'card' && arrival.id === card.id) ||
+                            (arrivalTarget?.kind === 'card' && arrivalTarget.id === card.id))
                             ? { focusable: true }
                             : null)}
                           style={{

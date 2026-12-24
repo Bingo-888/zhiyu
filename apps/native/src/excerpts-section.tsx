@@ -548,9 +548,10 @@ export function NativeExcerptsSection({
             ref={(node) => {
               excerptQuoteRefs.current[item.id] = node;
             }}
-            {...(Platform.OS === 'windows' && arrivalTarget === item.id
-              ? { focusable: true }
-              : null)}
+          {...(Platform.OS === 'windows' &&
+          ((arrival?.kind === 'excerpt' && arrival.id === item.id) || arrivalTarget === item.id)
+            ? { focusable: true }
+            : null)}
             style={[styles.quoteText, { color: colors.ink }]}
           >
             {item.quote}

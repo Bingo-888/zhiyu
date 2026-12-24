@@ -628,8 +628,8 @@ export function NativeOutlineSection({
               taskHeadingRefs.current.set(task.id, node);
             }}
             {...(Platform.OS === 'windows' &&
-            arrivalTarget?.kind === 'task' &&
-            arrivalTarget.id === task.id
+            ((arrival?.kind === 'task' && arrival.id === task.id) ||
+              (arrivalTarget?.kind === 'task' && arrivalTarget.id === task.id))
               ? { focusable: true }
               : null)}
             accessibilityRole="header"
@@ -748,8 +748,8 @@ export function NativeOutlineSection({
                 chapterHeadingRefs.current.set(chapter.id, node);
               }}
               {...(Platform.OS === 'windows' &&
-              arrivalTarget?.kind === 'chapter' &&
-              arrivalTarget.id === chapter.id
+              ((arrival?.kind === 'chapter' && arrival.id === chapter.id) ||
+                (arrivalTarget?.kind === 'chapter' && arrivalTarget.id === chapter.id))
                 ? { focusable: true }
                 : null)}
               accessibilityRole="header"

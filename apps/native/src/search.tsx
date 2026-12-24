@@ -179,7 +179,15 @@ export function NativeSearch({
   const retryFocusPendingRef = useRef(false);
   const [announcement, setAnnouncement] = useState('');
   const [restoreNotice, setRestoreNotice] = useState('');
+  // Windows 只在真正需要落标题时临时授权聚焦；返回搜索恢复原结果时，
+  // 标题不得先进入焦点顺序抢走原结果按钮的焦点。
+  const [headingFocusable, setHeadingFocusable] = useState(false);
   const compact = windowWidth < 600;
+
+  function focusSearchHeading() {
+    setHeadingFocusable(true);
+    requestAnimationFrame(() => focusNativeView(headingRef.current));
+  }
 
   const readyCorpus =
     !loading && !error && corpus && corpus.projects.length > 0 ? corpus : null;
@@ -195,6 +203,8 @@ export function NativeSearch({
   );
 
   useEffect(() => {
+    if (restore) return undefined;
+    setHeadingFocusable(true);
     const frame = requestAnimationFrame(() => {
       focusNativeView(headingRef.current);
     });
@@ -215,6 +225,7 @@ export function NativeSearch({
       return undefined;
     }
     retryFocusPendingRef.current = false;
+    setHeadingFocusable(true);
     const frame = requestAnimationFrame(() => {
       focusNativeView(headingRef.current);
     });
@@ -246,7 +257,7 @@ export function NativeSearch({
       // 否则焦点在屏外标题、画面停在已不存在的结果位置。
       onRestoreScroll?.(0);
       setRestoreNotice(SEARCH_RESTORE_MISSING_MESSAGE);
-      requestAnimationFrame(() => focusNativeView(headingRef.current));
+      focusSearchHeading();
       onRestoreSettled?.(false);
     };
     if (!outcome) {
@@ -556,7 +567,7 @@ export function NativeSearch({
         <View style={styles.headerTop}>
           <View
             ref={headingRef}
-            {...(Platform.OS === 'windows' ? { focusable: true } : null)}
+            {...(Platform.OS === 'windows' && headingFocusable ? { focusable: true } : null)}
             accessible
             accessibilityRole="header"
             accessibilityLabel={`${SEARCH_PAGE_EYEBROW}，${SEARCH_PAGE_TITLE}`}

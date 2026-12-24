@@ -244,7 +244,7 @@ test('0.13.0 检索抵达、原生回查与手机提交条修复的文档、测�
   assert.match(text('scripts/smoke-native-android.py'), /restored = find\(result_label, timeout=30\)/);
   assert.match(text('scripts/smoke-native-android.py'), /scroll_to_top\(\)/);
   assert.match(text('apps/native/android/app/build.gradle'), /versionCode 22/);
-  assert.match(text('apps/native/src/accessibility-focus.ts'), /host\.focus\(\)/);
+  assert.match(text('apps/native/src/accessibility-focus.ts'), /WINDOWS_FOCUS_RETRY_FRAMES/);
   assert.match(text('scripts/smoke-native-windows.ps1'), /Wait-ElementFocused \$targetCard 8/);
   assert.match(text('apps/web/app/lib/use-search-arrival-focus.ts'), /dialog:modal/);
   assert.match(text('apps/web/tests/search-arrival.test.ts'), /searchArrivalScrollBlock/);

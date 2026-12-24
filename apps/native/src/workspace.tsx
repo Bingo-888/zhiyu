@@ -230,6 +230,9 @@ export function Center({
   const deleteNavigationRef = useRef(false);
   const reviewUndoPendingRef = useRef(false);
   const projectHeadingRef = useRef<Text>(null);
+  // Windows 仅在需要兜底聚焦时才让项目标题进入焦点顺序，避免抵达成功时
+  // 根组件把自动焦点给到新出现的项目标题，抢走目标行或恢复按钮的焦点。
+  const [projectHeadingFocusable, setProjectHeadingFocusable] = useState(false);
   const handleReviewPending = useCallback(
     (pending: boolean, kind: 'rate' | 'undo') => {
       if (kind === 'undo') reviewUndoPendingRef.current = pending;
@@ -254,6 +257,7 @@ export function Center({
     if (!initialLandingApplied.current) return undefined;
     // 到达条目由目标行的焦点接管；初始项目标题不得抢走这次聚焦。
     if (initialLandingRef.current?.arrival) return undefined;
+    if (Platform.OS === 'windows') setProjectHeadingFocusable(true);
     const frame = requestAnimationFrame(() => {
       if (focusNativeView(projectHeadingRef.current)) return;
       const handle = findNodeHandle(projectHeadingRef.current);
@@ -359,6 +363,7 @@ export function Center({
   }
 
   function focusWorkspaceHeading() {
+    if (Platform.OS === 'windows') setProjectHeadingFocusable(true);
     requestAnimationFrame(() => {
       if (focusNativeView(projectHeadingRef.current)) return;
       const handle = findNodeHandle(projectHeadingRef.current);
@@ -1061,7 +1066,9 @@ export function Center({
             </Text>
             <Text
               ref={projectHeadingRef}
-              {...(Platform.OS === 'windows' ? { focusable: true } : null)}
+              {...(Platform.OS === 'windows' && projectHeadingFocusable
+                ? { focusable: true }
+                : null)}
               accessibilityRole="header"
               style={{
                 color: colors.ink,

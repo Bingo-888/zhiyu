@@ -733,8 +733,8 @@ export function NativeSourcesSection({
                           sourceTitleRefs.current[item.id] = node;
                         }}
                         {...(Platform.OS === 'windows' &&
-                        arrivalTarget?.kind === 'source' &&
-                        arrivalTarget.id === item.id
+                        ((arrival?.kind === 'source' && arrival.id === item.id) ||
+                          (arrivalTarget?.kind === 'source' && arrivalTarget.id === item.id))
                           ? { focusable: true }
                           : null)}
                         accessible
