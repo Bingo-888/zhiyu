@@ -525,6 +525,16 @@ test('Windows 抵达焦点改用宿主 focus 命令与 focusable，设备冒烟�
   ]) {
     assert.match(read(panel), /\{\*?\.\.\.\(Platform\.OS === 'windows'/, `${panel} 要为抵达目标/标题提供 Windows focusable`);
   }
+  assert.match(
+    read('search.tsx'),
+    /ref=\{headingRef\}\s+\{\.\.\.\(Platform\.OS === 'windows' \? \{ focusable: true \} : null\)\}\s+accessible\s+accessibilityRole="header"/,
+    '搜索标题须在 Windows 可聚焦，缺失恢复才能真的移动键盘焦点',
+  );
+  assert.match(
+    read('workspace.tsx'),
+    /ref=\{projectHeadingRef\}\s+\{\.\.\.\(Platform\.OS === 'windows' \? \{ focusable: true \} : null\)\}\s+accessibilityRole="header"/,
+    '项目标题须在 Windows 可聚焦，缺失抵达回退才能真的移动键盘焦点',
+  );
   const windowsSmoke = readFileSync(
     new URL('../../../scripts/smoke-native-windows.ps1', import.meta.url),
     'utf8',

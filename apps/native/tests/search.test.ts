@@ -794,8 +794,13 @@ test('统一检索结果只做页级 landing：纯映射初始栈、Center 一�
   );
   assert.match(
     center,
-    /if \(!initialLandingApplied\.current\) return undefined;\s*\/\/[^\n]*\n\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;\s*const frame = requestAnimationFrame\(\(\) => \{\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);/,
+    /if \(!initialLandingApplied\.current\) return undefined;\s*\/\/[^\n]*\n\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;\s*const frame = requestAnimationFrame\(\(\) => \{\s*if \(focusNativeView\(projectHeadingRef\.current\)\) return;\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);\s*\}\);\s*return \(\) => cancelAnimationFrame\(frame\);/,
     '到达条目时初始项目标题不得抢走目标行焦点',
+  );
+  assert.match(
+    workspaceSource,
+    /function focusWorkspaceHeading\(\) \{\s*requestAnimationFrame\(\(\) => \{\s*if \(focusNativeView\(projectHeadingRef\.current\)\) return;\s*const handle = findNodeHandle\(projectHeadingRef\.current\);\s*if \(handle\) AccessibilityInfo\.setAccessibilityFocus\(handle\);/,
+    'Windows 缺失回退必须走宿主 focus 命令，不能只调用 Fabric 空操作的辅助技术入口',
   );
   assert.match(center, /const \[arrivalRequest, setArrivalRequest\] = useState<SearchArrival \| null>\(\s*\(\) => initialLandingRef\.current\?\.arrival \?\? null,\s*\);/);
   assert.match(center, /const \[arrivalArmed, setArrivalArmed\] = useState\(false\);/);

@@ -255,6 +255,7 @@ export function Center({
     // 到达条目由目标行的焦点接管；初始项目标题不得抢走这次聚焦。
     if (initialLandingRef.current?.arrival) return undefined;
     const frame = requestAnimationFrame(() => {
+      if (focusNativeView(projectHeadingRef.current)) return;
       const handle = findNodeHandle(projectHeadingRef.current);
       if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
     });
@@ -359,6 +360,7 @@ export function Center({
 
   function focusWorkspaceHeading() {
     requestAnimationFrame(() => {
+      if (focusNativeView(projectHeadingRef.current)) return;
       const handle = findNodeHandle(projectHeadingRef.current);
       if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
     });
@@ -1059,6 +1061,7 @@ export function Center({
             </Text>
             <Text
               ref={projectHeadingRef}
+              {...(Platform.OS === 'windows' ? { focusable: true } : null)}
               accessibilityRole="header"
               style={{
                 color: colors.ink,

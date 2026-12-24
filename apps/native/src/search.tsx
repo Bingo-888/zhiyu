@@ -556,6 +556,7 @@ export function NativeSearch({
         <View style={styles.headerTop}>
           <View
             ref={headingRef}
+            {...(Platform.OS === 'windows' ? { focusable: true } : null)}
             accessible
             accessibilityRole="header"
             accessibilityLabel={`${SEARCH_PAGE_EYEBROW}，${SEARCH_PAGE_TITLE}`}
