@@ -1,6 +1,6 @@
 # ADR 0023：检索结果抵达真实条目，并让原生回查回到同一轮搜索
 
-- 状态：已采纳，0.13.0 实现、独立审校修复与本机/Web 生产构建验证完成；Android/Windows 真实设备结果待 PR CI artifacts 复验。承接 [ADR 0017](0017-unified-structured-search.md) 的结构化只读检索与「首片只到所属页面」的明确边界，并复用 [ADR 0015](0015-excerpt-notebook-and-source-links.md) 的摘录转卡定位、[ADR 0022](0022-native-card-provenance-parity.md) 的原生会话锁与根级焦点回退。
+- 状态：已采纳并随 0.13.0 发布（PR #84，合并提交 `c0b4731`）。独立审校修复、本机回归/Web 构建与三端真实 CI artifacts 均已验证（Windows 焦点竞态、Android 到达与回查冒烟通过）；其余七类抵达的原生覆盖边界与 OPFS 并发限制见验收记录。承接 [ADR 0017](0017-unified-structured-search.md) 的结构化只读检索与「首片只到所属页面」的明确边界，并复用 [ADR 0015](0015-excerpt-notebook-and-source-links.md) 的摘录转卡定位、[ADR 0022](0022-native-card-provenance-parity.md) 的原生会话锁与根级焦点回退。
 - 日期：2026-12-23。基线：正式 `v0.12.0`（`80d3d32`），schema v5。
 
 ## 问题
