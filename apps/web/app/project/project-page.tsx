@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import type { Project } from '@zhiyu/storage';
+import type { Project, SearchArrival } from '@zhiyu/storage';
 import { Center } from '../workspace';
 import { getWebRepository } from '../lib/storage';
 import type { ProjectRoute } from '../lib/project-route';
@@ -18,9 +18,11 @@ type LoadState =
 export function ProjectPage({
   projectId,
   initialRoute,
+  initialArrival,
 }: {
   projectId: string;
   initialRoute: ProjectRoute | null;
+  initialArrival: SearchArrival | null;
 }) {
   const router = useRouter();
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
@@ -107,6 +109,7 @@ export function ProjectPage({
       key={state.project.id}
       project={state.project}
       initialRoute={initialRoute}
+      initialArrival={initialArrival}
       back={returnToProjects}
     />
   );

@@ -8,9 +8,9 @@ const text = (relativePath) =>
   readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.12.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.13.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.12.0');
+  assert.equal(version, '0.13.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -32,7 +32,7 @@ test('0.12.0 发布版本在 workspace 包与原生发布元数据中保持一�
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 21, `Android versionCode 未随 0.12.0 递增：${versionCode}`);
+  assert.equal(versionCode, 22, `Android versionCode 未随 0.13.0 递增：${versionCode}`);
 });
 
 test('发布说明、README、ADR 与 CI 都指向 0.7.0 验收入口', () => {
@@ -204,4 +204,49 @@ test('0.12.0 原生出处回查文档、设备冒烟与发布门禁一致', () =
   const release = text('.github/workflows/release.yml');
   assert.match(build, /name: Android · React Native[\s\S]*?timeout-minutes: 90/);
   assert.match(release, /name: Android APK[\s\S]*?timeout-minutes: 90/);
+});
+
+test('0.13.0 检索抵达、原生回查与手机提交条修复的文档、测试和发布门禁一致', () => {
+  const readme = text('README.md');
+  assert.match(readme, /^## 0\.13\.0：/m);
+  assert.match(readme, /ADR 0023/);
+  assert.match(readme, /390×844/);
+  const changelog = text('docs/CHANGELOG.md');
+  assert.match(changelog, /^## 0\.13\.0/m);
+  const notes = text('docs/agents/release-0.13.0.md');
+  assert.match(notes, /0\.13\.0/);
+  assert.match(notes, /search-smoke/);
+  assert.match(notes, /quizzes-smoke/);
+  assert.match(notes, /565\/565/);
+  const adr = text('docs/agents/adr/0023-search-result-arrival-and-native-search-return.md');
+  assert.match(adr, /SearchArrival/);
+  assert.match(adr, /重新读取语料/);
+  assert.match(adr, /不自动打开/);
+  assert.match(text('packages/storage/src/search-arrival.ts'), /serializeSearchArrival/);
+  assert.match(text('packages/storage/tests/search-arrival.test.ts'), /buildUnifiedSearch/);
+  assert.match(text('apps/web/tests/search-arrival.test.ts'), /arrivalOutlineChapterIds/);
+  assert.match(text('apps/web/scripts/search-smoke.mjs'), /expectArrival/);
+  assert.match(text('apps/web/scripts/search-smoke.mjs'), /data-quiz-manage/);
+  assert.match(text('apps/web/scripts/quizzes-smoke.mjs'), /390×844/);
+  assert.match(text('apps/web/scripts/quizzes-smoke.mjs'), /hitIsSubmit/);
+  assert.match(text('apps/native/tests/search-arrival-native.test.ts'), /outlineArrivalExpansion/);
+  for (const script of ['scripts/smoke-native-android.py', 'scripts/smoke-native-windows.ps1']) {
+    const source = text(script);
+    assert.match(source, /查找学习内容/);
+    assert.match(source, /SearchTargetCard/);
+    assert.doesNotMatch(source, /sqlite3|INSERT INTO cards|source_annotation_id\s*=/, '设备冒烟不得直写数据库播种');
+  }
+  assert.match(text('scripts/smoke-native-windows.ps1'), /Wait-Control \$app '已定位到卡片' \$null 20/);
+  // Android 抵达滚到真实目标行后页头与隐藏 live region 不在可见语义树；
+  // 等真实目标行并校验 bounds，返回后先核原结果再回顶核受控查询。
+  assert.doesNotMatch(text('scripts/smoke-native-android.py'), /find\('已定位到卡片'/);
+  assert.match(text('scripts/smoke-native-android.py'), /card_attrs = find\(result_front, timeout=30\)/);
+  assert.match(text('scripts/smoke-native-android.py'), /restored = find\(result_label, timeout=30\)/);
+  assert.match(text('scripts/smoke-native-android.py'), /scroll_to_top\(\)/);
+  assert.match(text('apps/native/android/app/build.gradle'), /versionCode 22/);
+  assert.match(text('apps/native/src/accessibility-focus.ts'), /WINDOWS_FOCUS_RETRY_FRAMES/);
+  assert.match(text('scripts/smoke-native-windows.ps1'), /Wait-ElementFocused \$targetCard 8/);
+  assert.match(text('apps/web/app/lib/use-search-arrival-focus.ts'), /dialog:modal/);
+  assert.match(text('apps/web/tests/search-arrival.test.ts'), /searchArrivalScrollBlock/);
+  assert.match(text('apps/web/scripts/search-smoke.mjs'), /长牌组抵达时牌组名称应完整位于视口内/);
 });

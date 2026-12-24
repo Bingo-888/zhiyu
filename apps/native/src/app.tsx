@@ -50,6 +50,15 @@ import { ProjectsSection, type ProjectDialogState } from './projects-section';
 import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
 import { Reader } from './reader';
 import { NativeSearch } from './search';
+import { arrivalScrollTarget } from './search-arrival-native';
+import {
+  createSearchOrigin,
+  createSearchSession,
+  searchReturnState,
+  workspaceBackTarget,
+  type NativeSearchOrigin,
+  type NativeSearchRestore,
+} from './search-session';
 import { SettingsSection } from './settings-section';
 import { getNativeStorage } from './storage';
 import { useSystemTheme } from './system-theme';
@@ -108,6 +117,12 @@ export function App() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchLanding, setSearchLanding] = useState<NativeWorkspaceLanding | null>(null);
+  // 受控搜索查询/范围：根项目页主动打开时归零；点击结果时随会话保留。
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchScopeProjectId, setSearchScopeProjectId] = useState<string | null>(null);
+  // 只有「从检索结果进入的项目」才持有来源；回查会话包含查询/范围/触发结果/滚动位置。
+  const [searchOrigin, setSearchOrigin] = useState<NativeSearchOrigin | null>(null);
+  const [searchRestore, setSearchRestore] = useState<NativeSearchRestore | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [readerPreferences, setReaderPreferences] = useState<ReaderPreferencesStore | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
@@ -137,6 +152,8 @@ export function App() {
   const [assistantDrafts, setAssistantDrafts] = useState<Record<string, string>>({});
   const assistantReturnRef = useRef<View>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  const scrollContentRef = useRef<View | null>(null);
+  const viewportHeightRef = useRef(600);
   const restoreWorkspaceScroll = useCallback((offset: number) => {
     requestAnimationFrame(() => {
       workspaceScrollRef.current?.scrollTo({
@@ -145,6 +162,62 @@ export function App() {
       });
     });
   }, []);
+  const revealGenerationRef = useRef(0);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelWorkspaceReveal = useCallback(() => {
+    revealGenerationRef.current += 1;
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * 把目标行滚进外层 ScrollView 的可视区：用 measureLayout 取得行在内容坐标里的位置，
+   * 失败时下一帧重试（最多 6 次）；即使测量最终失败，无障碍焦点仍会由面板落到真实行上。
+   */
+  const revealWorkspaceRow = useCallback((row: View | null | undefined) => {
+    if (!row) return false;
+    const scroller = workspaceScrollRef.current;
+    const content = scrollContentRef.current;
+    if (!scroller || !content) return false;
+    // 新一次抵达或任何导航会作废旧测量的迟到回调，避免把新页面滚到旧偏移。
+    cancelWorkspaceReveal();
+    const generation = revealGenerationRef.current;
+    let attempts = 0;
+    const measure = () => {
+      revealTimerRef.current = null;
+      if (generation !== revealGenerationRef.current) return;
+      attempts += 1;
+      try {
+        row.measureLayout(
+          content,
+          (_x, y, _width, rowHeight) => {
+            if (generation !== revealGenerationRef.current) return;
+            const target = arrivalScrollTarget({
+              rowTop: y,
+              rowHeight,
+              viewportHeight: viewportHeightRef.current,
+              currentOffset: workspaceScrollY.current,
+            });
+            scroller.scrollTo({ y: target, animated: false });
+          },
+          () => {
+            if (generation !== revealGenerationRef.current) return;
+            if (attempts < 6) {
+              revealTimerRef.current = setTimeout(measure, 48);
+            }
+          },
+        );
+      } catch {
+        if (attempts < 6 && generation === revealGenerationRef.current) {
+          revealTimerRef.current = setTimeout(measure, 48);
+        }
+      }
+    };
+    measure();
+    return true;
+  }, [cancelWorkspaceReveal]);
 
   const systemTheme = useSystemTheme();
   const windowViewport = useWindowDimensions();
@@ -152,6 +225,7 @@ export function App() {
   const [measuredViewport, setMeasuredViewport] = useState<ViewportSize | null>(null);
   const viewport = resolveAppViewport(platform, windowViewport, measuredViewport);
   const { width, height } = viewport;
+  viewportHeightRef.current = height;
   const wide = width >= 600;
   const navLayout = navigationLayout(platform, width);
   const resolved = resolveAppearance(appearance, { colorScheme: systemTheme, reducedMotion: systemReduced });
@@ -317,6 +391,8 @@ export function App() {
   const exitTodayReview = useCallback(() => {
     if (provenanceReadingRef.current) return;
     if (reviewPendingRef.current) return;
+    setSearchOrigin(null);
+    setSearchRestore(null);
     todaySessionRef.current = null;
     setTodaySession(null);
     // 旧到期徽标、旧队列都可能落后于刚落盘的评分；统一进入加载态后重读。
@@ -334,9 +410,20 @@ export function App() {
 
   const exitInsights = useCallback(() => {
     setInsightsOpen(false);
+    setSearchOrigin(null);
+    setSearchRestore(null);
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
     requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
+  }, []);
+
+  /**
+   * 显式离开当前项目（项目列表进入、底栏/品牌切回项目、切到设置、Today/Insights 等）
+   * 一律清掉检索来源；只有从搜索结果进入的同一项目在顶层返回时才恢复搜索。
+   */
+  const clearSearchOrigin = useCallback(() => {
+    setSearchOrigin(null);
+    setSearchRestore(null);
   }, []);
 
   const exitSearch = useCallback(() => {
@@ -346,6 +433,10 @@ export function App() {
     setSearchCorpus(null);
     setSearchError('');
     setSearchLanding(null);
+    setSearchQuery('');
+    setSearchScopeProjectId(null);
+    setSearchRestore(null);
+    setSearchOrigin(null);
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
     requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
@@ -547,6 +638,8 @@ export function App() {
       if (insightsOpen) {
         setInsightsOpen(false);
         setAssistantOpen(false);
+        setSearchOrigin(null);
+        setSearchRestore(null);
         workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
         workspaceScrollY.current = 0;
         requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
@@ -561,6 +654,8 @@ export function App() {
       }
       if (active) {
         setAssistantOpen(false);
+        setSearchOrigin(null);
+        setSearchRestore(null);
         open(undefined);
         if (repo) refreshProjectData(repo);
       }
@@ -575,6 +670,9 @@ export function App() {
       setSearchError('');
       setSearchLanding(null);
     }
+    // 显式切走（例如设置页）时不论当前是搜索还是搜索结果进入的项目，都清掉检索来源。
+    setSearchOrigin(null);
+    setSearchRestore(null);
     if (insightsOpen) setInsightsOpen(false);
     if (todaySession) exitTodayReview();
     setPage(next);
@@ -689,6 +787,8 @@ export function App() {
 
   function openInsights() {
     setAssistantOpen(false);
+    setSearchOrigin(null);
+    setSearchRestore(null);
     setInsightsOpen(true);
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
@@ -697,6 +797,8 @@ export function App() {
   function startTodayReview() {
     if (reviewPendingRef.current || todayLoading || !todayQueue || todayQueue.totalDue === 0) return;
     setAssistantOpen(false);
+    setSearchOrigin(null);
+    setSearchRestore(null);
     open(undefined);
     todaySessionRef.current = todayQueue;
     setTodaySession(todayQueue);
@@ -708,6 +810,11 @@ export function App() {
     if (!repo) return;
     setAssistantOpen(false);
     setSearchLanding(null);
+    // 从根项目页主动打开：查询与范围归零，旧的来源/回查会话不得沿用。
+    setSearchQuery('');
+    setSearchScopeProjectId(null);
+    setSearchOrigin(null);
+    setSearchRestore(null);
     setSearchOpen(true);
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
@@ -720,6 +827,9 @@ export function App() {
 
   function openProject(project: Project) {
     setSearchLanding(null);
+    // 普通项目、从项目列表进入：不是从检索结果进入，顶层返回不得回搜索。
+    setSearchOrigin(null);
+    setSearchRestore(null);
     open(project);
   }
 
@@ -733,7 +843,15 @@ export function App() {
       exitSearch();
       return;
     }
-    setSearchLanding({ projectId: project.id, destination });
+    const session = createSearchSession({
+      query: searchQuery,
+      scopeProjectId: searchScopeProjectId,
+      resultKey: result.key,
+      scrollY: workspaceScrollY.current,
+    });
+    setSearchOrigin(createSearchOrigin(project.id, session));
+    setSearchRestore(null);
+    setSearchLanding({ projectId: project.id, destination, arrival: result.arrival });
     setAssistantOpen(false);
     open(project);
     searchRequestRef.current += 1;
@@ -743,6 +861,48 @@ export function App() {
     setSearchError('');
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
+  }
+
+  /**
+   * 项目工作区顶层「返回」的唯一落点：
+   * - 只有从检索结果进入的同一项目，才恢复搜索会话（查询/范围保留，重新读取语料）；
+   * - 其余普通项目回到项目列表并刷新概览。
+   */
+  function workspaceTopBack() {
+    if (!repo) return;
+    setAssistantOpen(false);
+    setSearchLanding(null);
+    const origin = searchOrigin;
+    if (origin && workspaceBackTarget(origin, active?.id) === 'search') {
+      const returned = searchReturnState(origin);
+      clearSearchOrigin();
+      setSearchQuery(returned.query);
+      setSearchScopeProjectId(returned.scopeProjectId);
+      setSearchRestore(returned.restore);
+      open(undefined);
+      setSearchOpen(true);
+      setSearchLoading(true);
+      setSearchCorpus(null);
+      setSearchError('');
+      workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+      workspaceScrollY.current = 0;
+      void loadSearchCorpus(repo);
+      return;
+    }
+    clearSearchOrigin();
+    open(undefined);
+    refreshProjectData(repo);
+  }
+
+  function exitAfterProjectDeleted(projectId: string) {
+    setAssistantOpen(false);
+    setSearchLanding(null);
+    clearSearchOrigin();
+    setSearchQuery('');
+    setSearchScopeProjectId(null);
+    setOverviews((list) => list.filter((row) => row.project.id !== projectId));
+    open(undefined);
+    if (repo) refreshProjectData(repo);
   }
 
   async function submitDialog() {
@@ -904,7 +1064,7 @@ export function App() {
                     workspaceScrollY.current = event.nativeEvent.contentOffset.y;
                   }}
                 >
-            <View style={[
+            <View ref={scrollContentRef} style={[
               styles.content,
             ]}>
               {!(page === '项目' && (active || todaySession || insightsOpen || searchOpen)) && (
@@ -960,12 +1120,9 @@ export function App() {
                     readerPreferences={readerPreferences}
                     onPreferencesSynced={setReaderPreferences}
                     showReader={showReader}
-                    back={() => {
-                      setAssistantOpen(false);
-                      setSearchLanding(null);
-                      open(undefined);
-                      refreshProjectData(repo);
-                    }}
+                    back={workspaceTopBack}
+                    revealWorkspaceRow={revealWorkspaceRow}
+                    onCancelReveal={cancelWorkspaceReveal}
                     assistantOpen={assistantOpen}
                     assistantReturnRef={assistantReturnRef}
                     onToggleAssistant={() => setAssistantOpen((current) => !current)}
@@ -983,6 +1140,7 @@ export function App() {
                         ),
                       );
                     }}
+                    onProjectDeleted={exitAfterProjectDeleted}
                     refreshToken={refreshToken}
                     onReviewPendingChange={handleProjectReviewPending}
                     onReviewPersisted={handleProjectReviewPersisted}
@@ -1013,6 +1171,13 @@ export function App() {
                     onRetry={retrySearch}
                     onExit={exitSearch}
                     onOpenResult={openSearchResult}
+                    query={searchQuery}
+                    scopeProjectId={searchScopeProjectId}
+                    onQueryChange={setSearchQuery}
+                    onScopeChange={setSearchScopeProjectId}
+                    restore={searchRestore}
+                    onRestoreScroll={restoreWorkspaceScroll}
+                    onRestoreSettled={() => setSearchRestore(null)}
                     colors={colors}
                     appearanceStyle={style}
                     motion={motion}

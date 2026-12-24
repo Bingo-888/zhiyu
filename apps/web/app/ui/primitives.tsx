@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 import { cx } from './cx';
 
 export type BadgeTone = 'neutral' | 'accent' | 'danger' | 'buoy';
@@ -27,14 +27,23 @@ export function Card({
   className,
   labelledBy,
   role,
+  ...rest
 }: {
   children: ReactNode;
   className?: string;
   labelledBy?: string;
   role?: string;
-}) {
+} & Omit<
+  ComponentPropsWithoutRef<'article'>,
+  'children' | 'className' | 'aria-labelledby' | 'role'
+>) {
   return (
-    <article className={cx('ui-card', className)} aria-labelledby={labelledBy} role={role}>
+    <article
+      {...rest}
+      className={cx('ui-card', className)}
+      aria-labelledby={labelledBy}
+      role={role}
+    >
       {children}
     </article>
   );

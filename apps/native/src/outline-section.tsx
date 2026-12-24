@@ -25,9 +25,17 @@ import {
   type ProjectOutlineTask,
   type ProjectOutlineTaskKind,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
+import { focusNativeView } from './accessibility-focus';
 import { FeedbackPressable } from './feedback';
+import {
+  outlineArrivalExists,
+  scheduleSearchArrivalFocus,
+  searchArrivalHighlight,
+  type ArrivalFocusScheduler,
+} from './search-arrival-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -37,6 +45,11 @@ import {
   SurfaceCard,
   TideProgress,
 } from './ui';
+
+const arrivalFrameScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
+};
 
 type Editor =
   | {
@@ -181,6 +194,10 @@ export function NativeOutlineSection({
   onAskAi,
   startIntent,
   onStartIntentHandled,
+  arrival,
+  onArrivalResult,
+  onHeadingNode,
+  revealRow,
 }: {
   projectId: string;
   workspace: Workspace;
@@ -202,6 +219,10 @@ export function NativeOutlineSection({
   onAskAi: () => void;
   startIntent?: 'chapter' | 'deck' | 'quiz' | null;
   onStartIntentHandled?: () => void;
+  arrival?: SearchArrival | null;
+  onArrivalResult?: (found: boolean) => void;
+  onHeadingNode?: (node: View | null) => void;
+  revealRow?: (row: View | null | undefined) => void;
 }) {
   const tokens = styleTokens[appearanceStyle];
   const outline = useMemo(
@@ -224,6 +245,41 @@ export function NativeOutlineSection({
   const moveQueue = useRef(Promise.resolve());
   const busy = useRef(false);
   const focusTargets = useRef(new Map<string, View | null>());
+  const [arrivalTarget, setArrivalTarget] = useState<SearchArrival | null>(null);
+  const arrivalHandledRef = useRef<SearchArrival | null>(null);
+  const chapterHeadingRefs = useRef(new Map<string, View | null>());
+  const taskHeadingRefs = useRef(new Map<string, View | null>());
+  const revealRowRef = useRef(revealRow);
+  revealRowRef.current = revealRow;
+  const onArrivalResultRef = useRef(onArrivalResult);
+  onArrivalResultRef.current = onArrivalResult;
+
+  // 宿主已先把目标章节/任务点的祖先分支展开；这里等真实标题节点挂载后聚焦并高亮。
+  useEffect(() => {
+    if (!arrival || (arrival.kind !== 'chapter' && arrival.kind !== 'task')) {
+      return undefined;
+    }
+    if (arrivalHandledRef.current === arrival) return undefined;
+    arrivalHandledRef.current = arrival;
+    if (!outlineArrivalExists(outline.chapters, arrival)) {
+      onArrivalResultRef.current?.(false);
+      return undefined;
+    }
+    setArrivalTarget(arrival);
+    const readNode = () =>
+      arrival.kind === 'chapter'
+        ? chapterHeadingRefs.current.get(arrival.id) ?? null
+        : taskHeadingRefs.current.get(arrival.id) ?? null;
+    revealRowRef.current?.(readNode());
+    return scheduleSearchArrivalFocus(
+      () => focusNativeView(readNode()),
+      (found) => {
+        if (!found) setArrivalTarget(null);
+        onArrivalResultRef.current?.(found);
+      },
+      { scheduler: arrivalFrameScheduler },
+    );
+  }, [arrival]);
 
   useEffect(
     () => () => {
@@ -547,6 +603,7 @@ export function NativeOutlineSection({
     siblings: readonly ProjectOutlineTask[],
   ) {
     const flash = flashKey === task.id;
+    const arrivalHere = arrivalTarget?.kind === 'task' && arrivalTarget.id === task.id;
     return (
       <View
         key={task.id}
@@ -557,6 +614,7 @@ export function NativeOutlineSection({
             backgroundColor: flash ? colors.accentSoft : colors.inset,
             borderColor: flash ? colors.accent : colors.line,
           },
+          arrivalHere ? searchArrivalHighlight(colors) : null,
         ]}
       >
         <View style={rowStyle}>
@@ -566,6 +624,14 @@ export function NativeOutlineSection({
             colors={colors}
           />
           <Text
+            ref={(node) => {
+              taskHeadingRefs.current.set(task.id, node);
+            }}
+            {...(Platform.OS === 'windows' &&
+            ((arrival?.kind === 'task' && arrival.id === task.id) ||
+              (arrivalTarget?.kind === 'task' && arrivalTarget.id === task.id))
+              ? { focusable: true }
+              : null)}
             accessibilityRole="header"
             style={{
               flexShrink: 1,
@@ -652,6 +718,8 @@ export function NativeOutlineSection({
     const hasBranch =
       chapter.tasks.length > 0 || chapter.children.length > 0;
     const flash = flashKey === chapter.id;
+    const arrivalHere =
+      arrivalTarget?.kind === 'chapter' && arrivalTarget.id === chapter.id;
     return (
       <View key={chapter.id} style={section}>
         <View
@@ -661,6 +729,7 @@ export function NativeOutlineSection({
               backgroundColor: flash ? colors.accentSoft : colors.surface,
               borderColor: flash ? colors.accent : colors.line,
             },
+            arrivalHere ? searchArrivalHighlight(colors) : null,
           ]}
         >
           <View style={rowStyle}>
@@ -675,6 +744,14 @@ export function NativeOutlineSection({
               {chapter.number}
             </Text>
             <Text
+              ref={(node) => {
+                chapterHeadingRefs.current.set(chapter.id, node);
+              }}
+              {...(Platform.OS === 'windows' &&
+              ((arrival?.kind === 'chapter' && arrival.id === chapter.id) ||
+                (arrivalTarget?.kind === 'chapter' && arrivalTarget.id === chapter.id))
+                ? { focusable: true }
+                : null)}
               accessibilityRole="header"
               style={{
                 flex: 1,
@@ -809,6 +886,8 @@ export function NativeOutlineSection({
       >
         <View style={{ flex: 1, minWidth: 180, gap: space.xxs }}>
           <Text
+            ref={onHeadingNode}
+            {...(Platform.OS === 'windows' ? { focusable: true } : null)}
             accessibilityRole="header"
             style={{
               color: colors.ink,

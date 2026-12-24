@@ -1,4 +1,4 @@
-import type { UnifiedSearchDestination } from '@zhiyu/storage';
+import type { SearchArrival, UnifiedSearchDestination } from '@zhiyu/storage';
 
 export type NativeWorkspaceDestination =
   | 'home'
@@ -21,6 +21,8 @@ export type NativeWorkspaceStack = NativeWorkspaceRoute[];
 export type NativeWorkspaceLanding = {
   projectId: string;
   destination: UnifiedSearchDestination;
+  /** 统一检索的一次性条目抵达；项目结果没有它，且它永不写入 routeStack。 */
+  arrival?: SearchArrival;
 };
 
 const LANDING_STACKS: Record<UnifiedSearchDestination, readonly NativeWorkspaceRoute[]> = {

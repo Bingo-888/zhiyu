@@ -1802,6 +1802,78 @@ try {
     $null = Save-WindowScreenshot $app 'windows-provenance-today-completed-after-real-score'
     Assert-Check 'windows-provenance-today-scores-normally-after-return' $true 'Today 关闭两处出处阅读器后逐张真实评分，最终才进入本轮今日复习完成 2 / 2'
 
+    # ===== 11. 原生统一检索抵达卡片与回查会话 =====
+    Write-Host '[smoke] search arrival: seed a real card and use the unified search entry'
+    $app = Restart-SmokeApp $app '新建项目'
+    $null = Maximize-AppWindow $app 1008
+    New-SmokeProject $app 'SearchProject'
+    Open-UndoProject $app 'SearchProject'
+    New-SmokeDeckTask $app 'SearchDeck' 'SearchChapter'
+    Open-SmokeCards $app $false
+    Add-SmokeCard $app 'SearchDeck' 'SearchFiller1' 'FillerBack1' $true
+    Add-SmokeCard $app 'SearchDeck' 'SearchFiller2' 'FillerBack2' $false
+    Add-SmokeCard $app 'SearchDeck' 'SearchFiller3' 'FillerBack3' $false
+    Add-SmokeCard $app 'SearchDeck' 'SearchFiller4' 'FillerBack4' $false
+    Add-SmokeCard $app 'SearchDeck' 'SearchFiller5' 'FillerBack5' $false
+    Add-SmokeCard $app 'SearchDeck' 'SearchTargetCard' 'TargetBack' $false
+
+    # 侧栏「项目」是显式离开：回根项目页，不进入任何检索来源。
+    Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
+    $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
+    Invoke-Control (Wait-Control $app '查找学习内容' ([System.Windows.Automation.ControlType]::Button))
+    $searchInput = Wait-Control $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit)
+    $searchInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('SearchTargetCard')
+    Start-Sleep -Milliseconds 500
+    $resultLabel = '定位到卡片：项目「SearchProject」的结果「SearchTargetCard」'
+    $resultButton = Wait-Control $app $resultLabel ([System.Windows.Automation.ControlType]::Button) 30
+    Invoke-Control $resultButton
+    $null = Wait-Control $app '按牌组整理，再专注复习' $null 30
+    $null = Wait-Control $app '已定位到卡片' $null 20
+    $targetCard = Wait-Control $app 'SearchTargetCard' $null 20
+    # 串接后是否真的把键盘/UIA 焦点放到卡片正面：仅看到 live 提示不算通过。
+    Wait-ElementFocused $targetCard 8
+    $targetWindow = Get-MainWindow $app
+    $targetRect = $targetCard.Current.BoundingRectangle
+    $targetWindowRect = $targetWindow.Current.BoundingRectangle
+    $targetVisible = ($targetRect.Height -gt 0) -and (-not $targetCard.Current.IsOffscreen) -and
+        ($targetRect.Top -ge $targetWindowRect.Top) -and ($targetRect.Bottom -le $targetWindowRect.Bottom)
+    Assert-Check 'windows-search-arrival-card-in-view' $targetVisible "卡片抵达后目标行应在窗口可视区：$($targetRect.Top)-$($targetRect.Bottom) / $($targetWindowRect.Top)-$($targetWindowRect.Bottom)"
+    Wait-ControlGone $app '显示答案' ([System.Windows.Automation.ControlType]::Button) 2
+    Wait-ControlGone $app '正面' ([System.Windows.Automation.ControlType]::Edit) 2
+    $null = Save-WindowScreenshot $app 'windows-search-arrival-card'
+    Assert-Check 'windows-search-arrival-card' $true '统一检索卡片结果进入卡片页：滚入可视区并聚焦真实卡片行，不自动打开编辑或复习'
+
+    # 到达页顶层返回：卡片返回上一级到更多，再点「返回项目」经 Workspace.back 回搜索。
+    Invoke-Control (Wait-Control $app '返回上一级' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '资料、抽认卡和测验各自保存真实内容，也可以从当前进度继续下一步。' $null 20
+    Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
+    $restoredInput = Wait-Control $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit) 30
+    $restoredValue = $restoredInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($restoredValue -ne 'SearchTargetCard') {
+        throw "返回搜索后查询未保留：$restoredValue"
+    }
+    $restoredResult = Wait-Control $app $resultLabel ([System.Windows.Automation.ControlType]::Button) 30
+    Wait-ElementFocused $restoredResult 8
+    $restoredWindow = Get-MainWindow $app
+    $restoredRect = $restoredResult.Current.BoundingRectangle
+    $restoredWindowRect = $restoredWindow.Current.BoundingRectangle
+    $restoredVisible = ($restoredRect.Height -gt 0) -and (-not $restoredResult.Current.IsOffscreen) -and
+        ($restoredRect.Top -ge $restoredWindowRect.Top) -and ($restoredRect.Bottom -le $restoredWindowRect.Bottom)
+    Assert-Check 'windows-search-return-restored-result-visible' $restoredVisible "返回搜索后原结果按钮应在窗口可视区：$($restoredRect.Top)-$($restoredRect.Bottom) / $($restoredWindowRect.Top)-$($restoredWindowRect.Bottom)"
+    $null = Save-WindowScreenshot $app 'windows-search-return-restored'
+    Assert-Check 'windows-search-return-restores-session' $true '顶层返回搜索：查询保留，重新读取语料后恢复原结果滚动位置并回到仍存在的原结果按钮'
+
+    # 搜索页自己的返回按钮回项目列表并清来源；普通项目顶层返回也不得误返搜索。
+    Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button) 20
+    Wait-ControlGone $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit) 5
+    Invoke-Control (Wait-Control $app 'SearchProject' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '最近活动' $null 20
+    Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
+    $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button) 20
+    Wait-ControlGone $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit) 3
+    Assert-Check 'windows-search-explicit-leave-clears-origin' $true '搜索页返回与普通项目顶层返回都回项目列表，不误返搜索'
+
     $script:Matrix.status = 'passed'
     Save-Results
 } catch {

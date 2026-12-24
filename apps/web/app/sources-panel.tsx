@@ -12,10 +12,12 @@ import {
   sourceDeletionSummary,
   type SourceCoverImageError,
   type ProjectSourceItem,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import { generate, save, thumbnail } from './lib/materials';
 import { getWebRepository } from './lib/storage';
+import { useSearchArrivalFocus, type SearchArrivalOutcome } from './lib/use-search-arrival-focus';
 import { Badge } from './ui/primitives';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
@@ -247,6 +249,9 @@ export function SourcesPanel({
   onOpenSource,
   onAnnounce,
   onToast,
+  arrival = null,
+  arrivalHit = null,
+  onArrivalHandled,
 }: {
   projectId: string;
   workspace: Workspace;
@@ -255,6 +260,9 @@ export function SourcesPanel({
   onOpenSource: (source: Source, trigger: HTMLElement) => void;
   onAnnounce: (message: string) => void;
   onToast: (message: string) => void;
+  arrival?: SearchArrival | null;
+  arrivalHit?: SearchArrival | null;
+  onArrivalHandled?: (arrival: SearchArrival, outcome: SearchArrivalOutcome) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
@@ -272,6 +280,16 @@ export function SourcesPanel({
   const deleteBusyRef = useRef(false);
   const model = buildProjectSources(workspace);
   const sources = new Map(workspace.sources.map((source) => [source.id, source]));
+  const arrivalScope = arrival?.kind === 'source' ? arrival : null;
+  useSearchArrivalFocus({
+    arrival: arrivalScope,
+    ready: true,
+    missing: Boolean(
+      arrivalScope && !workspace.sources.some((source) => source.id === arrivalScope.id),
+    ),
+    selector: (target) => `article[data-source-id="${CSS.escape(target.id)}"]`,
+    onHandled: (target, outcome) => onArrivalHandled?.(target, outcome),
+  });
   const deleteSummary = deleteTargetId
     ? sourceDeletionSummary(workspace, deleteTargetId)
     : null;
@@ -530,7 +548,15 @@ export function SourcesPanel({
             const source = sources.get(item.id);
             if (!source) return null;
             return (
-              <article className="source-row" key={item.id} data-source-id={item.id}>
+              <article
+                className="source-row"
+                key={item.id}
+                data-source-id={item.id}
+                data-search-arrival={
+                  arrivalHit?.kind === 'source' && arrivalHit.id === item.id ? 'true' : undefined
+                }
+                tabIndex={-1}
+              >
                 <SourceCover
                   source={source}
                   item={item}

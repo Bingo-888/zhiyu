@@ -1,4 +1,5 @@
 import {
+  searchArrivalActionLabel,
   UNIFIED_SEARCH_QUERY_RULE,
   type UnifiedSearchDestination,
   type UnifiedSearchOutcome,
@@ -37,6 +38,9 @@ export const SEARCH_NO_RESULTS_SCOPED_DESCRIPTION =
 export const SEARCH_SWITCH_ALL_LABEL = '改为在全部项目中查找';
 export const SEARCH_SCOPE_FALLBACK_MESSAGE =
   '原来选择的项目已不存在，已在全部项目中查找。';
+/** 回到搜索后原结果已不再出现：查询保留，焦点落到搜索标题。 */
+export const SEARCH_RESTORE_MISSING_MESSAGE =
+  '原来的搜索结果已不在当前列表中，已回到搜索页。可以修改关键词后再试。';
 
 /** 只用于读屏结果数量播报；输入与内存过滤本身即时执行，不经过此延迟。 */
 export const SEARCH_ANNOUNCEMENT_DELAY_MS = 350;
@@ -108,15 +112,22 @@ const LANDING_ANNOUNCEMENTS: Record<UnifiedSearchDestination, string> = {
   excerpts: '已打开摘录本',
 };
 
-export function searchOpenActionLabel(destination: UnifiedSearchDestination): string {
-  return OPEN_ACTION_LABELS[destination] ?? '打开项目';
+/** 项目结果仍打开项目；其余结果只承诺定位到该条目（共享抵达协议的动作文案）。 */
+export function searchOpenActionLabel(
+  result: Pick<UnifiedSearchResult, 'kind' | 'target' | 'arrival'>,
+): string {
+  if (result.arrival) return searchArrivalActionLabel(result.arrival);
+  return OPEN_ACTION_LABELS[result.target.destination] ?? '打开项目';
 }
 
-/** 可见按钮文案保持简短；读屏按控件浏览时为同名页级动作补充所属项目与结果标题。 */
+/** 可见按钮文案是条目级动作；读屏按控件浏览时补充所属项目与结果标题。 */
 export function searchOpenActionAccessibilityLabel(
-  result: Pick<UnifiedSearchResult, 'kind' | 'projectTitle' | 'title' | 'target'>,
+  result: Pick<
+    UnifiedSearchResult,
+    'kind' | 'projectTitle' | 'title' | 'target' | 'arrival'
+  >,
 ): string {
-  const action = searchOpenActionLabel(result.target.destination);
+  const action = searchOpenActionLabel(result);
   return result.kind === 'project'
     ? `${action}：${result.title}`
     : `${action}：项目「${result.projectTitle}」的结果「${result.title}」`;

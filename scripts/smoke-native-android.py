@@ -453,6 +453,15 @@ def wait_gone(label, timeout=20):
     raise AssertionError(f'控件仍存在：{label}')
 
 
+def assert_absent(label, timeout=2.0, detail=''):
+    """真实负例：若目标控件出现则失败，用于验证未自动打开编辑/复习等会话。"""
+    try:
+        find(label, timeout=timeout)
+    except AssertionError:
+        return
+    raise AssertionError(detail or f'不应出现控件：{label}')
+
+
 def center(bounds):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', bounds))
     return str((x1 + x2) // 2), str((y1 + y2) // 2)
@@ -980,11 +989,11 @@ def return_to_projects_android():
     raise AssertionError('重启后未回到项目列表顶部：找不到新建项目')
 
 
-def show_and_rate_good_android(front, back):
+def show_and_rate_good_android(front, back, rating_prefix='良好（'):
     find(front)
     tap_stable('显示答案')
     find(f'答案：{back}')
-    attrs = reveal_prefix_button('良好（')
+    attrs = reveal_prefix_button(rating_prefix)
     tap_bounds(attrs['bounds'])
 
 
@@ -1111,13 +1120,23 @@ def check_review_undo_android():
     wait_text_gone(front_b, timeout=8)
     screenshot('android-review-undo-cleared-after-relaunch')
     record('android-review-undo-cleared-after-relaunch', True, '上轮评分后退出并强杀重启：新会话仅含新到期卡，未恢复旧撤回按钮')
-    show_and_rate_good_android(front_c, back_c)
+    # UndoFocus 后续还要与 Today 跨项目队列共存：新卡按「良好」会进入 10 分钟
+    # 学习步骤，慢的模拟器上在创建 Today 项目期间会重新到期而多出第 3 张卡。
+    # 这里用「简单」让这张独立收尾卡立即进入数天后的复习态，保持测试隔离，
+    # 不改变前面的良好/撤回/重评流程与真实 FSRS 调度。
+    show_and_rate_good_android(front_c, back_c, '简单（')
     find('本轮复习完成')
     find(REVIEW_UNDO_LABEL, control=True)
     tap_stable('返回卡片页')
     find('按牌组整理，再专注复习')
     find_contains('当前没有到期卡片')
     record('android-review-undo-followup-card-completed', True, '重启后的新到期卡独立完成，当前牌组无到期卡片')
+
+    # A 段其余卡片按「良好」评分后处于约 10 分钟的学习步骤，慢模拟器上会在
+    # 下面创建 Today 项目时真实再次到期，混入 B 段「仅 2 张」的队列快照。
+    # A 段历史/撤回/重启持久性均已验收，清空模拟器应用数据后重新播种 Today
+    # 两项做跨项目测试，保持测试隔离；这是设备端清数据，不写库或改发布逻辑。
+    adb('shell', 'pm', 'clear', APP)
 
     # ---------- B. Today：跨项目评分、撤回与完成页撤回 ----------
     return_to_projects_android()
@@ -1678,6 +1697,95 @@ def check_card_provenance_android():
     record('android-provenance-today-scores-normally-after-return', True, 'Today 关闭两处出处阅读器后逐张真实评分，最终才进入本轮今日复习完成 2 / 2')
 
 
+def check_search_arrival_android():
+    """统一检索原生抵达：卡片结果定位并静态高亮，顶层返回恢复搜索会话，显式离开清来源。"""
+    adb('shell', 'pm', 'clear', APP)
+    return_to_projects_android()
+    project = 'SearchProject'
+    chapter = 'SearchChapter'
+    deck = 'SearchDeck'
+    result_front = 'SearchTargetCard'
+    fillers = [f'SearchFiller{index}' for index in range(1, 6)]
+    create_undo_project_android(
+        project,
+        chapter,
+        deck,
+        [(front, f'FillerBack{index}') for index, front in enumerate(fillers, 1)]
+        + [(result_front, 'TargetBack')],
+    )
+
+    # 底栏「项目」是显式离开：回到根项目页，而不是进入任何检索来源。
+    tap_bounds(' '.join(str(value) for value in nav_nodes()['项目']))
+    find('新建项目', control=True, timeout=20)
+    tap_bounds(reveal_control('查找学习内容')['bounds'])
+    find('输入关键词开始查找')
+    type_into('搜索学习内容', result_front)
+    result_label = f'定位到卡片：项目「{project}」的结果「{result_front}」'
+    # 输入法占用下半屏：像既有弹窗流程一样把真实结果按钮滚到键盘上方再点击。
+    attrs = visible_modal_control(result_label, attempts=16)
+    tap_bounds(attrs['bounds'])
+
+    # 抵达会滚到目标卡片：页头/隐藏的 live region 不在 uiautomator 的
+    # 可见树里（真机日志仅见它们被跳过），因此等真实目标行出现并校验
+    # 可视 bounds；静态高亮由紧随其后的真实截图留证。
+    card_attrs = find(result_front, timeout=30)
+    _, height, density = screen_metrics()
+    deadline = time.monotonic() + 12
+    while True:
+        _, card_top, _, card_bottom = map(int, re.findall(r'\d+', card_attrs['bounds']))
+        if card_top >= 0 and card_bottom <= height - int(72 * density):
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'检索抵达后目标卡片未滚入可视区：{card_attrs["bounds"]} / screen {height}')
+        time.sleep(0.25)
+        card_attrs = find(result_front, timeout=3)
+    assert_absent('显示答案', timeout=2.0, detail='检索抵达卡片不应自动开始复习')
+    assert_absent('正面', timeout=2.0, detail='检索抵达卡片不应自动打开编辑弹窗')
+    screenshot('android-search-arrival-card')
+    record(
+        'android-search-arrival-card',
+        True,
+        '搜索卡片结果进入卡片页：目标卡片滚入底栏上方可视区并呈静态高亮（真实截图），不自动打开编辑或复习',
+    )
+
+    # 到达页顶层「返回」：卡片 → 更多 → 首页 → Workspace.back → 回到搜索页。
+    for _ in range(3):
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(0.7)
+    restored = find(result_label, timeout=30)
+    _, restored_top, _, restored_bottom = map(int, re.findall(r'\d+', restored['bounds']))
+    if not (restored_top >= 0 and restored_bottom <= height - int(72 * density)):
+        raise AssertionError(f'返回搜索后原结果未回到可视区：{restored["bounds"]} / screen {height}')
+    screenshot('android-search-return-restored')
+    # 恢复滚动后输入框可能在视口上方（uiautomator 不返回屏外节点）；
+    # 先校验原结果可见并截图，再通过真实上滑回顶读取受控查询值。
+    scroll_to_top()
+    restored_input = find_edit('搜索学习内容')
+    if restored_input.get('text') != result_front:
+        raise AssertionError(f'返回搜索后查询未保留：{restored_input.get("text")!r}')
+    assert_absent('输入关键词开始查找', timeout=1.5, detail='恢复会话时不应重置为空查询')
+    record(
+        'android-search-return-restores-session',
+        True,
+        '顶层返回搜索：原结果按钮回到滚动恢复后的可视区，上滑回顶可见原查询保留',
+    )
+
+    # 搜索页自己的返回按钮回项目列表并清来源；普通项目顶层返回也不得误返搜索。
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('新建项目', control=True, timeout=20)
+    assert_absent('搜索学习内容', timeout=2.0, detail='退出搜索后不应残留搜索页')
+    tap_bounds(reveal_control(project)['bounds'])
+    find('最近活动', timeout=20)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('新建项目', control=True, timeout=20)
+    assert_absent('搜索学习内容', timeout=2.0, detail='普通项目顶层返回不应误返搜索')
+    record(
+        'android-search-explicit-leave-clears-origin',
+        True,
+        '搜索页返回与普通项目顶层返回都回项目列表，不误返搜索',
+    )
+
+
 def close_dialog_if_open():
     try:
         find('项目名称', timeout=2)
@@ -2081,6 +2189,9 @@ try:
 
     # 10. 原生卡片出处回查：真实 PDF 高亮→摘录本→关联卡，三入口回看原文。
     check_card_provenance_android()
+
+    # 11. 原生统一检索抵达：卡片结果定位/静态高亮，顶层返回恢复搜索会话，显式离开清来源。
+    check_search_arrival_android()
 
     MATRIX['status'] = 'passed'
     write_results()

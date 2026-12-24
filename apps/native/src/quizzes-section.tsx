@@ -9,6 +9,7 @@ import {
 import {
   Animated,
   Easing,
+  Platform,
   ScrollView,
   Text,
   View,
@@ -40,10 +41,18 @@ import {
   type QuizQuestion,
   type QuizQuestionInput,
   type QuizQuestionType,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import { focusNativeView } from './accessibility-focus';
 import { FeedbackPressable } from './feedback';
+import {
+  quizzesArrivalTarget,
+  scheduleSearchArrivalFocus,
+  searchArrivalHighlight,
+  type ArrivalFocusScheduler,
+  type QuizArrivalTarget,
+} from './search-arrival-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -53,6 +62,11 @@ import {
   EmptyState,
   SurfaceCard,
 } from './ui';
+
+const arrivalFrameScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
+};
 
 type QuizContext = {
   projectId: string;
@@ -673,6 +687,10 @@ function NativeQuizPanel({
   onNavigateTrigger,
   registerStart,
   onStatus,
+  arrival,
+  arrivalTarget,
+  onArrivalResult,
+  revealRow,
 }: {
   context: QuizContext;
   view: ProjectQuizView;
@@ -681,6 +699,10 @@ function NativeQuizPanel({
   onNavigateTrigger?: (key: string) => void;
   registerStart?: (quizId: string, target: View | null) => void;
   onStatus: (message: string) => void;
+  arrival?: SearchArrival | null;
+  arrivalTarget?: QuizArrivalTarget | null;
+  onArrivalResult?: (found: boolean) => void;
+  revealRow?: (row: View | null | undefined) => void;
 }) {
   const { colors, appearanceStyle, motion } = context;
   const tokens = styleTokens[appearanceStyle];
@@ -689,13 +711,55 @@ function NativeQuizPanel({
   const [showQuestions, setShowQuestions] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [wrong, setWrong] = useState<WrongTarget>();
+  const quizTitleRef = useRef<View | null>(null);
+  const questionRefs = useRef<Record<string, View | null>>({});
+  const handledArrivalRef = useRef<SearchArrival | null>(null);
+  const revealRowRef = useRef(revealRow);
+  revealRowRef.current = revealRow;
+  const onArrivalResultRef = useRef(onArrivalResult);
+  onArrivalResultRef.current = onArrivalResult;
+
+  // 测验抵达只聚焦测验标题；题目抵达自动展开本测验的“管理题目”区但不打开编辑/作答。
+  useEffect(() => {
+    if (!arrival) return undefined;
+    if (arrival.kind === 'quiz') {
+      if (handledArrivalRef.current === arrival) return undefined;
+      handledArrivalRef.current = arrival;
+      revealRowRef.current?.(quizTitleRef.current);
+      return scheduleSearchArrivalFocus(
+        () => focusNativeView(quizTitleRef.current),
+        (found) => onArrivalResultRef.current?.(found),
+        { scheduler: arrivalFrameScheduler },
+      );
+    }
+    if (arrival.kind === 'question') setShowQuestions(true);
+    return undefined;
+  }, [arrival]);
+
+  useEffect(() => {
+    if (!arrival || arrival.kind !== 'question' || !showQuestions) return undefined;
+    if (handledArrivalRef.current === arrival) return undefined;
+    handledArrivalRef.current = arrival;
+    const readNode = () => questionRefs.current[arrival.id] ?? null;
+    revealRowRef.current?.(readNode());
+    return scheduleSearchArrivalFocus(
+      () => focusNativeView(readNode()),
+      (found) => onArrivalResultRef.current?.(found),
+      { scheduler: arrivalFrameScheduler },
+    );
+  }, [arrival, showQuestions]);
 
   return (
     <SurfaceCard
       appearanceStyle={appearanceStyle}
       theme={context.theme}
       colors={colors}
-      style={{ padding: tokens.density.pageGap, gap: space.md }}
+      style={[
+        { padding: tokens.density.pageGap, gap: space.md },
+        arrivalTarget && arrivalTarget.questionId === null
+          ? searchArrivalHighlight(colors)
+          : null,
+      ]}
     >
       <View style={{ gap: space.xs }}>
         <Text style={{ color: colors.inkTertiary, fontSize: typography.meta.size }}>
@@ -703,6 +767,13 @@ function NativeQuizPanel({
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs }}>
           <Text
+            ref={quizTitleRef}
+            {...(Platform.OS === 'windows' &&
+            (arrival?.kind === 'quiz' ||
+              (arrivalTarget?.quizId === view.id &&
+                arrivalTarget.questionId === null))
+              ? { focusable: true }
+              : null)}
             accessibilityRole="header"
             style={{
               color: colors.ink,
@@ -799,19 +870,36 @@ function NativeQuizPanel({
           {view.quiz.questions.map((question, index) => (
             <View
               key={question.id}
-              style={{
-                gap: space.xs,
-                padding: space.sm,
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: tokens.radii.inset,
-                backgroundColor: colors.inset,
-              }}
+              style={[
+                {
+                  gap: space.xs,
+                  padding: space.sm,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: tokens.radii.inset,
+                  backgroundColor: colors.inset,
+                },
+                arrivalTarget && arrivalTarget.questionId === question.id
+                  ? searchArrivalHighlight(colors)
+                  : null,
+              ]}
             >
               <Text style={{ color: colors.inkSecondary }}>
                 第 {index + 1} 题 · {questionTypeLabels[question.type]}
               </Text>
-              <Text style={{ color: colors.ink }}>{question.prompt}</Text>
+              <Text
+                ref={(node) => {
+                  questionRefs.current[question.id] = node;
+                }}
+                {...(Platform.OS === 'windows' &&
+                ((arrival?.kind === 'question' && arrival.id === question.id) ||
+                  arrivalTarget?.questionId === question.id)
+                  ? { focusable: true }
+                  : null)}
+                style={{ color: colors.ink }}
+              >
+                {question.prompt}
+              </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.xs }}>
                 <AppButton
                   label={`编辑第 ${index + 1} 题`}
@@ -964,6 +1052,10 @@ export function NativeQuizzesSection({
   onNavigateTrigger,
   restoreFocusKey,
   onFocusUnavailable,
+  arrival,
+  onArrivalResult,
+  onHeadingNode,
+  revealRow,
   ...context
 }: QuizContext & {
   onGoOutline: () => void;
@@ -972,11 +1064,19 @@ export function NativeQuizzesSection({
   onNavigateTrigger?: (key: string) => void;
   restoreFocusKey?: string | null;
   onFocusUnavailable?: () => void;
+  arrival?: SearchArrival | null;
+  onArrivalResult?: (found: boolean) => void;
+  onHeadingNode?: (node: View | null) => void;
+  revealRow?: (row: View | null | undefined) => void;
 }) {
   const { data, colors, appearanceStyle, motion } = context;
   const model = useMemo(() => buildProjectQuizzes(data), [data]);
   const focusTargets = useRef<Record<string, View | null>>({});
   const [status, setStatus] = useState('');
+  const [arrivalTarget, setArrivalTarget] = useState<QuizArrivalTarget | null>(null);
+  const arrivalHandledRef = useRef<SearchArrival | null>(null);
+  const onArrivalResultRef = useRef(onArrivalResult);
+  onArrivalResultRef.current = onArrivalResult;
   useEffect(() => {
     if (!restoreFocusKey?.startsWith('quiz:start:')) return;
     if (!focusNativeView(focusTargets.current[restoreFocusKey])) {
@@ -984,10 +1084,31 @@ export function NativeQuizzesSection({
     }
   }, [restoreFocusKey]);
 
+  // 到达本页的测验/题目：题目必须真实属于其所属测验，缺失时马上交还宿主落标题。
+  // 存在的目标交给对应 NativeQuizPanel 展开管理区并聚焦真实行。
+  useEffect(() => {
+    if (!arrival || (arrival.kind !== 'quiz' && arrival.kind !== 'question')) return;
+    if (arrivalHandledRef.current === arrival) return;
+    arrivalHandledRef.current = arrival;
+    if (!quizzesArrivalTarget(model, arrival)) {
+      onArrivalResultRef.current?.(false);
+    }
+  }, [arrival, model]);
+
+  function handlePanelArrival(found: boolean) {
+    if (!arrival) return;
+    setArrivalTarget(found ? quizzesArrivalTarget(model, arrival) : null);
+    onArrivalResultRef.current?.(found);
+  }
+
+  const arrivalResolution = arrival ? quizzesArrivalTarget(model, arrival) : null;
+
   return (
     <View style={{ gap: space.lg }}>
       <View style={{ gap: space.xs }}>
         <Text
+          ref={onHeadingNode}
+          {...(Platform.OS === 'windows' ? { focusable: true } : null)}
           accessibilityRole="header"
           style={{
             color: colors.ink,
@@ -1027,20 +1148,32 @@ export function NativeQuizzesSection({
         />
       ) : (
         <View style={{ gap: space.lg }}>
-          {model.quizzes.map((view) => (
-            <NativeQuizPanel
-              key={view.id}
-              context={context}
-              view={view}
-              onStart={onStart}
-              onGoCreateDeck={onGoCreateDeck}
-              onNavigateTrigger={onNavigateTrigger}
-              onStatus={setStatus}
-              registerStart={(quizId, target) => {
-                focusTargets.current[`quiz:start:${quizId}`] = target;
-              }}
-            />
-          ))}
+          {model.quizzes.map((view) => {
+            const resolvedForView =
+              arrivalResolution && arrivalResolution.quizId === view.id;
+            return (
+              <NativeQuizPanel
+                key={view.id}
+                context={context}
+                view={view}
+                onStart={onStart}
+                onGoCreateDeck={onGoCreateDeck}
+                onNavigateTrigger={onNavigateTrigger}
+                onStatus={setStatus}
+                arrival={resolvedForView ? arrival : null}
+                arrivalTarget={
+                  arrivalTarget && arrivalTarget.quizId === view.id
+                    ? arrivalTarget
+                    : null
+                }
+                onArrivalResult={handlePanelArrival}
+                revealRow={revealRow}
+                registerStart={(quizId, target) => {
+                  focusTargets.current[`quiz:start:${quizId}`] = target;
+                }}
+              />
+            );
+          })}
         </View>
       )}
     </View>

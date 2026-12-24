@@ -3401,6 +3401,22 @@
   transition: none;
 }
 
+/* Below 600px the shell pins its navigation to the viewport bottom, so the
+   sticky quiz footer must sit above that bar rather than slide underneath it.
+   The navigation keeps its 64px token height at the default scale; when meta
+   text is enlarged (200% text zoom, large system fonts) its labels grow by the
+   same amount as --line-height-meta, so include that growth to keep the whole
+   footer clear of it. */
+@media (max-width: 599px) {
+  .quiz-submit-bar {
+    --quiz-nav-text-growth: max(0px, calc(var(--line-height-meta) - 18px));
+    bottom: calc(
+      var(--nav-web-bottom-height) + env(safe-area-inset-bottom) + var(--space-sm) +
+        var(--quiz-nav-text-growth)
+    );
+  }
+}
+
 @media (max-width: 719px) {
   .quiz-heading,
   .quiz-card-header,
@@ -3483,6 +3499,11 @@
   .quiz-submit-bar {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  /* Column direction turns the copy's desktop 300px flex-basis into height. */
+  .quiz-submit-bar p {
+    flex: 0 1 auto;
   }
 
   .quiz-submit-bar .ui-button {
@@ -4642,4 +4663,30 @@
   .today-save-actions {
     justify-content: flex-start;
   }
+}
+
+/* 统一检索抵达：一次性聚焦的真实条目使用静态、可见且不依赖动效的标记。
+   只用语义令牌；标准与减弱动效都保持同一高亮，限于当前抵达目标的
+   可识别行/对象头，不把整棵章节子树或整张长牌组刷满背景。 */
+.outline-node[data-search-arrival='true'] > .outline-chapter-row,
+.outline-task[data-search-arrival='true'],
+.cards-deck-card[data-search-arrival='true'] > .cards-deck-header,
+.cards-row[data-search-arrival='true'],
+.quiz-card[data-search-arrival='true'] > .quiz-card-header,
+.quiz-question-row[data-search-arrival='true'],
+.source-row[data-search-arrival='true'] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-inset);
+  background-color: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+/* 焦点落在真实目标容器上；静态高亮由内部的标题/对象头呈现。
+   抑制容器自身的焦点轮廓，避免高章节或长牌组出现整块大框。 */
+.outline-node[data-search-arrival='true']:focus,
+.cards-deck-card[data-search-arrival='true']:focus,
+.quiz-card[data-search-arrival='true']:focus,
+.excerpts-item[data-search-arrival='true']:focus {
+  outline: none;
 }

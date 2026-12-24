@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   space,
   styleTokens,
@@ -12,10 +12,17 @@ import {
   type ProjectExcerpt,
   type ProjectExcerptsModel,
   type ProjectRepository,
+  type SearchArrival,
   type Workspace,
 } from '@zhiyu/storage';
 import { focusNativeView } from './accessibility-focus';
 import { FeedbackPressable } from './feedback';
+import {
+  excerptArrivalExists,
+  scheduleSearchArrivalFocus,
+  searchArrivalHighlight,
+  type ArrivalFocusScheduler,
+} from './search-arrival-native';
 import {
   createExcerptConversionState,
   deriveExcerptList,
@@ -53,6 +60,11 @@ import {
   LoadingState,
   SurfaceCard,
 } from './ui';
+
+const arrivalFrameScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
+};
 
 type ExcerptChipProps = {
   label: string;
@@ -141,6 +153,9 @@ export function NativeExcerptsSection({
   focusRequest,
   onHeadingNode,
   onFocusRequestResult,
+  arrival,
+  onArrivalResult,
+  revealRow,
   onReturnToSource,
   onViewCards,
   onCreateDeck,
@@ -166,6 +181,9 @@ export function NativeExcerptsSection({
   focusRequest?: ExcerptFocusRequest | null;
   onHeadingNode?: (node: View | null) => void;
   onFocusRequestResult?: (found: boolean) => void;
+  arrival?: SearchArrival | null;
+  onArrivalResult?: (found: boolean) => void;
+  revealRow?: (row: View | null | undefined) => void;
   onReturnToSource: (item: ProjectExcerpt) => void;
   onViewCards: (deckId: string) => void;
   onCreateDeck: () => void;
@@ -209,6 +227,14 @@ export function NativeExcerptsSection({
   onFocusRequestResultRef.current = onFocusRequestResult;
   const onFocusUnavailableRef = useRef(onFocusUnavailable);
   onFocusUnavailableRef.current = onFocusUnavailable;
+  const [arrivalTarget, setArrivalTarget] = useState<string | null>(null);
+  const arrivalHandledRef = useRef<SearchArrival | null>(null);
+  const arrivalCancelRef = useRef<(() => void) | null>(null);
+  const excerptQuoteRefs = useRef<Record<string, View | null>>({});
+  const revealRowRef = useRef(revealRow);
+  revealRowRef.current = revealRow;
+  const onArrivalResultRef = useRef(onArrivalResult);
+  onArrivalResultRef.current = onArrivalResult;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -216,6 +242,8 @@ export function NativeExcerptsSection({
       mountedRef.current = false;
       // 使所有在途读取失效：卸载后迟到的响应不得再 setState / 聚焦。
       requestRef.current += 1;
+      arrivalCancelRef.current?.();
+      arrivalCancelRef.current = null;
     };
   }, []);
 
@@ -257,6 +285,46 @@ export function NativeExcerptsSection({
   useEffect(() => {
     void load();
   }, [load, data, refreshTick]);
+
+  // 统一检索抵达摘录：必须等真实摘录列表读取落定（loading=false + model），
+  // 再到未筛选的完整条目里确认目标并聚焦引文；真实缺失才交还宿主报“未找到”。
+  // 读取失败不等同于缺失：保留抵达意图与错误重试，重试成功后仍会继续定位。
+  // 这里不把取消函数作为 effect 清理：列表的再次刷新不应打断已经开始的聚焦重试，
+  // 真正的取消只在卸载时发生（见 loaded 清理 arrivalCancelRef）。
+  useEffect(() => {
+    if (!arrival || arrival.kind !== 'excerpt' || loading) return undefined;
+    if (arrivalHandledRef.current === arrival) return undefined;
+    if (!model) {
+      // 读取失败时列表根本还没就绪：不能把「没读到」误报成「已被删除」。
+      // 保留抵达意图，ErrorState 提供既有重试；重试成功后 model 就绪会继续定位。
+      if (loadError) {
+        const frame = requestAnimationFrame(() => {
+          if (mountedRef.current) focusNativeView(headingRef.current);
+        });
+        return () => cancelAnimationFrame(frame);
+      }
+      return undefined;
+    }
+    arrivalHandledRef.current = arrival;
+    if (!excerptArrivalExists(model.items, arrival)) {
+      onArrivalResultRef.current?.(false);
+      return undefined;
+    }
+    setArrivalTarget(arrival.id);
+    const readNode = () => excerptQuoteRefs.current[arrival.id] ?? null;
+    revealRowRef.current?.(readNode());
+    arrivalCancelRef.current?.();
+    arrivalCancelRef.current = scheduleSearchArrivalFocus(
+      () => focusNativeView(readNode()),
+      (found) => {
+        if (!mountedRef.current) return;
+        if (!found) setArrivalTarget(null);
+        onArrivalResultRef.current?.(found);
+      },
+      { scheduler: arrivalFrameScheduler },
+    );
+    return undefined;
+  }, [arrival, loading, model, loadError]);
 
   // 刷新落定后才尝试聚焦「回到原文」；按钮已不存在时交还宿主落到标题并播报。
   useEffect(() => {
@@ -451,13 +519,14 @@ export function NativeExcerptsSection({
     const convertKey = excerptConvertFocusKey(item.id);
     const cardKey = excerptCardFocusKey(item.id);
     const linked = item.linkedCard;
+    const arrivalHere = arrivalTarget === item.id;
     return (
       <SurfaceCard
         key={item.id}
         appearanceStyle={appearanceStyle}
         theme={theme}
         colors={colors}
-        style={styles.card}
+        style={[styles.card, arrivalHere ? searchArrivalHighlight(colors) : null]}
       >
         <View style={styles.cardMetaRow}>
           <Badge
@@ -475,7 +544,18 @@ export function NativeExcerptsSection({
             { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
           ]}
         >
-          <Text style={[styles.quoteText, { color: colors.ink }]}>{item.quote}</Text>
+          <Text
+            ref={(node) => {
+              excerptQuoteRefs.current[item.id] = node;
+            }}
+          {...(Platform.OS === 'windows' &&
+          ((arrival?.kind === 'excerpt' && arrival.id === item.id) || arrivalTarget === item.id)
+            ? { focusable: true }
+            : null)}
+            style={[styles.quoteText, { color: colors.ink }]}
+          >
+            {item.quote}
+          </Text>
         </View>
         {!!item.note && (
           <View style={styles.noteBlock}>
@@ -575,6 +655,7 @@ export function NativeExcerptsSection({
       <View style={styles.header}>
         <View
           ref={registerHeading}
+          {...(Platform.OS === 'windows' ? { focusable: true } : null)}
           accessible
           accessibilityRole="header"
           accessibilityLabel="摘录本"

@@ -1,4 +1,5 @@
 import { formatRelativeTime } from './format.js';
+import type { SearchArrival } from './search-arrival.js';
 import { sourceKindLabel } from './sources.js';
 
 /** 展示配额：每个固定分组最多四条，五组共最多二十条；计数始终是截断前的真实总数。 */
@@ -176,6 +177,11 @@ export type UnifiedSearchResult = {
   /** 仅展示：牌组/测验/章节路径、资料名与位置等，不含项目名。 */
   context: string[];
   target: { projectId: string; destination: UnifiedSearchDestination };
+  /**
+   * 可定位条目的最小身份；项目结果直接到首页，因此没有 arrival。
+   * 页面只把它当作一次抵达意图，不据此跳过真实数据校验。
+   */
+  arrival?: SearchArrival;
   /** 真实更新时间；quiz 的更新时间被作答污染，因此为 null，不显示也不参与排序。 */
   updatedAt: number | null;
 };
@@ -219,6 +225,7 @@ type Candidate = {
   displayContext: string[];
   updatedAt: number | null;
   target: UnifiedSearchDestination;
+  arrival?: SearchArrival;
 };
 
 function textOrder(left: string, right: string) {
@@ -474,6 +481,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       displayContext: [],
       updatedAt: chapter.updatedAt,
       target: 'outline',
+      arrival: { kind: 'chapter', id: chapter.id },
     });
   }
 
@@ -531,6 +539,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       ...chapterTaskContext,
       updatedAt: task.updatedAt,
       target: 'outline',
+      arrival: { kind: 'task', id: task.id },
     });
   }
 
@@ -567,6 +576,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       ...deckContext,
       updatedAt: deck.updatedAt,
       target: 'cards',
+      arrival: { kind: 'deck', id: deck.id },
     });
   }
 
@@ -600,6 +610,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       // quizzes.updated_at 随作答增长；不能用它显示“最近编辑”或排序。
       updatedAt: null,
       target: 'quizzes',
+      arrival: { kind: 'quiz', id: quiz.id },
     });
   }
 
@@ -646,6 +657,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       displayContext: [`测验「${cleanDisplay(quiz.title) || '未命名测验'}」`],
       updatedAt: question.updatedAt,
       target: 'quizzes',
+      arrival: { kind: 'question', id: question.id, parentId: question.quizId },
     });
   }
 
@@ -685,6 +697,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       displayContext: [],
       updatedAt: timeOf(source.updatedAt),
       target: 'sources',
+      arrival: { kind: 'source', id: source.id },
     });
   }
 
@@ -733,6 +746,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       displayContext: [`牌组「${cleanDisplay(deck.title) || '未命名牌组'}」`],
       updatedAt: card.updatedAt,
       target: 'cards',
+      arrival: { kind: 'card', id: card.id },
     });
   }
 
@@ -789,6 +803,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       displayContext: [`《${displaySource}》`, ...(displayLocation ? [displayLocation] : [])],
       updatedAt: timeOf(excerpt.updatedAt),
       target: 'excerpts',
+      arrival: { kind: 'excerpt', id: excerpt.id },
     });
   }
   return candidates;
@@ -855,6 +870,7 @@ function evaluateCandidate(
       snippet,
       context: candidate.displayContext,
       target: { projectId: candidate.projectId, destination: candidate.target },
+      ...(candidate.arrival ? { arrival: candidate.arrival } : {}),
       updatedAt: candidate.updatedAt,
     },
   };

@@ -362,6 +362,20 @@
   color: var(--color-ink);
 }
 
+/* 条目级抵达提示：低权重小字，位于整行链接内部；窄屏按自身宽度换行，
+   不与标题或时间争抢同一行。颜色、字号、间距全部来自共享令牌。 */
+.search-result-arrival {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--font-weight-meta);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .search-group-more {
   margin: 0;
   color: var(--color-ink-secondary);

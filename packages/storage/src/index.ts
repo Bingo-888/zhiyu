@@ -93,6 +93,23 @@ export {
   type UnifiedSearchSnippet,
 } from './search.js';
 export {
+  parseSearchArrival,
+  searchArrivalActionLabel,
+  searchArrivalDestination,
+  searchArrivalLabel,
+  searchArrivalMissingAnnouncement,
+  searchArrivalMissingMessage,
+  searchArrivalSuccessMessage,
+  SEARCH_ARRIVAL_ACTIONS,
+  SEARCH_ARRIVAL_DESTINATIONS,
+  SEARCH_ARRIVAL_KINDS,
+  SEARCH_ARRIVAL_LABELS,
+  serializeSearchArrival,
+  type SearchArrival,
+  type SearchArrivalDestination,
+  type SearchArrivalKind,
+} from './search-arrival.js';
+export {
   DEFAULT_PDF_SETTINGS,
   DEFAULT_READER_PREFERENCES,
   DEFAULT_READER_UI,
