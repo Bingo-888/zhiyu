@@ -1,5 +1,5 @@
-/* 学习复盘：一本设备本地的只读周账。仅使用共享语义、间距、圆角与字体令牌；
-   内容区在标准与减弱动效下保持静态，不声明任何过渡或关键帧。 */
+
+
 
 .insights-page {
   display: grid;
@@ -13,8 +13,8 @@
   overflow-wrap: anywhere;
 }
 
-/* 复盘内容不播放入场、错峰、骨架微光、数字滚动或条形生长；
-   共享控件也保持静态，标准与减弱模式呈现相同的阅读节奏。 */
+
+
 .insights-page *,
 .insights-page *::before,
 .insights-page *::after {
@@ -26,7 +26,7 @@
   display: none;
 }
 
-/* 根项目页的低权重文字入口。 */
+
 .insights-entry-row {
   display: flex;
   flex-wrap: wrap;
@@ -71,7 +71,7 @@
   flex: none;
 }
 
-/* 独立全局页页首。 */
+
 .insights-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -92,9 +92,9 @@
   min-width: 0;
 }
 
-/* 返回按钮在 DOM 中位于 h1 之后，视觉上仍居右上；h1 聚焦后正向 Tab 直接到返回。
-   tabIndex=-1 的标题只由程序聚焦，用 :focus 保证加载重试（指针激活后）也有可见线；
-   与文字同宽的下划焦点线，避免整栏绿色方框像输入框。 */
+
+
+
 .insights-header h1:focus {
   outline: none;
   text-decoration-line: underline;
@@ -142,7 +142,7 @@
   line-height: var(--line-height-label);
 }
 
-/* 一个平面的账本表面，分区之间只用细线、留白和内嵌说明。 */
+
 .insights-ledger {
   display: grid;
   min-width: 0;
@@ -203,7 +203,7 @@
   line-height: var(--line-height-label);
 }
 
-/* 无项目与零活动分别给出事实说明，不画空图。 */
+
 .insights-empty {
   display: grid;
   gap: var(--space-xs);
@@ -232,7 +232,7 @@
   border-inline-start-color: var(--color-control-border);
 }
 
-/* 四档复习评分：同一中性色系靠纹理区分，不用红绿判断好坏。 */
+
 .insights-rating-bar {
   display: flex;
   width: 100%;
@@ -335,7 +335,7 @@
   line-height: var(--line-height-label);
 }
 
-/* 平铺的账目清单，不用指标卡。 */
+
 .insights-list {
   display: grid;
   gap: 0;
@@ -417,7 +417,7 @@
   font-weight: var(--font-weight-label);
 }
 
-/* 测验记录：最近与保留最高分成两行语义，仍平铺在账页上。 */
+
 .insights-accuracy {
   font-weight: var(--font-weight-label);
 }
@@ -502,7 +502,7 @@
   color: var(--color-ink);
 }
 
-/* 接下来：只列有到期卡片的日历日。 */
+
 .insights-upcoming-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
@@ -536,7 +536,7 @@
   color: var(--color-ink);
 }
 
-/* 始终可见的口径小字。 */
+
 .insights-methodology {
   display: grid;
   gap: var(--space-xs);
@@ -568,7 +568,7 @@
   max-width: 96ch;
 }
 
-/* 加载、错误与重试仍使用共享状态控件，并保证至少 44px 命中区。 */
+
 .insights-page .ui-state {
   min-width: 0;
 }

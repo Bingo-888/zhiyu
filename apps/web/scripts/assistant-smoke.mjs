@@ -175,11 +175,11 @@ async function main() {
     }
     async function waitDialogClosed(dialog, expectedFocusName = null) {
       await dialog.waitFor({ state: 'hidden' });
-      // Shared Dialog restores focus in a queued microtask after its presence
-      // phase closes. Wait until that return has settled before typing or
-      // clicking, so a late focus restore cannot steal the next interaction.
-      // A docked assistant is a non-modal <dialog>, so returning focus inside
-      // it is valid; only the explicit trigger target or a modal layer matters.
+
+
+
+
+
       await page.waitForFunction((expectedName) => {
         const active = document.activeElement;
         if (
@@ -246,7 +246,7 @@ async function main() {
       });
     }
 
-    // Configure a mock provider through the product UI.
+
     await page.goto(origin);
     await heading('项目').waitFor();
     await page.getByRole('link', { name: '设置', exact: true }).click();
@@ -273,8 +273,8 @@ async function main() {
     const createDialog = page.getByRole('dialog', { name: '新建项目' });
     await createDialog.getByLabel('项目名称').fill('AI 工作栏');
     await createDialog.getByRole('button', { name: '创建', exact: true }).click();
-    // The empty-state trigger is replaced by the project grid after the first
-    // project, so the shared Dialog intentionally falls back to the page title.
+
+
     await waitDialogClosed(createDialog);
     await button('AI 工作栏').click();
     await page.waitForURL(/\/project\/[^/]+$/);
@@ -305,7 +305,7 @@ async function main() {
       rectCount: 0,
     });
 
-    // 1. Space surface matrix across styles, themes, motion and boundary widths.
+
     for (const style of ['md3', 'winui']) {
       for (const theme of ['light', 'dark']) {
         for (const motion of ['standard', 'reduced']) {
@@ -342,7 +342,7 @@ async function main() {
       }
     }
 
-    // Restore standard compact light appearance at the wide docked layout.
+
     await page.evaluate(
       ({ key, value }) => localStorage.setItem(key, value),
       { key: APPEARANCE_KEY, value: appearance('winui', 'light', 'standard') },
@@ -351,7 +351,7 @@ async function main() {
     await page.reload();
     await heading('AI 工作栏').waitFor();
 
-    // 2. Modal focus containment, Escape, focus return and docked background operation.
+
     await page.setViewportSize({ width: 1280, height: 900 });
     await toggle.click();
     await expectSurface('modal');
@@ -403,7 +403,7 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById('project-assistant')?.open);
     await tab('首页').click();
 
-    // Docked close/reopen interrupts the exit without allowing the old timer to close it.
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(
       ({ key, value }) => localStorage.setItem(key, value),
@@ -435,7 +435,7 @@ async function main() {
     assert.equal(await panel.evaluate((node) => node.open && node.dataset.phase === 'open'), true);
     await closeAssistant();
 
-    // Restore compact light standard for the functional flow.
+
     await page.evaluate(
       ({ key, value }) => localStorage.setItem(key, value),
       { key: APPEARANCE_KEY, value: appearance('winui', 'light', 'standard') },
@@ -443,7 +443,7 @@ async function main() {
     await page.reload();
     await heading('AI 工作栏').waitFor();
 
-    // 3. Empty state: no sources disables the single outline entry and explains why.
+
     await toggle.click();
     await expectSurface('docked');
     assert.equal(await panel.getByText('逐次确认', { exact: true }).count(), 1);
@@ -454,7 +454,7 @@ async function main() {
     assert.ok((await panel.innerText()).includes('项目内还没有资料'));
     await closeAssistant();
 
-    // 4. Import a source and retain outline dialog choices, instructions and failures.
+
     await tab('更多').click();
     await button('导入资料').click();
     await page.waitForURL(/\/sources$/);
@@ -514,7 +514,7 @@ async function main() {
     assert.ok(userBubble.rightGap < userBubble.leftGap, '用户消息应右对齐');
     assert.notEqual(userBubble.background, assistantBubble.background);
 
-    // 5. Request failure keeps the draft and does not fake project changes.
+
     mock.push(() => {
       throw new Error('mock network down');
     });
@@ -523,7 +523,7 @@ async function main() {
     await panel.getByRole('alert').filter({ hasText: /mock network down|请求未完成/ }).waitFor();
     assert.equal(await composer.inputValue(), '网络失败也要保留', '请求失败保留输入');
 
-    // 6. Long history: user reading upward is not forced down; new-message pill jumps back.
+
     await composer.fill('');
     const longReply = '长回复段落。'.repeat(600);
     mock.push(JSON.stringify({ reply: longReply, operations: [] }));
@@ -531,7 +531,7 @@ async function main() {
     await button('发送').click();
     await page.getByText('长回复段落。', { exact: false }).first().waitFor();
     assert.equal(await composer.inputValue(), '', '成功完成后清空已发送草稿');
-    // 快速返回的长回复也必须自动回底，且不能被误判成用户向上阅读。
+
     await page.waitForFunction(
       () => {
         const log = document.querySelector('.assistant-messages');
@@ -558,13 +558,13 @@ async function main() {
     });
     await composer.fill('等待延迟回复');
     await button('发送').click();
-    // 发送中的草稿文本与对话消息同名；只在消息日志内确认用户消息已入列，
-    // 避免 Playwright strict 模式把禁用输入框的文本值也算成第二个节点。
+
+
     await panel
       .getByRole('log', { name: '对话消息' })
       .getByText('等待延迟回复', { exact: true })
       .waitFor();
-    // 先等待用户自己这条消息的程序性回底完成，再模拟真实用户向上阅读。
+
     await page.waitForFunction(
       () => {
         const log = document.querySelector('.assistant-messages');
@@ -603,7 +603,7 @@ async function main() {
       { timeout: 5000 },
     );
 
-    // 7. Success / pending / cancel / undo update the same bubble in place and refresh workspace.
+
     mock.push((request) =>
       JSON.stringify({
         reply: '创建可撤销章节',
@@ -670,7 +670,7 @@ async function main() {
     );
     assert.equal(await heading('待取消删除章节').count(), 1, '取消不会删除章节');
 
-    // 8. Permission changes update the title bar immediately.
+
     await button('项目设置').click();
     const settingsDialog = page.getByRole('dialog', { name: '项目设置' });
     await settingsDialog.getByRole('radio', { name: '完全信任', exact: true }).click();
@@ -679,7 +679,7 @@ async function main() {
     await waitDialogClosed(settingsDialog, '项目设置');
     assert.ok((await panel.innerText()).includes('完全信任'), '权限变更后标题栏立即更新');
 
-    // 9. Reloading history does not replay bubble entrance animations.
+
     await page.reload();
     await heading('AI 工作栏').waitFor();
     await toggle.click();
@@ -688,7 +688,7 @@ async function main() {
     assert.equal(await panel.locator('.assistant-message[data-fresh="true"]').count(), 0);
     await closeAssistant();
 
-    // 10. Reduced motion lands directly on final state; 200% text stays within the panel.
+
     await page.evaluate(
       ({ key, value }) => localStorage.setItem(key, value),
       { key: APPEARANCE_KEY, value: appearance('md3', 'dark', 'reduced') },
@@ -721,7 +721,7 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById('project-assistant')?.open, null, { timeout: 1000 });
     await page.locator('#assistant-zoom-probe').evaluate((node) => node.remove());
 
-    // 11. Model unconfigured state is visible and keeps the input.
+
     await page.evaluate(
       ({ key, value }) => localStorage.setItem(key, value),
       { key: APPEARANCE_KEY, value: appearance('winui', 'light', 'standard') },

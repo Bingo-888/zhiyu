@@ -122,7 +122,7 @@ try {
     await page.getByRole('heading', { name: title, exact: true }).waitFor();
   }
 
-  // Empty outline: all three paths are real, with AI gated on imported material.
+
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
   await button('新建项目').click();
@@ -154,7 +154,7 @@ try {
   assert.equal(await button('请 AI 按资料生成目录').isEnabled(), true);
   assert.equal(await button('继续导入资料').count(), 1);
 
-  // Chapter dialog: validation and save failure preserve the draft; only success changes the tree.
+
   await button('新建章节').click();
   let editor = page.getByRole('dialog', { name: '新建章节' });
   await editor.getByRole('button', { name: '创建', exact: true }).click();
@@ -172,7 +172,7 @@ try {
   assert.equal(await page.locator('.outline-number').filter({ hasText: /^1$/ }).count(), 1);
   assert.match(await page.locator('.outline-chapter-progress').first().innerText(), /已完成 0 \/ 0/);
 
-  // Real nested chapters receive 1.1 and 1.1.1 without flat margin cards.
+
   await nodeFor('第一章 向量', 1).getByRole('button', { name: '添加子章节', exact: true }).click();
   editor = page.getByRole('dialog', { name: '新建子章节' });
   await editor.getByLabel('章节名称').fill('线性空间');
@@ -187,7 +187,7 @@ try {
   assert.match(await nodeFor('线性空间', 2).locator(':scope > .outline-chapter-row .outline-number').innerText(), /^1\.1$/);
   assert.match(await nodeFor('基与维数', 3).locator(':scope > .outline-chapter-row .outline-number').innerText(), /^1\.1\.1$/);
 
-  // Type-specific dialogs and summaries.
+
   const space = nodeFor('线性空间', 2);
   await createTask(space, 'material', '理解子空间', '2-5');
   const materialRow = page.locator('.outline-task').filter({ hasText: '理解子空间' });
@@ -208,7 +208,7 @@ try {
     assert.ok(quizText.includes(expected), `测验任务摘要缺少「${expected}」`);
   }
 
-  // Editing keeps fields on failure, supports cross-parent moves, and writes only on success.
+
   await materialRow.getByRole('button', { name: '编辑', exact: true }).click();
   editor = page.getByRole('dialog', { name: '编辑资料任务' });
   const editName = editor.getByLabel('资料任务名称');
@@ -227,7 +227,7 @@ try {
     .waitFor();
   assert.equal(await page.getByText('资料任务已保存', { exact: true }).count() > 0, true);
 
-  // Four roots make rapid queued moves observable without hitting a boundary.
+
   await createChapter('第二章 矩阵');
   await createChapter('第三章 概率');
   await createChapter('第四章 统计');
@@ -272,7 +272,7 @@ try {
   assert.equal(await firstRoot.getAttribute('data-flash'), 'true');
   assert.ok(await firstRoot.evaluate((node) => node.getAnimations().length > 0));
 
-  // Collapsing hides an inert branch, leaves focus on its parent control, and lasts only this SPA session.
+
   const collapse = nodeFor('第一章 向量', 1).getByRole('button', { name: '收起章节「第一章 向量」', exact: true });
   await collapse.focus();
   await collapse.click();
@@ -287,7 +287,7 @@ try {
   await page.getByRole('heading', { name: '按章节组织学习路径', exact: true }).waitFor();
   assert.equal(await page.locator('.outline-branch[data-collapsed="true"]').count(), 0);
 
-  // Reduced motion moves immediately, still highlights and announces, and does not animate collapse.
+
   await page.evaluate((value) => localStorage.setItem('zhiyu:appearance', value), appearance('md3', 'light', 'reduced'));
   await page.reload();
   await page.getByRole('heading', { name: '按章节组织学习路径', exact: true }).waitFor();
@@ -310,7 +310,7 @@ try {
     '0s',
   );
 
-  // Danger confirmation lists descendants, retains failure, and retries in place.
+
   await nodeFor('第一章 向量', 1).getByRole('button', { name: '展开章节「第一章 向量」', exact: true }).click();
   await nodeFor('第一章 向量', 1)
     .getByRole('button', { name: '章节「第一章 向量」的更多操作', exact: true })
@@ -330,7 +330,7 @@ try {
   await page.getByRole('heading', { name: '第一章 向量', exact: true }).waitFor({ state: 'detached' });
   assert.equal(nativeConfirmSeen, false, '目录删除不使用浏览器原生 confirm');
 
-  // Refresh restores only route and project; an open stale draft disappears.
+
   await button('新建章节').click();
   editor = page.getByRole('dialog', { name: '新建章节' });
   await editor.getByLabel('章节名称').fill('刷新后不应恢复的草稿');
@@ -345,7 +345,7 @@ try {
     false,
   );
 
-  // A committed write is never reported as a failed save when only the follow-up read fails.
+
   await button('新建章节').click();
   editor = page.getByRole('dialog', { name: '新建章节' });
   await editor.getByLabel('章节名称').fill('已写入但刷新失败');
@@ -367,7 +367,7 @@ try {
   await page.waitForURL(new RegExp(`/project/${projectId}/outline$`));
   await page.getByRole('heading', { name: '按章节组织学习路径', exact: true }).waitFor();
 
-  // Full appearance matrix and 200% text zoom.
+
   for (const style of ['md3', 'winui']) {
     for (const theme of ['light', 'dark']) {
       for (const motion of ['standard', 'reduced']) {

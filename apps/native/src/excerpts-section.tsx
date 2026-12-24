@@ -77,10 +77,10 @@ type ExcerptChipProps = {
   colors: ThemeColors;
 };
 
-/**
- * 资料/类型筛选芯片：选中态同时用勾选标记、边框、底色与 accessibilityState 表达。
- * 转发 ref 让牌组单选芯片本身成为可聚焦的无障碍目标（role=radio + accessibilityLabel）。
- */
+
+
+
+
 const ExcerptChip = forwardRef<View, ExcerptChipProps>(function ExcerptChip(
   {
     label,
@@ -175,9 +175,9 @@ export function NativeExcerptsSection({
   theme: 'light' | 'dark';
   windowWidth: number;
   windowHeight: number;
-  /** Reader 每次关闭都会递增，随后重新读取项目摘录。 */
+
   refreshTick: number;
-  /** 「回到原文」触发键，位于对应摘录刷新完成后再尝试恢复焦点。 */
+
   focusRequest?: ExcerptFocusRequest | null;
   onHeadingNode?: (node: View | null) => void;
   onFocusRequestResult?: (found: boolean) => void;
@@ -240,7 +240,7 @@ export function NativeExcerptsSection({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      // 使所有在途读取失效：卸载后迟到的响应不得再 setState / 聚焦。
+
       requestRef.current += 1;
       arrivalCancelRef.current?.();
       arrivalCancelRef.current = null;
@@ -267,10 +267,10 @@ export function NativeExcerptsSection({
     }
   }, [repo, projectId]);
 
-  // 新的「回到原文」请求：等这次刷新读完后才尝试恢复原按钮焦点。
+
   useEffect(() => {
     if (!focusRequest) {
-      // 请求被宿主撤销（例如尚未落焦就离开摘录页）：作废旧目标，避免下次挂载误聚焦。
+
       pendingFocusRequestRef.current = null;
       awaitingFreshLoadRef.current = false;
       return;
@@ -281,22 +281,22 @@ export function NativeExcerptsSection({
     awaitingFreshLoadRef.current = true;
   }, [focusRequest]);
 
-  // 挂载、Workspace data 刷新、Reader 关闭后都重读项目摘录；requestRef 保证最新一次生效。
+
   useEffect(() => {
     void load();
   }, [load, data, refreshTick]);
 
-  // 统一检索抵达摘录：必须等真实摘录列表读取落定（loading=false + model），
-  // 再到未筛选的完整条目里确认目标并聚焦引文；真实缺失才交还宿主报“未找到”。
-  // 读取失败不等同于缺失：保留抵达意图与错误重试，重试成功后仍会继续定位。
-  // 这里不把取消函数作为 effect 清理：列表的再次刷新不应打断已经开始的聚焦重试，
-  // 真正的取消只在卸载时发生（见 loaded 清理 arrivalCancelRef）。
+
+
+
+
+
   useEffect(() => {
     if (!arrival || arrival.kind !== 'excerpt' || loading) return undefined;
     if (arrivalHandledRef.current === arrival) return undefined;
     if (!model) {
-      // 读取失败时列表根本还没就绪：不能把「没读到」误报成「已被删除」。
-      // 保留抵达意图，ErrorState 提供既有重试；重试成功后 model 就绪会继续定位。
+
+
       if (loadError) {
         const frame = requestAnimationFrame(() => {
           if (mountedRef.current) focusNativeView(headingRef.current);
@@ -326,7 +326,7 @@ export function NativeExcerptsSection({
     return undefined;
   }, [arrival, loading, model, loadError]);
 
-  // 刷新落定后才尝试聚焦「回到原文」；按钮已不存在时交还宿主落到标题并播报。
+
   useEffect(() => {
     const pending = pendingFocusRequestRef.current;
     if (!pending || awaitingFreshLoadRef.current || loading) return undefined;
@@ -339,7 +339,7 @@ export function NativeExcerptsSection({
     return () => cancelAnimationFrame(frame);
   }, [model, loading, loadError, focusRequest]);
 
-  // 路由返回（例如从卡片页硬件返回摘录本）时恢复行内触发按钮。
+
   useEffect(() => {
     if (!restoreFocusKey) {
       handledRestoreKeyRef.current = null;
@@ -397,7 +397,7 @@ export function NativeExcerptsSection({
     if (!modalOpenRef.current) setModal(null);
     busyRef.current = false;
     if (shouldCreateDeck) {
-      // 等模态完全关闭后再离开摘录页去目录，避免退场动画与路由切换争用焦点。
+
       onCreateDeck();
       return;
     }
@@ -413,7 +413,7 @@ export function NativeExcerptsSection({
     if (!check.ok) {
       const deckError = check.deckError;
       const fieldError = check.fieldError;
-      // 与 Web 同一焦点顺序：牌组 > 正面 > 背面 > 依据；rAF 等错误态与弹窗内容提交后再聚焦。
+
       const firstDeckId =
         data.decks.find((entry) => entry.id !== check.deckId)?.id ?? data.decks[0]?.id;
       setModal((current) =>
@@ -430,7 +430,7 @@ export function NativeExcerptsSection({
       requestAnimationFrame(() => {
         if (!mountedRef.current) return;
         if (deckError) {
-          // 聚焦实际可操作、带 radio/accessibilityLabel 的牌组芯片，而不是纯 View/Text。
+
           if (firstDeckId) focusNativeView(deckChoiceRefs.current[firstDeckId] ?? null);
           return;
         }
@@ -467,7 +467,7 @@ export function NativeExcerptsSection({
       });
       if (!mountedRef.current) return;
       if (!result.created) {
-        // 重复/已转卡不是异常：保留字段、牌组与弹窗，让用户改题面或换牌组再试。
+
         setModal((current) =>
           current && current.item.id === modal.item.id
             ? { ...current, formError: excerptConversionFailureMessage(result.reason) }
@@ -479,7 +479,7 @@ export function NativeExcerptsSection({
       try {
         await onWorkspaceRefresh();
       } catch {
-        // 卡片已落盘；Workspace 刷新异常不把成功写入误报为失败。
+
       }
       if (!mountedRef.current) return;
       await load();

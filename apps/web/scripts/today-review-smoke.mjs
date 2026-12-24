@@ -39,7 +39,7 @@ function installHooks() {
       sessionStorage.removeItem('zhiyu:today-smoke-fail-message');
     }
   } catch {
-    // sessionStorage is available in the smoke context; ignore defensive read errors.
+
   }
   window.__zhiyuRepositoryHooks = hooks;
 }
@@ -129,10 +129,10 @@ try {
     assert.equal(actual, expected, `${label} 应为实心行动色主按钮`);
   }
 
-  // ---------------------------------------------------------------------
-  // 1. Empty database: direct /today gives a named empty state; the
-  //    Projects page keeps its single create action.
-  // ---------------------------------------------------------------------
+
+
+
+
   {
     await page.goto(origin);
     await page.getByText('暂无项目', { exact: true }).waitFor();
@@ -155,11 +155,11 @@ try {
     assert.equal(await page.locator('button.ui-button-primary:visible').count(), 1);
   }
 
-  // ---------------------------------------------------------------------
-  // 2. Seed two real projects from the UI; add three due cards across two
-  //    decks. Then verify the aggregated root cue, project ownership and the
-  //    project workspace primary button computed style.
-  // ---------------------------------------------------------------------
+
+
+
+
+
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
   await createProject('线性代数');
@@ -193,12 +193,12 @@ try {
 
   await createProject('英语精读');
   await page.locator('.today-cue-active').waitFor();
-  // The title button and card title both have the project name; enter via role button.
+
   await button('英语精读').click();
   await page.waitForURL(/\/project\/[^/]+$/);
   await tab('目录').click();
-  // Regression for the legacy `.workspace button` override: the primary CTA
-  // inside the project shell must render in the action color, not surface.
+
+
   await assertZhiyuAccent(button('新建章节'), '项目目录的唯一主操作');
   await button('新建章节').click();
   let chapterDialog = page.getByRole('dialog', { name: '新建章节' });
@@ -231,10 +231,10 @@ try {
   assert.match(dueCueText, /线性代数\s*2\s*张/);
   assert.match(dueCueText, /英语精读\s*1\s*张/);
 
-  // ---------------------------------------------------------------------
-  // 3. Today failure is isolated: project cards remain usable and the retry
-  //    recovers the cue without reloading the page.
-  // ---------------------------------------------------------------------
+
+
+
+
   await page.evaluate(() => {
     sessionStorage.setItem('zhiyu:today-smoke-fail-once', 'getTodayReviewQueue');
     sessionStorage.setItem('zhiyu:today-smoke-fail-message', '今日队列暂时不可读');
@@ -250,10 +250,10 @@ try {
   await page.locator('[data-today-cue="due"]').waitFor();
   assert.equal(await todayAlert.count(), 0);
 
-  // ---------------------------------------------------------------------
-  // 4. Responsive/appearance matrix for the cue and focused session, plus
-  //    200% text at 390px. No writes happen in this block.
-  // ---------------------------------------------------------------------
+
+
+
+
   for (const style of ['md3', 'winui']) {
     for (const theme of ['light', 'dark']) {
       for (const motion of ['standard', 'reduced']) {
@@ -457,11 +457,11 @@ try {
   assert.deepEqual(zoomSession.outside, [], '200% 文本会话越界');
   assert.equal(zoomSession.primary, '显示答案');
 
-  // ---------------------------------------------------------------------
-  // 5. Functional mixed-project session: explicit origin labels, answer
-  //    reveal without question jump, failed rating retry, delayed duplicate
-  //    protection, real completion statistics and refreshed root counts.
-  // ---------------------------------------------------------------------
+
+
+
+
+
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(
     ({ value }) => localStorage.setItem('zhiyu:appearance', value),

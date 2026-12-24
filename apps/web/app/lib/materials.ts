@@ -30,7 +30,7 @@ export function generate(repo: ProjectRepository, project: string, item: Workspa
     let meta: Metadata = {};
     let bytes = 0;
     try {
-      const { createCover } = await import('../../../../src/cover-engine.js');
+      const { createCover } = await import('./cover-engine.js');
       const file = await (await handle(item.id, false, false)).getFile();
       const result = await createCover(item, new File([file], item.filename), async () => ({
         worker: '/pdf-assets/legacy/build/pdf.worker.min.mjs',

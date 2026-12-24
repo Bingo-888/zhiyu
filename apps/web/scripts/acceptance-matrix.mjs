@@ -65,8 +65,8 @@ function shouldRun(stateId) {
 }
 
 function installAcceptanceRuntime() {
-  // Repository hooks are deliberately installed only by the acceptance run;
-  // production builds without this init script keep the unwrapped repository.
+
+
   const hooks = {
     counts: {},
     failOnce: null,
@@ -663,8 +663,8 @@ async function captureScreenshot(page, name, fullPage = true) {
   try {
     await page.screenshot({ path: file, fullPage });
   } catch {
-    // A crashed page cannot always be captured; the failure report still
-    // records the exact cell and type.
+
+
   }
   return file;
 }
@@ -819,8 +819,8 @@ async function sweepState(page, state, pageErrors) {
     }
   }
 
-  // Keep human-reviewable screenshots at both ends of the visual matrix
-  // without creating thousands of near-duplicate PNGs.
+
+
   for (const cellId of [
     '390-md3-light-standard-normal',
     '1440-winui-dark-reduced-200',
@@ -835,7 +835,7 @@ async function sweepState(page, state, pageErrors) {
       ),
     );
   }
-  // Leave the page at the canonical setup cell for the next state.
+
   const baseCell = cells.find((item) => item.id === '1440-winui-light-standard-normal');
   await setCell(page, baseCell, { waitForSurface: state.kind === 'assistant' });
 
@@ -1046,9 +1046,9 @@ async function runMatrix() {
   const baseCell = cells.find((cell) => cell.id === '1440-winui-light-standard-normal');
 
   try {
-    // ---------------------------------------------------------------------
-    // Empty project states (the projects overview and an empty project home).
-    // ---------------------------------------------------------------------
+
+
+
     await page.goto(origin);
     await page.getByText('暂无项目', { exact: true }).waitFor();
     await sweepState(
@@ -1092,9 +1092,9 @@ async function runMatrix() {
       pageErrors,
     );
 
-    // ---------------------------------------------------------------------
-    // Seed the main learning workspace through the real product UI.
-    // ---------------------------------------------------------------------
+
+
+
     await page.getByRole('link', { name: '项目', exact: true }).click();
     await page.getByRole('heading', { name: '项目', exact: true }).waitFor();
     await createProject(page, '验收主项目');
@@ -1229,7 +1229,7 @@ async function runMatrix() {
       pageErrors,
     );
 
-    // Outline tree, collapse, and reorder.
+
     await openTab(page, '目录');
     await page.waitForURL(new RegExp(`/project/${projectId}/outline$`));
     await page.getByRole('heading', { name: '学习目录还是空的', exact: true }).waitFor();
@@ -1325,7 +1325,7 @@ async function runMatrix() {
       pageErrors,
     );
 
-    // Cards: empty, due, suspended, and card dialog.
+
     await openTab(page, '更多');
     await page.locator('[data-entry="cards"]').click();
     await page.waitForURL(new RegExp(`/project/${projectId}/cards$`));
@@ -1417,7 +1417,7 @@ async function runMatrix() {
       pageErrors,
     );
 
-    // Focused review: front, answer/rating, failure, completion.
+
     await page.getByRole('button', { name: '开始复习', exact: true }).click();
     await page.getByRole('button', { name: '显示答案', exact: true }).waitFor();
     await sweepState(
@@ -1511,7 +1511,7 @@ async function runMatrix() {
     await page.getByRole('button', { name: '返回卡片页', exact: true }).click();
     await page.waitForURL(new RegExp(`/project/${projectId}/cards$`));
 
-    // Quizzes: answering, missing, failed submit, result, history, dialog.
+
     await openTab(page, '更多');
     await page.locator('[data-entry="quizzes"]').click();
     await page.waitForURL(new RegExp(`/project/${projectId}/quizzes$`));
@@ -1672,7 +1672,7 @@ async function runMatrix() {
       pageErrors,
     );
 
-    // Settings: all five categories, plus storage cleanup and project dialogs.
+
     await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();
       const files = await root.getDirectoryHandle('zhiyu-files', { create: true });
@@ -1759,7 +1759,7 @@ async function runMatrix() {
       }
     }
 
-    // Project-level dialogs and project overview with real data.
+
     await page.getByRole('link', { name: '项目', exact: true }).click();
     await page.getByRole('heading', { name: '项目', exact: true }).waitFor();
     await sweepState(
@@ -1872,7 +1872,7 @@ async function runMatrix() {
     await sourceDialog.getByRole('button', { name: '取消', exact: true }).click();
     await waitDialogClosed(sourceDialog);
 
-    // Reader shell, panel, and video shell.
+
     await page.getByRole('button', { name: '阅读《验收讲义.pdf》', exact: true }).click();
     await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 30000 });
     await page.locator('.reading .textLayer').getByText('Acceptance Page One', { exact: true }).waitFor();
@@ -1950,7 +1950,7 @@ async function runMatrix() {
     await page.getByRole('button', { name: '退出阅读', exact: true }).click();
     await page.locator('.reading').waitFor({ state: 'detached', timeout: 20000 });
 
-    // AI workbench: empty, conversation, pending confirmation, and request error.
+
     await openTab(page, '首页').catch(async () => {
       await page.getByRole('link', { name: '项目', exact: true }).click();
       await page.getByRole('button', { name: '验收主项目', exact: true }).click();
@@ -1982,7 +1982,7 @@ async function runMatrix() {
       }),
       pageErrors,
     );
-    // Return to a docked width for message composition.
+
     await setCell(page, baseCell, { waitForSurface: true });
     const composer = assistant.getByLabel('给 AI 助手发消息', { exact: true });
     mock.push(JSON.stringify({ reply: '验收对话已记录', operations: [] }));
@@ -2085,7 +2085,7 @@ async function runMatrix() {
     await assistant.getByRole('button', { name: '关闭 AI 助手', exact: true }).click();
     await page.waitForFunction(() => !document.getElementById('project-assistant')?.open);
 
-    // A separate completed project proves the completed home state.
+
     await page.getByRole('link', { name: '项目', exact: true }).click();
     await page.getByRole('heading', { name: '项目', exact: true }).waitFor();
     await createProject(page, '完成项目');

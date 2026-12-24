@@ -2,7 +2,7 @@ import type { ReviewCardResult, ReviewUndoHandle } from '@zhiyu/storage';
 
 export type { ReviewUndoResult } from '@zhiyu/storage';
 
-/** 仅存在于当前复习组件内存中的单槽撤回能力，不持久化、不跨仓储实例传递。 */
+
 export type PendingReviewUndo = {
   handle: ReviewUndoHandle;
   projectId: string;
@@ -24,7 +24,7 @@ export type ReviewUndoFailure = {
 
 export type ReviewUndoFocusTarget = 'question' | 'answer' | 'complete' | 'undo';
 
-/** App 根数据刷新的同步闸门：评分允许离开，但不能在事务落盘前读旧计数。 */
+
 export type ProjectReviewRefreshGate = {
   pendingRates: number;
   deferred: boolean;
@@ -34,7 +34,7 @@ export function createProjectReviewRefreshGate(): ProjectReviewRefreshGate {
   return { pendingRates: 0, deferred: false };
 }
 
-/** 根数据刷新是否可立即读取；有项目评分在途时只挂起，等待 finally 结算。 */
+
 export function requestProjectReviewRefresh(gate: ProjectReviewRefreshGate): boolean {
   if (gate.pendingRates > 0) {
     gate.deferred = true;
@@ -44,10 +44,10 @@ export function requestProjectReviewRefresh(gate: ProjectReviewRefreshGate): boo
   return true;
 }
 
-/**
- * 同步结算项目评分/撤回通知。撤回提交后可直接刷新；评分只有在最后一个在途写入
- * settle（含失败）且此前确有挂起刷新时，才允许触发一次真实根数据读取。
- */
+
+
+
+
 export function settleProjectReviewWrite(
   gate: ProjectReviewRefreshGate,
   pending: boolean,
@@ -75,7 +75,7 @@ export function reviewUndoAnnouncement(done: number, total: number): string {
   return `已撤回上一张评分，请重新作答。本轮已完成 ${done} / ${total} 张；更早的评分不能再撤回。`;
 }
 
-/** 只读错误对象的字符串 code；不依赖跨 bundle 的 Error/StorageError instanceof。 */
+
 export function reviewUndoErrorCode(error: unknown): string {
   if (!error || typeof error !== 'object' || !('code' in error)) return '';
   const { code } = error as { code?: unknown };
@@ -128,7 +128,7 @@ export function pendingUndoFromResult(
   };
 }
 
-/** 撤回失败且按钮被移除时，焦点落回当前仍然存在的稳定区域。 */
+
 export function reviewUndoStableFocusTarget(
   cursor: number,
   total: number,

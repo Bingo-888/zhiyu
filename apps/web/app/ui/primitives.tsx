@@ -21,7 +21,7 @@ export function Badge({
   );
 }
 
-/** 表面卡：只用于确实代表一个对象（项目、牌组等）的内容。 */
+
 export function Card({
   children,
   className,
@@ -49,10 +49,10 @@ export function Card({
   );
 }
 
-/**
- * 潮线：一条只表达真实任务点比例的海玻璃进度轨，数字与文字始终同时出现。
- * 它不使用浮标橙——橙色只留给「下一项任务」与当前卡。
- */
+
+
+
+
 export function TideProgress({ done, total }: { done: number; total: number }) {
   const safeTotal = Math.max(0, Math.floor(Number(total) || 0));
   const safeDone = Math.min(Math.max(0, Math.floor(Number(done) || 0)), safeTotal);

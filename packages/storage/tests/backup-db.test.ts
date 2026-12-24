@@ -210,7 +210,7 @@ test('真实 Turso v5 全表导出→校验→恢复新库/替换旧库：精确
     assert.equal(rawArchive.includes(Buffer.from(LOCAL_SECRET)), false);
     assert.equal(rawArchive.includes(Buffer.from('引文', 'utf8')), true);
     assert.equal(rawArchive.includes(Buffer.from('DROP TABLE projects', 'utf8')), true);
-    // 小分块流式读取：每块不超过配置的 3 字节，而不是一次读完整文件。
+
     assert.ok(source.fs.readCalls.length >= 7);
     assert.ok(source.fs.readCalls.every((call) => call.maxBytes <= 3));
     assert.deepEqual(source.fs.readCalls.map((call) => call.key), [
@@ -222,7 +222,7 @@ test('真实 Turso v5 全表导出→校验→恢复新库/替换旧库：精确
     assert.equal(parsed.checksum, exported.result.checksum);
     assert.deepEqual(tableRows(parsed.database, 'messages').find((row) => row[0] === 'm_pending')![6], parsed.database.tables.find((t) => t.name === 'messages')!.rows.find((row) => row[0] === 'm_pending')![6]);
 
-    // 新库恢复：先完整 staging，未提交前 live 文件和 DB 都不变。
+
     const serviceA = createBackupService(targetA.db, targetA.fs, {
       appVersion: '0.8.0-test',
       now: () => 1_790_000_000_100,
@@ -275,7 +275,7 @@ test('真实 Turso v5 全表导出→校验→恢复新库/替换旧库：精确
     assert.equal(targetA.fs.installCalls, 1);
     assert.equal(targetA.fs.discardCalls, 1);
 
-    // 替换已有库：旧行、旧文件、旧偏好全部替换；本机 AI key 保留；归档来源 key 永不出现。
+
     await targetB.db.run("INSERT INTO projects (id,title,permission_mode,created_at,updated_at) VALUES ('p_old','旧项目','trust',1,1)");
     await targetB.db.run("INSERT INTO settings (key,value_json,updated_at) VALUES ('reader-preferences',?,1)", [JSON.stringify({ global: { fontSize: 14 } })]);
     targetB.fs.seed('p_old', Uint8Array.from([70, 70]));
@@ -417,7 +417,7 @@ test('归档伪造 ai-providers/保留 marker/未知 settings、旧 schema/错�
     await rejectsWithCode(readBackupArchiveBytes(forge(withSetting(['__zhiyu_restore__', '{}', ['int', '1']]))), 'BACKUP_FORBIDDEN_SETTING');
     await rejectsWithCode(readBackupArchiveBytes(forge(withSetting(['unknown-key', '{}', ['int', '1']]))), 'BACKUP_UNKNOWN_SETTING');
     const unsafePrefs = withSetting(['reader-preferences', '{"global":{},"perResource":{"constructor":{"fontSize":20}}}', ['int', '2']]);
-    // replace existing reader preferences row, not append duplicate
+
     const unsafeSnapshot: BackupDatabaseSnapshot = {
       ...snapshot,
       tables: snapshot.tables.map((table) => table.name === 'settings'
@@ -460,8 +460,8 @@ test('恢复 INSERT 中途失败整体回滚旧库；staging 未提交不动 liv
     assert.deepEqual(await snapshotOf(target.db), oldDbSnapshot);
     assert.deepEqual(target.fs.liveSnapshot(), oldFiles);
 
-    // Inject a failure on the Nth INSERT inside the real transaction; old DB must be byte-for-byte
-    // equivalent at the logical snapshot level and no marker/live file change may leak.
+
+
     let insertCount = 0;
     const failingDb: SqlDatabase = {
       exec: (sql) => target.db.exec(sql),
@@ -497,8 +497,8 @@ test('恢复 INSERT 中途失败整体回滚旧库；staging 未提交不动 liv
     const localAiAfterRollback = await target.db.get<{ value_json: string }>("SELECT value_json FROM settings WHERE key='ai-providers'");
     assert.equal(localAiAfterRollback?.value_json, LOCAL_AI);
 
-    // Commit succeeds, but file installation fails once. Marker must remain, live files untouched,
-    // and startup recovery must finish the idempotent install and clear marker/staging.
+
+
     target.fs.failNextInstall = 1;
     await rejectsWithCode(service.restoreBackup(staged), 'BACKUP_FILE_INSTALL_FAILED');
     const markerRow = await target.db.get<{ value_json: string }>("SELECT value_json FROM settings WHERE key='__zhiyu_restore__'");
@@ -523,7 +523,7 @@ test('恢复 INSERT 中途失败整体回滚旧库；staging 未提交不动 liv
     const localAiAfterRecovery = await target.db.get<{ value_json: string }>("SELECT value_json FROM settings WHERE key='ai-providers'");
     assert.equal(localAiAfterRecovery?.value_json, LOCAL_AI);
 
-    // Missing staging after a committed marker must keep the app blocked and keep the marker.
+
     const targetBlocked = await createEmptyTarget(LOCAL_AI);
     try {
       const serviceBlocked = createBackupService(targetBlocked.db, targetBlocked.fs, { appVersion: '0.8.0-test', now: () => 1 });

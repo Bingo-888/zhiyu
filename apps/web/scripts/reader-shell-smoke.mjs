@@ -285,7 +285,7 @@ try {
     await rowFor(title).waitFor({ timeout: 30000 });
   }
 
-  // 1. PDF reader: named host, semantic tokens, live appearance sync and paper isolation.
+
   await page.goto(`${origin}/project/${projectId}/sources`);
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   await page.evaluate(({ value }) => localStorage.setItem('zhiyu:appearance', value), {
@@ -345,7 +345,7 @@ try {
   assert.equal(await reading.getAttribute('data-page-animation'), 'none');
   assert.equal(await reading.getAttribute('data-page-animation-reason'), 'appearance-reduced');
 
-  // auto follows live system reduced motion; explicit saved standard overrides it.
+
   await choose('动效', '跟随系统');
   await choose('界面风格', '圆润');
   await choose('主题', '浅色');
@@ -362,8 +362,8 @@ try {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await settings.close();
 
-  // 2. Wide unpinned panels are modal overlays; pinning makes them a true
-  // non-modal sidebar with an operable reading stage behind it.
+
+
   await page.setViewportSize({ width: 900, height: 900 });
   const navPanel = await openPanel(page, '阅读导航', 'nav');
   assert.equal(await navPanel.getAttribute('role'), 'dialog');
@@ -440,7 +440,7 @@ try {
   await waitPanelHidden(page, 'settings');
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '阅读设置');
 
-  // 3. Narrow sheet, interruptible exit, scrim and focus return.
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => document.querySelector('.reading')?.dataset.panelLayout === 'sheet');
   assert.equal(await reading.getAttribute('data-panel-layout'), 'sheet');
@@ -473,7 +473,7 @@ try {
   await page.keyboard.press('Escape');
   await waitPanelHidden(page, 'nav');
 
-  // Compact narrow uses a side drawer rather than a bottom sheet.
+
   await setReaderAppearanceDirectly('winui', 'light', 'standard');
   await page.waitForFunction(() => document.querySelector('.reading')?.dataset.panelLayout === 'modal');
   await openPanel(page, '阅读导航', 'nav');
@@ -484,7 +484,7 @@ try {
   await waitPanelHidden(page, 'nav');
   await setReaderAppearanceDirectly('md3', 'light', 'standard');
 
-  // 4. Page-turn truth table: preference + effective motion, no page reset.
+
   const beforePage = await page.locator('.reader-progress-meta output').innerText();
   await openPanel(page, '阅读设置', 'settings');
   await settingsPanel.getByRole('button', { name: '无动画', exact: true }).click();
@@ -518,7 +518,7 @@ try {
   await page.locator('.reading .textLayer').getByText('Alpha Reader Page One', { exact: true }).waitFor();
   assert.ok(beforePage);
 
-  // 5. Fullscreen entry/exit keeps the current page and keeps an exit control reachable.
+
   const pageBeforeFullscreen = await page.locator('.reader-progress-meta output').innerText();
   await ensureChrome(page);
   await button('全屏').click();
@@ -550,7 +550,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.reading')?.dataset.fullscreen === 'none');
   assert.equal(await page.locator('.reader-progress-meta output').innerText(), pageBeforeFullscreen);
 
-  // 6. Annotations: failures keep state/selection, successes announce in text.
+
   await ensureChrome(page);
   await setHooks({
     failures: { saveAnnotation: 1 },
@@ -608,7 +608,7 @@ try {
   await page.keyboard.press('Escape');
   await waitPanelHidden(page, 'nav');
 
-  // 7. Fullscreen unsupported environment explains itself instead of doing nothing.
+
   await closeReader(page);
   await page.evaluate(() => {
     window.__ZHIYU_READER_FULLSCREEN_ENV = {
@@ -623,9 +623,9 @@ try {
   const unsupportedFullscreen = page.locator('.reader-actions button[data-unsupported="true"]');
   assert.equal(await unsupportedFullscreen.getAttribute('aria-disabled'), 'true');
   assert.match(await unsupportedFullscreen.getAttribute('title'), /不支持全屏/);
-  // Release runners can be slower while the reader toolbar auto-hides after
-  // its idle delay. Re-enter the real pointer path and let focus inside the
-  // toolbar keep chrome stable before forcing a click on an aria-disabled control.
+
+
+
   await ensureChrome(page);
   await unsupportedFullscreen.focus();
   await ensureChrome(page);
@@ -634,7 +634,7 @@ try {
   await page.evaluate(() => { delete window.__ZHIYU_READER_FULLSCREEN_ENV; });
   await closeReader(page);
 
-  // 7.5 Failed open stays on the host error dialog; successful Retry still delivers initial reader focus.
+
   await setHooks({
     failures: { listAnnotations: 1 },
     messages: { listAnnotations: '模拟阅读记录读取失败' },
@@ -669,7 +669,7 @@ try {
     return active?.tagName === 'BUTTON' && label.includes('阅读《阅读器样本.pdf》');
   }, undefined, { timeout: 10000 });
 
-  // 8. EPUB keeps user reading theme and CFI through shell panels/fullscreen.
+
   await rowFor('读本.epub').getByRole('button', { name: '阅读《读本.epub》' }).click();
   await page.locator('.reading[data-kind="book"]').waitFor({ timeout: 20000 });
   const epubSubtitle = page.locator('.reader-subtitle');
@@ -700,7 +700,7 @@ try {
   assert.equal(await page.locator('.reader-bottombar output').first().innerText(), epubStatus);
   await closeReader(page);
 
-  // 9. Video shell: native controls, playlist, subtitles/transcript, fullscreen and failure.
+
   await page.setViewportSize({ width: 1440, height: 900 });
   await setRootAppearance('md3', 'light', 'standard');
   await rowFor('短片一.webm').getByRole('button', { name: '播放《短片一.webm》' }).click();
@@ -797,7 +797,7 @@ try {
   await videoError.getByRole('button', { name: '返回项目', exact: true }).click();
   await videoError.waitFor({ state: 'hidden' });
 
-  // 10. Appearance matrix × 390/1440 and 200% text on the reader shell.
+
   await rowFor('阅读器样本.pdf').getByRole('button', { name: '阅读《阅读器样本.pdf》' }).click();
   await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 20000 });
   await page.locator('.reading .textLayer').getByText('Alpha Reader Page One', { exact: true }).waitFor();
@@ -952,7 +952,7 @@ try {
   await page.keyboard.press('Escape');
   await waitPanelHidden(page, 'nav');
 
-  // Leaving during an in-flight panel exit cancels timers and restores the app shell.
+
   await openPanel(page, '阅读导航', 'nav');
   await navPanel.getByRole('button', { name: '关闭阅读导航', exact: true }).click();
   await page.evaluate(() => document.querySelector('.reading [aria-label="退出阅读"]')?.click());

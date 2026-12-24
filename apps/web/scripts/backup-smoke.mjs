@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
-// 独立审计夹具：合法封套与 SHA-256 检查通过，但数据库/台账伪造 0 字节受管来源；必须在 stage 前拒绝。
+
 const ZERO_SOURCE_BACKUP_BASE64 = 'WllCSwEAAACuAgAAeyJmb3JtYXQiOiJ6aGl5dS1iYWNrdXAiLCJ2ZXJzaW9uIjoxLCJjcmVhdGVkQXQiOjE3OTc2NjQwMzMxMjYsImFwcFZlcnNpb24iOiIwLjguMCIsInNjaGVtYVZlcnNpb24iOjUsInNjaGVtYUZpbmdlcnByaW50IjoiMjc1OTY1ZTNkOTE4ZmRkNmQ2OGZmMTIyYzU3ZTgwNjhmZWUyZDY2MzRlZWU1MzhhNWI1ZTUyM2E4MWRjMDEzNSIsInNjb3BlIjoiZnVsbCIsInNldHRpbmdzUG9saWN5IjoiZGV2aWNlLWxvY2FsLWFpLXYxIiwiY2hlY2tzdW0iOnsiYWxnb3JpdGhtIjoic2hhMjU2IiwiZm9vdGVyQnl0ZXMiOjMyfSwiZGF0YWJhc2UiOnsiZW5jb2RpbmciOiJ6aGl5dS1kYi1qc29uLXYxIiwiYnl0ZUxlbmd0aCI6NDczNiwicm93Q291bnRzIjp7InByb2plY3RzIjoxLCJjaGFwdGVycyI6MSwidGFza19wb2ludHMiOjIsInNvdXJjZXMiOjEsImRlY2tzIjoxLCJjYXJkcyI6MSwicXVpenplcyI6MSwicXVpel9xdWVzdGlvbnMiOjEsInF1aXpfc3VibWlzc2lvbnMiOjAsImNvbnZlcnNhdGlvbnMiOjAsIm1lc3NhZ2VzIjowLCJhbm5vdGF0aW9ucyI6MCwic2V0dGluZ3MiOjAsInNjaGVtYV9taWdyYXRpb25zIjo1fX0sImZpbGVzIjpbeyJrZXkiOiJjZDU1Y2E0Mi1mNDJkLTQwZDQtOTEwYS1lNjllMGFiYmM4NDgiLCJzaXplIjowLCJraW5kIjoic291cmNlIn1dLCJmaWxlQnl0ZXMiOjAsIndhcm5pbmdzIjpbXX17InNjaGVtYVZlcnNpb24iOjUsInNjaGVtYUZpbmdlcnByaW50IjoiMjc1OTY1ZTNkOTE4ZmRkNmQ2OGZmMTIyYzU3ZTgwNjhmZWUyZDY2MzRlZWU1MzhhNWI1ZTUyM2E4MWRjMDEzNSIsInRhYmxlcyI6W3sibmFtZSI6InByb2plY3RzIiwiY29sdW1ucyI6WyJpZCIsInRpdGxlIiwicGVybWlzc2lvbl9tb2RlIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiLCJhaV91bmRvX21lc3NhZ2VfaWQiXSwicm93cyI6W1siYWU5Mjc1ZmMtMzIzYy00Y2U1LTkyZTAtZjcyZTgwNzMwNWI0Iiwi5aSH5Lu95oGi5aSN6aqM5pS2IiwiY29uZmlybSIsWyJpbnQiLCIxNzk3NjY0MDI1Nzg0Il0sWyJpbnQiLCIxNzk3NjY0MDI1Nzg0Il0sbnVsbF1dfSx7Im5hbWUiOiJjaGFwdGVycyIsImNvbHVtbnMiOlsiaWQiLCJwcm9qZWN0X2lkIiwicGFyZW50X2lkIiwidGl0bGUiLCJzb3J0X29yZGVyIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W1siYjIzYTI1NWEtZTE2NS00ZDFjLWI2ODItYWIzODYyYmIxZDZjIiwiYWU5Mjc1ZmMtMzIzYy00Y2U1LTkyZTAtZjcyZTgwNzMwNWI0IixudWxsLCLnrKzkuIDnq6Ag5aSH5Lu96aqM5pS2IixbImludCIsIjEiXSxbImludCIsIjE3OTc2NjQwMjczNDIiXSxbImludCIsIjE3OTc2NjQwMjczNDIiXV1dfSx7Im5hbWUiOiJ0YXNrX3BvaW50cyIsImNvbHVtbnMiOlsiaWQiLCJwcm9qZWN0X2lkIiwiY2hhcHRlcl9pZCIsInRpdGxlIiwidGFza190eXBlIiwic291cmNlX2lkIiwibWF0ZXJpYWxfanNvbiIsImNvbXBsZXRlZCIsImNvbXBsZXRlZF9hdCIsInNvcnRfb3JkZXIiLCJjcmVhdGVkX2F0IiwidXBkYXRlZF9hdCJdLCJyb3dzIjpbWyI3ZDZjOTA1YS1kNDk4LTQyZTktYTcyMi0zYThmMjg1MDNkNzMiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCJiMjNhMjU1YS1lMTY1LTRkMWMtYjY4Mi1hYjM4NjJiYjFkNmMiLCLlpIfku73lsI/mtYsiLCJxdWl6IixudWxsLG51bGwsWyJpbnQiLCIwIl0sbnVsbCxbImludCIsIjIiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXV0sWyJhNjExMjM0Mi1jNGI0LTQ4MGYtYWI0MS01ODM2MDdkMWY1ZTkiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCJiMjNhMjU1YS1lMTY1LTRkMWMtYjY4Mi1hYjM4NjJiYjFkNmMiLCLlpIfku73niYznu4QiLCJkZWNrIixudWxsLG51bGwsWyJpbnQiLCIwIl0sbnVsbCxbImludCIsIjEiXSxbImludCIsIjE3OTc2NjQwMjc5ODUiXSxbImludCIsIjE3OTc2NjQwMjc5ODUiXV1dfSx7Im5hbWUiOiJzb3VyY2VzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJ0aXRsZSIsImtpbmQiLCJmaWxlbmFtZSIsInNpemVfYnl0ZXMiLCJ0aHVtYl9zdGF0ZSIsInRodW1iX2J5dGVzIiwicG9zaXRpb24iLCJwZXJjZW50IiwibWV0YV9qc29uIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiLCJzdWJ0aXRsZXNfanNvbiJdLCJyb3dzIjpbWyJjZDU1Y2E0Mi1mNDJkLTQwZDQtOTEwYS1lNjllMGFiYmM4NDgiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCLlpIfku73pqozmlLYucGRmIiwicGRmIiwi5aSH5Lu96aqM5pS2LnBkZiIsWyJpbnQiLCIwIl0sbnVsbCxbImludCIsIjAiXSxudWxsLFsicmVhbCIsMF0sIntcInBhZ2VzXCI6MyxcImF1dGhvclwiOlwiXCIsXCJkZXNjcmlwdGlvblwiOlwiXCJ9IixbImludCIsIjE3OTc2NjQwMjY0MjMiXSxbImludCIsIjE3OTc2NjQwMjY0MjMiXSxudWxsXV19LHsibmFtZSI6ImRlY2tzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJ0YXNrX3BvaW50X2lkIiwidGl0bGUiLCJjcmVhdGVkX2F0IiwidXBkYXRlZF9hdCJdLCJyb3dzIjpbWyIxMWRkOTBiMy0yYzdmLTRiOTUtYTI2MC05OGQ5MDI5OGM4N2IiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCJhNjExMjM0Mi1jNGI0LTQ4MGYtYWI0MS01ODM2MDdkMWY1ZTkiLCLlpIfku73niYznu4QiLFsiaW50IiwiMTc5NzY2NDAyNzk4NSJdLFsiaW50IiwiMTc5NzY2NDAyOTQxMiJdXV19LHsibmFtZSI6ImNhcmRzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJkZWNrX2lkIiwiZnJvbnQiLCJiYWNrIiwiYmFzaXMiLCJzdXNwZW5kZWQiLCJkdWVfYXQiLCJyZXBzIiwibGFwc2VzIiwic3RhdGVfanNvbiIsImxvZ3NfanNvbiIsImNyZWF0ZWRfYXQiLCJ1cGRhdGVkX2F0IiwiYW5raV9rZXkiLCJ0YWdzX2pzb24iLCJzb3VyY2VfYW5ub3RhdGlvbl9pZCJdLCJyb3dzIjpbWyJlOWVlNmIyOS0xZGE1LTQwZTYtYWU4Yi1iZDU3YzE0MzQzNDEiLCJhZTkyNzVmYy0zMjNjLTRjZTUtOTJlMC1mNzJlODA3MzA1YjQiLCIxMWRkOTBiMy0yYzdmLTRiOTUtYTI2MC05OGQ5MDI5OGM4N2IiLCLlr7zlh7rnmoTpl67popjmraPpnaLvvJrlk6rkuKrlpIfku73ljIXlkKvlj5fnrqHmlofku7bvvJ8iLCLlr7zlh7rnmoTpl67popjog4zpnaLvvJrmlbTlupPlpIfku73lkIzml7bljIXlkKvmlbDmja7lupPkuI7lj5fnrqHotYTmlpnjgIHlsIHpnaLjgIIiLG51bGwsWyJpbnQiLCIwIl0sWyJpbnQiLCIxNzk3NjY0MDI5NDEyIl0sWyJpbnQiLCIwIl0sWyJpbnQiLCIwIl0sIntcImR1ZVwiOlwiMjAyNi0xMi0xOVQwNzowNzowOS40MTJaXCIsXCJzdGFiaWxpdHlcIjowLFwiZGlmZmljdWx0eVwiOjAsXCJlbGFwc2VkX2RheXNcIjowLFwic2NoZWR1bGVkX2RheXNcIjowLFwicmVwc1wiOjAsXCJsYXBzZXNcIjowLFwibGVhcm5pbmdfc3RlcHNcIjowLFwic3RhdGVcIjowfSIsIltdIixbImludCIsIjE3OTc2NjQwMjk0MTIiXSxbImludCIsIjE3OTc2NjQwMjk0MTIiXSxudWxsLG51bGwsbnVsbF1dfSx7Im5hbWUiOiJxdWl6emVzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJ0YXNrX3BvaW50X2lkIiwidGl0bGUiLCJhdHRlbXB0X2NvdW50IiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W1siN2M2MWY2ZjMtNzI3MC00NzJjLWFlM2ItMzVjNDE4MzhmNDFlIiwiYWU5Mjc1ZmMtMzIzYy00Y2U1LTkyZTAtZjcyZTgwNzMwNWI0IiwiN2Q2YzkwNWEtZDQ5OC00MmU5LWE3MjItM2E4ZjI4NTAzZDczIiwi5aSH5Lu95bCP5rWLIixbImludCIsIjAiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXSxbImludCIsIjE3OTc2NjQwMjg0OTUiXV1dfSx7Im5hbWUiOiJxdWl6X3F1ZXN0aW9ucyIsImNvbHVtbnMiOlsiaWQiLCJwcm9qZWN0X2lkIiwicXVpel9pZCIsInNvcnRfb3JkZXIiLCJxdWVzdGlvbl90eXBlIiwicHJvbXB0Iiwib3B0aW9uc19qc29uIiwiYW5zd2VyX2pzb24iLCJleHBsYW5hdGlvbiIsImNyZWF0ZWRfYXQiLCJ1cGRhdGVkX2F0Il0sInJvd3MiOltbIjhlZWE4OWRlLWIzNmQtNDQxOS04MjlmLWE4MjQ0ZmNlNzEwZCIsImFlOTI3NWZjLTMyM2MtNGNlNS05MmUwLWY3MmU4MDczMDViNCIsIjdjNjFmNmYzLTcyNzAtNDcyYy1hZTNiLTM1YzQxODM4ZjQxZSIsWyJpbnQiLCIxIl0sInNpbmdsZSIsIuaBouWkjeWJjeW/hemhu+WFiOWujOaIkOWTquS4gOatpe+8nyIsIltcIuebtOaOpeimhueblu+8jOS4jeagoemqjOW9kuaho1wiLFwi5YWI5a6M5pW05qCh6aqM5bm25pqC5a2Y77yM5YaN55Sx55So5oi356Gu6K6k6KaG55uWXCJdIiwiWzFdIiwi5a+85YWl6Zi25q615Y+q5qCh6aqM5ZKM5pqC5a2Y77yM56Gu6K6k5ZCO5omN5o+Q5Lqk5bm25a6J6KOF5Y+X566h5paH5Lu244CCIixbImludCIsIjE3OTc2NjQwMzAzOTIiXSxbImludCIsIjE3OTc2NjQwMzAzOTIiXV1dfSx7Im5hbWUiOiJxdWl6X3N1Ym1pc3Npb25zIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJxdWl6X2lkIiwic3VibWl0dGVkX2F0Iiwic2NvcmUiLCJ0b3RhbF9xdWVzdGlvbnMiLCJhbnN3ZXJzX2pzb24iXSwicm93cyI6W119LHsibmFtZSI6ImNvbnZlcnNhdGlvbnMiLCJjb2x1bW5zIjpbImlkIiwicHJvamVjdF9pZCIsInRpdGxlIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W119LHsibmFtZSI6Im1lc3NhZ2VzIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJjb252ZXJzYXRpb25faWQiLCJzZXEiLCJyb2xlIiwiY29udGVudCIsIm1ldGFfanNvbiIsImNyZWF0ZWRfYXQiXSwicm93cyI6W119LHsibmFtZSI6ImFubm90YXRpb25zIiwiY29sdW1ucyI6WyJpZCIsInByb2plY3RfaWQiLCJzb3VyY2VfaWQiLCJraW5kIiwibG9jYXRvciIsInF1b3RlIiwibm90ZSIsImNvbG9yIiwiY3JlYXRlZF9hdCIsInVwZGF0ZWRfYXQiXSwicm93cyI6W119LHsibmFtZSI6InNldHRpbmdzIiwiY29sdW1ucyI6WyJrZXkiLCJ2YWx1ZV9qc29uIiwidXBkYXRlZF9hdCJdLCJyb3dzIjpbXX0seyJuYW1lIjoic2NoZW1hX21pZ3JhdGlvbnMiLCJjb2x1bW5zIjpbInZlcnNpb24iLCJuYW1lIiwiYXBwbGllZF9hdCJdLCJyb3dzIjpbW1siaW50IiwiMSJdLCJpbml0aWFsX3Byb2plY3Rfc2NoZW1hIixbImludCIsIjE3OTc2NjQwMjQ4NDciXV0sW1siaW50IiwiMiJdLCJhZGRfY2FyZF9hbmtpX2ZpZWxkcyIsWyJpbnQiLCIxNzk3NjY0MDI0ODk4Il1dLFtbImludCIsIjMiXSwiYWRkX3NvdXJjZV9zdWJ0aXRsZXMiLFsiaW50IiwiMTc5NzY2NDAyNDkwMyJdXSxbWyJpbnQiLCI0Il0sImFkZF9sYXRlc3RfYWlfdW5kb19tZXNzYWdlIixbImludCIsIjE3OTc2NjQwMjQ5MDgiXV0sW1siaW50IiwiNSJdLCJsaW5rX2NhcmRzX3RvX3NvdXJjZV9hbm5vdGF0aW9ucyIsWyJpbnQiLCIxNzk3NjY0MDI0OTEzIl1dXX1dfXTT5eBERudImQH4DkCYzWig+IPgFHFERO671UOdxlav';
 
 const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
@@ -71,7 +71,7 @@ function installHooks() {
           }
         }
       } catch {
-        // Session storage is available in the secure loopback test origin.
+
       }
       if (fail) throw new Error('simulated one-shot install failure');
     },
@@ -197,7 +197,7 @@ async function workState(page) {
         await handle.getFileHandle('sealed.json');
         sealed = true;
       } catch {
-        // Not every draft staging directory is sealed.
+
       }
       tokens.push({ name, sealed });
     }
@@ -378,7 +378,7 @@ async function removeWorkEntries(page, names) {
       try {
         await work.removeEntry(name, { recursive: true });
       } catch {
-        // Already swept.
+
       }
     }
   }, names);
@@ -430,9 +430,9 @@ try {
     }
   }
 
-  // -------------------------------------------------------------------
-  // 1. Clean isolated context: seed real project/source/cover/card/quiz/AI.
-  // -------------------------------------------------------------------
+
+
+
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
   await page.evaluate((value) => localStorage.setItem('zhiyu:appearance', value), INITIAL_APPEARANCE);
@@ -446,7 +446,7 @@ try {
   await page.waitForURL(/\/project\/[^/]+$/);
   const originalProjectId = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
 
-  // Real PDF import -> real cover generation.
+
   await button('导入资料').click();
   await page.waitForURL(new RegExp(`/project/${originalProjectId}/sources$`));
   const pdfBuffer = buildPdf([
@@ -463,7 +463,7 @@ try {
   await sourceRow.waitFor({ timeout: 25000 });
   await sourceRow.locator('.source-cover-ready img').waitFor({ timeout: 30000 });
 
-  // Chapter, deck task, quiz task, real card and real quiz question.
+
   await tab('目录').click();
   await button('新建章节').click();
   let dialog = page.getByRole('dialog', { name: '新建章节' });
@@ -512,7 +512,7 @@ try {
   await dialog.waitFor({ state: 'hidden' });
   await quizCard.getByText('1 道题 · 单选 1', { exact: true }).waitFor();
 
-  // Local device AI config with a secret that must never enter the archive.
+
   await page.goto(`${origin}/settings/models`);
   await heading('模型接口').waitFor();
   await button('添加接口').click();
@@ -529,13 +529,13 @@ try {
   assert.match(await providerItem.innerText(), /密钥已保存/);
   assert.equal((await page.locator('body').innerText()).includes(SECRET_SENTINEL), false);
 
-  // Top-level extra file must survive restore untouched and is not part of the ledger.
+
   await writeOpfsFile(page, ['zhiyu-files', 'keep-me.txt'], 'top-level-extra-preserved');
 
-  // -------------------------------------------------------------------
-  // 2. Export through the real UI + real browser download; independent
-  //    Node SHA-256/container/ledger verification and no-secret scan.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(`${origin}/settings/storage`);
   await storageHeading().waitFor();
   await heading('整库备份与恢复').waitFor();
@@ -636,10 +636,10 @@ try {
     assert.equal(actual.sha256, sha256(parsed.files.get(entry.key)), `archive bytes match live ${entry.key}`);
   }
 
-  // -------------------------------------------------------------------
-  // 3. Mutate real data after export (create project, delete original)
-  //    and add stray live files; invalid archives must leave live untouched.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(origin);
   await heading('备份恢复验收').waitFor();
   await createProject('导出后的改动');
@@ -692,7 +692,7 @@ try {
     await waitForNoTokens(page);
   }
 
-  // BWA-01: the audit's valid-footer zero-byte-source archive must be rejected at stage time.
+
   const zeroSourcePath = join(artifactsDir, 'backup-smoke-bad-zero-source.zybk');
   await writeFile(zeroSourcePath, Buffer.from(ZERO_SOURCE_BACKUP_BASE64, 'base64'));
   const beforeZeroStage = await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.stageBackupArchive || 0);
@@ -713,10 +713,10 @@ try {
   assert.deepEqual(await liveManagedSnapshot(page), liveBeforeInvalid, 'zero-byte archive cannot alter live files');
   await waitForNoTokens(page);
 
-  // -------------------------------------------------------------------
-  // 4. Valid import: staging busy, honest preview, dialog a11y/Tab,
-  //    required acknowledgement, Escape cancel discards staging only.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.evaluate(() => {
     window.__zhiyuRepositoryHooks.delayOnce = { operation: 'stageBackupArchive', ms: 900 };
   });
@@ -811,10 +811,10 @@ try {
   assert.deepEqual(await liveManagedSnapshot(page), liveBeforeInvalid, 'Escape cancel leaves modified live untouched');
   await expectRootTitles('导出后的改动', ['备份恢复验收']);
 
-  // -------------------------------------------------------------------
-  // 5. Real overwrite restore: required ack, busy lock, reload, one-shot
-  //    notice, restored bytes/relations, retained local AI key/appearance.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(`${origin}/settings/storage`);
   await storageHeading().waitFor();
   await backupInput().setInputFiles(archivePath);
@@ -882,14 +882,14 @@ try {
   await restoredQuiz.waitFor();
   await restoredQuiz.getByText('1 道题 · 单选 1', { exact: true }).waitFor();
 
-  // Refresh persistence: restored data remains, one-shot notice is consumed.
+
   await page.reload();
   await restoredQuiz.waitFor();
   await page.goto(`${origin}/settings/storage`);
   await storageHeading().waitFor();
   assert.equal(await page.locator('[data-backup-restored-notice]').count(), 0, 'success notice is one-shot');
 
-  // BWA-05: an export interrupted by SPA navigation settles and discards its sink; no download starts.
+
   await page.evaluate(() => {
     window.__zhiyuRepositoryHooks.delayOnce = { operation: 'exportBackup', ms: 800 };
   });
@@ -903,10 +903,10 @@ try {
   assert.equal(await page.evaluate(() => window.__zhiyuRepositoryHooks.counts.exportBackup), 1);
   assert.equal(downloads.length, 1, 'SPA navigation prevents the abandoned export from downloading');
 
-  // -------------------------------------------------------------------
-  // 6. Pre-commit failure via repository hook: old live DB remains, dialog
-  //    keeps preview, error is generic, direct retry succeeds and reloads.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(origin);
   await heading('备份恢复验收').waitFor();
   await createProject('失败注入保留');
@@ -943,10 +943,10 @@ try {
   await expectRootTitles('备份恢复验收', ['失败注入保留', '导出后的改动']);
   assert.deepEqual(await liveManagedSnapshot(page), originalLive);
 
-  // -------------------------------------------------------------------
-  // 7. Post-commit install failure: never pretend success or discard the
-  //    journal. Blocking alert -> reload -> startup forward recovery.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(origin);
   await heading('备份恢复验收').waitFor();
   await createProject('向前恢复测试');
@@ -970,10 +970,10 @@ try {
   assert.equal(blockedWork.tokens.length, 1, 'staging journal retained after install failure');
   assert.equal(blockedWork.tokens[0].sealed, true);
   assert.equal(await blocked.getByRole('button', { name: /重新加载页面/ }).count(), 1);
-  // Age the pending token beyond the orphan TTL: startup must recover the marker's token before any sweep.
+
   await agePendingStagingManifest(page, Date.now() - 25 * 60 * 60 * 1000);
 
-  // BWA-02: SPA navigation off the storage card must not expose the half-restored database.
+
   await page.getByRole('link', { name: '项目', exact: true }).click();
   await page.waitForURL((url) => url.pathname === '/');
   const projectsBlocked = page.locator('.ui-error-state[role="alert"]');
@@ -1017,10 +1017,10 @@ try {
   await page.reload();
   await heading('备份恢复验收').waitFor();
 
-  // -------------------------------------------------------------------
-  // 7b. A second failure during startup recovery blocks this whole document
-  //     until a full reload; SPA navigation cannot retry or bypass the gate.
-  // -------------------------------------------------------------------
+
+
+
+
   await createProject('启动阻塞保留');
   await page.goto(`${origin}/settings/storage`);
   await storageHeading().waitFor();
@@ -1073,10 +1073,10 @@ try {
   assert.deepEqual(await liveManagedSnapshot(page), originalLive, 'full reload finishes forward recovery');
   await expectRootTitles('备份恢复验收', ['启动阻塞保留', '向前恢复测试']);
 
-  // -------------------------------------------------------------------
-  // 7c. Startup sweep: stale orphan staging and stale exports are removed;
-  //     a fresh sealed preview and a recently begun draft are protected.
-  // -------------------------------------------------------------------
+
+
+
+
   const expiredOrphanToken = 'expired_orphan_token_1234567890';
   const freshPreviewToken = 'fresh_preview_token_1234567890';
   const freshBegunToken = 'fresh_begun_token_1234567890';
@@ -1128,11 +1128,11 @@ try {
   await removeWorkEntries(page, [freshPreviewToken, freshBegunToken]);
   await waitForNoTokens(page);
 
-  // -------------------------------------------------------------------
-  // 8. 390/1280 x md3/winui x light/dark x standard/reduced + 390 200%
-  //    matrix: no overflow, >=44px controls, no primary competition, no
-  //    automatic animations on the new surface.
-  // -------------------------------------------------------------------
+
+
+
+
+
   const matrixResults = [];
   let savedDesktop = false;
   let savedMobile = false;
@@ -1206,7 +1206,7 @@ try {
           }
         }
 
-        // 390 at 200% text scaling.
+
         await page.setViewportSize({ width: 390, height: 844 });
         await page.evaluate((css) => {
           const styleNode = document.createElement('style');
@@ -1244,10 +1244,10 @@ try {
     }
   }
 
-  // -------------------------------------------------------------------
-  // 9. Confirmation dialog at 390 (winui/dark/reduced): geometry, 44px
-  //    targets, zoomed wrapping, no primary conflict; cancel cleans staging.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/settings/storage`);
   await storageHeading().waitFor();

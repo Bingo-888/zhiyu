@@ -919,9 +919,9 @@ export function QuizSession({
   onCreateDeck: () => void;
 }) {
   const [answers, setAnswers] = useState<Record<string, number[]>>({});
-  // Once an incomplete submit has shown guidance, every subsequently empty
-  // question belongs to that live missing set, including questions that were
-  // answered before the first incomplete submit.
+
+
+
   const [missingGuideActive, setMissingGuideActive] = useState(false);
   const [alertVersion, setAlertVersion] = useState(0);
   const [pulseQuestionId, setPulseQuestionId] = useState('');

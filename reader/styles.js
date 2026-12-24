@@ -1,11 +1,11 @@
 import { scopedDesignTokenCss } from '@zhiyu/design';
 
-/**
- * Shared reader/video chrome styles. Semantic colors, typography, spacing,
- * radii, shadows and motion come from the scoped `@zhiyu/design` variables.
- * Paper/PDF theme colors and media black are intentionally kept as user
- * content, so reading themes never inherit the app chrome palette.
- */
+
+
+
+
+
+
 export const READER_CSS = scopedDesignTokenCss('.reading') + `
 .reading {
   --r-paper-bg: #eef0f4;

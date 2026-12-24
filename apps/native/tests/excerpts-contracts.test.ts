@@ -120,12 +120,12 @@ test('制卡弹窗使用 AppModal/AppTextField、共享草稿校验、busyRef �
   assert.match(excerpts, /pendingCardFocusRef\.current = excerptCardFocusKey\(modal\.item\.id\)/);
   assert.match(excerpts, /function focusAfterSuccess\(key: string, remaining: number\)[\s\S]*?focusNativeView\(focusTargets\.current\[key\]\)/);
   assert.match(excerpts, /onNotify\?\.\(message\)/);
-  // 无牌组时不渲染空表单，关闭后才调用 onCreateDeck。
+
   assert.match(excerpts, /const noDeck = data\.decks\.length === 0;/);
   assert.match(excerpts, /const shouldCreateDeck = pendingCreateDeckRef\.current;[\s\S]*?if \(shouldCreateDeck\) \{[\s\S]*?onCreateDeck\(\);/);
   assert.match(excerpts, /label="去目录创建牌组"/);
   assert.match(excerpts, /noDeck \? \([\s\S]*?这个项目还没有牌组[\s\S]*?: \(/);
-  // 材料/卡片/测验/摘录之外没有新的摘录编辑或删除入口。
+
   assert.doesNotMatch(excerpts, /deleteAnnotation|saveAnnotation/);
 });
 
@@ -160,7 +160,7 @@ test('Workspace 接入 excerpts 路由、返回原文一次性目标与关闭后
   assert.doesNotMatch(readingSlice, /routeFocusKeys|pendingTriggerKey/, '回原文焦点恢复不得写入路由返回栈的焦点键');
   assert.match(readingSlice, /setExcerptFocusRequest/);
   assert.match(readingSlice, /focusAnnotationId=\{focusAnnotationId\}/);
-  // 资料记录缺失时给出可读通知；资料记录存在但本地文件缺失继续交给 Reader 的错误态。
+
   assert.match(workspace, /if \(!source\) \{[\s\S]*?setLiveMessage\('这份摘录的来源资料已不存在，请刷新后再试'\);[\s\S]*?return;\s*\}\s*setReading\(source, item\.id\);/);
 });
 
@@ -201,7 +201,7 @@ test('制卡校验失败后按牌组→正面→背面→依据的 rAF 焦点移
   assert.match(excerpts, /const backInputRef = useRef<TextInput \| null>\(null\);/);
   assert.match(excerpts, /const basisInputRef = useRef<TextInput \| null>\(null\);/);
   assert.match(excerpts, /const deckChoiceRefs = useRef<Record<string, View \| null>>\(\{\}\);/);
-  // 仅无牌组初始焦点保持 noDeckAction；有牌组时初始焦点仍是正面输入。
+
   assert.match(excerpts, /initialFocusRef=\{noDeck \? noDeckActionRef : frontInputRef\}/);
   assert.match(excerpts, /ref=\{frontInputRef\}\s+label="正面"/);
   assert.match(excerpts, /ref=\{backInputRef\}\s+label="背面"/);
@@ -231,7 +231,7 @@ test('制卡校验失败后按牌组→正面→背面→依据的 rAF 焦点移
     /if \(!fieldError\) return;\s*const target =\s*fieldError\.field === 'front'\s*\?\s*frontInputRef\.current\s*:\s*fieldError\.field === 'back'\s*\?\s*backInputRef\.current\s*:\s*basisInputRef\.current;\s*focusNativeView\(target as unknown as View \| null\);/,
     '正面/背面/依据错误分别聚焦对应 AppTextField 的 TextInput 实例',
   );
-  // 只在共享校验失败分支之内补焦点；后续写库/成功路径未被改动。
+
   assert.match(validation, /focusNativeView\(target as unknown as View \| null\);\s*\}\);\s*return;/);
   assert.doesNotMatch(validation, /createCardFromAnnotation|setModalOpen\(false\)/);
   assert.match(submit.slice(successStart), /repo\.createCardFromAnnotation\(projectId, \{/);

@@ -15,7 +15,7 @@ export type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> &
   hint?: string;
 };
 
-/** Shared text field: label, optional hint and an inline error linked for assistive tech. */
+
 export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField(
   { id, label, error, hint, ...rest },
   ref,

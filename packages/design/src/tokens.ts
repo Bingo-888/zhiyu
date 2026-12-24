@@ -1,10 +1,10 @@
-/**
- * 知屿「屿线」共享设计令牌。
- *
- * This module is pure data: it must not import DOM, React or React Native APIs.
- * Web maps these tokens to CSS custom properties (see `designTokenCss`), and the
- * native apps map them to StyleSheet / Animated parameters.
- */
+
+
+
+
+
+
+
 
 export type DesignStyle = 'md3' | 'winui';
 export type ColorScheme = 'light' | 'dark';
@@ -99,7 +99,7 @@ export type TypeToken = {
   readonly weight: number;
 };
 
-/** 字号角色：展示标题 34/42·700（小屏 28/36）、页/区标题 24/32·600、小节 20/28·600、卡片标题 16/24·600、正文 15/24·400、标签 13/20·600、元信息 12/18·500。 */
+
 export const typography = {
   display: { size: 34, lineHeight: 42, weight: 700 },
   displaySmall: { size: 28, lineHeight: 36, weight: 700 },
@@ -111,17 +111,17 @@ export const typography = {
   meta: { size: 12, lineHeight: 18, weight: 500 },
 } as const satisfies Record<TypographyRole, TypeToken>;
 
-/** 不联网加载字体：Web 使用离线人文无衬线回退栈，原生使用平台中文 UI 系统字体。 */
+
 export const fontFamilies = {
   web: "'MiSans', 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif",
   android: 'sans-serif',
   windows: "'Segoe UI', 'Microsoft YaHei UI', sans-serif",
 } as const;
 
-/** 间距刻度：4/8/12/16/20/24/32/40/48/64。 */
+
 export const spacing = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64] as const;
 
-/** Non-style-dependent shape primitives (checkboxes, circles, hard resets). */
+
 export const shape = { none: 0, checkbox: 4, circle: '50%' } as const;
 
 export const space = {
@@ -160,7 +160,7 @@ export const layout = {
   },
 } as const;
 
-/** Non-motion notice timings shared by Web and native (for example Toast visibility). */
+
 export const notices = {
   toastVisibleMs: 4200,
   feedbackVisibleMs: 800,
@@ -231,7 +231,7 @@ export type MotionCurves = {
 export type MotionTokens = {
   readonly durations: MotionDurations;
   readonly easings: MotionEasings;
-  /** Numeric curves for native Animated/Easing consumption. */
+
   readonly curves: MotionCurves;
   readonly offsets: { readonly small: number; readonly medium: number; readonly large: number };
   readonly scales: {
@@ -249,26 +249,26 @@ export type StyleFeedbackTokens = {
 };
 
 export type AssistantLayoutTokens = {
-  /** Docked project assistant column width. */
+
   readonly width: number;
-  /** Main content readable width that must remain after docking. */
+
   readonly minMainWidth: number;
-  /** Below this viewport width the modal assistant fills the viewport. */
+
   readonly fullscreenBreakpoint: number;
-  /** Gap between the main content column and the docked assistant. */
+
   readonly gap: number;
-  /** Horizontal page inset while the docked assistant is present. */
+
   readonly pageInset: number;
 };
 
 export type ReaderTokens = {
-  /** Width of a docked reader sidebar. */
+
   readonly panelWidth: number;
-  /** At or above this viewport width panels dock beside the reading stage. */
+
   readonly dockedBreakpoint: number;
-  /** Rounded style below this width uses a bottom sheet; compact always uses a side drawer. */
+
   readonly sheetBreakpoint: number;
-  /** Maximum bottom-sheet height as a viewport-height percentage. */
+
   readonly sheetMaxHeight: number;
 };
 
@@ -436,7 +436,7 @@ export type EffectiveMotion = {
   readonly scales: MotionTokens['scales'];
 };
 
-/** Standard durations/offsets/scales come from the style; reduced zeroes durations and offsets and normalizes scales to 1. */
+
 export function motionTokens(style: DesignStyle, motion: DesignMotion): EffectiveMotion {
   const base = styleTokens[style].motion;
   if (motion === 'reduced') {
@@ -464,7 +464,7 @@ export type FeedbackPlan = {
   readonly curve: CubicBezier;
 };
 
-/** Control feedback for a style in its effective motion mode. Reduced mode never ripples or scales. */
+
 export function controlFeedback(style: DesignStyle, motion: DesignMotion, kind: ControlKind = 'button'): FeedbackPlan {
   const tokens = styleTokens[style];
   const effective = motionTokens(style, motion);
@@ -497,12 +497,12 @@ export type RippleGeometry = {
   readonly size: number;
 };
 
-/**
- * Material ripple geometry in element-local pixels. Keyboard activation (and
- * assistive click without coordinates) always originates from the centre of
- * the control; pointer activation uses the actual pointer position clamped to
- * the control bounds.
- */
+
+
+
+
+
+
 export function rippleGeometry(rect: LayoutRect, origin: RippleOriginInput = { kind: 'keyboard' }): RippleGeometry {
   const left = rect.left ?? 0;
   const top = rect.top ?? 0;
@@ -531,10 +531,10 @@ export type NavigationLayout = {
   readonly expanded: boolean;
 };
 
-/**
- * Navigation skeleton is decided by platform and viewport only. The visual
- * style (rounded/compact) never swaps the skeleton.
- */
+
+
+
+
 export function navigationLayout(platform: NavigationPlatform, width: number): NavigationLayout {
   const nav = layout.navigation;
   if (platform === 'android') {
@@ -563,20 +563,20 @@ export type AssistantLayout = {
   readonly panelWidth: number;
   readonly gap: number;
   readonly pageInset: number;
-  /** Width available after platform navigation (before page insets). */
+
   readonly availableWidth: number;
-  /** Readable main content width when docked; zero for modal/fullscreen. */
+
   readonly mainWidth: number;
-  /** Available width needed to dock at the configured readable main width. */
+
   readonly requiredWidth: number;
 };
 
-/**
- * Decides the project assistant surface from the real viewport, navigation
- * width and style density. Web passes the measured navigation width so a
- * platform rail/sidebar change can push the assistant back into modal mode;
- * native passes its live window width and uses the same shared thresholds.
- */
+
+
+
+
+
+
 export function assistantLayout(
   platform: NavigationPlatform,
   viewportWidth: number,
@@ -626,11 +626,11 @@ export function assistantLayout(
 
 export type DialogPlacement = 'sheet' | 'centered';
 
-/**
- * 模态容器形态：圆润风格在窄屏（与全局导航底栏断点一致）从底部出现，
- * 其余风格与宽度始终为居中对话框。原生据此选底部表单或居中布局，Web 的
- * 媒体查询与此断点保持一致。
- */
+
+
+
+
+
 export function dialogPlacement(style: DesignStyle, viewportWidth: number): DialogPlacement {
   return style === 'md3' && viewportWidth < layout.breakpoints.compactRail ? 'sheet' : 'centered';
 }
@@ -678,7 +678,7 @@ export function resolveDesignTokens(style: DesignStyle, scheme: ColorScheme, mot
   };
 }
 
-/** Relative luminance used for the shared contrast checks. */
+
 export function relativeLuminance(hex: string): number {
   const normalized = hex.replace('#', '');
   const channels = [0, 2, 4].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16) / 255);

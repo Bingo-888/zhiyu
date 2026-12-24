@@ -10,11 +10,11 @@ export type SettingsTransitionPlan = {
   readonly curve: readonly [number, number, number, number] | null;
 };
 
-/**
- * Settings content stays visible for the whole transition. Only translation
- * is animated, and a timer independent of the native animation restores the
- * final layout if that animation is delayed or interrupted.
- */
+
+
+
+
+
 export function settingsTransitionPlan(
   direction: SettingsTransitionDirection,
   appearanceStyle: DesignStyle,

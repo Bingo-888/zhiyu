@@ -7,17 +7,17 @@ export type ButtonVariant = 'primary' | 'secondary' | 'text' | 'danger' | 'dange
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
-  /** While busy the button is disabled, shows a spinner and keeps its accessible name stable. */
+
   busy?: boolean;
   busyLabel?: string;
   block?: boolean;
   icon?: ReactNode;
 };
 
-/**
- * Shared Web button primitive: primary / secondary / text / danger / quiet-danger.
- * All variants keep the 44×44 hit area, visible focus ring and pressed feedback.
- */
+
+
+
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', busy = false, busyLabel, block = false, icon, className, children, disabled, type = 'button', 'aria-label': ariaLabel, ...rest },
   ref,
@@ -55,7 +55,7 @@ export type IconButtonProps = Omit<ButtonProps, 'children' | 'icon' | 'busy' | '
   children: ReactNode;
 };
 
-/** Icon-only button: an accessible name is required, never inferred from the glyph. */
+
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
   { label, variant = 'text', className, children, title, ...rest },
   ref,

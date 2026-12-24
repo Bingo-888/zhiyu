@@ -73,7 +73,7 @@ function installHooks() {
           });
         }
       } catch {
-        // 注入只服务本冒烟的资料/摘录渲染分支；真实数据库路径由 storage 测试覆盖。
+
       }
     },
   };
@@ -86,7 +86,7 @@ function installHooks() {
       sessionStorage.removeItem('zhiyu:search-smoke-fail-message');
     }
   } catch {
-    // 初始失败注入仅用于直接进入搜索页的加载错误回归。
+
   }
   window.__zhiyuRepositoryHooks = hooks;
 }
@@ -237,8 +237,8 @@ try {
       const nodes = [...document.querySelectorAll('[data-search-arrival="true"]')];
       const node = nodes[0];
       if (!node) return { count: 0 };
-      // 容器型目标（章节节点、长牌组/测验卡、摘录行）只强调可识别行/对象头；
-      // 读取真实呈现强调的子元素，避免对整棵子树或外层空容器误测。
+
+
       const visual =
         node.querySelector(
           ':scope > .outline-chapter-row, :scope > .cards-deck-header, :scope > .quiz-card-header, :scope > .excerpts-card',
@@ -297,10 +297,10 @@ try {
   const corpusLoads = () =>
     page.evaluate(() => window.__zhiyuRepositoryHooks.counts.getSearchCorpus || 0);
 
-  // ---------------------------------------------------------------------
-  // 1. Empty database: named loading failure -> retry -> no-project state.
-  //    Header h1 is programmatically focused and uses a text-width underline.
-  // ---------------------------------------------------------------------
+
+
+
+
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-search-entry]').count(), 0, '没有项目时不显示空的检索入口');
@@ -341,10 +341,10 @@ try {
   await page.waitForFunction(() => document.activeElement?.tagName === 'H1' && document.activeElement.textContent?.includes('项目'));
   assert.equal(await page.evaluate(() => sessionStorage.getItem('zhiyu:search-return-focus')), null);
 
-  // ---------------------------------------------------------------------
-  // 2. Seed two real projects via UI. First project has all seven real
-  //    searchable shapes (project/chapter/material task/deck/cards/quiz/questions).
-  // ---------------------------------------------------------------------
+
+
+
+
   await button('新建项目').click();
   let dialog = page.getByRole('dialog', { name: '新建项目' });
   await dialog.getByLabel('项目名称').fill('线性代数复习');
@@ -443,7 +443,7 @@ try {
   });
   await quizCard.getByText('2 道题 · 单选 2', { exact: true }).waitFor();
 
-  // Second real project, used for scope filtering; no content there.
+
   await page.goto(origin);
   await page.locator('[data-today-cue="due"]').waitFor();
   await button('新建项目').click();
@@ -453,7 +453,7 @@ try {
   await dialog.waitFor({ state: 'hidden' });
   await heading('力学复习').waitFor();
   const secondProjectId = await page.evaluate(async () => {
-    // Project IDs are opaque; read the second option only after opening /search.
+
     return null;
   });
   void secondProjectId;
@@ -464,10 +464,10 @@ try {
   assert.equal(await page.locator('[data-insights-entry]').count(), 1);
   assert.equal(await page.locator('[data-today-cue] [data-search-entry]').count(), 0);
 
-  // ---------------------------------------------------------------------
-  // 3. Enter from the real root link. Loading hides old controls; then the
-  //    in-memory snapshot filters on each keystroke without new corpus reads.
-  // ---------------------------------------------------------------------
+
+
+
+
   await page.evaluate(() => {
     window.__zhiyuSearchDelayMs = 550;
   });
@@ -489,7 +489,7 @@ try {
   assert.match(await page.locator('.search-form').innerText(), /项目名、牌组名等上下文只在至少一个词已命中内容时补全，单独搜索上下文不会列出其下全部内容。/);
   assert.equal(await page.locator('.search-page .ui-button-primary:visible').count(), 0);
 
-  // IME: composing draft stays in the input but results wait for compositionend.
+
   await input().evaluate((node) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     node.focus();
@@ -570,8 +570,8 @@ try {
   for (const kind of ['task', 'card', 'question', 'source', 'excerpt']) {
     assert.ok(await page.locator(`[data-result-kind="${kind}"]`).count() >= 1, `应有真实 ${kind} 渲染`);
   }
-  // 每条非项目结果都是带 focus 的整行链接（单一链接），可见低权重动作提示与 sr-only
-  // 动作文案一致，不再承诺「打开所属页面」；项目结果没有 arrival，不走这一步。
+
+
   assert.equal(await resultLinks().count(), 11);
   assert.equal(await page.locator('.search-result-arrival').count(), 11);
   for (const link of await resultLinks().all()) {
@@ -583,15 +583,15 @@ try {
     assert.equal(await link.locator('a, button').count(), 0, '整行只保留一个链接，不嵌套交互控件');
   }
 
-  // Live region announces final count only after the stable delay.
+
   await page.waitForFunction(() => document.querySelector('[data-search-announcement]')?.textContent?.trim() === '找到 14 条结果，显示前 11 条', null, { timeout: 2500 });
   assert.equal(await summary().getAttribute('aria-live'), null, '可见摘要不重复 live');
 
-  // Browser URL persists raw trimmed query via replaceState debounce.
+
   await page.waitForFunction(() => new URL(location.href).searchParams.get('q') === '矩阵');
   assert.equal(new URL(page.url()).searchParams.get('project'), null);
 
-  // Multi-word AND across fields plus fullwidth whitespace.
+
   await input().fill('矩阵　乘法');
   await page.waitForFunction(() => document.querySelectorAll('a.search-result-link').length === 2);
   assert.equal(await summary().innerText(), '找到 2 条结果');
@@ -599,13 +599,13 @@ try {
   assert.match(await group('cards').innerText(), /矩阵乘法满足交换律吗？/);
   assert.match(await group('quizzes').innerText(), /矩阵乘法满足交换律吗？/);
 
-  // Fullwidth Latin normalized in matching, display remains original.
+
   await input().fill('ＡＢＣ');
   await page.locator('[data-search-empty="no-results"]').waitFor();
   await page.getByText('没有找到相关结果', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-search-action="all-projects"]').count(), 0);
 
-  // Keyboard: Enter/ArrowDown to first result, arrows across all groups, Escape back/clear.
+
   await input().fill('矩阵');
   await page.waitForFunction(() => document.querySelectorAll('a.search-result-link').length === 11);
   await input().focus();
@@ -630,8 +630,8 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'search-query', '输入框 Escape 清空但保留焦点');
   assert.equal(new URL(page.url()).searchParams.get('q'), null);
 
-  // Shared external URL may carry line breaks; a single-line search input must show exactly
-  // the normalized spaces that the model searches, both for hits and for the no-result explanation.
+
+
   await page.goto(`${origin}/search?q=${encodeURIComponent('矩阵\n乘法')}`);
   await ready();
   assert.equal(await input().inputValue(), '矩阵 乘法');
@@ -642,9 +642,9 @@ try {
   assert.equal(await input().inputValue(), 'qq ww');
   assert.match(await page.locator('[data-search-empty="no-results"]').innerText(), /没有匹配「qq ww」的内容/);
 
-  // ---------------------------------------------------------------------
-  // 4. Scope select, no-result actions, URL refresh and deleted-scope fallback.
-  // ---------------------------------------------------------------------
+
+
+
   const options = await scopeSelect().locator('option').evaluateAll((nodes) => nodes.map((node) => ({ value: node.value, text: node.textContent })));
   assert.equal(options.length, 3, '全部项目 + 两个现存项目');
   const secondScopeId = options.find((option) => option.text === '力学复习')?.value;
@@ -665,7 +665,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.id === 'search-query', null, { timeout: 2500 });
   await page.waitForFunction(() => new URL(location.href).searchParams.get('project') === null);
 
-  // Scope to real project, wait URL, then hard-refresh: query/scope/results restored with fresh corpus read.
+
   await scopeSelect().selectOption(projectId);
   await page.waitForFunction((id) => new URL(location.href).searchParams.get('project') === id && new URL(location.href).searchParams.get('q') === '矩阵', projectId);
   await page.reload();
@@ -676,7 +676,7 @@ try {
   assert.equal(await corpusLoads(), 1, '硬刷新只重新读取一次新语料');
   await page.waitForFunction(() => document.activeElement?.id === 'search-page-title');
 
-  // Deleted/unknown scope id at entry: all-project results + explicit notice + canonical URL.
+
   await page.goto(`${origin}/search?q=${encodeURIComponent('矩阵')}&project=deleted-scope-id`);
   await ready();
   await page.waitForFunction(() => document.querySelector('[data-search-summary]')?.textContent?.includes('14 条'));
@@ -686,10 +686,10 @@ try {
   await page.waitForFunction(() => new URL(location.href).searchParams.get('project') === null && new URL(location.href).searchParams.get('q') === '矩阵');
   assert.equal(await summary().innerText(), '找到 14 条结果，显示前 11 条');
 
-  // ---------------------------------------------------------------------
-  // 5. Real card result opens the real cards page; browser back re-reads the
-  //    corpus, restores query/scope/scroll and focuses the clicked result link.
-  // ---------------------------------------------------------------------
+
+
+
+
   await scopeSelect().selectOption(projectId);
   await page.waitForFunction((id) => new URL(location.href).searchParams.get('project') === id, projectId);
   const chosen = group('cards').locator('a[data-result-kind="card"]').first();
@@ -713,10 +713,10 @@ try {
   assert.ok((await corpusLoads()) > loadsBeforeBack, '返回搜索重新读取语料，不复用上次 HTML 状态');
   await page.waitForFunction((id) => new URL(location.href).searchParams.get('project') === id, projectId);
 
-  // ---------------------------------------------------------------------
-  // 6. Header return restores root search entry; stale marker is removed on
-  //    settings navigation; populated failure/retry shows no old rows.
-  // ---------------------------------------------------------------------
+
+
+
+
   await button('返回项目').click();
   await page.waitForURL((url) => url.pathname === '/');
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-search-entry'));
@@ -724,7 +724,7 @@ try {
   await page.locator('[data-search-entry]').click();
   await page.waitForURL(/\/search$/);
   await ready();
-  // Navigate to settings while search is mounted, then use the main nav to projects.
+
   await page.locator('a.nav-link[href="/settings"]').click();
   await page.waitForURL((url) => url.pathname === '/settings');
   await page.waitForFunction(() => sessionStorage.getItem('zhiyu:search-return-focus') === null, null, { timeout: 4000 });
@@ -735,7 +735,7 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-search-entry')), false, '经设置到项目不应被陈旧搜索返回标记抢焦点');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('zhiyu:search-return-focus')), null);
 
-  // Populated load failure clears controls/results; delayed retry is a named loading state without old data.
+
   await setHooks({ failOnce: 'getSearchCorpus', failMessage: '索引快照暂时不可读' });
   await page.locator('[data-search-entry]').click();
   await page.waitForURL(/\/search$/);
@@ -754,10 +754,10 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-search-summary]')?.textContent?.includes('14 条'));
   await page.waitForFunction(() => new URL(location.href).searchParams.get('q') === '矩阵');
 
-  // ---------------------------------------------------------------------
-  // 7. Responsive / themes / styles / motion matrix and 200% text, all with
-  //    real populated results, then canonical screenshots.
-  // ---------------------------------------------------------------------
+
+
+
+
   const combos = [];
   for (const [width, height] of [[390, 844], [1280, 900]]) {
     for (const style of ['md3', 'winui']) {
@@ -837,10 +837,10 @@ try {
     await page.screenshot({ path: `.artifacts/search-smoke-${name}.png`, fullPage: true });
   }
 
-  // ---------------------------------------------------------------------
-  // 8. 条目抵达：真实 UI 播种 PDF 资料与高亮摘录，再验证八类目标、折叠祖先、
-  //    刷新/新标签/复制地址、失败重试、缺失回退与浏览器后退/前进。
-  // ---------------------------------------------------------------------
+
+
+
+
   await page.setViewportSize({ width: 1280, height: 900 });
   const arrivalPdf = '矩阵联动资料.pdf';
   await page.goto(`${origin}${projectUrl}/sources`);
@@ -870,13 +870,13 @@ try {
   const arrivalSourceId = await arrivalSourceRow.getAttribute('data-source-id');
   assert.ok(arrivalSourceId);
 
-  // 真实三级章节：折叠祖先的展开逻辑必须直接读懂 workspace 行的 snake_case 字段。
+
   await page.goto(`${origin}${projectUrl}/outline`);
   await page.locator('#outline-page-title').waitFor();
   const arrivalChapterNode = (name) =>
     page
       .locator('.outline-node')
-      // 只用节点自己的章节行匹配，避免祖先节点因包含后代标题也被选中。
+
       .filter({
         has: page
           .locator(':scope > .outline-chapter-row')
@@ -931,7 +931,7 @@ try {
     assert.equal(await scopeSelect().inputValue(), projectId, '浏览器后退恢复搜索范围');
   };
 
-  // 8.1 资料与摘录（真实播种）：资料只聚焦行、不打开阅读器；摘录等真实列表。
+
   await searchFor('矩阵联动');
   await page.waitForFunction(() => document.querySelectorAll('a.search-result-link').length === 2);
   const sourceLink = page.locator('a[data-result-kind="source"]').first();
@@ -965,8 +965,8 @@ try {
   assert.equal(await page.locator('.reading').count(), 0, '定位资料不得自动打开阅读器');
   assert.equal(await page.locator('dialog[open]').count(), 0);
 
-  // 8.2 摘录初始读取失败保留既有错误/重试；成功后继续定位；筛选隐藏后
-  //     浏览器后退到带 focus 记录仍清除筛选并定位；刷新/新标签直达同样成立。
+
+
   await page.evaluate(() => {
     sessionStorage.setItem('zhiyu:search-smoke-fail-once', 'listProjectAnnotations');
     sessionStorage.setItem('zhiyu:search-smoke-fail-message', '模拟摘录初始读取失败');
@@ -995,8 +995,8 @@ try {
 
   await page.reload();
   await expectArrival({ text: '已定位到摘录', field: 'data-excerpt-id', id: excerptId });
-  // 同一浏览器上下文同时打开两个项目标签会撞上既有 OPFS 单写句柄限制；这里模拟
-  // 用户复制地址后在新标签打开：当前标签先离开项目释放句柄，新标签用原地址直达。
+
+
   const excerptHandoffUrl = page.url();
   await page.goto('about:blank');
   await page.waitForTimeout(150);
@@ -1017,8 +1017,8 @@ try {
   );
   await excerptTab.close();
 
-  // 8.3 卡片：真实行焦点/静态高亮/在视口内，不打开编辑弹窗；刷新、新标签、
-  //     复制地址直达均成立；后退回搜索恢复 query/scope/结果焦点，再前进仍定位。
+
+
   await searchFor('正交矩阵');
   await page.waitForFunction(() => document.querySelectorAll('a.search-result-link').length === 1);
   const cardLink = page.locator('a[data-result-kind="card"]').first();
@@ -1089,7 +1089,7 @@ try {
   );
   await expectArrival({ text: '已定位到卡片', field: 'data-card-id', id: cardId });
 
-  // 8.4 牌组、测验：只聚焦对象卡/文章，不进入作答或弹窗。
+
   await searchFor('矩阵牌组');
   const deckLink = page.locator('a[data-result-kind="deck"]').first();
   const deckKey = await deckLink.getAttribute('data-result-key');
@@ -1121,7 +1121,7 @@ try {
   assert.equal(await page.locator('dialog[open]').count(), 0);
   await backToSearch('矩阵期中自测', quizKey);
 
-  // 8.5 题目：自动展开所属测验的「管理题目」，聚焦真实题目行，不进入作答/编辑删除。
+
   await searchFor('方阵可逆的充分条件');
   const questionLink = page.locator('a[data-result-kind="question"]').first();
   const questionKey = await questionLink.getAttribute('data-result-key');
@@ -1149,8 +1149,8 @@ try {
   assert.equal(await page.locator('#quiz-focus-title').count(), 0);
   assert.equal(await page.locator('dialog[open]').count(), 0, '不得自动进入题目编辑/删除弹窗');
 
-  // 与 quiz:start 返回焦点兼容：从抵达后的列表开始作答，再返回时恢复「开始作答」按钮，
-  // 不让旧 focus 地址重新把焦点抢回题目行。
+
+
   const startQuizButton = page.locator(
     `article[data-quiz-id="${questionQuizId}"] [data-focus-key="quiz:start:${questionQuizId}"]`,
   );
@@ -1174,8 +1174,8 @@ try {
   );
   await backToSearch('方阵可逆的充分条件', questionKey);
 
-  // 8.6 折叠的祖先章节：先折叠并确认目标不可见，再回到/前进到带 focus 的访问记录，
-  //     必须真的展开祖先、聚焦真实行且静态高亮。随后验证折叠章节下的任务点。
+
+
   await searchFor('基与维数');
   const chapterLink = page.locator('a[data-result-kind="chapter"]').first();
   const chapterKey = await chapterLink.getAttribute('data-result-key');
@@ -1254,7 +1254,7 @@ try {
     '前进到带 focus 的任务地址应展开其所属章节',
   );
 
-  // 8.7 目标不存在/已删除：不出现假高亮，焦点落对应页面标题并播报缺失。
+
   await page.goto(
     `${origin}${projectUrl}/cards?focus=${encodeURIComponent('card:missing-card-id')}`,
   );
@@ -1270,7 +1270,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.id === 'excerpts-page-title');
   assert.equal(await page.locator('[data-search-arrival="true"]').count(), 0);
 
-  // 8.8 非法/不匹配 focus 视作无抵达，普通页面照常打开且不抢标题焦点；项目结果仍走普通路径。
+
   await page.goto(
     `${origin}${projectUrl}/cards?focus=${encodeURIComponent('source:' + arrivalSourceId)}`,
   );
@@ -1294,8 +1294,8 @@ try {
   assert.equal(await projectLink.locator('.search-result-arrival').count(), 0);
   assert.equal(await projectLink.locator('.sr-only').innerText(), '打开项目');
 
-  // 8.9 抵达后的静态高亮矩阵：390/1440 × 两风格 × 明暗 × 标准/减弱均可见、
-  //     不依赖动效、无横向溢出、无弹窗；390 的 200% 文本保持无横向溢出。
+
+
   const arrivalCombos = [];
   for (const width of [390, 1440]) {
     for (const style of ['md3', 'winui']) {
@@ -1394,8 +1394,8 @@ try {
     ({ value }) => localStorage.setItem('zhiyu:appearance', value),
     { value: appearance('md3', 'light', 'reduced') },
   );
-  // 真实地在 200% 文本环境下加载并抵达：放大令牌须在条目定位前就生效，
-  // 而不是定位完成后再改字号（后者只会让旧滚动位置过期）。
+
+
   const zoomFlag = 'zhiyu:search-smoke-zoom';
   await page.evaluate((flag) => sessionStorage.setItem(flag, '1'), zoomFlag);
   await page.addInitScript((flag) => {
@@ -1453,8 +1453,8 @@ try {
           rect.bottom <= window.innerHeight + 1 &&
           widthFits,
       ),
-      // 200% 文本下行本身可能高于视口；此时仍须从目标起始边可见、横向
-      // 不溢出，并且不为“居中”把开头滚出屏幕。
+
+
       leadingAligned: Boolean(
         rect && rect.height > 0 && widthFits && rect.top >= -1 && rect.top < window.innerHeight * 0.5,
       ),
@@ -1469,8 +1469,8 @@ try {
   );
   await page.evaluate((flag) => sessionStorage.setItem(flag, '0'), zoomFlag);
 
-  // 容器型目标：短视口里牌组卡必然高于 72% 视口。定位必须对齐牌组头部，
-  // 不能把整卡居中导致标题、徽标与顶部强调滚到屏幕外。
+
+
   await page.setViewportSize({ width: 390, height: 420 });
   await page.goto(`${origin}${projectUrl}/cards?focus=${encodeURIComponent(deckFocus)}`);
   const tallDeckArrival = await expectArrival({

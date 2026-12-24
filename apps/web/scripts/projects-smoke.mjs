@@ -4,10 +4,10 @@ import { chromium } from 'playwright-core';
 const origin = process.env.ZHIYU_WEB_ORIGIN ?? process.env.ZHIYU_URL ?? 'http://127.0.0.1:3000';
 const browser = await chromium.launch({ channel: process.env.ZHIYU_BROWSER_CHANNEL ?? 'chromium' });
 
-/**
- * Installs the repository test seam (apps/web/app/lib/storage.ts) before the
- * app boots. Tests can make one operation reject, delay it, or count calls.
- */
+
+
+
+
 function installHooks() {
   const hooks = {
     delayMs: 0,
@@ -46,9 +46,9 @@ const primaryCount = (page) => page.locator('button.ui-button-primary:visible').
 
 let failure;
 try {
-  // ---------------------------------------------------------------------
-  // 1. Named loading skeleton, empty state and the single primary action.
-  // ---------------------------------------------------------------------
+
+
+
   {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -82,9 +82,9 @@ try {
     await context.close();
   }
 
-  // ---------------------------------------------------------------------
-  // 2. Initial load failure shows an alert + retry, retry recovers.
-  // ---------------------------------------------------------------------
+
+
+
   {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await context.addInitScript(installHooks);
@@ -105,10 +105,10 @@ try {
     await context.close();
   }
 
-  // ---------------------------------------------------------------------
-  // 3. Full CRUD, keyboard, focus, validation, failure retry, busy,
-  //    double-submit guard, cascade confirmation and toast semantics.
-  // ---------------------------------------------------------------------
+
+
+
+
   {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -123,7 +123,7 @@ try {
     await page.getByRole('heading', { name: '项目', exact: true }).waitFor();
     await page.getByText('暂无项目', { exact: true }).waitFor();
 
-    // Focus enters, Escape closes, focus returns to the trigger.
+
     const emptyCreate = page.getByRole('button', { name: '新建项目', exact: true });
     await emptyCreate.click();
     const createDialog = page.getByRole('dialog', { name: '新建项目' });
@@ -147,7 +147,7 @@ try {
       { timeout: 2000 },
     );
 
-    // Field validation is near the field, linked and announced.
+
     await emptyCreate.click();
     await createDialog.waitFor();
     await createDialog.getByRole('button', { name: '创建', exact: true }).click();
@@ -199,7 +199,7 @@ try {
     assert.equal(await primaryCount(page), 1, '有项目时页头只有一个实心主按钮');
     assert.equal(await projectAnimation(page), 'none', '卡片不做首屏淡入');
 
-    // Keyboard-only create of the second project.
+
     await page.getByRole('button', { name: '新建项目', exact: true }).focus();
     await page.keyboard.press('Enter');
     const secondDialog = page.getByRole('dialog', { name: '新建项目' });
@@ -212,7 +212,7 @@ try {
     assert.equal(await page.locator('.ui-toast').count(), 1, '连续成功也只保留一个 Toast');
     assert.equal((await page.locator('.ui-toast').innerText()).trim(), '已创建项目');
 
-    // Rename dialog: initial focus, focus trap, Escape returns to the trigger.
+
     const renameTrigger = page.getByRole('button', { name: '重命名 线性代数', exact: true });
     await renameTrigger.click();
     const renameDialog = page.getByRole('dialog', { name: '重命名项目' });
@@ -238,7 +238,7 @@ try {
     await renameDialog.waitFor();
     await nameInput.fill('高等代数');
 
-    // Save failure keeps the form, the typed title and shows a retryable reason.
+
     await page.evaluate(setHooks, { failOnce: 'renameProject', failMessage: '磁盘已满，请稍后重试' });
     await renameDialog.getByRole('button', { name: '保存', exact: true }).click();
     const renameError = renameDialog.getByRole('alert');
@@ -250,7 +250,7 @@ try {
     assert.equal(await page.getByRole('heading', { name: '线性代数', exact: true }).count(), 1);
     assert.equal(await page.locator('.ui-toast').filter({ hasText: '已重命名项目' }).count(), 0);
 
-    // Busy disables the button, shows progress and ignores duplicate submits.
+
     await page.evaluate(setHooks, { delayMs: 350, counts: {} });
     await renameDialog.getByRole('button', { name: '保存', exact: true }).click();
     await page.waitForTimeout(60);
@@ -279,7 +279,7 @@ try {
     assert.equal(await page.getByRole('heading', { name: '线性代数', exact: true }).count(), 0);
     await page.evaluate(setHooks, { delayMs: 0 });
 
-    // Seed real content so the delete dialog shows its cascade list.
+
     await page.getByRole('button', { name: '高等代数', exact: true }).click();
     const directoryTab = page.getByRole('tab', { name: '目录', exact: true });
     await directoryTab.waitFor();
@@ -305,7 +305,7 @@ try {
     assert.ok(refreshed.includes('资料 0'));
     assert.ok(refreshed.includes('到期卡片 0'));
 
-    // Delete requires acknowledgement and shows the actual cascade.
+
     await page.getByRole('button', { name: '删除 高等代数', exact: true }).click();
     const deleteDialog = page.getByRole('dialog', { name: '删除项目' });
     await deleteDialog.waitFor();
@@ -322,7 +322,7 @@ try {
     await checkbox.check();
     assert.equal(await confirmDelete.isDisabled(), false);
 
-    // Success toast and a refresh error coexist: success never clears errors.
+
     await page.evaluate(setHooks, {
       delayMs: 300,
       counts: {},
@@ -352,9 +352,9 @@ try {
     await context.close();
   }
 
-  // ---------------------------------------------------------------------
-  // 4. Reduced motion: no animation on entry/exit, closes to final state.
-  // ---------------------------------------------------------------------
+
+
+
   {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -399,9 +399,9 @@ try {
       !observedPhases.includes('exiting'),
       `减弱动效下不应进入退场中间态：${observedPhases.join(',')}`,
     );
-    // Presence reaches its final phase before the native-dialog close effect
-    // commits; wait for that same final condition instead of observing a
-    // single microtask boundary.
+
+
+
     await page.waitForFunction(
       () => document.querySelector('dialog.ui-dialog')?.open !== true,
       null,
@@ -424,9 +424,9 @@ try {
     await context.close();
   }
 
-  // ---------------------------------------------------------------------
-  // 5. Responsive matrix: 390 / 720 / 1008 / 1440 × style × theme × motion.
-  // ---------------------------------------------------------------------
+
+
+
   {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -515,7 +515,7 @@ try {
             assert.equal(layout.primary, 1, `${label}@${width}: 只有一个实心主按钮`);
           }
 
-          // Dialog form: rounded + narrow is a bottom sheet, everything else centered.
+
           await page.setViewportSize({ width: 390, height: 844 });
           await page.waitForTimeout(40);
           await page.getByRole('button', { name: '新建项目', exact: true }).click();
@@ -583,7 +583,7 @@ try {
       }
     }
 
-    // 200% text zoom at 390px: list and dialog reflow without overflow.
+
     await page.evaluate(() => {
       localStorage.setItem(
         'zhiyu:appearance',

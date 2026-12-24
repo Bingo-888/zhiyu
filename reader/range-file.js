@@ -6,7 +6,7 @@ export function createRangeFile(source) {
   async function read(offset, limit) {
     const windows = Boolean(window.chrome?.webview);
     const origin = windows ? 'https://sources.invalid' : '';
-    // Android's WebView may seek a second time on an already sliced Range stream.
+
     const header = windows ? 'Range' : 'X-Zhiyu-Range';
     const response = await fetch(origin + '/sources/' + source.id, {
       headers: { [header]: 'bytes=' + offset + '-' + (limit - 1) },
@@ -29,7 +29,7 @@ export function createRangeFile(source) {
       return {
         async arrayBuffer() {
           const result = new Uint8Array(Math.max(0, end - start));
-          // Reuse adjacent PalmDOC records during the MOBI index scan.
+
           for (let offset = start; offset < end;) {
             const base = Math.floor(offset / chunk) * chunk;
             if (cached?.base !== base) cached = { base, bytes: read(base, Math.min(size, base + chunk)) };
@@ -42,7 +42,7 @@ export function createRangeFile(source) {
         },
       };
     },
-    // zip.js uses this for small archives whose directory fits in the first chunk.
+
     arrayBuffer() {
       if (size > chunk) throw Error('资料需分段读取');
       return this.slice().arrayBuffer();

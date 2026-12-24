@@ -40,11 +40,11 @@ export function sourceKindLabel(kind: string): ProjectSourceItem['kindLabel'] {
   return '资料';
 }
 
-/**
- * A stored ready cover can still be missing or undecodable. In that case the
- * only recovery that can produce new bytes is regeneration, so both clients
- * present the same action and failure copy.
- */
+
+
+
+
+
 export function sourceCoverImageError(error: SourceCoverImageError): {
   message: string;
   actionLabel: '重新生成封面';
@@ -95,9 +95,9 @@ function progressLabel(percent: number) {
   return `学习进度 ${percent}%`;
 }
 
-/**
- * 资料清单的唯一读取模型。它只整理现有 workspace，不新增数据表或写入。
- */
+
+
+
 export function buildProjectSources(view: Workspace): ProjectSources {
   const items = view.sources.map((source): ProjectSourceItem => {
     const meta = parseJsonObject(source.meta_json);
@@ -125,10 +125,10 @@ export function buildProjectSources(view: Workspace): ProjectSources {
   return { items, count: items.length, empty: items.length === 0 };
 }
 
-/**
- * 移除确认的后果来自当前 workspace：本地文件、封面、标注、资料专属偏好
- * 与引用该资料的全部任务点会一并清理，章节和其他资料保持不变。
- */
+
+
+
+
 export function sourceDeletionSummary(
   view: Workspace,
   sourceId: string,

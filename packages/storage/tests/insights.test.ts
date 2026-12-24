@@ -91,18 +91,18 @@ test('应用内复习按真实事件与去重卡片统计，排除导入和区�
     ],
     cards: [
       card('c1', 'p1', 'd1', '导数的定义', [
-        log(1, start - 1), // 开始前 1ms，排除
-        log(1, start), // 开始点，纳入
+        log(1, start - 1),
+        log(1, start),
         log(2, start + 3_600_000),
         log(3, start + 5_400_000),
-        log(1, start + 7_200_000, true), // 导入，排除
+        log(1, start + 7_200_000, true),
       ]),
       card('c2', 'p2', 'd2', '中值定理的条件', [
         log(1, start + 100),
         log(1, start + 200),
         log(2, start + 300),
         log(3, start + 400),
-        log(4, now + 1), // 终点右开，排除
+        log(4, now + 1),
       ]),
       card('c3', 'p1', 'd1', '只复习两次', [
         log(1, start + 500),
@@ -333,7 +333,7 @@ test('空库事实返回可解释零值、七天零桶与 null 比例，不产�
 
 test('真实 Turso 只读查询排除 Anki 导入历史和上周应用日志，混合卡只计事后应用内评分', async () => {
   const db = adaptTursoDatabase(await connect(':memory:'));
-  let clock = local(2026, 12, 13, 23, 0); // 上周日
+  let clock = local(2026, 12, 13, 23, 0);
   try {
     const repo = createProjectRepository(db, { now: () => clock });
     await repo.migrate();
@@ -345,9 +345,9 @@ test('真实 Turso 只读查询排除 Anki 导入历史和上周应用日志，�
     const deckB = await repo.saveDeckTask(projectB.id, { chapter: chapterB, title: '牌组 B' });
     const cardA = await repo.createCard(projectA.id, { deckId: deckA.deckId, front: '上周已复习', back: '答案' });
     const cardB = await repo.createCard(projectB.id, { deckId: deckB.deckId, front: '本周一次', back: '答案' });
-    await repo.reviewCard(projectA.id, cardA.id, 4); // 上周评分，只作排程基线，不计本周
+    await repo.reviewCard(projectA.id, cardA.id, 4);
 
-    clock = local(2026, 12, 14, 0, 0, 0, 0); // 本周一 00:00 整
+    clock = local(2026, 12, 14, 0, 0, 0, 0);
     await repo.reviewCard(projectA.id, cardA.id, 1);
     clock += 3_600_000;
     await repo.reviewCard(projectA.id, cardA.id, 2);
@@ -356,7 +356,7 @@ test('真实 Turso 只读查询排除 Anki 导入历史和上周应用日志，�
     clock += 1_800_000;
     await repo.reviewCard(projectA.id, cardA.id, 3);
 
-    clock = local(2026, 12, 15, 10, 0); // 周二导入一份带“本周内”历史时间的 Anki 卡
+    clock = local(2026, 12, 15, 10, 0);
     const importedSchedule = {
       due: new Date(clock + 86_400_000),
       stability: 5,
@@ -398,7 +398,7 @@ test('真实 Turso 只读查询排除 Anki 导入历史和上周应用日志，�
     assert.equal(insights.review.attentionCards[0].hardCount, 1);
     assert.equal(insights.due.cardCount, 3);
 
-    // 同一张导入卡之后在应用内评分，只追加并统计这一条无标记日志。
+
     await repo.reviewCard(projectA.id, importedCard.id, 1);
     insights = await repo.getLearningInsights();
     assert.equal(insights.review.totalReviews, 5);
@@ -415,7 +415,7 @@ test('真实 Turso 只读查询排除 Anki 导入历史和上周应用日志，�
 
 test('真实 Turso 测验22次保留20并另保最佳：排除被裁剪记录，改删当前题目后历史仍按提交快照统计', async () => {
   const db = adaptTursoDatabase(await connect(':memory:'));
-  let clock = local(2026, 12, 13, 15, 0); // 上周日，先做一份周期外测验
+  let clock = local(2026, 12, 13, 15, 0);
   try {
     const repo = createProjectRepository(db, { now: () => clock });
     await repo.migrate();
@@ -427,7 +427,7 @@ test('真实 Turso 测验22次保留20并另保最佳：排除被裁剪记录，
     });
     await repo.submitQuiz(project.id, oldQuiz.quizId, { [oldQ.id]: [1] });
 
-    clock = local(2026, 12, 14, 8, 0); // 本周一
+    clock = local(2026, 12, 14, 8, 0);
     const created = await repo.createQuizTask(project.id, chapter, '极限小测');
     const single = await repo.saveQuizQuestion(project.id, created.quizId, {
       type: 'single', prompt: '原始单选：哪个是 ε–δ 定义？', options: ['ε–δ 定义', '连续性定义'], answer: [0], explanation: '解析',
@@ -455,7 +455,7 @@ test('真实 Turso 测验22次保留20并另保最佳：排除被裁剪记录，
     assert.ok(bestAttempt && latestAttempt);
     assert.equal(bestAttempt.score, 3);
     assert.equal(latestAttempt.score, 1);
-    // 直接读原始保留行核对裁剪事实
+
     const rows = await db.all<{ id: string }>(
       'SELECT id FROM quiz_submissions WHERE project_id=? AND quiz_id=?',
       [project.id, created.quizId],
@@ -464,7 +464,7 @@ test('真实 Turso 测验22次保留20并另保最佳：排除被裁剪记录，
     assert.equal(rows.some((row) => row.id === bestAttempt.id), true, '早期最佳被保留');
     assert.equal(rows.some((row) => row.id === latestAttempt.id), true);
 
-    // 提交后改题干与删除多选题：本周错题仍须来自提交时快照。
+
     await repo.saveQuizQuestion(project.id, created.quizId, {
       id: single.id,
       type: 'single', prompt: '修改后的当前题干，不应出现在历史错题里', options: ['新对', '新错'], answer: [0], explanation: '新解析',

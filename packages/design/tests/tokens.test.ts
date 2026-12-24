@@ -42,7 +42,7 @@ test('语义令牌在每个风格与明暗组合下完整', () => {
       assert.ok(tokens.nativeElevation.overlay.elevation > tokens.nativeElevation.raised.elevation);
     }
   }
-  // 四级表面与品牌参考色。
+
   assert.equal(colors.light.canvas, '#E9EFEA');
   assert.equal(colors.light.nav, '#DEE8E1');
   assert.equal(colors.light.surface, '#FCFEFB');
@@ -52,7 +52,7 @@ test('语义令牌在每个风格与明暗组合下完整', () => {
   assert.equal(colors.dark.canvas, '#0B1714');
   assert.equal(colors.dark.accent, '#7AD9BD');
   assert.equal(colors.dark.buoy, '#FF9C7C');
-  // 平台默认蓝/紫不再是应用主色。
+
   for (const scheme of schemes) {
     for (const value of [colors[scheme].accent, colors[scheme].accentSoft]) {
       assert.ok(!/^#(005fb8|60cdff|b3261e|d0bcff|6750a4)/i.test(value), `不应沿用平台默认色 ${value}`);
@@ -146,7 +146,7 @@ test('涟漪几何：指针从实际位置扩散，键盘从控件中心扩散�
 
   const keyboard = rippleGeometry(rect, { kind: 'keyboard' });
   assert.deepEqual({ x: keyboard.x, y: keyboard.y }, { x: 100, y: 22 });
-  // Default (assistive/click without coordinates) is also the focal centre.
+
   assert.deepEqual(rippleGeometry(rect), keyboard);
 
   const clamped = rippleGeometry(rect, { kind: 'pointer', clientX: 1000, clientY: -20 });
@@ -177,7 +177,7 @@ test('导航骨架只由平台与视口宽度决定', () => {
   assert.equal(navigationLayout('android', 600).skeleton, 'rail');
   assert.equal(navigationLayout('android', 600).width, 88);
   assert.equal(navigationLayout('android', 800).skeleton, 'rail');
-  // Windows 窄窗不退回手机底栏。
+
   assert.equal(navigationLayout('windows', 390).skeleton, 'compactRail');
   assert.equal(navigationLayout('windows', 390).width, 48);
   assert.equal(navigationLayout('windows', 800).skeleton, 'compactRail');
@@ -186,7 +186,7 @@ test('导航骨架只由平台与视口宽度决定', () => {
   assert.equal(navigationLayout('windows', 1008).width, 248);
   assert.equal(navigationLayout('windows', 1440).width, 248);
 
-  // 风格令牌不携带导航骨架字段：骨架只能来自平台/视口解析。
+
   assert.equal('skeleton' in styleTokens.md3, false);
   assert.equal('skeleton' in styleTokens.winui, false);
 });
@@ -237,7 +237,7 @@ test('输入框、未选复选框/单选按钮边界与相邻表面至少 3:1', 
       const ratio = contrastRatio(c.controlBorder, c[surface]);
       assert.ok(ratio >= 3, `${scheme} controlBorder on ${surface}: ${ratio.toFixed(2)} < 3`);
     }
-    // 焦点环以行动色表达，也应满足非文本 3:1。
+
     for (const surface of ['canvas', 'nav', 'surface', 'inset'] as const) {
       assert.ok(contrastRatio(c.accent, c[surface]) >= 3, `${scheme} focus ring on ${surface}`);
     }
@@ -281,8 +281,8 @@ test('Web 令牌样式表由共享来源生成并覆盖减弱动效', () => {
 });
 
 test('原生启动背景色与共享画布令牌保持一致', () => {
-  // The pre-JS startup background is compiled into Kotlin/C++ and cannot import
-  // the TS package. This test guards against drift from @zhiyu/design.
+
+
   const kotlin = readFileSync(resolve('apps/native/android/app/src/main/java/org/zhiyu/study/AppearancePackage.kt'), 'utf8');
   const cpp = readFileSync(resolve('apps/native/windows/Zhiyu/Zhiyu.cpp'), 'utf8');
   for (const scheme of schemes) {

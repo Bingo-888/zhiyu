@@ -7,9 +7,9 @@ export type InsightRangePreset = 'thisWeek';
 
 export type InsightRange = {
   preset: InsightRangePreset;
-  /** 本地自然周周一 00:00 的 UTC 毫秒。 */
+
   startMs: number;
-  /** 半开区间右端，等于快照时刻 + 1 ms，包含恰在 now 写入的日志。 */
+
   endExclusiveMs: number;
   nowMs: number;
   label: '本周至今';
@@ -70,7 +70,7 @@ export const INSIGHT_ERROR_FOCUS_LIMIT = 5;
 export type InsightShare = {
   numerator: number;
   denominator: number;
-  /** 分母为 0 时是 null，绝不把没有样本显示成 0%。 */
+
   percent: number | null;
 };
 
@@ -84,10 +84,10 @@ function validNowMs(value: number): number {
   return Number.isFinite(value) ? value : Date.now();
 }
 
-/**
- * 设备本地自然周：周一 00:00 至快照时刻。用本地日期构造器做日历运算，
- * 不切片 UTC 字符串、不假设每天固定 24 小时；模型其余部分不读时钟。
- */
+
+
+
+
 export function resolveInsightRange(
   nowMs: number = Date.now(),
   preset: InsightRangePreset = 'thisWeek',
@@ -126,7 +126,7 @@ export function formatInsightDateLabel(timestampMs: number, referenceMs?: number
   return base;
 }
 
-/** 复盘范围展示文案：例如「12月14日（周一）00:00 至 12月18日（周五）18:25」。 */
+
 export function formatInsightRange(range: InsightRange): string {
   const start = new Date(range.startMs);
   const end = new Date(range.nowMs);
@@ -191,7 +191,7 @@ export type InsightAttentionCard = {
 
 export type InsightDueDay = {
   key: string;
-  /** 例：12月19日（周六）。 */
+
   label: string;
   isTomorrow: boolean;
   startMs: number;
@@ -202,16 +202,16 @@ export type InsightDueDay = {
 export type InsightDueSnapshot = {
   cardCount: number;
   suspendedCount: number;
-  /** 可解释库存：未暂停且没有任何非导入评分日志；可能包含只有导入历史的卡。 */
+
   neverReviewedInAppCount: number;
   currentDue: number;
-  /** 与今日队列一致：已到期且不属于新卡桶。 */
+
   reviewDue: number;
-  /** 与今日队列一致：已到期且 cardDueState==='new'。 */
+
   newDue: number;
-  /** (now, 明天本地 00:00) 内按当前排程到期，不含已到期。 */
+
   laterToday: number;
-  /** 从明天起的 7 个设备本地日历日；不含已到期、当天稍后与暂停卡。 */
+
   upcomingDays: InsightDueDay[];
   upcomingTotal: number;
 };
@@ -230,16 +230,16 @@ export type InsightQuizRecord = {
   projectId: string;
   projectTitle: string;
   quizTitle: string;
-  /** quizzes.attempt_count 累计成功提交次数。 */
+
   attemptCount: number;
-  /** 当前仍保存的该测验全部作答条数（最多 20，含另保的最佳）。 */
+
   retainedCount: number;
   historyIncomplete: boolean;
-  /** 全部保留记录中第几次最大（通常也是最近）的一条。 */
+
   latest: InsightAttemptSummary;
-  /** 全部保留记录中正确率优先的最佳，可能早于本周期。 */
+
   best: InsightAttemptSummary;
-  /** 本周期内仍保存的提交条数。 */
+
   retainedAttemptsInRange: number;
 };
 
@@ -266,14 +266,14 @@ export type InsightErrorFocus = {
 };
 
 export type InsightQuizSummary = {
-  /** 本周期内仍保存的作答条数，不是被裁剪掉的累计提交数。 */
+
   retainedAttemptsInRange: number;
-  /** 本周期至少有一条保留作答的测验数。 */
+
   quizCount: number;
   correctAnswers: number;
   answeredQuestions: number;
   accuracy: InsightShare;
-  /** 有本周期保留作答的测验中，是否至少一份 attemptCount > retainedCount。 */
+
   historyTruncated: boolean;
   quizzes: InsightQuizRecord[];
   errorFocus: InsightErrorFocus[];
@@ -282,7 +282,7 @@ export type InsightQuizSummary = {
 
 export type LearningInsights = {
   range: InsightRange;
-  /** 当前仍存在的项目总数，用来区分「还没有项目」与「有项目但本周无记录」。 */
+
   projectCount: number;
   hasAnyActivity: boolean;
   review: InsightReviewActivity;
@@ -330,10 +330,10 @@ function attemptSummary(attempt: LearningInsightFacts['submissions'][number]): I
   };
 }
 
-/**
- * 一本只读学习账：输入为当前活跃项目的事实与一个已解析的本地范围。
- * 不改输入、不读时钟、不写存储；没有样本的比例为 null，不以 0 冒充。
- */
+
+
+
+
 export function buildLearningInsights(facts: LearningInsightFacts, range: InsightRange): LearningInsights {
   const projects = new Map<string, Pick<Project, 'id' | 'title'>>();
   for (const project of facts.projects ?? []) {
@@ -349,7 +349,7 @@ export function buildLearningInsights(facts: LearningInsightFacts, range: Insigh
     (card) => card && typeof card.id === 'string' && projects.has(card.projectId),
   );
 
-  // 1. 本周期内的应用内复习：只认未标 imported 的真实评分日志。
+
   const ratings = emptyRatings();
   const byProject = new Map<string, InsightProjectActivity>();
   const attention: InsightAttentionCard[] = [];
@@ -428,7 +428,7 @@ export function buildLearningInsights(facts: LearningInsightFacts, range: Insigh
       textOrder(left.cardId, right.cardId),
   );
 
-  // 2. 当前排程快照：当前到期沿用今日队列口径；未来桶只描述若不再提前评分的排程。
+
   const now = new Date(range.nowMs);
   const due = dueCards(activeCards, now);
   let reviewDue = 0;
@@ -464,7 +464,7 @@ export function buildLearningInsights(facts: LearningInsightFacts, range: Insigh
   }
   const upcomingTotal = upcomingDays.reduce((sum, day) => sum + day.count, 0);
 
-  // 3. 测验：只消费提交时快照；全量保留记录的最近/最佳与本周可回看作答分开统计。
+
   type GroupedQuiz = {
     quizId: string;
     projectId: string;

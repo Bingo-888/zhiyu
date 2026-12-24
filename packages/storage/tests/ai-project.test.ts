@@ -318,7 +318,7 @@ test('历史消息转换保留操作与执行结果，只回放最近一次读�
   assert.match(flattened, /新的正文/);
   assert.doesNotMatch(flattened, /旧的正文/);
   assert.doesNotMatch(flattened, /失败消息/);
-  // 两条用户消息 + 两次执行结果回填。
+
   assert.equal(messages.filter((message) => message.role === 'user').length, 4);
 });
 
@@ -673,7 +673,7 @@ test('真实 Turso 上执行 AI 生成目录批次，章节层级与资料范围
     assert.equal(view.tasks[0].source_id, sourceId);
     assert.equal(goalText(view.tasks[0]), '1-2');
 
-    // 编辑章节（安全集合之外的操作由调用方显式决定是否开放）。
+
     const update = await execute(
       { type: 'chapter.update', projectId: project.id, chapterId: refs.get('ch-2') as string, title: '1.1 行列式的定义' },
       refs,
@@ -845,7 +845,7 @@ test('AI 可创建牌组/测验任务点并在同批批量写入卡片与三类�
     explanation: '互换两行时行列式变号。',
   });
 
-  // 牌组/测验任务点不能带资料范围，资料任务点必须给 material。
+
   assert.throws(
     () => validateAssistantOperations(
       [{
@@ -928,7 +928,7 @@ test('批量卡片与题目逐项校验，任一项非法整批拒绝', () => {
     /最多/,
   );
 
-  // 默认安全操作集合不开放批量生成，项目助手集合开放且提示词列出。
+
   assert.throws(
     () => validateAssistantOperations([{ type: 'card.createMany', taskPointId: 'tp-deck', cards: [card] }], { state, projectId: 'p1' }),
     /这个对话不允许/,
@@ -995,7 +995,7 @@ test('真实 Turso：AI 批量生成卡片去重、写入三类题目，生成�
     assert.deepEqual(view.quizzes[0].questions[2].options, ['正确', '错误']);
     assert.deepEqual(view.quizzes[0].questions[2].answer, [0]);
 
-    // 生成的卡片可修正依据并正常复习，全部复习后牌组任务点自动完成。
+
     const firstCard = view.cards[0];
     const edited = await repo.updateCard(project.id, firstCard.id, { basis: '第 2 页（已核对）' });
     assert.equal(edited.basis, '第 2 页（已核对）');
@@ -1003,14 +1003,14 @@ test('真实 Turso：AI 批量生成卡片去重、写入三类题目，生成�
     const second = await repo.reviewCard(project.id, view.cards[1].id, 3);
     assert.ok(second.taskPointCompleted);
 
-    // 生成的题目可正常作答判分。
+
     const quiz = view.quizzes[0];
     const attempt = await repo.submitQuiz(project.id, quiz.id, Object.fromEntries(
       quiz.questions.map((question) => [question.id, question.answer]),
     ));
     assert.equal(attempt.score, 3);
 
-    // 执行层再校验：绕过协议层传入残缺批次时整批拒绝，不留半批内容。
+
     const rejectedQuiz = await execute(
       {
         type: 'quiz.createMany', projectId: project.id, taskPointId: refs.get('tp-q') as string,

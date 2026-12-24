@@ -48,10 +48,10 @@ async function resolveProvenance(projectId: string, cardId: string): Promise<Pro
   return result;
 }
 
-/**
- * Low-weight provenance control for cards that carry a real source_annotation_id.
- * Ordinary cards never render this component; no background per-card lookups are issued.
- */
+
+
+
+
 export function CardProvenance({
   projectId,
   cardId,

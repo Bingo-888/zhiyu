@@ -441,10 +441,10 @@ export type NativeInsightsProps = {
   windowWidth: number;
 };
 
-/**
- * 只读的跨项目周账本：数据由 App 持有并负责请求代次，本组件绝不读库或写入。
- * 与 NativeTodayReview 同型，作为根 ScrollView 内的全屏内容渲染，不另开系统弹层。
- */
+
+
+
+
 export function NativeInsights({
   data,
   loading,
@@ -468,9 +468,9 @@ export function NativeInsights({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // 「重试读取」进入 loading 时会被卸载。原生没有可靠的“当前焦点节点”查询，
-  // 因此只在本组件确实点了重试、且读取落定后把焦点交给仍存在的可访问标题；
-  // 初次进入或普通刷新不触发，避免重复播报。真机读屏时序由设备冒烟复核。
+
+
+
   useEffect(() => {
     if (loading || !retryFocusPendingRef.current || (!data && !error)) return undefined;
     retryFocusPendingRef.current = false;

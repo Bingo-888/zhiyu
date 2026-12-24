@@ -68,7 +68,7 @@ function buildSearchUrl(query: string, scope: string | null): string {
   return serialized ? `/search?${serialized}` : '/search';
 }
 
-/** 单行搜索输入会移除 CR/LF；进入状态前先折成空格，保证可见输入、URL 与查询一致。 */
+
 function singleLineSearchInput(raw: string): string {
   return clipUnifiedSearchQuery(raw.replace(/[\r\n]+/g, ' '));
 }
@@ -209,7 +209,7 @@ export function SearchPage() {
       const current = `${window.location.pathname}${window.location.search}`;
       if (next !== current) window.history.replaceState(window.history.state, '', next);
     } catch {
-      // 地址栏规范化失败不影响当前内存检索。
+
     }
   }, []);
 
@@ -233,7 +233,7 @@ export function SearchPage() {
       if (!mountedRef.current || request !== requestRef.current) return;
       inFlightRef.current = false;
       setCorpus(null);
-      // 读取边界只给可操作通用文案，不把底层 SQL、路径或测试注入的细节放进界面。
+
       setLoadError(SEARCH_LOAD_ERROR_MESSAGE);
       setStatus('error');
     }
@@ -249,14 +249,14 @@ export function SearchPage() {
       setCommitted(initialQuery);
       setScope(requestedProject ? requestedProject : null);
     } catch {
-      // URL 不可解析时按空查询、全部项目进入。
+
     }
     setUrlReady(true);
     try {
-      // 挂载即武装一次性返回焦点；若随后离开搜索去了设置等项目外页面，清理器会撤销它。
+
       window.sessionStorage.setItem(SEARCH_RETURN_FOCUS_KEY, '1');
     } catch {
-      // 返回焦点增强不可用时，返回仍会正常回到项目页。
+
     }
     void loadCorpus();
     return () => {
@@ -280,8 +280,8 @@ export function SearchPage() {
           window.setTimeout(checkReturnMarker, attempts === 1 ? 80 : 200);
         }
       };
-      // 显式返回/浏览器后退到根时 location 会是 /，标记保留给 ProjectsPanel；
-      // 去设置/项目等其它页面时等 Next 提交落点后撤销，避免以后点「项目」被旧标记抢焦点。
+
+
       window.setTimeout(checkReturnMarker, 0);
     };
   }, [loadCorpus]);
@@ -336,7 +336,7 @@ export function SearchPage() {
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  // 「重试读取」按钮在状态切换时会卸载；只有焦点确实落回 body 才补焦标题，不抢用户主动移走的焦点。
+
   useEffect(() => {
     if (status === 'loading') return undefined;
     const frame = window.requestAnimationFrame(() => {
@@ -395,7 +395,7 @@ export function SearchPage() {
       try {
         window.sessionStorage.removeItem(SEARCH_RETURN_CONTEXT_KEY);
       } catch {
-        // 没有待恢复结果时清理孤立上下文即可。
+
       }
       return undefined;
     }
@@ -412,7 +412,7 @@ export function SearchPage() {
         window.sessionStorage.removeItem(SEARCH_RETURN_RESULT_KEY);
         window.sessionStorage.removeItem(SEARCH_RETURN_CONTEXT_KEY);
       } catch {
-        // 存储不可用时仍尝试按内存中的上下文恢复。
+
       }
       if (!storedMarker) return;
 
@@ -626,7 +626,7 @@ export function SearchPage() {
         }),
       );
     } catch {
-      // 返回定位是增强能力；存储不可用时结果链接仍正常打开所属页面。
+
     }
   }
 
@@ -636,7 +636,7 @@ export function SearchPage() {
       window.sessionStorage.removeItem(SEARCH_RETURN_RESULT_KEY);
       window.sessionStorage.removeItem(SEARCH_RETURN_CONTEXT_KEY);
     } catch {
-      // 省略焦点增强不影响返回项目页。
+
     }
     clearUrlTimer();
     replaceUrlNow(committed, effectiveScope);

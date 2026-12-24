@@ -187,13 +187,13 @@ function assertRecoveryNotBlocked(): void {
   if (recoveryBlockedError) throw recoveryBlockedError;
 }
 
-/**
- * Test seam for automated failure/delay scenarios. The production build has
- * no hooks installed, so `getWebRepository` returns the real repository
- * unwrapped. E2E scripts can install hooks before the app boots via
- * `page.addInitScript`, for example to make one write reject or a write slow
- * enough to observe busy/disabled feedback.
- */
+
+
+
+
+
+
+
 export type RepositoryHooks = {
   before?: (operation: string, args: readonly unknown[]) => Promise<void> | void;
   after?: (operation: string, args: readonly unknown[], result: unknown) => Promise<void> | void;
@@ -305,7 +305,7 @@ export async function getWebRepository(): Promise<ProjectRepository> {
   return withOperationHooks(repo, hooks ?? {});
 }
 
-/** Hook-aware backup service for the settings UI and deterministic failure injection tests. */
+
 export async function getWebBackupService(): Promise<BackupService> {
   const { backup } = await getWebContext();
   const hooks = readHooks();

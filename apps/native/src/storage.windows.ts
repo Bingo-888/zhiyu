@@ -68,7 +68,7 @@ async function openDatabase(test?: number): Promise<SqlDatabase> {
     get: async (sql, ...params) => (await query(sql, ...params))[0],
   });
 
-  // Reserve the single connection for the entire transaction, including awaits.
+
   let tail = Promise.resolve();
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work);

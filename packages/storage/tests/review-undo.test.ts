@@ -469,7 +469,7 @@ test('最后一张首次评分（含 Again）自动完成任务点，撤回恢�
       owned: true,
     });
 
-    // 旧行即使本来带有非空的 completed_at，也必须恢复原始值，而不是假设一定为 NULL。
+
     const legacy = await seedDeck(h, { count: 1, title: '旧完成时间牌组' });
     await h.db.run(
       'UPDATE task_points SET completed=0,completed_at=?,updated_at=? WHERE project_id=? AND id=?',
@@ -539,7 +539,7 @@ test('任务点已完成后撤销最后一张评分：不拥有任务点，连 u
 });
 
 test('所属牌组或任务点原始行缺失时按 null 闭包处理，之后补出对应行会冲突', async () => {
-  // 任务点原始行不存在：评分不自动完成，撤回不凭空创建或改写任务点。
+
   const missingTask = await openHarness();
   try {
     const seed = await seedDeck(missingTask, { count: 1, title: '缺任务点牌组' });
@@ -567,7 +567,7 @@ test('所属牌组或任务点原始行缺失时按 null 闭包处理，之后�
     await missingTask.close();
   }
 
-  // 所属牌组原始行不存在：牌组和任务点快照均为 null，撤回仍只恢复卡片语义列。
+
   const missingDeck = await openHarness();
   try {
     const seed = await seedDeck(missingDeck, { count: 1, title: '缺牌组牌组' });
@@ -593,7 +593,7 @@ test('所属牌组或任务点原始行缺失时按 null 闭包处理，之后�
     await missingDeck.close();
   }
 
-  // 评分时任务点行不存在，撤回前若补出同 id 的行，闭包不再是 null，必须冲突零写。
+
   const appearedTask = await openHarness();
   try {
     const seed = await seedDeck(appearedTask, { count: 1, title: '补出任务点牌组' });
@@ -643,11 +643,11 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
     await h.repo.reviewCard(seed.project.id, a.id, 3);
     const reviewedSnapshot = await fullSnapshot(h.db);
 
-    // 失败的评分不替换现有 handle。
+
     await assert.rejects(() => h.repo.reviewCard(seed.project.id, a.id, 9));
     assert.deepEqual(await fullSnapshot(h.db), reviewedSnapshot);
 
-    // 先取得一个真实 handle，再用它做伪造/错误参数测试。
+
     h.tick(1000);
     const initial = await h.repo.reviewCard(seed.project.id, a.id, 2);
     const initialSnapshot = await fullSnapshot(h.db);
@@ -670,7 +670,7 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
       assert.deepEqual(await fullSnapshot(h.db), initialSnapshot);
     }
 
-    // 每个仓储实例各自持有槽；另一实例不能消费本实例的 handle。
+
     const otherRepo = createProjectRepository(h.db, { now: h.now });
     await rejectsCode(
       otherRepo.undoLastReview(seed.project.id, a.id, initialHandle),
@@ -678,7 +678,7 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
     );
     assert.deepEqual(await fullSnapshot(h.db), initialSnapshot);
 
-    // 参数错是确定性 unavailable：不写 DB，并烧掉该 active handle。
+
     await rejectsCode(
       h.repo.undoLastReview(seed.project.id, b.id, initialHandle),
       'REVIEW_UNDO_UNAVAILABLE',
@@ -690,7 +690,7 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
     );
     assert.deepEqual(await fullSnapshot(h.db), initialSnapshot);
 
-    // 新评分成功才发布新 handle；随后并发两次只允许一次进入事务。
+
     h.tick(2000);
     const beforeConcurrentReview = await fullSnapshot(h.db);
     const concurrent = await h.repo.reviewCard(seed.project.id, a.id, 4);
@@ -721,11 +721,11 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
     );
     assert.deepEqual(await fullSnapshot(h.db), afterConcurrentUndo);
 
-    // 评分 A 得 HA、评分 B 得 HB 后 HA 失效；撤回 HB 也不能链式撤回更早的 A。
+
     h.tick(1500);
     const secondReview = await h.repo.reviewCard(seed.project.id, b.id, 3);
     assert.equal(secondReview.taskPointCompleted?.id, seed.taskPointId);
-    // 上一步只撤回了并发那次评分，A 更早的评分仍在，故 B 首次评分完成两卡任务点。
+
     h.tick(1500);
     const latest = await h.repo.reviewCard(seed.project.id, a.id, 2);
     const beforeReplacementUndo = await fullSnapshot(h.db);
@@ -738,7 +738,7 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
     const latestUndo = await h.repo.undoLastReview(seed.project.id, a.id, latest.undo);
     assert.equal(latestUndo.undoneAt, latestUndoAt);
     assert.equal(latestUndo.taskPointRestored, null);
-    // B 的评分未被链式撤回：B 仍在应用内已复习。
+
     const afterChainUndo = await fullSnapshot(h.db);
     assert.equal((await workspaceCard(h.repo, seed.project.id, b.id)).reviews.length, 1);
     await rejectsCode(
@@ -747,7 +747,7 @@ test('单槽能力语义：伪造、序列化、跨实例、并发、二次和�
     );
     assert.deepEqual(await fullSnapshot(h.db), afterChainUndo);
 
-    // 正确 handle 配错卡片参数属于确定性 unavailable：零写 DB 且烧掉该 handle。
+
     h.tick(1000);
     const wrongParam = await h.repo.reviewCard(seed.project.id, a.id, 3);
     const beforeWrongParam = await fullSnapshot(h.db);
@@ -1029,7 +1029,7 @@ test('无关项目、其他牌组与项目改名不阻止撤回，且不覆盖�
     const beforeReviewRow = await rawCardRow(h.db, main.project.id, target.id);
     const reviewed = await h.repo.reviewCard(main.project.id, target.id, 3);
 
-    // 无关修改：改项目名、增加同项目另一牌组、改同项目其他牌组卡、改另一个项目的卡。
+
     h.tick(1000);
     await h.repo.renameProject(main.project.id, '主项目改名');
     h.tick(1000);
@@ -1072,7 +1072,7 @@ test('无关项目、其他牌组与项目改名不阻止撤回，且不覆盖�
 });
 
 test('临时事务错误整体回滚并释放 handle 可重试；提交响应丢失后重试冲突且不二次恢复', async () => {
-  // 1) 卡片更新已执行、任务点更新临时失败：任务点和卡片都回滚，handle 保持可重试。
+
   const h1 = await openHarness();
   try {
     const seed = await seedDeck(h1, { count: 1, title: '临时失败牌组' });
@@ -1105,7 +1105,7 @@ test('临时事务错误整体回滚并释放 handle 可重试；提交响应丢
     await h1.close();
   }
 
-  // 2) 提交已成功但响应丢失：DB 已恢复，重试同 handle 必须冲突而不是再撤一次。
+
   const h2 = await openHarness();
   try {
     const seed = await seedDeck(h2, { count: 1, title: '响应丢失牌组' });

@@ -1,9 +1,9 @@
 export const NATIVE_ANIMATION_SETTLE_GRACE_MS = 100;
 
-/**
- * Native-driven animations still need a JS-owned completion bound so stalled
- * callbacks cannot leave visible content in an intermediate state.
- */
+
+
+
+
 export function animationFallbackDelayMs(
   duration: number,
   reducedMotion = false,

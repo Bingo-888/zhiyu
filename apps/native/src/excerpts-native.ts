@@ -12,7 +12,7 @@ import {
   type ProjectExcerptsModel,
 } from '@zhiyu/storage';
 
-/** 摘录本搜索/资料/类型筛选状态；query 保留用户原始输入，不在输入法组合态改写。 */
+
 export type ExcerptFilterState = {
   query: string;
   sourceId: string;
@@ -96,10 +96,10 @@ export function hasActiveExcerptFilters(filters: ExcerptFilterState): boolean {
   return filters.query.trim().length > 0 || filters.sourceId !== 'all' || filters.kind !== 'all';
 }
 
-/**
- * 由共享模型派生实际生效的筛选与列表：资料已不存在或类型值非法时回落到全部，
- * 输入中的原始 query 始终原样交给共享 filterProjectExcerpts 做搜索归一。
- */
+
+
+
+
 export function deriveExcerptList(
   model: ProjectExcerptsModel,
   filters: ExcerptFilterState,
@@ -152,7 +152,7 @@ export function excerptEmptyCopy(hasSources: boolean): {
       };
 }
 
-/** 长笔记只折叠显示摘要；展开返回完整原文，绝不改写或截断已保存的数据。 */
+
 export function excerptNoteView(
   note: string,
   expanded: boolean,
@@ -166,7 +166,7 @@ export function excerptNoteView(
   };
 }
 
-/** 多条长笔记的展开状态按摘录 id 独立保存，返回新集合不修改旧状态。 */
+
 export function toggleExcerptNote(
   expanded: ReadonlySet<string>,
   id: string,
@@ -177,12 +177,12 @@ export function toggleExcerptNote(
   return next;
 }
 
-/** 只有一个牌组时预选；多个牌组必须由用户手选，默认留空。 */
+
 export function initialExcerptDeckId(deckIds: readonly string[]): string {
   return deckIds.length === 1 ? deckIds[0] : '';
 }
 
-/** 弹窗初值来自共享 excerptCardDraft：正面留空，背面有笔记时预填，依据默认出处。 */
+
 export function createExcerptConversionState(
   item: ProjectExcerpt,
   deckIds: readonly string[],
@@ -200,10 +200,10 @@ export function createExcerptConversionState(
   };
 }
 
-/**
- * 弹窗提交前的共享校验封装：目标牌组缺失单独归属牌组区域，
- * 正背面与依据完全交给共享 validateExcerptCardDraft，返回对应字段错误或裁剪后的值。
- */
+
+
+
+
 export function excerptConversionCheck(
   state: ExcerptConversionState,
   deckIds: readonly string[],
@@ -235,7 +235,7 @@ export function excerptConversionCheck(
   return { ok: true, deckId, deckError: '', fieldError: null, values: checked.values };
 }
 
-/** repo.createCardFromAnnotation 返回 created:false 时的产品内可读说明。 */
+
 export function excerptConversionFailureMessage(reason: ExcerptLinkReason): string {
   if (reason === 'already-converted') {
     return '这条摘录已转卡，无需重复加入；当前草稿已保留，可取消后刷新列表查看。';

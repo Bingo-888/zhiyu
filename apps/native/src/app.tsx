@@ -86,8 +86,8 @@ const pages = ['项目', '设置'] as const;
 export function App() {
   const [appearance, setAppearance] = useState(() => readAppearance(NativeAppearance.getAppearance(), defaults));
   const [page, setPage] = useState<(typeof pages)[number]>('项目');
-  // Start at standard until the asynchronous system query resolves; a failed
-  // query must not leave `auto` permanently stuck in reduced motion.
+
+
   const [systemReduced, setSystemReduced] = useState(false);
   const [saveError, setSaveError] = useState(false);
 
@@ -117,10 +117,10 @@ export function App() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchLanding, setSearchLanding] = useState<NativeWorkspaceLanding | null>(null);
-  // 受控搜索查询/范围：根项目页主动打开时归零；点击结果时随会话保留。
+
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScopeProjectId, setSearchScopeProjectId] = useState<string | null>(null);
-  // 只有「从检索结果进入的项目」才持有来源；回查会话包含查询/范围/触发结果/滚动位置。
+
   const [searchOrigin, setSearchOrigin] = useState<NativeSearchOrigin | null>(null);
   const [searchRestore, setSearchRestore] = useState<NativeSearchRestore | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
@@ -172,16 +172,16 @@ export function App() {
     }
   }, []);
 
-  /**
-   * 把目标行滚进外层 ScrollView 的可视区：用 measureLayout 取得行在内容坐标里的位置，
-   * 失败时下一帧重试（最多 6 次）；即使测量最终失败，无障碍焦点仍会由面板落到真实行上。
-   */
+
+
+
+
   const revealWorkspaceRow = useCallback((row: View | null | undefined) => {
     if (!row) return false;
     const scroller = workspaceScrollRef.current;
     const content = scrollContentRef.current;
     if (!scroller || !content) return false;
-    // 新一次抵达或任何导航会作废旧测量的迟到回调，避免把新页面滚到旧偏移。
+
     cancelWorkspaceReveal();
     const generation = revealGenerationRef.current;
     let attempts = 0;
@@ -260,7 +260,7 @@ export function App() {
       const serialized = serializeAppearance(parsed);
       if (raw && raw !== serialized) NativeAppearance.setAppearance(serialized);
     } catch {
-      // keep the in-memory defaults when the native preference store is unavailable
+
     }
   }, []);
 
@@ -318,7 +318,7 @@ export function App() {
     async (targetRepo: ProjectRepository, mode: 'initial' | 'refresh') => {
       const request = ++todayRequestRef.current;
       setTodayLoading(true);
-      // 刷新期间也不展示旧快照：新增/删除卡片后旧到期数可能已经不真实。
+
       setTodayQueue(null);
       setTodayError('');
       try {
@@ -345,7 +345,7 @@ export function App() {
     async (targetRepo: ProjectRepository, mode: 'initial' | 'refresh') => {
       const request = ++insightsRequestRef.current;
       void mode;
-      // 每次读取都先进入无旧数字的加载态；重试失败也不能露出上一次快照。
+
       setInsightsLoading(true);
       setInsightsData(null);
       setInsightsError('');
@@ -373,9 +373,9 @@ export function App() {
 
   const refreshProjectData = useCallback(
     (targetRepo: ProjectRepository) => {
-      // 项目评分可离开，但根页不能读事务落盘前的旧计数：先隐藏旧概览并挂起读取。
+
       if (!requestProjectReviewRefresh(projectRefreshGateRef.current)) {
-        // 使评分开始前发出的旧概览读取失效，防止它在慢写入期间把根页切回 ready 旧值。
+
         overviewRequestRef.current += 1;
         setOverviews([]);
         setProjectsStatus('loading');
@@ -395,7 +395,7 @@ export function App() {
     setSearchRestore(null);
     todaySessionRef.current = null;
     setTodaySession(null);
-    // 旧到期徽标、旧队列都可能落后于刚落盘的评分；统一进入加载态后重读。
+
     setTodayQueue(null);
     setOverviews([]);
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -417,10 +417,10 @@ export function App() {
     requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
   }, []);
 
-  /**
-   * 显式离开当前项目（项目列表进入、底栏/品牌切回项目、切到设置、Today/Insights 等）
-   * 一律清掉检索来源；只有从搜索结果进入的同一项目在顶层返回时才恢复搜索。
-   */
+
+
+
+
   const clearSearchOrigin = useCallback(() => {
     setSearchOrigin(null);
     setSearchRestore(null);
@@ -447,18 +447,18 @@ export function App() {
   }, []);
 
   const handleReviewPersisted = useCallback(() => {
-    // 正常会话内不打断本轮快照；只有评分写入完成时会话已退出，才补刷父页计数。
+
     if (!todaySessionRef.current && repo) refreshProjectData(repo);
   }, [repo, refreshProjectData]);
 
   const handleProjectReviewPending = useCallback(
     (pending: boolean, kind: 'rate' | 'undo') => {
-      // 项目专注仅在撤回在途拦截导航；普通评分在途保留原有的可离开语义。
+
       if (kind === 'undo') {
         projectReviewUndoRef.current = pending;
         return;
       }
-      // finally 中同步结算；成功、失败或组件已卸载都在这里释放挂起的根数据刷新。
+
       if (settleProjectReviewWrite(projectRefreshGateRef.current, pending, kind) && repo) {
         refreshProjectData(repo);
       }
@@ -467,7 +467,7 @@ export function App() {
   );
 
   const handleProjectReviewPersisted = useCallback(() => {
-    // 评分或撤回已提交；即使 Center 已卸载也要让根概览、Today 与 insights 读到真实状态。
+
     if (repo) refreshProjectData(repo);
   }, [repo, refreshProjectData]);
 
@@ -483,7 +483,7 @@ export function App() {
       setSearchError('');
     } catch {
       if (!mountedRef.current || request !== searchRequestRef.current) return;
-      // 搜索错误的唯一界面出口：不向用户展示底层 SQL、路径或文件细节。
+
       setSearchError('搜索暂时不可用，请重试');
     } finally {
       if (mountedRef.current && request === searchRequestRef.current) {
@@ -513,7 +513,7 @@ export function App() {
         return;
       }
       setRepo(handle.repo);
-      // 今日队列与项目列表同时启动读取；它的失败或延迟不阻塞项目列表就绪。
+
       void loadTodayQueue(handle.repo, 'initial');
       void loadInsights(handle.repo, 'initial');
       const [auxResult] = await Promise.allSettled([
@@ -622,11 +622,11 @@ export function App() {
   }, []);
 
   function navigate(next: typeof page) {
-    // 出处阅读器在 Windows 独立窗口中打开时主窗口仍可见；整个会话锁住导航与重进。
+
     if (provenanceReadingRef.current) return;
-    // 评分事务尚未返回时不让底部导航/品牌入口切走，避免在旧队列上重新进入。
+
     if (reviewPendingRef.current) return;
-    // 项目专注的撤回写入在途也不得离开；项目普通评分不写入这个锁。
+
     if (projectReviewUndoRef.current) return;
     if (next === page) {
       if (next !== '项目') return;
@@ -645,7 +645,7 @@ export function App() {
         requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
         return;
       }
-      // 同页点品牌或「项目」页签：从项目工作区或今日复习回到项目列表。
+
       if (todaySession) {
         setAssistantOpen(false);
         open(undefined);
@@ -661,7 +661,7 @@ export function App() {
       }
       return;
     }
-    // 切到设置等其他页面只关闭复盘，不把焦点丢给随后隐藏的项目页标题。
+
     if (searchOpen) {
       searchRequestRef.current += 1;
       setSearchOpen(false);
@@ -670,7 +670,7 @@ export function App() {
       setSearchError('');
       setSearchLanding(null);
     }
-    // 显式切走（例如设置页）时不论当前是搜索还是搜索结果进入的项目，都清掉检索来源。
+
     setSearchOrigin(null);
     setSearchRestore(null);
     if (insightsOpen) setInsightsOpen(false);
@@ -702,8 +702,8 @@ export function App() {
     }
   }
 
-  // Effective appearance is pushed to an already-open independent Windows reader
-  // window; Android gets the same values through Reader's live appearance prop.
+
+
   useEffect(() => {
     if (Platform.OS !== 'windows' || !NativeZhiyuReader || !reader) return;
     NativeZhiyuReader.postMessage(JSON.stringify({
@@ -810,7 +810,7 @@ export function App() {
     if (!repo) return;
     setAssistantOpen(false);
     setSearchLanding(null);
-    // 从根项目页主动打开：查询与范围归零，旧的来源/回查会话不得沿用。
+
     setSearchQuery('');
     setSearchScopeProjectId(null);
     setSearchOrigin(null);
@@ -827,7 +827,7 @@ export function App() {
 
   function openProject(project: Project) {
     setSearchLanding(null);
-    // 普通项目、从项目列表进入：不是从检索结果进入，顶层返回不得回搜索。
+
     setSearchOrigin(null);
     setSearchRestore(null);
     open(project);
@@ -863,11 +863,11 @@ export function App() {
     workspaceScrollY.current = 0;
   }
 
-  /**
-   * 项目工作区顶层「返回」的唯一落点：
-   * - 只有从检索结果进入的同一项目，才恢复搜索会话（查询/范围保留，重新读取语料）；
-   * - 其余普通项目回到项目列表并刷新概览。
-   */
+
+
+
+
+
   function workspaceTopBack() {
     if (!repo) return;
     setAssistantOpen(false);

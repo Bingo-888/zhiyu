@@ -6,11 +6,11 @@ import { CheckCircleIcon } from './icons';
 
 export type ToastMessage = { id: number; message: string };
 
-/**
- * Single-instance status toast. A new result replaces the old content; the
- * region never takes focus or intercepts pointer input (CSS pointer-events:
- * none) and is a polite live region for assistive tech.
- */
+
+
+
+
+
 export function useToast(durationMs = notices.toastVisibleMs) {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const timer = useRef<number | undefined>(undefined);

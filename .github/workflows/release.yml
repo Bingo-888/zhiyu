@@ -253,7 +253,6 @@ jobs:
             export ANDROID_KEY_ALIAS="$KEY_ALIAS"
             export ANDROID_KEY_PASSWORD="$KEY_PASS"
 
-            # 构建失败多为插件仓库等瞬时网络问题：重试一次再判定失败。
             pnpm build:android || pnpm build:android
             cp "$apk_out" "release-assets/Zhiyu-${APP_VERSION}-android.apk"
             echo "signed=true" >> "$GITHUB_OUTPUT"

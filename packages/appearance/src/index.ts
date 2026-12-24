@@ -14,11 +14,11 @@ export type EffectiveTheme = 'light' | 'dark';
 
 export const appearanceKeys = ['style', 'theme', 'motion'] as const satisfies readonly (keyof Appearance)[];
 export const appearanceStorageKey = 'zhiyu:appearance';
-/**
- * Version 2 records carry an explicit motion choice. Version 1 always wrote
- * the default `standard` back to storage whenever style/theme changed, so a
- * legacy `standard` cannot prove the user chose it and migrates to `auto`.
- */
+
+
+
+
+
 export const appearanceVersion = 2;
 
 export function defaultAppearance(style: Appearance['style']): Appearance {
@@ -35,12 +35,12 @@ function legacyMotion(value: unknown, fallback: AppearanceMotion): AppearanceMot
   return fallback;
 }
 
-/**
- * Reads a stored appearance record with migration from version 1:
- * - legacy `reduced` is preserved;
- * - legacy `standard` (and any legacy record implying standard) becomes `auto`;
- * - only a version 2 record that explicitly saved `standard` keeps it.
- */
+
+
+
+
+
+
 export function readAppearance(raw: string | null, defaults: Appearance): Appearance {
   try {
     const saved: unknown = JSON.parse(raw ?? 'null');
@@ -86,14 +86,14 @@ export type SystemPreferences = {
 export type EffectiveAppearance = {
   readonly style: Appearance['style'];
   readonly theme: EffectiveTheme;
-  /** Effective motion after applying the truth table. */
+
   readonly motion: EffectiveMotion;
   readonly reducedMotion: boolean;
   readonly themePreference: Appearance['theme'];
   readonly motionPreference: AppearanceMotion;
 };
 
-/** Explicit reduced always wins; explicit saved standard always wins; auto follows the system. */
+
 export function resolveMotion(motion: AppearanceMotion, systemReducedMotion: boolean): EffectiveMotion {
   if (motion === 'reduced') return 'reduced';
   if (motion === 'standard') return 'standard';
@@ -126,7 +126,7 @@ export const effectiveThemeLabels: Record<EffectiveTheme, string> = {
   dark: '深色',
 };
 
-/** 当前选择的主题与真实生效主题。 */
+
 export function appearanceThemeSummary(
   preference: Appearance['theme'],
   effectiveTheme: EffectiveTheme,
@@ -136,7 +136,7 @@ export function appearanceThemeSummary(
     : effectiveThemeLabels[preference];
 }
 
-/** 当前选择的动效策略与经过系统/显式选择解析后的真实结果。 */
+
 export function appearanceMotionSummary(
   preference: Appearance['motion'],
   effectiveMotion: EffectiveMotion,
@@ -146,7 +146,7 @@ export function appearanceMotionSummary(
     : effectiveMotionLabels[preference];
 }
 
-/** 整个应用此刻实际呈现的风格、明暗与动效。 */
+
 export function appearanceEffectiveOutcome(effective: EffectiveAppearance): string {
   return [
     appearanceOptions.style.values[effective.style],
@@ -160,11 +160,11 @@ export type BootstrapOptions = {
   readonly storageKey?: string;
 };
 
-/**
- * Inline script for <head>. It mirrors `readAppearance` + `resolveAppearance`,
- * applies the effective theme/motion before the first paint, and persists the
- * migrated version 2 record when a legacy record was found.
- */
+
+
+
+
+
 export function appearanceBootstrapScript(options: BootstrapOptions = {}): string {
   const defaults = options.defaults ?? defaultAppearance('winui');
   const storageKey = options.storageKey ?? appearanceStorageKey;

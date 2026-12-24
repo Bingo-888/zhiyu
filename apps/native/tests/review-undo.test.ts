@@ -190,11 +190,11 @@ test('根刷新闸门在项目评分在途时只挂起，settle 后仅触发一�
   assert.equal(requestProjectReviewRefresh(gate), true);
   assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
   assert.deepEqual(gate, { pendingRates: 1, deferred: false });
-  // 用户评分在途离开根页，或 onReviewPersisted 在 finally 前触发：都不得立即读取旧值。
+
   assert.equal(requestProjectReviewRefresh(gate), false);
   assert.equal(requestProjectReviewRefresh(gate), false);
   assert.deepEqual(gate, { pendingRates: 1, deferred: true });
-  // finally 的 false 通知结算最后一个评分，即使评分失败也释放挂起读取。
+
   assert.equal(settleProjectReviewWrite(gate, false, 'rate'), true);
   assert.deepEqual(gate, { pendingRates: 0, deferred: false });
   assert.equal(requestProjectReviewRefresh(gate), true, '结算后的真实刷新可以立即读取');
@@ -203,13 +203,13 @@ test('根刷新闸门在项目评分在途时只挂起，settle 后仅触发一�
   assert.equal(settleProjectReviewWrite(gate, false, 'rate'), false, '没有挂起需求时不额外刷新');
   assert.equal(requestProjectReviewRefresh(gate), true);
 
-  // 失败路径没有 onReviewPersisted：离开根页时挂起，finally 仍会触发一次刷新。
+
   assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
   assert.equal(requestProjectReviewRefresh(gate), false);
   assert.equal(settleProjectReviewWrite(gate, false, 'rate'), true);
   assert.equal(gate.deferred, false);
 
-  // 两个项目评分重叠时计数，只有最后一个 settle 才放行一次。
+
   assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
   assert.equal(settleProjectReviewWrite(gate, true, 'rate'), false);
   assert.equal(requestProjectReviewRefresh(gate), false);
@@ -219,7 +219,7 @@ test('根刷新闸门在项目评分在途时只挂起，settle 后仅触发一�
   assert.equal(settleProjectReviewWrite(gate, false, 'rate'), false, '重复 false 不会变成负数或额外刷新');
   assert.equal(gate.pendingRates, 0);
 
-  // 撤回不写入评分计数；即使与其他评分重叠，也等评分结算才放行挂起刷新。
+
   const undoGate = createProjectReviewRefreshGate();
   assert.equal(settleProjectReviewWrite(undoGate, true, 'undo'), false);
   assert.equal(requestProjectReviewRefresh(undoGate), true);
@@ -430,7 +430,7 @@ test('App 接线项目落盘刷新与仅撤回导航锁，同时保留 Today 活
   );
   assert.match(
     app,
-    /const handleReviewPersisted = useCallback\(\(\) => \{\s*\/\/[^\n]*\n\s*if \(!todaySessionRef\.current && repo\) refreshProjectData\(repo\);\s*\}, \[repo, refreshProjectData\]\);/,
+    /const handleReviewPersisted = useCallback\(\(\) => \{\s*if \(!todaySessionRef\.current && repo\) refreshProjectData\(repo\);\s*\}, \[repo, refreshProjectData\]\);/,
   );
 
   const overviewsLoad = between(app, 'const loadProjectOverviews = useCallback', 'const loadTodayQueue = useCallback');

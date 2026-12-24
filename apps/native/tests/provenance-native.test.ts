@@ -78,7 +78,7 @@ test('原生出处控件按需查询、同步防重、关闭后复核并以共�
   assert.match(component, /busyRef\.current = true;\s*setBusy\(true\);/);
   assert.match(component, /const opened = await openRef\.current\(\{[\s\S]*?annotationId: outcome\.annotationId,[\s\S]*?source: outcome\.source,/);
   assert.match(component, /if \(opened === 'busy'\) return;/);
-  assert.match(component, /阅读器关闭后重新核对真实关系[\s\S]*?const after = await repo\.getCardProvenance\(projectId, cardId\);/);
+  assert.match(component, /if \(opened === 'busy'\) return;\s*const after = await repo\.getCardProvenance\(projectId, cardId\);/);
   assert.match(component, /afterOutcome\.status === 'unavailable'[\s\S]*?setUnavailable\(true\);\s*focusLater\(provenanceFocusTarget\('unavailable'\)\);/);
   assert.match(component, /afterOutcome\.status === 'error'[\s\S]*?setError\(PROVENANCE_READ_FAILURE_MESSAGE\);\s*focusLater\(provenanceFocusTarget\('error'\)\);/);
   assert.match(component, /setError\(''\);\s*focusLater\(provenanceFocusTarget\('available'\)\);/);
@@ -132,7 +132,7 @@ test('项目宿主在根层打开 Reader，关闭才结算等待且不触碰摘�
   assert.match(readerHost, /const closed = waitForReaderClose\(\);/);
   assert.match(readerHost, /if \(origin === 'provenance'\) activeProvenanceCloseRef\.current = closed;/);
   assert.match(readerHost, /let finished = false;\s*const finish = \(draft\?: string\) => \{\s*if \(finished\) return;\s*finished = true;\s*setReadingOpen\(false\);\s*showReader\(\);\s*if \(provenanceReadingRef\.current\) \{[\s\S]*?activeProvenanceCloseRef\.current = null;[\s\S]*?notifyProvenanceReading\(false\);[\s\S]*?\}\s*settleReaderClose\(\);/);
-  assert.match(readerHost, /if \(draft !== undefined\) \{\s*\/\/[^\n]*\n\s*onAssistantExcerpt\(id, draft\);\s*return;\s*\}/);
+  assert.match(readerHost, /if \(draft !== undefined\) \{\s*onAssistantExcerpt\(id, draft\);\s*return;\s*\}/);
   assert.match(readerHost, /const close = \(\) => finish\(\);/);
   assert.match(readerHost, /onAssistantExcerpt=\{\(draft\) => finish\(draft\)\}/);
   assert.match(readerHost, /showReader\(<Reader[\s\S]*?focusAnnotationId=\{focusAnnotationId\}[\s\S]*?close=\{close\} \/>\);\s*return closed;/);
@@ -221,7 +221,7 @@ test('从出处 Reader 把摘录交给 AI 时同样收口根锁、结算等待�
   const session = workspace.slice(start, end);
   assert.match(
     session,
-    /if \(origin === 'provenance'\) \{\s*\/\/[^\n]*\n\s*if \(assistantOpen\) onToggleAssistant\(\);\s*provenanceReadingRef\.current = true;/,
+    /if \(origin === 'provenance'\) \{\s*if \(assistantOpen\) onToggleAssistant\(\);\s*provenanceReadingRef\.current = true;/,
     '开始出处阅读先收起已停靠的助手，避免其写入冻结会话数据',
   );
   assert.match(session, /let finished = false;\s*const finish = \(draft\?: string\) => \{\s*if \(finished\) return;\s*finished = true;/);

@@ -15,7 +15,7 @@ try {
   await page.getByRole('heading', { name: '项目', exact: true }).waitFor();
   await page.getByText('暂无项目', { exact: true }).waitFor();
 
-  // 1. 离线状态下新建项目与重命名项目
+
   await context.setOffline(true);
   await page.getByRole('button', { name: '新建项目', exact: true }).first().click();
   const createDialog = page.getByRole('dialog', { name: '新建项目' });
@@ -29,7 +29,7 @@ try {
   await createDialog.getByRole('button', { name: '创建', exact: true }).click();
   await page.getByRole('heading', { name: '英语精读', exact: true }).waitFor();
 
-  // 2. 离线状态下重命名项目
+
   await page.getByRole('button', { name: '重命名 线性代数', exact: true }).click();
   const renameDialog = page.getByRole('dialog', { name: '重命名项目' });
   await renameDialog.waitFor();
@@ -38,13 +38,13 @@ try {
   await page.getByRole('heading', { name: '高等代数', exact: true }).waitFor();
   assert.equal(await page.getByRole('heading', { name: '线性代数', exact: true }).count(), 0);
 
-  // 3. 刷新后 OPFS 持久化校验
+
   await context.setOffline(false);
   await page.reload();
   await page.getByRole('heading', { name: '高等代数', exact: true }).waitFor();
   await page.getByRole('heading', { name: '英语精读', exact: true }).waitFor();
 
-  // 4. 离线状态下删除项目（必须二次确认）
+
   await context.setOffline(true);
   await page.getByRole('button', { name: '删除 英语精读', exact: true }).click();
   const deleteDialog = page.getByRole('dialog', { name: '删除项目' });
@@ -62,7 +62,7 @@ try {
   await page.getByRole('heading', { name: '高等代数', exact: true }).waitFor();
   assert.equal(await page.getByRole('heading', { name: '英语精读', exact: true }).count(), 0);
 
-  // 5. 设置页：外观回归 + 本地存储汇总与孤儿清理
+
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置分类' }).waitFor();
   await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
@@ -73,7 +73,7 @@ try {
   await page.getByText('1 个项目 · 0 个章节 · 0 个任务点', { exact: true }).waitFor();
   await page.getByText('没有发现已删除项目遗留的数据。', { exact: true }).waitFor();
 
-  // 写入一个真实的 OPFS 孤儿文件（无归属资料记录）并验证设置页检测与清理闭环
+
   await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     const filesDir = await root.getDirectoryHandle('zhiyu-files', { create: true });
@@ -93,7 +93,7 @@ try {
   await page.getByText('已清理 1 项残留数据', { exact: true }).waitFor();
   await page.getByText('没有发现已删除项目遗留的数据。', { exact: true }).waitFor();
 
-  // 验证 OPFS 孤儿文件已被真实删除
+
   const orphanExists = await page.evaluate(async () => {
     try {
       const root = await navigator.storage.getDirectory();
@@ -120,8 +120,8 @@ try {
   }));
   assert.deepEqual(await appearance(page), { style: 'md3', colorScheme: 'light', motion: 'reduced' });
 
-  // Only the inline bootstrap may run on this load. The saved palette must
-  // already be active before Next.js hydrates the settings controls.
+
+
   await page.route('**/_next/**/*.js', (route) => route.abort());
   await page.reload();
   assert.deepEqual(await appearance(page), { style: 'md3', colorScheme: 'light', motion: 'reduced' });
@@ -140,7 +140,7 @@ try {
     { timeout: 3000 },
   );
 
-  // 双主题 × 浅/深 × 宽窄断点视觉审计：风格与色彩方案随选项即时生效且无横向溢出。
+
   for (const [styleName, styleValue] of [['圆润', 'md3'], ['紧凑', 'winui']]) {
     await page.getByRole('group', { name: '界面风格', exact: true }).getByRole('radio', { name: styleName, exact: true }).check();
     for (const [modeName, scheme] of [['浅色', 'light'], ['深色', 'dark']]) {
@@ -159,7 +159,7 @@ try {
   await page.getByRole('link', { name: '项目', exact: true }).click();
   await page.getByRole('heading', { name: '高等代数', exact: true }).waitFor();
 
-  // 6. 测验：从目录新建任务点，作答、验证历史窗口并把错题加入牌组。
+
   const button = (name) => page.getByRole('button', { name, exact: true });
   const tab = (name) => page.getByRole('tab', { name, exact: true });
   const heading = (name) => page.getByRole('heading', { name, exact: true });

@@ -239,7 +239,7 @@ test('标注规范化校验书籍 CFI 与 PDF 页码/矩形坐标，支持排序
   assert.ok(annotationColor('blue', true).includes('rgba('));
   assert.equal(annotationColor('unknown', false), '');
 
-  // 非法输入返回 null
+
   assert.equal(normalizeAnnotation(null), null);
   assert.equal(normalizeAnnotation({ id: 'a', projectId: 'p', sourceId: 's', kind: 'bookmark' }), null);
   assert.equal(
@@ -255,7 +255,7 @@ test('标注规范化校验书籍 CFI 与 PDF 页码/矩形坐标，支持排序
     null,
   );
 
-  // 合法 PDF 高亮（归一化矩形）、笔记与书签，字段夹取与截断
+
   const pdfHighlight = normalizeAnnotation({
     id: 'h1',
     projectId: 'p1',
@@ -374,18 +374,18 @@ test('视频任务点按各自百分比与时间范围独立完成，断点在�
     const completedTitles = (view: Awaited<ReturnType<typeof repo.workspace>>) =>
       view.tasks.filter((t) => Number(t.completed)).map((t) => t.title);
 
-    // 位置到达 20 秒只触发时间范围任务；默认 90% 与 50% 均未达到
+
     await repo.progress(id, video, 20, 20);
     let view = await repo.workspace(id);
     assert.deepEqual(completedTitles(view), ['时间片段']);
     assert.equal(view.next?.title, '整段进度');
 
-    // 百分比到达 50 只触发百分比任务，默认 90% 仍未完成
+
     await repo.progress(id, video, 20, 50);
     view = await repo.workspace(id);
     assert.deepEqual(completedTitles(view).sort(), ['时间片段', '过半进度']);
 
-    // 89% 与 89.5 秒不足以触发默认 90%，断点位置与比例被持久化
+
     await repo.progress(id, video, 89.5, 89);
     await db.close?.();
     db = adaptTursoDatabase(await connect(path));
@@ -397,7 +397,7 @@ test('视频任务点按各自百分比与时间范围独立完成，断点在�
     assert.equal(home.done, 2);
     assert.equal(home.next?.title, '整段进度');
 
-    // 达到 90% 后最后一个任务点完成
+
     await reopened.progress(id, video, 90, 90);
     assert.equal((await reopened.workspace(id)).done, 3);
   } finally {

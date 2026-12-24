@@ -42,7 +42,7 @@ function rowToAttempt(row: AttemptRow): QuizAttempt {
 async function trimAttempts(tx: SqlQueryExecutor, project: string, quizId: string) {
   const rows = await tx.all<AttemptRow>('SELECT * FROM quiz_submissions WHERE project_id=? AND quiz_id=?', [project, quizId]);
   const attempts = rows.map(rowToAttempt).sort((a, b) => b.number - a.number);
-  // Keep the latest 20, replacing the oldest of them only when the best would be lost.
+
   const best = bestQuizAttempt(attempts);
   const retained = attempts.slice(0, MAX_QUIZ_ATTEMPTS);
   if (best && !retained.includes(best)) retained[MAX_QUIZ_ATTEMPTS - 1] = best;
@@ -186,7 +186,7 @@ export function quizOperations(db: SqlDatabase, now: () => number) {
         if (!Array.isArray(input.questions) || input.questions.length === 0) {
           throw new StorageError('INVALID_QUESTIONS', '没有可新增的题目');
         }
-        // 整批先校验再写入：任一题不合规时事务回滚，不留下半批题目。
+
         const questions = input.questions.map((raw) => normalizeQuizQuestion(raw, generateId()));
         const row = await tx.get<{ count: number; last_order: number }>(
           'SELECT COUNT(*) AS count, COALESCE(MAX(sort_order), 0) AS last_order FROM quiz_questions WHERE project_id=? AND quiz_id=?',

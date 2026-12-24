@@ -1,3 +1,15 @@
+## 0.14.0
+
+结构精简与工程卫生版本：移除 0.5.x 旧技术栈残留、统一零注释约束并精简 AGENTS.md。不新增功能、表、迁移或业务写入，schema 仍为 v5。
+
+- 旧栈清理：删除根 `src/` 旧 SPA、`desktop/` Electron、根 `android/` Capacitor 工程、根 `public/`、`branding/`、`dist-debug/`、`index.html`、`vite.config.js`、`capacitor.config.json`、`package-lock.json`，以及旧脚本 `scripts/android.mjs`、`scripts/smoke.mjs`、`scripts/ui-audit.mjs`、`scripts/workspace-smoke.mjs`、旧 fixtures 与 16 个旧根测试。
+- 迁移仍在使用的模块：`cover-engine.js` 迁入 `apps/web/app/lib/` 并直接服务 Web 封面生成；`src/reader/toc.js` 迁入 `reader/toc.js` 并服务 `reader/text-extract.js`；不保留兼容转发层。
+- 元数据与依赖清理：根 `package.json` 移除旧脚本、Capacitor/Electron 依赖与 electron-builder 配置；`pnpm-lock.yaml` 重新生成；清理 workspace 的 electron 构建许可、`.gitignore`/`.gitattributes` 旧路径、根 `THIRD-PARTY.md` 与原生内置许可证的 Electron/Capacitor 条目。
+- 零注释：活跃的 Web/共享/原生 TypeScript、JavaScript、CSS、`reader` 内核、Android/Windows 自有原生代码、根活跃脚本与测试中的全部注释已清除；第三方 `vendor/foliate`、生成文件与 AOSP 模板残留不动，`apps/web/app/api/licenses/[name]/route.ts` 仅保留构建器必需的 12 处 `/* turbopackIgnore: true */` 功能指令。零注释原则写入 `AGENTS.md` 并新增自动门禁（Babel/PostCSS 解析器检查，不误伤字符串/正则/JSX 文本）。
+- 精简 `AGENTS.md`：从约 102KB 的逐版本切片历史改写为当前架构、命令、核心不变量、测试与发布流程的紧凑指南；删除仅描述旧 0.5.x 栈的 `docs/agents/implementation.md`，历史发布记录与 ADR 保留。
+- 发布元数据：根与 workspace 包、Windows Turso `Cargo.toml`/`Cargo.lock` 统一为 `0.14.0`，Android `versionCode` 升至 23；`tests/release-version.test.js` 重写为版本同步、发布文档/CI 入口、旧栈路径移除与零注释门禁，并移除对用户维护的 README 的内容断言。
+- 验证：详见 [0.14.0 验收记录](./agents/release-0.14.0.md) 与 [ADR 0024](./agents/adr/0024-remove-legacy-stack-and-enforce-zero-comments.md)；三端真机结果以 PR CI artifacts 为准。
+
 ## 0.13.0
 
 统一检索从「找回所属页面」推进到「抵达真实条目」，Android/Windows 同时保留回查搜索会话；并修复手机宽度 Web 测验提交条被底栏遮住的 P0。无新增表、迁移、索引、匹配规则或业务写入，schema 仍为 v5。

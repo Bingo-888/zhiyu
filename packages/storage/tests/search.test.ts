@@ -230,7 +230,7 @@ test('匹配层级稳定排序、更新时间真实可空、每类四条与真�
     questions: [],
     excerpts: [],
   } as unknown as UnifiedSearchFacts;
-  // px only carries context for the tier-5 card below; keep it out of alpha/beta results.
+
   facts.projects = [...facts.projects, { id: 'px', title: 'ctx', updatedAt: 1 }];
   facts.tasks = [{ id: 'td', projectId: 'px', chapterId: 'ctx', title: 'beta 牌组', taskType: 'deck', updatedAt: 2 }];
   facts.decks = [{ id: 'd', projectId: 'px', taskPointId: 'td', title: 'beta 牌组', updatedAt: 3 }];
@@ -254,8 +254,8 @@ test('匹配层级稳定排序、更新时间真实可空、每类四条与真�
   assert.equal(outcome.total, 9);
   assert.equal(outcome.shown, 7);
   assert.equal(outcome.truncated, true);
-  // 全部六张卡的内部层级用计数/下一组不可见来间接受限；单独放宽验证层级时只取可见四张无法看后两张，
-  // 因此再用较少命中确认 tier4 < tier5 的排序：把前四张移除。
+
+
   const sparse = { ...facts, cards: facts.cards.slice(4) };
   const order = buildUnifiedSearch(sparse, { query: 'alpha beta' }).groups.find((group) => group.id === 'cards')!.items;
   assert.deepEqual(order.map((item) => item.id), ['c4', 'c5']);
@@ -266,7 +266,7 @@ test('匹配层级稳定排序、更新时间真实可空、每类四条与真�
   assert.equal(order[1].snippet?.matched, false);
   assert.equal(order[1].title, 'alpha');
   assert.equal(order[1].snippet?.label, '背面');
-  // 全部 token 只在上下文：单独项目名不产生该卡；上下文至少补一个词才出现。
+
   const onlyContext = buildUnifiedSearch({ ...facts, cards: [{ ...facts.cards[0], front: 'nothing', back: 'nothing' }] }, { query: 'alpha beta' });
   assert.equal(onlyContext.countsByKind.card, 0);
   assert.equal(buildUnifiedSearch(facts, { query: 'alpha beta' }).items.some((item) => item.id === 'td' || item.id === 'd'), false);
@@ -450,7 +450,7 @@ test('真实 Turso 语料只读映射、导入/摘录/题目/卡片可搜，残�
     tick();
     await repo.saveAnnotation(project.id, { sourceId, kind: 'bookmark', page: 13, chapter: '第二章', quote: '矩阵书签绝不应命中', percent: 40 });
     await db.run("INSERT INTO settings (key, value_json, updated_at) VALUES ('search-test-secret', ?, ?)", ['"SECRET_SETTINGS_SENTINEL"', tick()]);
-    // 原始残留：失联章节/任务与缺牌组卡片即使仍在 projects 内也不能进入结果。
+
     await db.run("INSERT INTO chapters (id, project_id, parent_id, title, sort_order, created_at, updated_at) VALUES ('detached-chapter', ?, 'missing-parent', '矩阵失联幽灵章节', 99, ?, ?)", [project.id, tick(), tick()]);
     await db.run("INSERT INTO task_points (id, project_id, chapter_id, title, task_type, sort_order, created_at, updated_at) VALUES ('detached-task', ?, 'detached-chapter', '矩阵失联幽灵任务', 'material', 99, ?, ?)", [project.id, tick(), tick()]);
     await db.run("INSERT INTO cards (id, project_id, deck_id, front, back, suspended, due_at, reps, lapses, created_at, updated_at) VALUES ('detached-card', ?, 'missing-deck', '矩阵失联幽灵卡片', '无', 0, 0, 0, 0, ?, ?)", [project.id, tick(), tick()]);
@@ -483,14 +483,14 @@ test('真实 Turso 语料只读映射、导入/摘录/题目/卡片可搜，残�
     assert.equal(buildUnifiedSearch(corpus, { query: '一般不满足' }).items[0].id, question.id, '选项文本可命中，答案下标不作为文本泄露');
     assert.equal(buildUnifiedSearch(corpus, { query: '期中测验' }).items[0].kind, 'quiz');
 
-    // 删除后下一次读取立即消失，不保留缓存。
+
     await repo.deleteCard(project.id, card.id);
     await repo.deleteQuizQuestion(project.id, quizTask.quizId, question.id);
     const afterDelete = await repo.getSearchCorpus();
     assert.equal(afterDelete.cards.some((item) => item.id === card.id), false);
     assert.equal(afterDelete.questions.some((item) => item.id === question.id), false);
 
-    // 仓储只把数据库错误封装为通用搜索错误，不把底层 SQL/参数/可能秘密作为 message。
+
     const broken = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
       all: async (sql: string, params?: unknown[]) => {
         if (sql.includes('FROM cards')) throw new Error('SECRET_SQL_DETAIL_SENTINEL');

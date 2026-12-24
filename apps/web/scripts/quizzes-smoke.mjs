@@ -81,10 +81,10 @@ try {
           requestAnimationFrame(() => requestAnimationFrame(resolve));
         }),
     );
-  // Collect the real layout of the quiz submit bar, the fixed bottom
-  // navigation and the pointer hit at the submit button's centre. The caller
-  // still performs a real pointer click at `center` — this is only the
-  // measurement/failure context, never a substitute for that click.
+
+
+
+
   const inspectQuizSubmitBar = () =>
     page.evaluate(() => {
       const bar = document.querySelector('.quiz-submit-bar');
@@ -133,16 +133,16 @@ try {
         },
       };
     });
-  // 390×844 regression for the mobile submit bar: a reader scrolls down the
-  // question list while the bar sticks above the fixed bottom navigation. The
-  // button must be fully visible above that bar and its centre must be hit by
-  // the real submit control, not by the navigation layer.
+
+
+
+
   const assertMobileSubmitBarReachable = async (
     label,
     { scrollFraction = 0.6, maxBarHeight = 220 } = {},
   ) => {
-    // Stop inside the scrollable question list so the footer is in its sticky
-    // state; a fraction of 1 inspects the natural position at the page end.
+
+
     await page.evaluate((fraction) => {
       const maxScrollY = document.documentElement.scrollHeight - window.innerHeight;
       window.scrollTo(0, Math.max(0, Math.round(maxScrollY * fraction)));
@@ -231,7 +231,7 @@ try {
   await page.getByRole('button', { name: /^(进入|查看)测验$/ }).click();
   await heading('项目测验').waitFor();
 
-  // Empty quiz emphasizes adding a question instead of a disabled start button.
+
   const card = page.locator('.quiz-card').filter({ has: heading('学习闭环测验') });
   await card.getByText('第一章 学习闭环', { exact: true }).waitFor();
   await card.getByText('待添加题目', { exact: true }).waitFor();
@@ -331,7 +331,7 @@ try {
   await card.getByText('最高分', { exact: true }).waitFor();
   await card.getByText('最近成绩', { exact: true }).waitFor();
 
-  // Question edits retain the draft after failure and refresh only after success.
+
   await card.getByText('管理题目（4）', { exact: true }).click();
   await card.getByRole('button', { name: '编辑第 2 题', exact: true }).click();
   dialog = page.getByRole('dialog', { name: '编辑题目' });
@@ -345,7 +345,7 @@ try {
   await dialog.waitFor({ state: 'hidden' });
   await card.getByText(editedPrompt, { exact: true }).waitFor();
 
-  // Deletion uses the product dialog and retains its acknowledgement after failure.
+
   await card.getByRole('button', { name: '删除第 4 题', exact: true }).click();
   dialog = page.getByRole('dialog', { name: '删除题目' });
   const confirmDelete = dialog.getByRole('button', { name: '确认删除题目', exact: true });
@@ -361,21 +361,21 @@ try {
   await setAppearance('md3', 'light', 'standard');
   const startButton = card.getByRole('button', { name: '开始作答', exact: true });
   await startButton.scrollIntoViewIfNeeded();
-  // Scroll to an offset that is reachable both now and after returning from the
-  // focus session (the card rebuilds collapsed, so the page is shorter then).
+
+
   await page.evaluate(() => window.scrollTo(0, 40));
   await startButton.focus({ preventScroll: true });
   const listScroll = await page.evaluate(() => window.scrollY);
   await startButton.click();
   await page.getByText('专注作答', { exact: true }).waitFor();
 
-  // Focus mode removes project chrome and gives inputs their native roles.
+
   assert.equal(await page.locator('.workspace-tabs').count(), 0);
   assert.equal(await page.locator('.workspace-header').count(), 0);
   assert.equal(await button('AI 助手').count(), 0);
   assert.equal(await button('项目设置').count(), 0);
   assert.equal(await page.getByText('1 加 1 等于 2。', { exact: false }).count(), 0);
-  // Visible rules copy mentions 「正确答案」; assert no answer/explanation containers or answer text exist yet.
+
   assert.equal(await page.locator('.quiz-result-card, .quiz-result-list, .quiz-explanation').count(), 0);
   assert.equal(await page.getByText('解析', { exact: true }).count(), 0);
   assert.equal(await page.getByText('1 加 1 等于 2。', { exact: true }).count(), 0);
@@ -426,7 +426,7 @@ try {
   await page.getByRole('radio', { name: /^第 3 题B：/ }).check();
   assert.equal(await page.locator('.quiz-question-card[data-invalid=true]').count(), 0);
 
-  // A failed grading write preserves every answer and retries without switching early.
+
   await setHooks({ failOnce: 'submitQuiz', failMessage: '判分写入失败' });
   await button('提交答案').click();
   await page.getByText(/判分写入失败。作答已保留，请重试提交/).waitFor();
@@ -437,7 +437,7 @@ try {
   await page.locator('.quiz-result-score').filter({ hasText: '0 / 3' }).waitFor();
   assert.equal(await page.locator('.quiz-result-hero').count(), 1);
 
-  // Final score, percentage, verdicts and explanations are all readable at once.
+
   const firstResult = await page.evaluate(() => ({
     score: document.querySelector('.quiz-result-score')?.textContent?.replace(/\s+/g, ' ').trim(),
     status: document.querySelector('.quiz-result-verdict')?.textContent?.trim(),
@@ -456,9 +456,9 @@ try {
   assert.equal(firstResult.status, '全部答错，共 3 题');
   assert.equal(firstResult.correctCards, 0);
   assert.equal(firstResult.wrongCards, 3);
-  // Q1 is a multi-select answered with only one of its two correct options:
-  // the card is 回答错误 but the chosen option renders as correct-selected (✓ 你的选择 · 正确答案),
-  // not as a wrong choice. Only Q2:A and Q3:B are genuinely wrong selections.
+
+
+
   assert.equal(firstResult.correctOptions, 4);
   assert.equal(firstResult.wrongOptions, 2);
   assert.equal(firstResult.explanations, 3);
@@ -481,7 +481,7 @@ try {
   );
   assert.deepEqual(markDelays, [0, 0.035, 0.07]);
 
-  // Standard result layout holds across every responsive/style/theme/motion combination.
+
   for (const width of [390, 600, 900, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     for (const style of ['md3', 'winui']) {
@@ -531,7 +531,7 @@ try {
   assert.ok(resultZoomOverflow <= 1, `结果页 200% 文本横向溢出 ${resultZoomOverflow}px`);
   await page.locator('#quiz-result-text-zoom').evaluate((node) => node.remove());
 
-  // Wrong-to-deck preserves its selection on failure and reports real add/skip counts.
+
   await button('错题转卡（3）').click();
   dialog = page.getByRole('dialog', { name: '错题转卡' });
   await dialog.getByLabel('目标牌组').selectOption({ label: '错题复习' });
@@ -546,7 +546,7 @@ try {
     .filter({ hasText: '已把第 1 次作答的错题加入「错题复习」：新增 3 张，跳过 0 张重复卡片' })
     .waitFor();
 
-  // Returning restores the list scroll position and the invoking start button.
+
   await page.setViewportSize({ width: 1280, height: 720 });
   await setAppearance('md3', 'light', 'standard');
   await button('返回测验').click();
@@ -560,7 +560,7 @@ try {
   const restoredScroll = await page.evaluate(() => window.scrollY);
   assert.ok(Math.abs(restoredScroll - listScroll) <= 2, `返回滚动 ${restoredScroll} / ${listScroll}`);
 
-  // History keeps the same highest/latest semantics and deduplicates the same attempt.
+
   await card.getByText('作答历史（1）', { exact: true }).click();
   await card.getByText('0 / 3（0%）', { exact: true }).waitFor();
   await card.getByText('错题 3', { exact: true }).waitFor();
@@ -574,7 +574,7 @@ try {
     .filter({ hasText: '已把第 1 次作答的错题加入「错题复习」：新增 0 张，跳过 3 张重复卡片' })
     .waitFor();
 
-  // Retake with every answer correct: reduced motion reaches the final result immediately.
+
   await card.getByRole('button', { name: '重新作答', exact: true }).click();
   await page.getByText('专注作答', { exact: true }).waitFor();
   await page.getByRole('checkbox', { name: /^第 1 题A：/ }).check();
@@ -596,7 +596,7 @@ try {
   await button('返回测验列表').click();
   await heading('项目测验').waitFor();
 
-  // Reduced motion keeps the missing-answer border, icon, text and focus without a pulse.
+
   await card.getByRole('button', { name: '重新作答', exact: true }).click();
   await button('提交答案').click();
   await page.getByText('还有 3 道题未作答', { exact: true }).waitFor();
@@ -633,7 +633,7 @@ try {
   await button('返回测验').click();
   await heading('项目测验').waitFor();
 
-  // A delayed quick double submit sends one grading write; list distinguishes best and latest.
+
   await setAppearance('md3', 'light', 'standard');
   await card.getByRole('button', { name: '重新作答', exact: true }).click();
   await page.getByRole('checkbox', { name: /^第 1 题A：/ }).check();
@@ -663,7 +663,7 @@ try {
   await bestRow.getByText('最高', { exact: true }).waitFor();
   await latestRow.getByText('最近', { exact: true }).waitFor();
 
-  // Leaving during a delayed submit clears the focus UI, records once, and leaves no overlay.
+
   await setHooks({ delayFor: {} });
   await card.getByRole('button', { name: '重新作答', exact: true }).click();
   for (const letter of ['A', 'B']) {
@@ -688,7 +688,7 @@ try {
   await card.getByText('作答历史（4）', { exact: true }).waitFor();
   await setHooks({ delayFor: {} });
 
-  // List and focused answering hold at every width, appearance, and 200% text.
+
   for (const width of [390, 600, 900, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     for (const style of ['md3', 'winui']) {
@@ -779,8 +779,8 @@ try {
   await assertMobileSubmitBarReachable('390×844 200% 文本', { maxBarHeight: 380 });
   await page.locator('#quiz-focus-text-zoom').evaluate((node) => node.remove());
 
-  // Desktop keeps the single-row bar: the action trails the copy without the
-  // mobile bottom-navigation offset.
+
+
   await page.setViewportSize({ width: 1280, height: 800 });
   await setAppearance('md3', 'light', 'standard');
   const desktopSubmitBar = await inspectQuizSubmitBar();
@@ -801,11 +801,11 @@ try {
     `桌面端按钮应与提示文字同排居中对齐 ${desktopBarContext}`,
   );
 
-  // 390×844 P0 regression: the submit bar sticks above the fixed bottom
-  // navigation, stays compact, and accepts a real pointer click at the
-  // submit button's centre. Without answers the click must surface the
-  // missing-answer guide and focus its first question; with every question
-  // answered, the same real hit must submit and reveal the result.
+
+
+
+
+
   await page.setViewportSize({ width: 390, height: 844 });
   await setAppearance('md3', 'light', 'standard');
   const unansweredBar = await assertMobileSubmitBarReachable('390×844 未答提交');
@@ -840,7 +840,7 @@ try {
   await button('返回测验列表').click();
   await heading('项目测验').waitFor();
 
-  // A project without decks explicitly gives the next step instead of dead-ending.
+
   await page.getByRole('link', { name: '项目', exact: true }).click();
   await heading('项目').waitFor();
   await button('新建项目').click();

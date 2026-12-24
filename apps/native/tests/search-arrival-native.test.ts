@@ -66,8 +66,8 @@ function chapter(
   };
 }
 
-// a ─ b ─ c(tasks: t-c)
-//   └ d(tasks: t-d)
+
+
 const outline: ProjectOutlineChapter[] = [
   chapter('a', null, [], [
     chapter('b', 'a', [], [
@@ -170,7 +170,7 @@ test('抵达静态高亮只用共享语义色（强调底+强调描边），不�
 
 test('抵达滚动偏移：已在视口内不动，下方/上方把目标行带到视口约三分之一处并夹紧到 0', () => {
   const viewportHeight = 800;
-  // 可视区上下各留 15% = 120px 的呼吸空间。
+
   assert.equal(
     arrivalScrollTarget({ rowTop: 200, rowHeight: 80, viewportHeight, currentOffset: 0 }),
     0,
@@ -210,7 +210,7 @@ test('抵达滚动偏移：已在视口内不动，下方/上方把目标行带�
     arrivalScrollTarget({ rowTop: Number.NaN, rowHeight: 20, viewportHeight: 600, currentOffset: Number.NaN }),
     0,
   );
-  // 小视口上下呼吸区收敛到 24px，避免 15% 小于最小值时可视区反相。
+
   assert.equal(
     arrivalScrollTarget({ rowTop: 40, rowHeight: 20, viewportHeight: 200, currentOffset: 0 }),
     0,
@@ -374,14 +374,14 @@ test('源码契约：查询/范围受控，回查重新读取语料后才恢复�
   const sources = read('sources-section.tsx');
   const excerpts = read('excerpts-section.tsx');
 
-  // 受控：NativeSearch 自己不再持有 query/scope 状态。
+
   assert.doesNotMatch(search, /setQuery\(|setScopeProjectId\(/);
   assert.match(search, /onChangeText=\{\(value\) => onQueryChange\(clipUnifiedSearchQuery\(value\)\)\}/);
   assert.match(search, /onRestoreScroll\?\.\(restore\.scrollY\);/);
-  // 返回搜索时由 App 重新读取语料（绝不是复用旧 searchCorpus）。
+
   assert.match(app, /function workspaceTopBack\(\) \{[\s\S]*?setSearchOpen\(true\);\s*setSearchLoading\(true\);\s*setSearchCorpus\(null\);\s*setSearchError\(''\);[\s\S]*?void loadSearchCorpus\(repo\);/);
   assert.match(app, /setSearchQuery\(returned\.query\);\s*setSearchScopeProjectId\(returned\.scopeProjectId\);\s*setSearchRestore\(returned\.restore\);/);
-  // 显式离开：每个入口都清检索来源（同一函数体里有 setSearchOrigin(null)）。
+
   for (const [name, next] of [
     ['function openInsights()', 'function startTodayReview()'],
     ['function startTodayReview()', 'function openSearch()'],
@@ -407,13 +407,13 @@ test('源码契约：查询/范围受控，回查重新读取语料后才恢复�
   assert.match(nav, /setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*if \(insightsOpen\) setInsightsOpen\(false\);/, '切到设置等其它页面也清来源');
   assert.match(nav, /if \(searchOpen\) \{\s*setAssistantOpen\(false\);\s*exitSearch\(\);\s*return;\s*\}/, '搜索页同页品牌点击走 exitSearch（回列表并清来源）');
 
-  // 项目路由栈只由 destination 派生；arrival 不进入 routeStack。
+
   assert.match(workspace, /workspaceLandingStack\(initialLandingRef\.current\.destination\)/);
   assert.doesNotMatch(workspace, /workspaceLandingStack\([^)]*arrival/);
   assert.doesNotMatch(workspace, /pushWorkspaceStack\([^)]*arrival/);
-  assert.match(workspace, /if \(!initialLandingApplied\.current\) return undefined;\s*\/\/[^\n]*\n\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;/);
+  assert.match(workspace, /if \(!initialLandingApplied\.current\) return undefined;\s*if \(initialLandingRef\.current\?\.arrival\) return undefined;/);
 
-  // 五类面板都等真实数据/列表就绪后处理抵达并聚焦真实行，而不是打开编辑/删除/作答。
+
   for (const [name, source] of [
     ['outline', outline],
     ['cards', cards],
@@ -426,15 +426,15 @@ test('源码契约：查询/范围受控，回查重新读取语料后才恢复�
     assert.match(source, /revealRowRef\.current\?\.\(/, `${name} 必须把真实行交给外层滚动定位`);
     assert.match(source, /revealRow\?: \(row: View \| null \| undefined\) => void;/, `${name} 必须接收 revealRow 回调`);
   }
-  // 目录：祖先展开由 Center 应用；章节/任务各自高亮（任务行与章节卡）。
+
   assert.match(outline, /outlineArrivalExists\(outline\.chapters, arrival\)/);
   assert.match(outline, /const arrivalHere = arrivalTarget\?\.kind === 'task' && arrivalTarget\.id === task\.id;/);
   assert.match(outline, /const arrivalHere =\s*arrivalTarget\?\.kind === 'chapter' && arrivalTarget\.id === chapter\.id;/);
-  // 卡片：牌组卡与卡片行高亮；不自动打开模态/复习。
+
   assert.match(cards, /cardsArrivalExists\(model, arrival\)/);
   assert.match(cards, /const deckArrival =\s*arrivalTarget\?\.kind === 'deck' && arrivalTarget\.id === deck\.id;/);
   assert.match(cards, /const cardArrival =\s*arrivalTarget\?\.kind === 'card' && arrivalTarget\.id === card\.id;/);
-  // 测验：题目抵达只展开管理区；不调用 onStart / 作答会话。
+
   assert.match(quizzes, /quizzesArrivalTarget\(model, arrival\)/);
   assert.match(quizzes, /if \(arrival\.kind === 'question'\) setShowQuestions\(true\);/);
   assert.doesNotMatch(
@@ -442,18 +442,18 @@ test('源码契约：查询/范围受控，回查重新读取语料后才恢复�
     /onStart\(/,
     '抵达处理本身不得进入作答会话',
   );
-  // 资料：标题是行内可访问标题（不是内部动作按钮）；打开阅读仍只由显式按钮触发。
+
   assert.match(sources, /sourceArrivalExists\(workspace\.sources, arrival\)/);
   assert.match(sources, /accessible\s+accessibilityRole="header"[\s\S]*?\{item\.title\}/);
   assert.doesNotMatch(sources, /accessibilityLabel=\{`打开《\$\{item\.title\}》`\}/, '标题不再冒充打开阅读的内部按钮');
   assert.match(sources, /label=\{item\.openLabel\}/);
-  // 摘录：等 loading=false 的真实列表就绪后才确认/高亮；读取失败不误报缺失。
+
   assert.match(excerpts, /if \(!arrival \|\| arrival\.kind !== 'excerpt' \|\| loading\) return undefined;/);
   assert.match(excerpts, /excerptArrivalExists\(model\.items, arrival\)/);
   assert.match(excerpts, /onArrivalResultRef\.current\?\.\(false\)/);
   const excerptsArrival = excerpts.slice(
-    excerpts.indexOf('// 统一检索抵达摘录'),
-    excerpts.indexOf('// 刷新落定后才尝试聚焦'),
+    excerpts.indexOf("if (!arrival || arrival.kind !== 'excerpt' || loading) return undefined;"),
+    excerpts.indexOf('if (!pending || awaitingFreshLoadRef.current || loading) return undefined;'),
   );
   assert.ok(excerptsArrival.length > 0);
   assert.match(
@@ -466,7 +466,7 @@ test('源码契约：查询/范围受控，回查重新读取语料后才恢复�
     /onArrivalResultRef\.current\?\.\(false\)/,
     '列表尚未就绪时不得误报缺失',
   );
-  // App 的 reveal 回调基于 measureLayout + scrollTo，带有限重试。
+
   assert.match(app, /row\.measureLayout\(\s*content,/);
   assert.match(app, /if \(attempts < 6\) \{\s*revealTimerRef\.current = setTimeout\(measure, 48\);/);
   assert.match(app, /scroller\.scrollTo\(\{ y: target, animated: false \}\);/);

@@ -159,13 +159,13 @@ export function ProjectsPanel() {
       setLoadError('');
     }
     try {
-      // 浏览器后退可能在评分事务落盘前挂载项目页；等同文档内的写入结束后再读取真实计数。
+
       await waitForPendingReviewWrites();
       if (!mountedRef.current || request !== requestRef.current) return;
       const repo = await getWebRepository();
       const current = () => mountedRef.current && request === requestRef.current;
-      // 项目列表先落定就先展示项目、新建与复盘入口；Today 的读取/失败/延迟
-      // 只影响它自己的 cue，不能把已成功的整页继续扣在项目 loading 里。
+
+
       let todayRequest: Promise<TodayReviewQueue>;
       try {
         todayRequest = Promise.resolve(repo.getTodayReviewQueue());
@@ -209,13 +209,13 @@ export function ProjectsPanel() {
 
   useEffect(() => {
     try {
-      // 在项目页加载期间就把「从查找返回」的标记收进内存，若未就绪便离开也不会遗留陈旧标记。
+
       if (window.sessionStorage.getItem(SEARCH_RETURN_FOCUS_KEY) === '1') {
         window.sessionStorage.removeItem(SEARCH_RETURN_FOCUS_KEY);
         searchFocusPendingRef.current = true;
       }
     } catch {
-      // 省略返回焦点增强不影响项目页。
+
     }
   }, []);
 

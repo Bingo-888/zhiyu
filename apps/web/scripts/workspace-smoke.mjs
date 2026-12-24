@@ -83,7 +83,7 @@ try {
   const heading = (name) => page.getByRole('heading', { name, exact: true });
   const setHooks = (patch) => page.evaluate((value) => Object.assign(window.__zhiyuRepositoryHooks, value), patch);
 
-  // 1. The actual project URL, stable header and empty home state.
+
   await page.goto(origin);
   await page.getByText('暂无项目', { exact: true }).waitFor();
   await button('新建项目').click();
@@ -121,7 +121,7 @@ try {
     assert.ok(moreText.includes(expected), `更多页缺少「${expected}」`);
   }
 
-  // 2. Seed real data through the public UI and verify the next task.
+
   await button('导入资料').click();
   await page.waitForURL(new RegExp(`/project/${projectId}/sources$`));
   const fileInput = page.locator('input[type=file]');
@@ -224,7 +224,7 @@ try {
     assert.ok(populatedMore.includes(expected), `更多摘要缺少「${expected}」`);
   }
 
-  // 3. Settings: validation/failure keep input and dialog; success is the only UI update.
+
   await button('项目设置').click();
   const settings = page.getByRole('dialog', { name: '项目设置' });
   await settings.waitFor();
@@ -280,7 +280,7 @@ try {
   await settings.waitFor({ state: 'hidden' });
   await heading('改名后的工作区').waitFor();
 
-  // 4. Browser history, scroll and focus restoration, and missing deep targets.
+
   await tab('更多').click();
   await page.setViewportSize({ width: 390, height: 420 });
   const cardsEntry = button('查看牌组');
@@ -332,7 +332,7 @@ try {
   await heading('找不到这个项目').waitFor();
   assert.equal(await button('返回项目列表').count(), 1);
 
-  // 5. Responsive/style/theme/motion matrix on the real home and shell.
+
   await page.goto(`${origin}/project/${projectId}`);
   await heading('改名后的工作区').waitFor();
   for (const style of ['md3', 'winui']) {
@@ -388,7 +388,7 @@ try {
     }
   }
 
-  // 6. 200% text zoom keeps the workspace and settings inside a 390px viewport.
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => {
     localStorage.setItem(

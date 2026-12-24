@@ -42,7 +42,7 @@ export function buildReaderHashPayload(
     appearance,
     playlist: playlist ?? [],
   };
-  // 一次性「回到原文」目标：仅本次打开传给阅读器，不写回 source.position。
+
   const openAnnotationId = typeof focusAnnotationId === 'string' ? focusAnnotationId.trim() : '';
   if (openAnnotationId) payload.openAnnotationId = openAnnotationId;
   return JSON.stringify(payload);

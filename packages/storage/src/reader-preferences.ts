@@ -468,7 +468,7 @@ export type ReaderPrefPatch =
 
 export type ReaderPreferenceEditPatch = Extract<ReaderPrefPatch, { scope: 'global' | 'pdf' }>;
 
-/** 将连续的同作用域编辑合并成更少的保存补丁。 */
+
 export function mergeReaderPreferenceEdits(
   queue: readonly ReaderPreferenceEditPatch[],
   incoming: readonly ReaderPreferenceEditPatch[],
@@ -495,7 +495,7 @@ export function mergeReaderPreferenceEdits(
   return merged;
 }
 
-/** 在 UI 中即时应用待保存补丁，保持乐观预览与最终落盘一致。 */
+
 export function applyReaderPreferenceEdits(
   store: unknown,
   edits: readonly ReaderPreferenceEditPatch[],

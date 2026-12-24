@@ -1,8 +1,8 @@
-/**
- * Pure acceptance-matrix planning shared by the Web audit and its Node tests.
- * Keep browser/server concerns out of this module so the matrix stays cheap to
- * verify before the production bundle is launched.
- */
+
+
+
+
+
 
 export const ACCEPTANCE_WIDTHS = Object.freeze([
   390, 412, 600, 601, 720, 820, 900, 1008, 1200, 1280, 1440,
@@ -15,11 +15,11 @@ export const ACCEPTANCE_GRID = Object.freeze({
   zooms: Object.freeze(['normal', '200']),
 });
 
-/**
- * Simulates 200% text scaling through the same shared typography variables the
- * browser layout consumes. Layout pixels and viewport width stay unchanged, so
- * overflow and target-size rules are exercised as text-only zoom.
- */
+
+
+
+
+
 export const TEXT_ZOOM_CSS = [
   ':root{',
   '--font-size-display:68px;--line-height-display:84px;',
