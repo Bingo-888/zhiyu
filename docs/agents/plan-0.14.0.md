@@ -15,4 +15,4 @@
 
 - 切片 1–3 已完成：旧目录/脚本/旧测试移除，迁移模块与调用方已更新，根依赖与锁文件已裁剪，许可证同步。
 - 切片 4–5 已完成：解析器驱动的零注释清理（JS/TS/CSS 1,276 条 + 原生/脚本等语言 582 条等，保留 12 处 `turbopackIgnore` 构建指令、第三方与生成文件）与 AGENTS.md 重写（约 102KB → 约 25KB）；零注释门禁通过。
-- 切片 6 进行中：`pnpm test` 329/329、typecheck、Web 生产构建通过；本机完整 `acceptance:web` 运行中，随后提交 PR 并等待三端 CI 与 Release。
+- 切片 6 已完成：`pnpm test` 329/329、typecheck、Web 生产构建与完整 `acceptance:web`（20/20）通过；PR #85 三端 CI run 51551565326 全绿并合入 master（`b923e83`）；Release run 51565775083 全绿，GitHub Release `v0.14.0`（`Zhiyu-0.14.0-x64.zip`、签名 `Zhiyu-0.14.0-android.apk`）与三端 release artifacts 已核验并回填 [验收记录](release-0.14.0.md)。
