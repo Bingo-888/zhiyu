@@ -989,11 +989,11 @@ def return_to_projects_android():
     raise AssertionError('重启后未回到项目列表顶部：找不到新建项目')
 
 
-def show_and_rate_good_android(front, back):
+def show_and_rate_good_android(front, back, rating_prefix='良好（'):
     find(front)
     tap_stable('显示答案')
     find(f'答案：{back}')
-    attrs = reveal_prefix_button('良好（')
+    attrs = reveal_prefix_button(rating_prefix)
     tap_bounds(attrs['bounds'])
 
 
@@ -1120,13 +1120,23 @@ def check_review_undo_android():
     wait_text_gone(front_b, timeout=8)
     screenshot('android-review-undo-cleared-after-relaunch')
     record('android-review-undo-cleared-after-relaunch', True, '上轮评分后退出并强杀重启：新会话仅含新到期卡，未恢复旧撤回按钮')
-    show_and_rate_good_android(front_c, back_c)
+    # UndoFocus 后续还要与 Today 跨项目队列共存：新卡按「良好」会进入 10 分钟
+    # 学习步骤，慢的模拟器上在创建 Today 项目期间会重新到期而多出第 3 张卡。
+    # 这里用「简单」让这张独立收尾卡立即进入数天后的复习态，保持测试隔离，
+    # 不改变前面的良好/撤回/重评流程与真实 FSRS 调度。
+    show_and_rate_good_android(front_c, back_c, '简单（')
     find('本轮复习完成')
     find(REVIEW_UNDO_LABEL, control=True)
     tap_stable('返回卡片页')
     find('按牌组整理，再专注复习')
     find_contains('当前没有到期卡片')
     record('android-review-undo-followup-card-completed', True, '重启后的新到期卡独立完成，当前牌组无到期卡片')
+
+    # A 段其余卡片按「良好」评分后处于约 10 分钟的学习步骤，慢模拟器上会在
+    # 下面创建 Today 项目时真实再次到期，混入 B 段「仅 2 张」的队列快照。
+    # A 段历史/撤回/重启持久性均已验收，清空模拟器应用数据后重新播种 Today
+    # 两项做跨项目测试，保持测试隔离；这是设备端清数据，不写库或改发布逻辑。
+    adb('shell', 'pm', 'clear', APP)
 
     # ---------- B. Today：跨项目评分、撤回与完成页撤回 ----------
     return_to_projects_android()

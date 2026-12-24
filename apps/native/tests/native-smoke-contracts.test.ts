@@ -261,6 +261,11 @@ test('原生冒烟在既有流程之后追加真实检索抵达与回查会话�
     assert.ok(android.replace(/\r\n/g, '\n').includes(marker), `Android 检索冒烟缺少 ${marker}`);
   }
   assert.match(android, /def assert_absent\(label, timeout=2\.0, detail=''\):/);
+  assert.match(
+    android,
+    /record\('android-review-undo-followup-card-completed'[\s\S]*?adb\('shell', 'pm', 'clear', APP\)\s*# ---------- B\. Today/,
+    '撤回 A 段结束后须清空模拟器应用数据隔离开约 10 分钟学习步骤后再断言 Today 恰为两项',
+  );
 
   const windowsFlow = windows.slice(windows.indexOf("Write-Host '[smoke] search arrival"));
   assert.ok(windowsFlow.length > 0);
