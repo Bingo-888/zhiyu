@@ -533,6 +533,35 @@ test('Windows 抵达焦点改用宿主 focus 命令与 focusable，设备冒烟�
   assert.match(windowsSmoke, /Wait-ElementFocused \$restoredResult 8/);
 });
 
+test('Android 抵达冒烟等待真实可见目标行，返回后先核结果再回顶核查询', () => {
+  const androidSmoke = readFileSync(
+    new URL('../../../scripts/smoke-native-android.py', import.meta.url),
+    'utf8',
+  );
+  const start = androidSmoke.indexOf('def check_search_arrival_android():');
+  const end = androidSmoke.indexOf('\ndef close_dialog_if_open', start);
+  assert.ok(start >= 0 && end > start);
+  const block = androidSmoke.slice(start, end);
+  assert.doesNotMatch(
+    block,
+    /find\('按牌组整理，再专注复习'/,
+    '抵达后页头会滚出 uiautomator 可见树，不能把它当成到达成功的前置',
+  );
+  assert.doesNotMatch(
+    block,
+    /find\('已定位到卡片'/,
+    '隐藏 live region 不在 Android 可见语义树中，不能等待它出现',
+  );
+  assert.match(block, /card_attrs = find\(result_front, timeout=30\)/);
+  assert.match(block, /if card_top >= 0 and card_bottom <= height - int\(72 \* density\):/);
+  assert.match(block, /screenshot\('android-search-arrival-card'\)/);
+  assert.match(
+    block,
+    /restored = find\(result_label, timeout=30\)[\s\S]*?screenshot\('android-search-return-restored'\)[\s\S]*?scroll_to_top\(\)[\s\S]*?restored_input = find_edit\('搜索学习内容'\)[\s\S]*?if restored_input\.get\('text'\) != result_front:/,
+    '返回恢复先验证真实结果按钮位置，再回顶验证查询仍受控保留',
+  );
+});
+
 test('显式删除当前项目会清搜索来源并回项目列表，迟到测量在导航时取消', () => {
   const app = read('app.tsx');
   assert.match(

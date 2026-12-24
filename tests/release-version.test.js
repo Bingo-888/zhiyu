@@ -217,7 +217,7 @@ test('0.13.0 检索抵达、原生回查与手机提交条修复的文档、测�
   assert.match(notes, /0\.13\.0/);
   assert.match(notes, /search-smoke/);
   assert.match(notes, /quizzes-smoke/);
-  assert.match(notes, /564\/564/);
+  assert.match(notes, /565\/565/);
   const adr = text('docs/agents/adr/0023-search-result-arrival-and-native-search-return.md');
   assert.match(adr, /SearchArrival/);
   assert.match(adr, /重新读取语料/);
@@ -233,10 +233,16 @@ test('0.13.0 检索抵达、原生回查与手机提交条修复的文档、测�
   for (const script of ['scripts/smoke-native-android.py', 'scripts/smoke-native-windows.ps1']) {
     const source = text(script);
     assert.match(source, /查找学习内容/);
-    assert.match(source, /已定位到卡片/);
     assert.match(source, /SearchTargetCard/);
     assert.doesNotMatch(source, /sqlite3|INSERT INTO cards|source_annotation_id\s*=/, '设备冒烟不得直写数据库播种');
   }
+  assert.match(text('scripts/smoke-native-windows.ps1'), /Wait-Control \$app '已定位到卡片' \$null 20/);
+  // Android 抵达滚到真实目标行后页头与隐藏 live region 不在可见语义树；
+  // 等真实目标行并校验 bounds，返回后先核原结果再回顶核受控查询。
+  assert.doesNotMatch(text('scripts/smoke-native-android.py'), /find\('已定位到卡片'/);
+  assert.match(text('scripts/smoke-native-android.py'), /card_attrs = find\(result_front, timeout=30\)/);
+  assert.match(text('scripts/smoke-native-android.py'), /restored = find\(result_label, timeout=30\)/);
+  assert.match(text('scripts/smoke-native-android.py'), /scroll_to_top\(\)/);
   assert.match(text('apps/native/android/app/build.gradle'), /versionCode 22/);
   assert.match(text('apps/native/src/accessibility-focus.ts'), /host\.focus\(\)/);
   assert.match(text('scripts/smoke-native-windows.ps1'), /Wait-ElementFocused \$targetCard 8/);

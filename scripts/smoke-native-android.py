@@ -1715,40 +1715,49 @@ def check_search_arrival_android():
     attrs = visible_modal_control(result_label, attempts=16)
     tap_bounds(attrs['bounds'])
 
-    find('按牌组整理，再专注复习', timeout=30)
-    find('已定位到卡片', timeout=20)
-    card_attrs = find(result_front, timeout=20)
+    # 抵达会滚到目标卡片：页头/隐藏的 live region 不在 uiautomator 的
+    # 可见树里（真机日志仅见它们被跳过），因此等真实目标行出现并校验
+    # 可视 bounds；静态高亮由紧随其后的真实截图留证。
+    card_attrs = find(result_front, timeout=30)
     _, height, density = screen_metrics()
-    _, card_top, _, card_bottom = map(int, re.findall(r'\d+', card_attrs['bounds']))
-    if not (card_top >= 0 and card_bottom <= height - int(72 * density)):
-        raise AssertionError(f'检索抵达后目标卡片未滚入可视区：{card_attrs["bounds"]} / screen {height}')
+    deadline = time.monotonic() + 12
+    while True:
+        _, card_top, _, card_bottom = map(int, re.findall(r'\d+', card_attrs['bounds']))
+        if card_top >= 0 and card_bottom <= height - int(72 * density):
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'检索抵达后目标卡片未滚入可视区：{card_attrs["bounds"]} / screen {height}')
+        time.sleep(0.25)
+        card_attrs = find(result_front, timeout=3)
     assert_absent('显示答案', timeout=2.0, detail='检索抵达卡片不应自动开始复习')
     assert_absent('正面', timeout=2.0, detail='检索抵达卡片不应自动打开编辑弹窗')
     screenshot('android-search-arrival-card')
     record(
         'android-search-arrival-card',
         True,
-        '搜索卡片结果进入卡片页：滚入可视区并聚焦真实卡片行，不自动打开编辑或复习',
+        '搜索卡片结果进入卡片页：目标卡片滚入底栏上方可视区并呈静态高亮（真实截图），不自动打开编辑或复习',
     )
 
     # 到达页顶层「返回」：卡片 → 更多 → 首页 → Workspace.back → 回到搜索页。
     for _ in range(3):
         adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
         time.sleep(0.7)
-    find('搜索学习内容', timeout=25)
-    restored_input = find_edit('搜索学习内容')
-    if restored_input.get('text') != result_front:
-        raise AssertionError(f'返回搜索后查询未保留：{restored_input.get("text")!r}')
     restored = find(result_label, timeout=30)
     _, restored_top, _, restored_bottom = map(int, re.findall(r'\d+', restored['bounds']))
     if not (restored_top >= 0 and restored_bottom <= height - int(72 * density)):
         raise AssertionError(f'返回搜索后原结果未回到可视区：{restored["bounds"]} / screen {height}')
-    assert_absent('输入关键词开始查找', timeout=1.5, detail='恢复会话时不应重置为空查询')
     screenshot('android-search-return-restored')
+    # 恢复滚动后输入框可能在视口上方（uiautomator 不返回屏外节点）；
+    # 先校验原结果可见并截图，再通过真实上滑回顶读取受控查询值。
+    scroll_to_top()
+    restored_input = find_edit('搜索学习内容')
+    if restored_input.get('text') != result_front:
+        raise AssertionError(f'返回搜索后查询未保留：{restored_input.get("text")!r}')
+    assert_absent('输入关键词开始查找', timeout=1.5, detail='恢复会话时不应重置为空查询')
     record(
         'android-search-return-restores-session',
         True,
-        '顶层返回搜索：查询保留、重新读取语料后恢复原结果滚动位置',
+        '顶层返回搜索：原结果按钮回到滚动恢复后的可视区，上滑回顶可见原查询保留',
     )
 
     # 搜索页自己的返回按钮回项目列表并清来源；普通项目顶层返回也不得误返搜索。
