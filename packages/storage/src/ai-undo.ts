@@ -79,7 +79,7 @@ export async function applyAiUndo(tx: SqlQueryExecutor, projectId: string, steps
         const annotationId = String(before.source_annotation_id || '').trim();
         const linkIndex = CARD_COLUMNS.indexOf('source_annotation_id');
         if (annotationId && linkIndex >= 0) {
-          // 撤销期间标注可能已被用户删除：卡片仍恢复，但绝不复活指向不存在摘录的关联。
+
           const annotation = await tx.get(
             `SELECT a.id FROM annotations a
                JOIN sources s ON s.id = a.source_id AND s.project_id = a.project_id
@@ -89,8 +89,8 @@ export async function applyAiUndo(tx: SqlQueryExecutor, projectId: string, steps
           if (!annotation) {
             values[linkIndex] = null;
           } else {
-            // 标注仍在但用户已重新转卡：唯一索引会冲突，按撤销冲突整体回滚而不是
-            // 静默覆盖新卡或泄露底层约束错误。
+
+
             const holder = await tx.get<{ id: string }>(
               'SELECT id FROM cards WHERE project_id = ? AND source_annotation_id = ? AND id <> ? LIMIT 1',
               [projectId, annotationId, id],

@@ -254,7 +254,7 @@ export function NativeOutlineSection({
   const onArrivalResultRef = useRef(onArrivalResult);
   onArrivalResultRef.current = onArrivalResult;
 
-  // 宿主已先把目标章节/任务点的祖先分支展开；这里等真实标题节点挂载后聚焦并高亮。
+
   useEffect(() => {
     if (!arrival || (arrival.kind !== 'chapter' && arrival.kind !== 'task')) {
       return undefined;

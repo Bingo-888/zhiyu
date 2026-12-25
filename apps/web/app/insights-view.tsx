@@ -460,16 +460,16 @@ export function InsightsPage() {
     try {
       window.sessionStorage.setItem(INSIGHTS_RETURN_FOCUS_KEY, '1');
     } catch {
-      // 返回焦点增强不可用时，返回仍会正常回到项目页。
+
     }
     void loadInsights();
     return () => {
       mountedRef.current = false;
       inFlightRef.current = false;
       requestRef.current += 1;
-      // 标记只表达「从复盘回到项目」。Next 的路由提交可能晚于清理回调读取
-      // location，稍后确认落点：去设置等其它页面时撤销武装，避免之后点
-      // 「项目」时被陈旧的返回目标抢走主导航焦点；显式返回与浏览器后退到根保留。
+
+
+
       window.setTimeout(() => {
         try {
           const path = window.location.pathname;
@@ -477,7 +477,7 @@ export function InsightsPage() {
             window.sessionStorage.removeItem(INSIGHTS_RETURN_FOCUS_KEY);
           }
         } catch {
-          // sessionStorage 不可用时本来就没有需要撤销的标记。
+
         }
       }, 80);
     };
@@ -490,9 +490,9 @@ export function InsightsPage() {
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  // 「重试读取」按钮在 loading/ready/error 切换时会卸载；若焦点因此落回 body，
-  // 把焦点还给已就绪标题，而不是让键盘/读屏用户失去落点。初次加载或用户已
-  // 主动把焦点移到返回按钮时不抢焦点。
+
+
+
   useEffect(() => {
     if (status === 'loading') return;
     const frame = window.requestAnimationFrame(() => {
@@ -506,7 +506,7 @@ export function InsightsPage() {
     try {
       window.sessionStorage.setItem(INSIGHTS_RETURN_FOCUS_KEY, '1');
     } catch {
-      // 省略焦点增强不影响返回项目页。
+
     }
     router.push('/');
   }

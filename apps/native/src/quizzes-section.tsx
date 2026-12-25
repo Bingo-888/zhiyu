@@ -719,7 +719,7 @@ function NativeQuizPanel({
   const onArrivalResultRef = useRef(onArrivalResult);
   onArrivalResultRef.current = onArrivalResult;
 
-  // 测验抵达只聚焦测验标题；题目抵达自动展开本测验的“管理题目”区但不打开编辑/作答。
+
   useEffect(() => {
     if (!arrival) return undefined;
     if (arrival.kind === 'quiz') {
@@ -1084,8 +1084,8 @@ export function NativeQuizzesSection({
     }
   }, [restoreFocusKey]);
 
-  // 到达本页的测验/题目：题目必须真实属于其所属测验，缺失时马上交还宿主落标题。
-  // 存在的目标交给对应 NativeQuizPanel 展开管理区并聚焦真实行。
+
+
   useEffect(() => {
     if (!arrival || (arrival.kind !== 'quiz' && arrival.kind !== 'question')) return;
     if (arrivalHandledRef.current === arrival) return;
@@ -1261,8 +1261,8 @@ export function NativeQuizSession({
   const effectiveMotion = motionTokens(appearanceStyle, motion);
   const [questions] = useState(quiz.questions);
   const [answers, setAnswers] = useState<Record<string, number[]>>({});
-  // Keep guidance live for the rest of this attempt: clearing any question
-  // after the first incomplete submit immediately returns it to this set.
+
+
   const [missingGuideActive, setMissingGuideActive] = useState(false);
   const [noticeVersion, setNoticeVersion] = useState(0);
   const [pulseQuestionId, setPulseQuestionId] = useState('');

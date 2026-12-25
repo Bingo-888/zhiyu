@@ -1,4 +1,4 @@
-// 纯函数层：地址校验、设置规范化与三家协议的请求/回复映射。
+
 
 export const AI_PROVIDER_KINDS = ['openai', 'anthropic', 'google'] as const;
 export type AiProviderKind = (typeof AI_PROVIDER_KINDS)[number];
@@ -86,7 +86,7 @@ interface ParsedHttpUrl {
 
 const HTTP_URL_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/;
 
-// 保守解析 http(s) 绝对地址：React Native 的 URL 实现不完整。
+
 function parseHttpUrl(raw: string): ParsedHttpUrl | null {
   if (/[\\\s]/.test(raw)) return null;
   const match = HTTP_URL_PATTERN.exec(raw.trim());
@@ -136,7 +136,7 @@ function parseHttpUrl(raw: string): ParsedHttpUrl | null {
   };
 }
 
-// 只按字面量拦截私网/链路本地 IP。
+
 function isPrivateIpHost(hostname: string): boolean {
   if (hostname.startsWith('[')) return !isLoopbackHost(hostname);
   if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) return false;
@@ -156,7 +156,7 @@ function isPrivateIpHost(hostname: string): boolean {
   );
 }
 
-// 整数、八进制、十六进制 IP 字面量在不同运行时可能解析到同一内网地址。
+
 function isAmbiguousIpHost(hostname: string): boolean {
   if (hostname.startsWith('[')) return false;
   if (/^\d+$/.test(hostname) || /(?:^|\.)0x[0-9a-f]+$/i.test(hostname)) return true;
@@ -166,7 +166,7 @@ function isAmbiguousIpHost(hostname: string): boolean {
   return parts.some((part) => !/^(?:0|[1-9]\d{0,2})$/.test(part) || Number(part) > 255);
 }
 
-// 只允许 HTTPS；HTTP 仅限本机回环。
+
 export function normalizeAiEndpoint(raw: unknown): AiEndpointResult {
   if (typeof raw !== 'string' || !raw.trim()) {
     return { ok: false, code: 'INVALID_ENDPOINT', error: '请输入 API 基础地址' };
@@ -483,7 +483,7 @@ export type AiProxyRequestResult =
   | { ok: true; request: AiProxyRequest }
   | { ok: false; code: string; error: string };
 
-// 代理入参：目标走同一套校验，只转发白名单请求头。
+
 export function normalizeAiProxyRequest(raw: unknown): AiProxyRequestResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, code: 'INVALID_REQUEST', error: '代理请求格式无效' };

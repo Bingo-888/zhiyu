@@ -1,12 +1,12 @@
-/**
- * Persistent project-workspace return metadata.
- *
- * Next.js App Router replaces `history.state` for the current entry during a
- * document reload, erasing the custom `__zhiyu*` markers used for in-app
- * back navigation. These small, session-scoped records preserve only the
- * parent scroll position and focus target so reloading a child route can still
- * return to its actual parent entry instead of replacing the URL in place.
- */
+
+
+
+
+
+
+
+
+
 
 export type ReturnSnapshot = {
   scrollY: number;
@@ -17,13 +17,13 @@ export type ReturnSnapshot = {
 
 export type StoredReturnEdge = {
   projectId: string;
-  /** The child route that was pushed on top of `fromPath`. */
+
   path: string;
-  /** The route that was current before the push. */
+
   fromPath: string;
-  /** Expected parent route for the child entry, when it has one. */
+
   parentPath: string | null;
-  /** UI scroll/focus state of `fromPath` when the child entry was opened. */
+
   snapshot: ReturnSnapshot;
 };
 

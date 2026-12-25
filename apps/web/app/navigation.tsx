@@ -20,7 +20,7 @@ export function Navigation() {
   return (
     <div className="nav-shell">
       <Link className="brand" href="/" aria-label="知屿" title="知屿 · 回到项目">
-        {/* The original bundled app icon is the brand mark; no external image or decorative rings. */}
+        { }
         <img className="brand-mark" src="/branding/icon.png" width={32} height={32} alt="" />
         <span className="brand-word">知屿</span>
       </Link>

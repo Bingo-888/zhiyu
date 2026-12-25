@@ -1,4 +1,4 @@
-// Raw schema-v5 snapshot capture, transactional logical restore and managed-file journal orchestration.
+
 
 import { AI_SETTINGS_KEY } from './ai-settings.js';
 import { StorageError } from './project.js';
@@ -55,7 +55,7 @@ export interface BackupExportParams {
 }
 
 export interface BackupRestoreOptions {
-  /** Only ai-providers is supported; the local row is always preserved regardless of this option. */
+
   preserveSettingsKeys?: readonly string[];
   markerToken?: string;
   now?: number;
@@ -80,15 +80,15 @@ export interface BackupServiceOptions {
 }
 
 export interface BackupService {
-  /** Stream a consistent full backup (DB snapshot + managed sources/covers) into sink. */
+
   exportBackup(sink: BackupByteSink, options?: { appVersion?: string; now?: number; warnings?: readonly string[] }): Promise<BackupExportResult>;
-  /** Alias for exportBackup. */
+
   createBackup(sink: BackupByteSink, options?: { appVersion?: string; now?: number; warnings?: readonly string[] }): Promise<BackupExportResult>;
-  /** Validate an archive, stream its files into isolated staging, seal it and return a preview model. */
+
   stageBackupArchive(source: BackupByteSource, options?: { token?: string; limits?: Partial<BackupLimits> }): Promise<StagedBackupArchive>;
-  /** Commit the staged DB in one transaction with a journal marker, install files idempotently, then clear marker. */
+
   restoreBackup(staged: StagedBackupArchive, options?: { now?: number }): Promise<RestoreBackupResult>;
-  /** Call during app startup before exposing normal UI; completes or blocks a pending file install. */
+
   recoverPendingRestore(): Promise<'none' | 'recovered'>;
 }
 
@@ -100,10 +100,10 @@ function tableByName(name: BackupTableName) {
   return BACKUP_TABLES.find((table) => table.name === name)!;
 }
 
-/**
- * Read each cell using SQLite's own dynamic typeof(), with exact decimal CAST for INTEGER and hex()
- * for BLOB. Never trusts JS number coercion for 64-bit integers and never reads columns by DTO.
- */
+
+
+
+
 async function readTypedRows(
   tx: SqlQueryExecutor,
   table: { name: string; columns: readonly string[] },
@@ -145,11 +145,11 @@ async function readTypedRows(
   }));
 }
 
-/**
- * Capture all 14 fixed tables inside the caller's transaction. Unknown settings keys, unexpected
- * schema/index/migration shape and unsafe reader preferences fail instead of producing a partial backup.
- * Device-local ai-providers and the reserved restore marker are never included in the snapshot.
- */
+
+
+
+
+
 export async function captureDatabaseSnapshot(tx: SqlQueryExecutor): Promise<BackupDatabaseSnapshot> {
   await validateLiveSchema(tx);
   const tables: BackupDatabaseSnapshot['tables'][number][] = [];
@@ -177,7 +177,7 @@ export async function captureDatabaseSnapshot(tx: SqlQueryExecutor): Promise<Bac
     tables,
   };
   validateDatabaseSnapshot(snapshot);
-  computeManagedFiles(snapshot); // rejects deleting sources / invalid sizes / too many files
+  computeManagedFiles(snapshot);
   return snapshot;
 }
 
@@ -196,11 +196,11 @@ function validateListedFiles(list: unknown): Map<string, number> {
   return map;
 }
 
-/**
- * Export DB + managed files as one consistent transaction: schema and rows are read with tx, then
- * managed file chunks are read and streamed into the archive while the immediate transaction holds
- * the writer lock. Missing/mismatched files abort before any archive is sealed.
- */
+
+
+
+
+
 export async function exportBackupToSink(params: BackupExportParams): Promise<BackupExportResult> {
   const { db, files, sink } = params;
   const limits = resolveBackupLimits(params.limits);
@@ -271,14 +271,14 @@ export async function exportBackupToSink(params: BackupExportParams): Promise<Ba
 function cellToSqlValue(cell: BackupCell): SqlValue {
   if (cell === null || typeof cell === 'string') return cell;
   if (cell[0] === 'int') return cell[1];
-  // Bind the shortest round-trip decimal and CAST in SQLite: binding some integer-valued JS
-  // numbers directly can be clamped as INTEGER by the driver instead of remaining REAL.
+
+
   if (cell[0] === 'real') return String(cell[1]);
   return hexToBytes(cell[1]);
 }
 
 function cellPlaceholder(cell: BackupCell): string {
-  // Integer affinity columns can turn large JS numbers into imprecise reals; CAST keeps exact int64.
+
   if (Array.isArray(cell) && cell[0] === 'int') return 'CAST(? AS INTEGER)';
   if (Array.isArray(cell) && cell[0] === 'real') return 'CAST(? AS REAL)';
   return '?';
@@ -333,12 +333,12 @@ function isSqliteConstraintError(error: unknown): boolean {
   return /constraint failed|constraint violation|SQLITE_CONSTRAINT(?:_[A-Z0-9_]+)?|UNIQUE constraint|NOT NULL constraint|CHECK constraint|FOREIGN KEY constraint|PRIMARY KEY constraint/i.test(text);
 }
 
-/**
- * Replace all 14 fixed tables in one transaction using parameterized DML only. No archive SQL/DDL
- * is executed. AI permission modes are downgraded to confirm, pending/undo message metadata is
- * neutralized, reader-preferences is normalized, local ai-providers is restored verbatim, and an
- * optional reserved journal marker is written atomically with the new rows. Any failure rolls back.
- */
+
+
+
+
+
+
 export async function replaceDatabaseFromSnapshot(
   db: SqlDatabase,
   database: BackupDatabaseSnapshot,
@@ -399,8 +399,8 @@ export async function replaceDatabaseFromSnapshot(
         fail('BACKUP_RESTORE_COUNT_MISMATCH', '恢复后的数据行数核对失败');
       }
     }
-    // Compare the complete typed row (key/value_json/updated_at), so legal BLOB or malformed text
-    // local settings are preserved exactly instead of being compared as untyped strings.
+
+
     const aiAfterRows = (await readTypedRows(tx, settingsTable))
       .filter((row) => cellString(row[0]) === AI_SETTINGS_KEY);
     if (localAiRow) {
@@ -448,11 +448,11 @@ export async function clearPendingRestoreMarker(db: SqlDatabase, token: string):
   });
 }
 
-/**
- * Startup recovery gate. With a marker present, installs/reinstalls the sealed staging files
- * idempotently, clears the marker only after success and discards staging. Missing staging or any
- * install failure throws BACKUP_RECOVERY_BLOCKED and leaves the marker for a safe retry.
- */
+
+
+
+
+
 export async function recoverPendingRestore(
   db: SqlDatabase,
   files: BackupFileSystem,
@@ -480,7 +480,7 @@ export async function recoverPendingRestore(
   try {
     await staging.discard();
   } catch {
-    // The live DB/files are consistent; leftover isolated staging can be cleaned on a later launch.
+
   }
   return 'recovered';
 }
@@ -508,17 +508,17 @@ export async function stageBackupArchive(
     try {
       await staging.discard();
     } catch {
-      // Preserve the original validation/staging error.
+
     }
     throw error;
   }
 }
 
-/**
- * Finish a staged restore after user confirmation: one DB transaction commits new rows + marker,
- * then idempotent file install, then marker cleanup. Failure before commit leaves live untouched;
- * failure after commit keeps the marker so startup recovery can finish safely.
- */
+
+
+
+
+
 export async function restoreStagedBackup(
   db: SqlDatabase,
   staged: StagedBackupArchive,
@@ -542,7 +542,7 @@ export async function restoreStagedBackup(
   try {
     await staged.staging.discard();
   } catch {
-    // Live state is complete; isolated staging leftovers are harmless.
+
   }
   return { manifest: staged.manifest, checksum: staged.checksum, token };
 }

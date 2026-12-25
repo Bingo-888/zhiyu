@@ -129,25 +129,25 @@ export function Center({
   onToggleAssistant: () => void;
   onAssistantExcerpt: (projectId: string, draft: string) => void;
   onProjectChanged: (project: Project) => void;
-  /** 当前项目已在设置中删除：显式离开应回项目列表并清检索来源，不误返搜索。 */
+
   onProjectDeleted?: (projectId: string) => void;
   onNotify: (message: string) => void;
   windowWidth: number;
   windowHeight: number;
   readWorkspaceScroll: () => number;
   restoreWorkspaceScroll: (offset: number) => void;
-  /** App 外层 ScrollView 的滚动能力：measureLayout + scrollTo，失败自带重试。 */
+
   revealWorkspaceRow?: (row: View | null | undefined) => boolean;
-  /** 取消 App 尚在等待 measureLayout 的抵达滚动，避免卸载后滚动新页面。 */
+
   onCancelReveal?: () => void;
   refreshToken: number;
   initialLanding?: NativeWorkspaceLanding | null;
   onInitialLandingConsumed?: () => void;
-  /** 项目评分或撤回在途通知；只有 kind === 'undo' 锁本地返回与 App 导航。 */
+
   onReviewPendingChange?: (pending: boolean, kind: 'rate' | 'undo') => void;
-  /** 项目评分或撤回已落盘，通知 App 刷新根概览、Today 与 insights。 */
+
   onReviewPersisted?: () => void;
-  /** 根级出处阅读器打开/关闭，通知 App 在独立阅读窗口期间锁住全局导航。 */
+
   onProvenanceReadingChange?: (active: boolean) => void;
 }) {
   const initialLandingRef = useRef<NativeWorkspaceLanding | null>(
@@ -178,7 +178,7 @@ export function Center({
   const [direction, setDirection] = useState<'tab' | 'forward' | 'back'>('tab');
   const [liveMessage, setLiveMessage] = useState('');
   const [restoreFocusKey, setRestoreFocusKey] = useState<string | null>(null);
-  // 统一检索的一次性条目抵达：与 routeStack 完全分离，只在当前 Center 生命周期内有效。
+
   const [arrivalRequest, setArrivalRequest] = useState<SearchArrival | null>(
     () => initialLandingRef.current?.arrival ?? null,
   );
@@ -230,8 +230,8 @@ export function Center({
   const deleteNavigationRef = useRef(false);
   const reviewUndoPendingRef = useRef(false);
   const projectHeadingRef = useRef<Text>(null);
-  // Windows 仅在需要兜底聚焦时才让项目标题进入焦点顺序，避免抵达成功时
-  // 根组件把自动焦点给到新出现的项目标题，抢走目标行或恢复按钮的焦点。
+
+
   const [projectHeadingFocusable, setProjectHeadingFocusable] = useState(false);
   const handleReviewPending = useCallback(
     (pending: boolean, kind: 'rate' | 'undo') => {
@@ -245,7 +245,7 @@ export function Center({
     landingConsumedRef.current = true;
     const landing = initialLandingRef.current;
     if (landing?.arrival) {
-      // 到达条目：等真实面板就绪后只播报成功定位或缺失回退，绝不先播报页级「已打开…」。
+
       onInitialLandingConsumed?.();
       return;
     }
@@ -255,7 +255,7 @@ export function Center({
   }, []);
   useEffect(() => {
     if (!initialLandingApplied.current) return undefined;
-    // 到达条目由目标行的焦点接管；初始项目标题不得抢走这次聚焦。
+
     if (initialLandingRef.current?.arrival) return undefined;
     if (Platform.OS === 'windows') setProjectHeadingFocusable(true);
     const frame = requestAnimationFrame(() => {
@@ -266,8 +266,8 @@ export function Center({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // 数据就绪后先展开目录祖先（或由题目面板自己展开测验的题目管理区），再放行抵达。
-  // 折叠状态仍只存在本组件的会话内存中，不写数据库、不进 routeStack。
+
+
   useEffect(() => {
     if (!arrivalRequest || arrivalHandledRef.current === arrivalRequest) return;
     if (!data) return;
@@ -286,7 +286,7 @@ export function Center({
     setArrivalArmed(true);
   }, [arrivalRequest, data]);
 
-  // 项目内容本身读取失败时，抵达不可能成立：同样落到项目标题并播报缺失。
+
   useEffect(() => {
     if (arrivalRequest && !data && error) handleArrivalResult(false);
   }, [arrivalRequest, data, error]);
@@ -396,7 +396,7 @@ export function Center({
     try {
       onProvenanceReadingChangeRef.current?.(active);
     } catch {
-      // 宿主通知失败不能卡住出处阅读状态与 Promise 结算。
+
     }
   }
 
@@ -415,7 +415,7 @@ export function Center({
     };
     const nextStack = pushWorkspaceStack(routeStackRef.current, nextRoute);
     if (nextStack === routeStackRef.current) return;
-    // 用户手动切页即取消尚未完成的条目抵达，避免之后回到该页被旧抵达抢焦点。
+
     setArrivalRequest(null);
     setArrivalArmed(false);
     routeHeadingRef.current = null;
@@ -792,7 +792,7 @@ export function Center({
   const quizId = route.destination === 'quiz' ? route.targetId : undefined;
   const activeQuiz = data?.quizzes.find((quiz) => quiz.id === quizId);
   const home = data ? buildProjectHome(data, Date.now()) : undefined;
-  // 抵达只交给真实目的地的面板；目录祖先已在本组件展开后才 armed，避免面板先判缺失。
+
   const arrivalForRoute =
     arrivalArmed &&
     arrivalRequest &&
@@ -849,7 +849,7 @@ export function Center({
     origin: 'excerpt' | 'provenance' = 'excerpt',
   ): Promise<void> {
     if (origin === 'provenance') {
-      // Windows 独立窗口不遮住主窗口；收起已停靠的助手，避免其写操作改变冻结会话所依赖的数据。
+
       if (assistantOpen) onToggleAssistant();
       provenanceReadingRef.current = true;
       setProvenanceReading(true);
@@ -857,7 +857,7 @@ export function Center({
     }
     setReadingOpen(true);
     setExcerptFocusRequest(null);
-    // 仅由摘录本「回到原文」打开时记录行内触发键；普通打开阅读器清空，避免误恢复。
+
     excerptReturnFocusRef.current = focusAnnotationId && origin === 'excerpt'
       ? excerptSourceFocusKey(focusAnnotationId)
       : null;
@@ -869,7 +869,7 @@ export function Center({
     const openById = (targetId: string) => {
       const target = data?.sources.find((s) => s.id === targetId);
       if (target) {
-        // 在阅读器内跳转资料仍属于这次「回到原文」，保留待恢复的触发键。
+
         const pendingReturn = excerptReturnFocusRef.current;
         setReading(target);
         excerptReturnFocusRef.current = pendingReturn;
@@ -891,14 +891,14 @@ export function Center({
       const returnKey = excerptReturnFocusRef.current;
       excerptReturnFocusRef.current = null;
       if (draft !== undefined) {
-        // 用摘录开启助手同样结束本次阅读：释放根锁、结算等待并让旧 Reader 卸载。
+
         onAssistantExcerpt(id, draft);
         return;
       }
       if (returnKey) {
         setExcerptFocusRequest({ key: returnKey, seq: ++excerptFocusSeq.current });
       }
-      // 无论从何处打开，关闭 Reader 后都通知摘录页重读；摘录页未挂载时无副作用。
+
       setReaderCloseTick((tick) => tick + 1);
       void repo.getProject(id).then(p => p ? run() : back()).catch(() => void run());
     };
@@ -929,7 +929,7 @@ export function Center({
   function openExcerptSource(item: ProjectExcerpt) {
     const source = data?.sources.find((entry) => entry.id === item.sourceId);
     if (!source) {
-      // 资料记录本身已不在项目里；资料存在但本地文件缺失仍交给 Reader 的既有错误态。
+
       setLiveMessage('这份摘录的来源资料已不存在，请刷新后再试');
       onNotify('来源资料已不存在');
       void run();

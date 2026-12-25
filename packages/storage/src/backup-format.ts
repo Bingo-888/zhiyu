@@ -1,5 +1,5 @@
-// .zybk container codec: header | manifest JSON | database JSON | raw managed files | SHA-256 footer.
-// Pure TypeScript, no compression and no dependency on platform crypto or ZIP libraries.
+
+
 
 import { Sha256, bytesToHex, utf8Decode, utf8Encode } from './backup-sha256.js';
 import { validateStrictJson } from './backup-json.js';
@@ -82,7 +82,7 @@ export interface BackupReadResult {
 
 export interface BackupReadOptions {
   limits?: Partial<BackupLimits>;
-  /** Optional staging area that receives file chunks; sealed only after full validation succeeds. */
+
   sink?: BackupStagingArea;
 }
 
@@ -105,7 +105,7 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): b
   return own.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
 }
 
-/** Validate all manifest fields and resource declarations before trusting any lengths. */
+
 export function validateBackupManifest(input: unknown, limitsInput?: Partial<BackupLimits>): BackupManifest {
   const limits = resolveBackupLimits(limitsInput);
   if (!isPlainObject(input)) fail('BACKUP_INVALID_MANIFEST', '备份清单无效');
@@ -172,10 +172,10 @@ export interface WriteBackupArchiveInput {
   limits?: Partial<BackupLimits>;
 }
 
-/**
- * Low-level streaming writer. Files are read and emitted in manifest order in bounded chunks while
- * a single incremental SHA-256 covers every preceding byte.
- */
+
+
+
+
 export async function writeBackupArchive(input: WriteBackupArchiveInput): Promise<{ checksum: string; bytesWritten: number }> {
   const limits = resolveBackupLimits(input.limits);
   const manifest = validateBackupManifest(input.manifest, limits);
@@ -196,10 +196,10 @@ export async function writeBackupArchive(input: WriteBackupArchiveInput): Promis
   );
   if (total > limits.maxArchiveBytes) fail('BACKUP_TOO_LARGE', '备份超过总大小上限');
   const header = new Uint8Array(BACKUP_HEADER_BYTES);
-  header[0] = 0x5a; // Z
-  header[1] = 0x59; // Y
-  header[2] = 0x42; // B
-  header[3] = 0x4b; // K
+  header[0] = 0x5a;
+  header[1] = 0x59;
+  header[2] = 0x42;
+  header[3] = 0x4b;
   writeU16(header, 4, BACKUP_CONTAINER_VERSION);
   writeU16(header, 6, 0);
   writeU32(header, 8, manifestBytes.length);
@@ -237,11 +237,11 @@ export async function writeBackupArchive(input: WriteBackupArchiveInput): Promis
   return { checksum: bytesToHex(digest), bytesWritten };
 }
 
-/**
- * Random-access bounded reader. Verifies container layout, all limits, strict UTF-8/JSON, footer
- * SHA-256, full snapshot structure, row counts, settings policy and DB/file ledger. If a sink is
- * supplied, file chunks are written there in manifest order and seal() runs only after validation.
- */
+
+
+
+
+
 export async function readBackupArchive(
   source: BackupByteSource,
   options: BackupReadOptions = {},
@@ -349,13 +349,13 @@ export async function readBackupArchive(
     }
   }
   assertFileLedgerMatches(database, manifest.files, limits);
-  // Also prove the restore sanitizer can process every message/settings row before sealing staging.
+
   validateDatabaseSnapshot(prepareDatabaseForRestore(database));
   if (options.sink) await options.sink.seal();
   return { manifest, database, checksum: bytesToHex(computed) };
 }
 
-/** Convenience wrapper for already-in-memory archives (tests and small callers). */
+
 export function readBackupArchiveBytes(
   bytes: Uint8Array,
   options: BackupReadOptions = {},

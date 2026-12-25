@@ -1,8 +1,8 @@
-/**
- * 本地 SRT/VTT 字幕的共享解析与轨道生成逻辑。
- * Web 与 Windows WebView2 播放器把 cues 转回 VTT `<track>`；
- * Android 播放器用同一份 cues 渲染字幕轨与逐字稿列表。
- */
+
+
+
+
+
 export interface SubtitleCue {
   start: number;
   end: number;
@@ -11,10 +11,10 @@ export interface SubtitleCue {
 
 export const VIDEO_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
-/** 外挂字幕文件大小上限（解析为 cue 后挂载，超限拒绝）。 */
+
 export const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
 
-/** 同项目视频播放列表项（播放页只展示标题并按 id 切集）。 */
+
 export interface VideoPlaylistItem {
   id: string;
   title: string;
@@ -65,7 +65,7 @@ export function activeCueAt(cues: readonly SubtitleCue[], at: number): SubtitleC
   return cues.find((cue) => at >= cue.start && at < cue.end) ?? null;
 }
 
-/** 当前播放位置占总时长的百分比，夹取在 0–100 之间；时长未知时为 0。 */
+
 export function videoPercent(position: number, duration: number): number {
   if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return 0;
   return Math.min(100, Math.max(0, (position / duration) * 100));

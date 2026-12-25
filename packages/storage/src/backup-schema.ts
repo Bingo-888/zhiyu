@@ -1,5 +1,5 @@
-// Versioned logical database snapshot contract for schema v5.
-// Only fixed, compile-time table/column names are ever used as SQL identifiers.
+
+
 
 import { AI_SETTINGS_KEY } from './ai-settings.js';
 import { DEFAULT_MIGRATIONS } from './migrations.js';
@@ -111,7 +111,7 @@ const FINGERPRINT_DESCRIPTION = JSON.stringify({
     .sort((a, b) => a.name.localeCompare(b.name)),
 });
 
-/** SHA-256 of the frozen v5 table/column/index contract (not of live row data). */
+
 export const BACKUP_SCHEMA_FINGERPRINT = sha256Hex(utf8Encode(FINGERPRINT_DESCRIPTION));
 
 export interface BackupLimits {
@@ -150,7 +150,7 @@ export interface BackupFileEntry {
   kind: BackupFileKind;
 }
 
-/** null | text | tagged integer (decimal string) | tagged real (finite number) | tagged blob (hex). */
+
 export type BackupCell = null | string | readonly ['int', string] | readonly ['real', number] | readonly ['blob', string];
 
 export interface BackupTableSnapshot {
@@ -214,12 +214,12 @@ export function isValidBackupCell(cell: unknown): cell is BackupCell {
   return false;
 }
 
-/**
- * SQLite column affinity silently converts incompatible storage classes on INSERT (for example an
- * integer placed in a TEXT-affinity column becomes TEXT). Those cells cannot round-trip exactly via
- * parameterized DML, so reject them instead of silently changing the restored value. BLOB and NULL
- * are affinity-neutral and accepted everywhere; TEXT-affinity columns accept TEXT/BLOB/NULL.
- */
+
+
+
+
+
+
 export function isCellRepresentableInColumn(table: string, column: string, cell: BackupCell): boolean {
   if (cell === null) return true;
   if (Array.isArray(cell) && cell[0] === 'blob') return true;
@@ -229,9 +229,9 @@ export function isCellRepresentableInColumn(table: string, column: string, cell:
     if (Array.isArray(cell) && cell[0] === 'int') return true;
     if (!Array.isArray(cell) || cell[0] !== 'real') return false;
     const value = cell[1];
-    // SQLite INTEGER affinity converts integer-valued REALs strictly inside (-2^63, +2^63) to
-    // INTEGER. Exact endpoints ±2^63 and values outside the range stay REAL (verified via SQL REAL
-    // literals on real Turso; note binding a JS number directly may instead hit driver integer clamp).
+
+
+
     const convertsToInteger = Number.isInteger(value)
       && value > -9223372036854775808
       && value < 9223372036854775808;
@@ -286,8 +286,8 @@ function normalizeBoundUtf8(value: string): string {
 
 function cellIdentity(cell: BackupCell): string {
   if (cell === null) return 'null';
-  // The driver encodes bound TEXT as UTF-8, replacing lone UTF-16 surrogates with U+FFFD.
-  // Compare unique keys using that persisted form so precheck matches the real UNIQUE index.
+
+
   if (typeof cell === 'string') return JSON.stringify(['text', normalizeBoundUtf8(cell)]);
   return JSON.stringify([cell[0], cell[1]]);
 }
@@ -296,7 +296,7 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Rejects own dangerous keys at every nesting level; bounded depth prevents parser abuse. */
+
 export function assertNoDangerousKeys(value: unknown, maxDepth = 32): void {
   const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
   while (stack.length) {
@@ -330,7 +330,7 @@ function sanitizeJsonValue(value: unknown, depth: number): unknown {
   return null;
 }
 
-/** Parse, reject prototype-pollution keys, then rebuild canonical reader-preferences JSON. */
+
 export function normalizeReaderPreferencesJson(raw: unknown): string {
   if (typeof raw !== 'string') fail('BACKUP_INVALID_READER_PREFERENCES', '阅读偏好不是有效文本');
   if (!validateStrictJson(raw)) fail('BACKUP_INVALID_READER_PREFERENCES', '阅读偏好不是有效 JSON');
@@ -362,10 +362,10 @@ export function normalizeReaderPreferencesJson(raw: unknown): string {
   return JSON.stringify(normalized);
 }
 
-/**
- * Restored AI messages are inert history: pending approvals, undo steps and review state are removed,
- * pending messages become failed, and all project undo pointers are cleared separately.
- */
+
+
+
+
 export function sanitizeAiMessageMeta(raw: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw !== 'string') fail('BACKUP_INVALID_MESSAGE_META', '消息元数据无效');
@@ -511,13 +511,13 @@ function validateDomainRows(snapshot: BackupDatabaseSnapshot): void {
       fail('BACKUP_INVALID_MESSAGE_META', '消息元数据无效');
     }
     if (typeof row.meta_json === 'string' && row.meta_json) {
-      // Strict JSON / dangerous-key validation happens before staging, not only at restore.
+
       sanitizeAiMessageMeta(row.meta_json);
     }
   }
 
-  // SQLite's UNIQUE(project_id, source_annotation_id) ignores rows with either side NULL, but
-  // compares every non-NULL value by storage class/value (BLOB must not be coerced to text).
+
+
   const cards = snapshot.tables.find((table) => table.name === 'cards')!;
   const annotationLinks = new Set<string>();
   for (const raw of cards.rows) {
@@ -551,14 +551,14 @@ function validateDomainRows(snapshot: BackupDatabaseSnapshot): void {
   validateSchemaMigrationsRows(tableRows(snapshot, 'schema_migrations'));
 }
 
-/** Validate full logical snapshot structure, types, settings policy and fixed migration rows. */
+
 export function validateDatabaseSnapshot(input: unknown): BackupDatabaseSnapshot {
   const snapshot = validateSnapshotShape(input);
   validateDomainRows(snapshot);
   return snapshot;
 }
 
-/** Managed files are only live-project sources (not deleting) and ready non-empty covers. */
+
 export function computeManagedFiles(
   snapshot: BackupDatabaseSnapshot,
   limits: BackupLimits = resolveBackupLimits(),
@@ -575,7 +575,7 @@ export function computeManagedFiles(
     const row = rowObject(sourcesTable, raw);
     const id = cellString(row.id);
     const projectId = cellString(row.project_id);
-    if (!id || !projectId || !projectIds.has(projectId)) continue; // orphan rows stay in DB, never in file ledger
+    if (!id || !projectId || !projectIds.has(projectId)) continue;
     if (!BACKUP_FILE_KEY_PATTERN.test(id)) fail('BACKUP_INVALID_FILE_KEY', '备份资料文件标识无效');
     const thumbState = row.thumb_state === null ? null : cellString(row.thumb_state);
     if (thumbState === 'deleting') fail('BACKUP_SOURCE_DELETING', '备份包含正在移除的资料');
@@ -600,7 +600,7 @@ export function computeManagedFiles(
   return files;
 }
 
-/** Validate that manifest file entries exactly match the DB-derived managed-file ledger. */
+
 export function assertFileLedgerMatches(
   snapshot: BackupDatabaseSnapshot,
   files: readonly BackupFileEntry[],
@@ -617,7 +617,7 @@ export function assertFileLedgerMatches(
   }
 }
 
-/** Structural manifest validation shared by the container writer and reader. */
+
 export function validateBackupManifestShape(input: unknown, limits: BackupLimits): {
   format: typeof BACKUP_FORMAT;
   version: typeof BACKUP_CONTAINER_VERSION;
@@ -742,7 +742,7 @@ export function validateBackupManifestShape(input: unknown, limits: BackupLimits
   };
 }
 
-/** Produce a restore-only copy with AI authorization, pending actions and undo history neutralized. */
+
 export function prepareDatabaseForRestore(snapshot: BackupDatabaseSnapshot): BackupDatabaseSnapshot {
   const tables = snapshot.tables.map((table) => {
     if (table.name === 'projects') {
@@ -814,12 +814,12 @@ function expectedIndexSql(index: (typeof BACKUP_EXPLICIT_INDEXES)[number]): stri
   )!;
 }
 
-/**
- * Export/restore precondition: the live schema must be exactly the frozen v5 contract:
- * 14 user tables, exact ordered non-hidden columns/types, 20 canonical explicit indexes
- * (normalized DDL, non-partial, BINARY collation, ascending key columns, no expressions) and no
- * views/triggers/extra objects.
- */
+
+
+
+
+
+
 export async function validateLiveSchema(tx: SqlQueryExecutor): Promise<void> {
   const internalTables = await tx.all<{ name: string }>(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sqlite_%'",

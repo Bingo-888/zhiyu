@@ -1,8 +1,8 @@
-/**
- * 原生「统一检索抵达条目」的纯规则：展开哪些祖先章节、目标是否仍存在、
- * 把行滚到外层 ScrollView 的哪个偏移，以及有限重试的焦点落位。
- * 这里不引用 react-native，方便在 Node 测试里直接验证。
- */
+
+
+
+
+
 import type {
   ProjectCardsModel,
   ProjectOutlineChapter,
@@ -10,7 +10,7 @@ import type {
   SearchArrival,
 } from '@zhiyu/storage';
 
-/** 目标条目的稳定描述，仅用于本地状态/测试，不写入存储或路由。 */
+
 export function searchArrivalKey(arrival: Pick<SearchArrival, 'kind' | 'id'> & {
   parentId?: string;
 }): string {
@@ -32,11 +32,11 @@ function walkChapters(
   }
 }
 
-/**
- * 目录抵达时要展开的章节 id（不含目标章节本身）：
- * - 章节：只展开它的全部祖先，让章节标题真实出现；
- * - 任务点：展开所属章节及其全部祖先，任务行才会被渲染。
- */
+
+
+
+
+
 export function outlineArrivalExpansion(
   chapters: readonly ProjectOutlineChapter[],
   arrival: OutlineArrival,
@@ -103,10 +103,10 @@ export function cardsArrivalExists(
 
 export type QuizArrivalTarget = { quizId: string; questionId: string | null };
 
-/**
- * 题目抵达必须落到它的所属测验面板：parentId 指向真实 quiz，题目本身也在其中。
- * 测验抵达只高亮/聚焦测验标题，不展开题目管理区，更不自动进入作答。
- */
+
+
+
+
 export function quizzesArrivalTarget(
   model: Pick<ProjectQuizzesModel, 'quizzes'>,
   arrival: SearchArrival,
@@ -144,7 +144,7 @@ export function excerptArrivalExists(
   );
 }
 
-/** 静态高亮：只用共享令牌的强调底与描边，不随动效开关改变，也不播放动画。 */
+
 export function searchArrivalHighlight(colors: {
   accent: string;
   accentSoft: string;
@@ -156,10 +156,10 @@ export function searchArrivalHighlight(colors: {
   };
 }
 
-/**
- * 目标行相对滚动内容顶部的 y，换算为外层 ScrollView 的 scrollTo 偏移：
- * 已经在可视区（留出上下呼吸空间）就不动；否则把行放到视口约三分之一处。
- */
+
+
+
+
 export function arrivalScrollTarget(input: {
   rowTop: number;
   rowHeight: number;
@@ -196,10 +196,10 @@ const defaultArrivalScheduler: ArrivalFocusScheduler = (run) => {
 
 export const SEARCH_ARRIVAL_FOCUS_RETRIES = 5;
 
-/**
- * 数据就绪后把无障碍焦点移到真实目标行：下一帧才尝试，失败有限重试，
- * 全部失败才报告 found=false（宿主落到页面标题并播报缺失）。返回取消函数。
- */
+
+
+
+
 export function scheduleSearchArrivalFocus(
   attempt: () => boolean,
   settle: (found: boolean) => void,

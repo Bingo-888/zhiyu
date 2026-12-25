@@ -472,8 +472,8 @@ def tap_bounds(bounds):
 
 
 def tap(label):
-    # 有些按钮（如对话框的「创建」「保存」）的文字节点本身 clickable=false，
-    # 可点击的是父节点且无 text/content-desc：先按可点击节点找，找不到就按任意同名节点点其中心。
+
+
     try:
         bounds = find(label, control=True, timeout=8)['bounds']
     except AssertionError:
@@ -482,8 +482,8 @@ def tap(label):
 
 
 def tap_expect(label, expected, attempts=3):
-    # 模拟器上点击偶尔落在布局动画完成前的旧坐标上：点后短时确认目标出现，
-    # 没有出现就重新定位再点，避免一次未命中的点击让后续查找空等 40 秒。
+
+
     for _ in range(attempts):
         tap_stable(label)
         try:
@@ -537,7 +537,7 @@ def check_reader_excerpt():
     find(fixture)
     tap(f'阅读《{fixture}》')
     page = find('Linear Algebra Page 1')
-    # 面板由共享阅读器外壳接管；系统返回先关闭面板/全屏，再退出阅读器。
+
     try:
         nav = find('阅读导航', timeout=5)
     except AssertionError:
@@ -553,8 +553,8 @@ def check_reader_excerpt():
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     wait_gone('退出全屏', timeout=10)
     page = find('Linear Algebra Page 1')
-    # Let the toolbar hide, reveal it to measure its bounds, then repeat the
-    # reveal and click in one device command before the auto-hide timer expires.
+
+
     time.sleep(2.6)
     tap_bounds(page['bounds'])
     study = find('用 AI 学习本页')
@@ -586,7 +586,7 @@ def type_into(label, text, append=False):
 
 def modal_visible_bottom():
     ime = 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method')
-    # 实测软键盘顶边约在 y=1000；底部操作完整露出到 977 仍可直接点击。
+
     return 990 if ime else 1585
 
 
@@ -625,8 +625,8 @@ def visible_modal_control(label, attempts=12):
 
 
 def fill_excerpt_modal_field(label, value):
-    # 全程不发送 BACK：在部分模拟器上 IME 未消费返回会直接关掉 AppModal。
-    # 保持键盘打开，只把目标输入/提交滚到键盘上方。
+
+
     attrs = visible_modal_field(label)
     tap_bounds(attrs['bounds'])
     time.sleep(0.6)
@@ -665,7 +665,7 @@ def press_visible_modal_control(label, attempts=5):
 
 
 def tap_stable(label, timeout=5):
-    # 输入法弹出或界面布局调整时对话框可能位移：等连续两次 dump 的按钮 bounds 一致再点。
+
     try:
         bounds = find(label, control=True, timeout=timeout)['bounds']
     except AssertionError:
@@ -683,8 +683,8 @@ def tap_stable(label, timeout=5):
 
 
 def dialog_action(action, expected, attempts=3):
-    # 不向 Modal 发送 KEYCODE_BACK（在 Android 16 上输入法未消费返回键时会直接关闭弹窗）。
-    # 优先等布局稳定后点击操作按钮；若按钮被输入法遮挡或点击未触发，则通过回车提交。
+
+
     time.sleep(0.5)
     for _ in range(attempts):
         tapped = False
@@ -696,7 +696,7 @@ def dialog_action(action, expected, attempts=3):
         if not tapped:
             adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
         try:
-            # 成功 = 结果出现且对话框已关闭（否则 find 会把输入框里的文本误判为结果）。
+
             find(expected, timeout=6)
             wait_gone('项目名称', timeout=6)
             return
@@ -927,8 +927,8 @@ def add_card_android(deck, front, back, first):
     time.sleep(0.4)
     adb('shell', 'input', 'text', back)
     time.sleep(0.4)
-    # 卡片列表可能已滚过首屏：新增成功的判据先只等弹窗字段卸载，
-    # 随后用 find_with_scroll 定位真实新卡，不要求它恰好在当前视口。
+
+
     submit_modal('新增', '背面', None)
     wait_gone('背面', timeout=10)
     find_with_scroll(front, max_swipes=12, exact=True)
@@ -945,7 +945,7 @@ def open_cards_page_android():
 
 
 def create_undo_project_android(project, chapter, deck, cards):
-    # 调用前位于项目列表；用独立项目避免影响既有项目断言。
+
     scroll_to_top()
     close_dialog_if_open()
     created = False
@@ -975,8 +975,8 @@ def create_undo_project_android(project, chapter, deck, cards):
 
 def return_to_projects_android():
     adb('shell', 'am', 'force-stop', APP)
-    # 进程重启后可能恢复先前的列表滚动位置；先确认应用已绘制，再显式回到顶部并
-    # 重试到「新建项目」真实可见，避免在挂载/惯性滚动间隙漏掉 Today 入口断言。
+
+
     adb('shell', 'am', 'start', '-W', '-n', f'{APP}/.MainActivity')
     find('知屿', timeout=20)
     for _ in range(5):
@@ -1002,14 +1002,14 @@ def check_review_undo_android():
     configure_display(720, 1600, 280)
     set_font_scale(1.0)
     start('ProjectA-v2')
-    # 不沿用前面矩阵留下的外观，重置到圆润/浅色/减弱，确保按钮完整可见且终态确定。
+
     tap_expect('设置', '外观')
     open_appearance_panel()
     choose_appearance('圆润', '浅色', '减弱动效', '圆润 · 浅色 · 减弱动效')
     remember_mode('android-review-undo-reset', 720, 1600, 280, 'md3', 'light', 'reduced', 1.0)
     return_to_projects_android()
 
-    # ---------- A. 项目专注：两张到期卡 ----------
+
     create_undo_project_android(UNDO_FOCUS_PROJECT, UNDO_FOCUS_CHAPTER, UNDO_FOCUS_DECK, UNDO_FOCUS_CARDS[:2])
     front_a, back_a = UNDO_FOCUS_CARDS[0]
     front_b, back_b = UNDO_FOCUS_CARDS[1]
@@ -1099,7 +1099,7 @@ def check_review_undo_android():
     screenshot('android-review-undo-persisted-cards')
     record('android-review-undo-persisted-cards-state', True, '返回卡片页显示当前没有到期卡片，撤回/重评已真实落盘')
 
-    # 追加一张新到期卡，强杀重启后重新进入专注复习：上一轮内存里的撤回句柄不得复活。
+
     front_c, back_c = UNDO_FOCUS_CARDS[2]
     add_card_android(UNDO_FOCUS_DECK, front_c, back_c, first=False)
     find_contains('待复习 1')
@@ -1120,10 +1120,10 @@ def check_review_undo_android():
     wait_text_gone(front_b, timeout=8)
     screenshot('android-review-undo-cleared-after-relaunch')
     record('android-review-undo-cleared-after-relaunch', True, '上轮评分后退出并强杀重启：新会话仅含新到期卡，未恢复旧撤回按钮')
-    # UndoFocus 后续还要与 Today 跨项目队列共存：新卡按「良好」会进入 10 分钟
-    # 学习步骤，慢的模拟器上在创建 Today 项目期间会重新到期而多出第 3 张卡。
-    # 这里用「简单」让这张独立收尾卡立即进入数天后的复习态，保持测试隔离，
-    # 不改变前面的良好/撤回/重评流程与真实 FSRS 调度。
+
+
+
+
     show_and_rate_good_android(front_c, back_c, '简单（')
     find('本轮复习完成')
     find(REVIEW_UNDO_LABEL, control=True)
@@ -1132,13 +1132,13 @@ def check_review_undo_android():
     find_contains('当前没有到期卡片')
     record('android-review-undo-followup-card-completed', True, '重启后的新到期卡独立完成，当前牌组无到期卡片')
 
-    # A 段其余卡片按「良好」评分后处于约 10 分钟的学习步骤，慢模拟器上会在
-    # 下面创建 Today 项目时真实再次到期，混入 B 段「仅 2 张」的队列快照。
-    # A 段历史/撤回/重启持久性均已验收，清空模拟器应用数据后重新播种 Today
-    # 两项做跨项目测试，保持测试隔离；这是设备端清数据，不写库或改发布逻辑。
+
+
+
+
     adb('shell', 'pm', 'clear', APP)
 
-    # ---------- B. Today：跨项目评分、撤回与完成页撤回 ----------
+
     return_to_projects_android()
     for spec in UNDO_TODAY_PROJECTS:
         create_undo_project_android(
@@ -1149,8 +1149,8 @@ def check_review_undo_android():
         )
         return_to_projects_android()
 
-    # 根页可能在重启/数据刷新后恢复旧滚动偏移或仍有惯性；多次显式回到顶部，
-    # 直到 Today 提示真实可见，再直接从当前可点击控件取 bounds。
+
+
     cue = None
     for attempt in range(6):
         scroll_to_top()
@@ -1169,7 +1169,7 @@ def check_review_undo_android():
     find('显示答案', control=True)
     find('已完成 0 / 2')
     wait_gone(REVIEW_UNDO_LABEL, timeout=2)
-    # 新卡按真实队列排序；按屏幕实际首张映射，避免把创建顺序当作业务契约。
+
     first = next((spec for spec in UNDO_TODAY_PROJECTS if text_present(spec['front'])), None)
     if first is None:
         raise AssertionError('今日复习首屏既不是 UndoTodayA 也不是 UndoTodayB 的卡片')
@@ -1228,8 +1228,8 @@ def check_review_undo_android():
     wait_gone('本轮今日复习完成', timeout=12)
     wait_text_gone('本轮完成 2 张卡片', timeout=12)
     wait_text_gone(f'答案：{second["back"]}', timeout=12)
-    # 完成页的牌组提示不属于活动题面；撤回后回到未揭晓卡，提示随完成页消失。
-    # 随后重评再次完成的去重由下方 both_decks 精确相等断言验证。
+
+
     wait_text_gone('已完成牌组任务点', timeout=12)
     screenshot('android-today-undo-completion-restored')
     record('android-today-undo-completion-restores-last-only', True, 'Today 完成页撤回最后一张：回到第二张正面未揭晓、完成汇总与牌组提示消失，重评后两牌组仍各一次')
@@ -1249,8 +1249,8 @@ def check_review_undo_android():
     find('新建项目', control=True)
     wait_gone(REVIEW_UNDO_LABEL, timeout=3)
     wait_text_gone('本轮今日复习完成', timeout=12)
-    # 新卡在真实时钟下可能已再次到期（并非上一轮撤回残留）；若入口可点，
-    # 重新进入必须是全新的 0 起点会话，不能恢复旧撤回能力。无到期卡则验证零到期文案。
+
+
     scroll_to_top()
     reopen = None
     for _ in range(18):
@@ -1287,13 +1287,13 @@ def check_review_undo_android():
     record('android-today-undo-persisted-clear-after-restart', True, '强杀重启后根页无旧撤回/完成会话残留，项目概览保留已完成任务点')
 
 
-# ---------------------------------------------------------------------------
-# 0.12 原生卡片出处回查：全部经真实 UI 导入 PDF、长按选词高亮、摘录本转卡，
-# 再验证卡片列表 / 项目专注 / 跨项目 Today 的「查看原文」。
-# 不写数据库、不改 Release 逻辑；定位依赖稳定的可访问名称与文字。
-# 0.12 UI 合同：testID card-provenance-root / card-provenance-action /
-# card-provenance-unavailable / card-provenance-error，按钮可访问名「查看原文」。
-# ---------------------------------------------------------------------------
+
+
+
+
+
+
+
 PROVENANCE_ACTION = '查看原文'
 PROVENANCE_FOCUS = {
     'project': 'ProvFocus',
@@ -1302,7 +1302,7 @@ PROVENANCE_FOCUS = {
     'file': 'ProvenanceFocus.pdf',
     'anchor': 'ProvFocusAnchor',
     'second': 'Second Focus Page',
-    # 纯小写 ASCII 字母数字，避免部分模拟器 Gboard 把带连字符的驼峰词自动改写。
+
     'ord_front': 'qvpf7a2x',
     'ord_back': 'qvpf8b4m',
     'front': 'qvpl9c3k',
@@ -1419,8 +1419,8 @@ def pick_provenance_pdf(filename, timeout=25):
         fallback = None
         for node in xml.iter('node'):
             attrs = node.attrib
-            # DocumentsUI 的预览图标 content-desc 也包含文件名（Preview the file …），
-            # 点它会在 Drive 预览而不是选择文件；只点文件列表项自己的标题文本。
+
+
             if filename in attrs.get('text', ''):
                 if attrs.get('clickable') == 'true':
                     return attrs
@@ -1457,8 +1457,8 @@ def import_and_annotate_pdf_android(spec):
     attrs = find_with_scroll(open_label, max_swipes=15, exact=True, control=True)
     tap_bounds(attrs['bounds'])
 
-    # 默认连续布局、720x1600@280、圆润浅色减弱：PDF 第一页首行在屏幕约 y350。
-    # 先等正文绘制，再轻点正文唤出可能已自动隐藏的工具栏，验证资料名与真实第 1 页。
+
+
     page = find(spec['anchor'], timeout=30)
     tap_bounds(page['bounds'])
     find('退出阅读', control=True, timeout=15)
@@ -1470,8 +1470,8 @@ def import_and_annotate_pdf_android(spec):
     tap_bounds(highlight['bounds'])
     find('已添加高亮', timeout=15)
     wait_gone('高亮黄色', timeout=10)
-    # 连续布局里直接向上滑动到第 2 页并留下保存的阅读位置；稍后从卡片查看原文
-    # 必须重新定位到第 1 页摘录。下一页箭头的 WebView 命中在无头模拟器上不稳定。
+
+
     adb('shell', 'input', 'swipe', '360', '1250', '360', '300', '500')
     time.sleep(0.8)
     second_page = find(spec['second'], timeout=15)
@@ -1489,12 +1489,12 @@ def convert_excerpt_to_card_android(spec):
     tap_bounds(attrs['bounds'])
     find('摘录本', timeout=15)
     find(spec['anchor'], timeout=15)
-    # 摘录行位于筛选器下方，初始可能在底栏之后；滚动到真实可点击按钮。
+
     attrs = find_with_scroll('转为卡片', max_swipes=10, exact=True, control=True)
     tap_bounds(attrs['bounds'])
     find('正面', timeout=10)
     find('背面', timeout=10)
-    # 软键盘会把背面/提交按钮压到视口下方；不发送 BACK，只在弹窗滚动区把目标带到键盘上方。
+
     fill_excerpt_modal_field('正面', spec['front'])
     fill_excerpt_modal_field('背面', spec['back'])
     press_visible_modal_control('加入牌组')
@@ -1512,7 +1512,7 @@ def seed_linked_card_android(spec):
 
 
 def assert_provenance_entry_android():
-    # 真实出处按钮可能在卡片/答案卡片底部被底栏部分裁切；先滚动到完整可见再测命中区。
+
     attrs = reveal_visible_control(PROVENANCE_ACTION)
     assert_hit_target(PROVENANCE_ACTION)
     count = clickable_occurrences(PROVENANCE_ACTION)
@@ -1525,7 +1525,7 @@ def open_provenance_reader_android(spec, other=None):
     attrs = assert_provenance_entry_android()
     tap_bounds(attrs['bounds'])
     page = find(spec['anchor'], timeout=30)
-    # 工具栏自动隐藏时页码不在无障碍树里；轻点正文唤出后再核对当前页与命名资料。
+
     tap_bounds(page['bounds'])
     find('退出阅读', control=True, timeout=15)
     find(spec['file'], timeout=15)
@@ -1542,8 +1542,8 @@ def close_provenance_reader_android():
 
 
 def check_card_provenance_android():
-    # 前面的撤回流程会留下数分钟内重新到期的卡片；本段用真实清空应用数据隔离，
-    # 防止旧项目混入 Today 的 2 张快照断言（设备端清理，不是写库或改 Release）。
+
+
     adb('shell', 'pm', 'clear', APP)
     return_to_projects_android()
     focus = PROVENANCE_FOCUS
@@ -1568,7 +1568,7 @@ def check_card_provenance_android():
     screenshot('android-provenance-cards-reader-return')
     record('android-provenance-cards-open-jumps-and-preserves-state', True, '卡片列表查看原文打开正确资料并定位第 1 页摘录（保存位置原为第 2 页），关闭后卡片仍待复习 2')
 
-    # 项目专注：先普通卡，后关联卡；未揭晓不显示入口，揭晓后打开/关闭不丢答案与进度。
+
     attrs = reveal_control(f'开始复习牌组「{focus["deck"]}」，2 张')
     tap_bounds(attrs['bounds'])
     find(focus['ord_front'])
@@ -1604,7 +1604,7 @@ def check_card_provenance_android():
     wait_text_gone('答案：' + focus['ord_back'], timeout=3)
     record('android-provenance-focus-open-close-keeps-answer-progress', True, '项目专注揭晓后查看原文定位正确摘录；关闭后同卡正面、答案、已完成 1 / 2 与上一张撤回入口保留，未提前完成评分')
 
-    # 只有真正点评分才推进到完成页，证明查看/关闭没有替代评分写入。
+
     attrs = reveal_prefix_button('良好（')
     tap_bounds(attrs['bounds'])
     find('本轮复习完成')
@@ -1615,11 +1615,11 @@ def check_card_provenance_android():
     tap_stable('返回卡片页')
     find('按牌组整理，再专注复习')
     find_contains('待复习 0 · 已复习 2')
-    # Focus 的两张卡约 10 分钟后会真实再次到期；Project 段已验收完毕，
-    # 清空本轮数据后另建 Today 两项，保证最终队列确为 2 张预期关联卡。
+
+
     adb('shell', 'pm', 'clear', APP)
 
-    # 跨项目 Today：两个项目导入同名 SharedBook.pdf，各自第 1 页锚点内容不同。
+
     for spec in PROVENANCE_TODAY:
         return_to_projects_android()
         create_undo_project_android(spec['project'], spec['chapter'], spec['deck'], [])
@@ -1714,20 +1714,20 @@ def check_search_arrival_android():
         + [(result_front, 'TargetBack')],
     )
 
-    # 底栏「项目」是显式离开：回到根项目页，而不是进入任何检索来源。
+
     tap_bounds(' '.join(str(value) for value in nav_nodes()['项目']))
     find('新建项目', control=True, timeout=20)
     tap_bounds(reveal_control('查找学习内容')['bounds'])
     find('输入关键词开始查找')
     type_into('搜索学习内容', result_front)
     result_label = f'定位到卡片：项目「{project}」的结果「{result_front}」'
-    # 输入法占用下半屏：像既有弹窗流程一样把真实结果按钮滚到键盘上方再点击。
+
     attrs = visible_modal_control(result_label, attempts=16)
     tap_bounds(attrs['bounds'])
 
-    # 抵达会滚到目标卡片：页头/隐藏的 live region 不在 uiautomator 的
-    # 可见树里（真机日志仅见它们被跳过），因此等真实目标行出现并校验
-    # 可视 bounds；静态高亮由紧随其后的真实截图留证。
+
+
+
     card_attrs = find(result_front, timeout=30)
     _, height, density = screen_metrics()
     deadline = time.monotonic() + 12
@@ -1748,7 +1748,7 @@ def check_search_arrival_android():
         '搜索卡片结果进入卡片页：目标卡片滚入底栏上方可视区并呈静态高亮（真实截图），不自动打开编辑或复习',
     )
 
-    # 到达页顶层「返回」：卡片 → 更多 → 首页 → Workspace.back → 回到搜索页。
+
     for _ in range(3):
         adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
         time.sleep(0.7)
@@ -1757,8 +1757,8 @@ def check_search_arrival_android():
     if not (restored_top >= 0 and restored_bottom <= height - int(72 * density)):
         raise AssertionError(f'返回搜索后原结果未回到可视区：{restored["bounds"]} / screen {height}')
     screenshot('android-search-return-restored')
-    # 恢复滚动后输入框可能在视口上方（uiautomator 不返回屏外节点）；
-    # 先校验原结果可见并截图，再通过真实上滑回顶读取受控查询值。
+
+
     scroll_to_top()
     restored_input = find_edit('搜索学习内容')
     if restored_input.get('text') != result_front:
@@ -1770,7 +1770,7 @@ def check_search_arrival_android():
         '顶层返回搜索：原结果按钮回到滚动恢复后的可视区，上滑回顶可见原查询保留',
     )
 
-    # 搜索页自己的返回按钮回项目列表并清来源；普通项目顶层返回也不得误返搜索。
+
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     find('新建项目', control=True, timeout=20)
     assert_absent('搜索学习内容', timeout=2.0, detail='退出搜索后不应残留搜索页')
@@ -1799,7 +1799,7 @@ def close_dialog_if_open():
 
 
 def create_project(name):
-    # 整段流程可重入：对话框被误关时重新打开并重填，最多尝试三次。
+
     close_dialog_if_open()
     for _ in range(3):
         tap_expect('新建项目', '项目名称')
@@ -1828,8 +1828,8 @@ def rename_project(old, new):
 
 def start(expected='暂无项目'):
     adb('shell', 'am', 'start', '-W', '-n', f'{APP}/.MainActivity')
-    # 0.7 起项目列表顶部有 Today/复盘/检索入口；较小屏幕或放大字号时，
-    # 首张项目卡的标题可能位于初始视口下方，重启断言应允许滚动到真实内容。
+
+
     find_with_scroll(expected)
 
 
@@ -1845,10 +1845,10 @@ def choose_appearance(style, theme, motion, expected_outcome):
     wait_for_appearance_ready()
     scroll_to_top()
     for option in (theme, style, motion):
-        # “当前生效”摘要也包含选项名；必须滚到真正的可点击选项，不能命中文案。
+
         attrs = reveal_visible_control(option)
-        # 直接点击精确可点击控件的当前 bounds；通用 tap() 会重新按文案查找，
-        # 在 150% 字号/跨主题布局下可能命中同名摘要文本，导致切页或漏选。
+
+
         tap_bounds(attrs['bounds'])
         find(option, checked=True)
     scroll_to_top()
@@ -1891,7 +1891,7 @@ original_density = adb('shell', 'wm', 'density')
 original_font_scale = adb('shell', 'settings', 'get', 'system', 'font_scale').strip()
 
 if '--review-undo-only' in sys.argv[2:]:
-    # 本机定向排查入口：在同一模拟器上只跑新增真实复习/撤回流程，CI 默认仍跑全部旧流程。
+
     try:
         adb('install', '-r', sys.argv[1])
         adb('shell', 'pm', 'clear', APP)
@@ -1932,7 +1932,7 @@ try:
     assert_hit_target('新建项目')
     assert_bottom_navigation()
 
-    # 真实校验错误不得假成功或关闭弹窗。
+
     tap_expect('新建项目', '项目名称')
     wait_focused('项目名称')
     record('dialog-initial-focus', True, '新建项目弹窗初始焦点进入项目名称输入框')
@@ -1944,7 +1944,7 @@ try:
     tap('取消')
     wait_gone('项目名称')
 
-    # 1. 新建项目与改名（圆润窄屏底部表单）
+
     tap_expect('新建项目', '项目名称')
     _, height, _ = screen_metrics()
     _, input_top, _, _ = map(int, re.findall(r'\d+', find_edit('项目名称')['bounds']))
@@ -1962,7 +1962,7 @@ try:
     rename_project('ProjectA', 'ProjectA-v2')
     wait_gone('ProjectA')
 
-    # 2. 强杀重启校验本地 Turso JSI 持久化
+
     adb('shell', 'am', 'force-stop', APP)
     start('ProjectA-v2')
     assert_hit_target('新建项目')
@@ -1971,7 +1971,7 @@ try:
     reveal_control('删除 ProjectB')
     assert_hit_target('删除 ProjectB')
 
-    # 3. 二次确认删除项目并校验重启后仍已级联清理
+
     reveal_control('删除 ProjectB')
     tap_expect('删除 ProjectB', '确认删除')
     confirm_attrs = find('确认删除')
@@ -1986,7 +1986,7 @@ try:
     start('ProjectA-v2')
     wait_gone('ProjectB')
 
-    # 4. 项目内子路由与 Android 返回栈、未配置模型状态
+
     tap_bounds(find('ProjectA-v2')['bounds'])
     find('从第一步开始搭建学习路径')
     tap_expect('更多', MORE_PAGE_DESCRIPTION)
@@ -2006,7 +2006,7 @@ try:
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     find('新建项目')
 
-    # 5. 手机外观矩阵：圆润/浅色/标准、紧凑/深色/减弱，并校验重启持久化
+
     tap_expect('设置', '外观')
     open_appearance_panel()
     find_with_scroll('界面风格')
@@ -2035,7 +2035,7 @@ try:
     assert_appearance_persisted('紧凑', '深色', '减弱动效', '紧凑 · 深色 · 减弱动效')
     record('android-appearance-persist-dark', True, '紧凑/深色/减弱在强杀重启后保留')
 
-    # 紧凑风格下同一表单改为居中对话框；同时验证返回键关闭与触发器仍可用。
+
     tap_expect('项目', 'ProjectA-v2')
     reveal_control('重命名 ProjectA-v2')
     tap_expect('重命名 ProjectA-v2', '项目名称')
@@ -2050,7 +2050,7 @@ try:
     find('重命名 ProjectA-v2')
     record('android-compact-centered-dialog', True, f'紧凑窄屏居中弹窗 input top={input_top}/{height}')
 
-    # 本地存储统计与空残留状态。
+
     tap_expect('设置', '外观')
     reveal_control('本地存储')
     tap('本地存储')
@@ -2059,7 +2059,7 @@ try:
     find_with_scroll('没有发现已删除项目遗留的数据。')
     record('android-storage-summary', True, '本地存储真实计数与无残留状态')
 
-    # 6. 平板宽度（640dp）原生导轨、深色/减弱与居中弹窗
+
     configure_display(1280, 1600, 320)
     set_font_scale(1.0)
     start('ProjectA-v2')
@@ -2084,7 +2084,7 @@ try:
     wait_gone('项目名称')
     record('android-tablet-centered-dialog', True, '平板 640dp 使用原生导轨并保持居中弹窗')
 
-    # 7. 手机系统字号放大（150%）与圆润/深色/减弱
+
     configure_display(720, 1600, 280)
     set_font_scale(1.5)
     start('ProjectA-v2')
@@ -2102,7 +2102,7 @@ try:
     assert_clickables_in_bounds('android-font-scale-relaunch-in-bounds')
     record('android-font-scale-persist', True, '系统字号 1.5 与外观在强杀重启后保留')
 
-    # 8. 宽布局（>=960dp）的真实 master-detail：两种风格、明暗主题和选中分类。
+
     configure_display(1600, 1200, 240)
     set_font_scale(1.0)
     start('ProjectA-v2')
@@ -2146,8 +2146,8 @@ try:
         assert_selected_settings_category('外观')
     record('android-settings-wide-matrix', True, '圆润/紧凑 × 浅/深 × 外观/模型接口共 8 张宽布局截图')
 
-    # 150% 系统字号下，两种风格的分类标题与摘要都随内容增长而不贴边。
-    # 先在正常字号选好外观再放大重启，避免放大后的选项落在系统手势条下方。
+
+
     for style_label, style_key in (('圆润', 'md3'), ('紧凑', 'winui')):
         set_font_scale(1.0)
         start('ProjectA-v2')
@@ -2178,19 +2178,19 @@ try:
         find('当前生效结果')
     record('android-settings-wide-font150', True, '两种风格在 150% 系统字号下保留完整分类文字并随内容增高')
 
-    # 恢复默认字号后复验可选阅读器流程。
+
     set_font_scale(1.0)
     start('ProjectA-v2')
     if '--reader-excerpt' in sys.argv[2:]:
         check_reader_excerpt()
 
-    # 9. 原生单步评分撤回：独立项目真实 UI 播种，覆盖项目专注与跨项目 Today。
+
     check_review_undo_android()
 
-    # 10. 原生卡片出处回查：真实 PDF 高亮→摘录本→关联卡，三入口回看原文。
+
     check_card_provenance_android()
 
-    # 11. 原生统一检索抵达：卡片结果定位/静态高亮，顶层返回恢复搜索会话，显式离开清来源。
+
     check_search_arrival_android()
 
     MATRIX['status'] = 'passed'

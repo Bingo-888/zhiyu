@@ -5,14 +5,14 @@ export type PresencePhase = 'closed' | 'open' | 'exiting';
 
 export type PresencePolicy = {
   readonly role: PresenceRole;
-  /** Adds a blocking scrim and marks the layer modal for assistive technology. */
+
   readonly modal: boolean;
-  /** Moves focus into the layer, keeps Tab inside it and makes the background inert. */
+
   readonly trapsFocus: boolean;
   readonly hidesBackground: boolean;
   readonly dismissOnEscape: boolean;
   readonly dismissOnBackdrop: boolean;
-  /** modal restores focus to the trigger; nonModal only if focus was inside; toast never takes focus. */
+
   readonly restoresFocus: 'always' | 'if-contained' | 'never';
   readonly interactive: boolean;
   readonly ariaModal: boolean;
@@ -58,7 +58,7 @@ export const presencePolicies: Record<PresenceRole, PresencePolicy> = {
   },
 };
 
-/** Decides where focus goes after presenting a layer of this role. */
+
 export function focusReturnTarget(role: PresenceRole, focusWasInside: boolean): 'trigger' | 'none' {
   const policy = presencePolicies[role];
   if (policy.restoresFocus === 'always') return 'trigger';
@@ -68,7 +68,7 @@ export function focusReturnTarget(role: PresenceRole, focusWasInside: boolean): 
 
 export type PresenceState = {
   readonly phase: PresencePhase;
-  /** Incremented on every transition; stale async completions carry an old epoch and are ignored. */
+
   readonly epoch: number;
   readonly role: PresenceRole;
   readonly policy: PresencePolicy;
@@ -89,7 +89,7 @@ const timerHost = globalThis as unknown as TimerHost;
 const defaultScheduler: MotionScheduler = {
   setTimeout: (callback, milliseconds) => {
     const handle = timerHost.setTimeout(callback, milliseconds);
-    // Do not keep Node/CLI probes alive just because a presence exit is pending.
+
     const maybeUnref = handle as { unref?: () => void } | null | undefined;
     maybeUnref?.unref?.();
     return handle;
@@ -100,7 +100,7 @@ const defaultScheduler: MotionScheduler = {
 export type PresenceOptions = {
   readonly role: PresenceRole;
   readonly style: DesignStyle;
-  /** Returns the effective motion; used so switching to reduced ends an in-flight exit immediately. */
+
   readonly getMotion?: () => DesignMotion;
   readonly scheduler?: MotionScheduler;
   readonly onStateChange?: (state: PresenceState) => void;
@@ -109,29 +109,29 @@ export type PresenceOptions = {
 export type PresenceController = {
   readonly role: PresenceRole;
   readonly getPhase: () => PresencePhase;
-  /** True while the layer should stay mounted (open or exiting). */
+
   readonly isMounted: () => boolean;
   readonly getSnapshot: () => PresenceState;
   readonly subscribe: (listener: () => void) => () => void;
-  /** Opens the layer. Reopening while exiting interrupts the exit and invalidates its completion token. */
+
   readonly open: () => number;
-  /**
-   * Enters the exiting phase. In reduced motion (or a zero-duration exit) it
-   * closes synchronously; otherwise the animation owner calls `beginExit`
-   * once the animated property is actually running.
-   */
+
+
+
+
+
   readonly close: () => void;
-  /**
-   * Arms the completion timer from the moment an exit animation starts.
-   * Repeated calls for the same epoch are idempotent; stale epochs are ignored.
-   */
+
+
+
+
   readonly beginExit: (epoch?: number) => boolean;
   readonly toggle: () => void;
-  /** Completes an exit; a token from an interrupted exit is ignored so a new instance is never closed. */
+
   readonly finishExit: (epoch?: number) => boolean;
-  /** Notifies the controller when effective motion changes; reduced finishes an in-flight exit now. */
+
   readonly setMotion: (motion: DesignMotion) => void;
-  /** Releases pending timers; safe to call on unmount and does not wait for animationend. */
+
   readonly dispose: () => void;
 };
 
@@ -200,7 +200,7 @@ export function createPresence(options: PresenceOptions): PresenceController {
     timer = scheduler.setTimeout(() => {
       timerArmed = false;
       timer = undefined;
-      // A newer open/close changed the epoch, so an old timer can never close it.
+
       finishExit(token);
     }, duration);
     return true;

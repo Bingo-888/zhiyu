@@ -135,8 +135,8 @@ function writeStoredReturnEdge(edge: StoredReturnEdge) {
       serializeStoredReturnEdge(edge),
     );
   } catch {
-    // Storage can be unavailable in private mode; history.state still covers
-    // same-document navigation in that case.
+
+
   }
 }
 
@@ -145,7 +145,7 @@ function removeStoredReturnEdge(projectId: string, path: string) {
   try {
     window.sessionStorage.removeItem(returnEdgeStorageKey(projectId, path));
   } catch {
-    // ignore unavailable sessionStorage
+
   }
 }
 
@@ -160,7 +160,7 @@ function clearProjectReturnEdges(projectId: string) {
     }
     for (const key of keys) window.sessionStorage.removeItem(key);
   } catch {
-    // ignore unavailable sessionStorage
+
   }
 }
 
@@ -187,7 +187,7 @@ function writeStoredPendingReturn(pending: PendingBackTarget) {
       serializePendingReturn({ ...pending, createdAt: Date.now() }),
     );
   } catch {
-    // history.state/edge fallback still works when storage is unavailable.
+
   }
 }
 
@@ -196,7 +196,7 @@ function removeStoredPendingReturn(projectId: string) {
   try {
     window.sessionStorage.removeItem(pendingReturnStorageKey(projectId));
   } catch {
-    // ignore unavailable sessionStorage
+
   }
 }
 
@@ -230,8 +230,8 @@ export function Center({
     pop: boolean;
   } | null>(null);
   const [announcement, setAnnouncement] = useState('');
-  // 待定位的抵达意图与「已定位」静态高亮分开：前者在面板成功/缺失后消费，
-  // 后者保留到下一次内部导航或新的前进/后退，不会因数据刷新再次抢焦点。
+
+
   const initialPendingArrival =
     initialArrival && searchArrivalFitsDestination(initialArrival, initialRoute.destination)
       ? initialArrival
@@ -339,7 +339,7 @@ export function Center({
 
   const handleArrivalHandled = useCallback(
     (handled: SearchArrival, outcome: SearchArrivalOutcome) => {
-      // 过期面板 / 旧地址的迟到回报不能覆盖当前导航或错误目的地。
+
       if (arrivalRef.current !== handled) return;
       arrivalRef.current = null;
       setArrival(null);
@@ -361,9 +361,9 @@ export function Center({
     [],
   );
 
-  // Pending restore records are removed shortly after a stable restore. If
-  // Next remounts this shell during its own popstate navigation, cancelling
-  // the old instance's timer keeps the record available for the new instance.
+
+
+
   useEffect(() => {
     return () => {
       if (pendingClearTimerRef.current !== null) {
@@ -505,7 +505,7 @@ export function Center({
       destination === 'quiz' || destination === 'review' ? targetId : undefined,
     );
     const hasFocusQuery = new URLSearchParams(window.location.search).has('focus');
-    // 同一页签上仅有 `?focus=` 时仍需清理：去掉抵达查询、清空待定位/高亮并留下干净历史。
+
     if (path === window.location.pathname && !hasFocusQuery) return;
     clearSearchArrival();
     cancelPendingReturnClear();
@@ -586,8 +586,8 @@ export function Center({
         pendingBackRef.current = pending;
         cancelPendingReturnClear();
         if (pending) {
-          // Persist before history.back(): Next's popstate navigation can
-          // remount this shell before the old instance's restore commits.
+
+
           writeStoredPendingReturn(pending);
         } else {
           removeStoredPendingReturn(id);
@@ -667,8 +667,8 @@ export function Center({
         pending,
       });
       if (nextArrival && !saved) {
-        // 没有返回入口快照的带 focus 历史记录由条目定位接管；
-        // 持久化的待恢复记录也要清掉，避免随后挂载效应把它重新施加到本页。
+
+
         cardFocusIntentRef.current = null;
         setCardFocusIntent(null);
         removeStoredPendingReturn(id);
@@ -681,8 +681,8 @@ export function Center({
         setAnnouncement('');
         return;
       }
-      // 有旧 return snapshot（例如从作答返回 quiz:start 按钮）时恢复原入口，
-      // 即使该历史地址带 focus 也不让抵达重新抢焦点；前进到没有快照的新记录仍会定位。
+
+
       if (saved && leavingPath !== parsedKey) {
         writeStoredPendingReturn({
           projectId: id,
@@ -717,13 +717,13 @@ export function Center({
     };
   }, [id]);
 
-  // Consume a persisted back target on mount and after route updates. This
-  // covers Next.js remounting the project shell while handling popstate; the
-  // record survives in sessionStorage until the restore has been stable.
+
+
+
   useEffect(() => {
     if (!data) return;
     if (arrivalRef.current) {
-      // 条目抵达优先于上一页保存的返回焦点；消费掉陈旧记录，防止挂载效应再抢焦点。
+
       removeStoredPendingReturn(id);
       return;
     }
@@ -747,9 +747,9 @@ export function Center({
     setAnnouncement(`已返回${destinationLabel(current.destination)}`);
   }, [data, id, routeKey]);
 
-  // Modal / fullscreen assistants add one same-URL guard entry so browser and
-  // hardware back close the panel before leaving the project. The docked
-  // non-modal assistant leaves page history untouched.
+
+
+
   useEffect(() => {
     const needsGuard = assistantOpen && assistantSurface !== 'docked';
     if (needsGuard && !assistantGuardRef.current) {
@@ -768,7 +768,7 @@ export function Center({
 
   useEffect(() => {
     if (!restore || restore.routeKey !== routeKey) return;
-    // 带 focus 的历史记录由条目定位接管，旧滚动/返回入口快照不能覆盖。
+
     if (arrivalRef.current) return;
     const snapshot = restore;
     const requestedFocus = Boolean(snapshot.focusSelector || snapshot.focusText);
@@ -805,8 +805,8 @@ export function Center({
       );
       const canReachSavedScroll =
         snapshot.scrollY <= 0 || maxScroll + 1 >= snapshot.scrollY;
-      // Wait for the target route to commit and lay out before treating a
-      // missing trigger or a temporarily short page as a final fallback.
+
+
       if ((requestedFocus && !target) || !canReachSavedScroll) {
         if (attempts < 12) {
           attempts += 1;
@@ -838,14 +838,14 @@ export function Center({
           setAnnouncement('原来的入口已不存在，已落到当前页面标题');
         }
       }
-      // Keep the record briefly so a Next router remount triggered by the same
-      // popstate can re-consume it; unmount cleanup cancels this timer.
+
+
       schedulePendingReturnClear();
       setRestore(null);
     }
 
-    // The second frame lets route panels, token styles and their scroll height
-    // settle without tying completion to an animation event.
+
+
     frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(applyRestore);
     });
@@ -870,13 +870,13 @@ export function Center({
     return () => cancelAnimationFrame(frame);
   }, [routeKey, transition]);
 
-  // One-shot intent from an excerpt's「查看卡片」: wait for the cards route
-  // and workspace data to commit, then center the real card row. If that card
-  // has since disappeared, land on the cards page heading with a clear status.
+
+
+
   useEffect(() => {
     const intent = cardFocusIntent;
     if (!intent) return;
-    // 检索抵达与摘录「查看卡片」都是单次意图；到达时只允许一个焦点来源。
+
     if (arrivalRef.current) return;
     if (!data || route.destination !== 'cards') {
       cardFocusIntentRef.current = null;
@@ -1067,7 +1067,7 @@ export function Center({
     const saved = readerReturnRef.current;
     readerReturnRef.current = undefined;
     setReaderLaunch(undefined);
-    // 阅读器里的标注增删不保证会走到 Workspace 刷新成功；关闭即通知摘录本重新读取。
+
     setReaderCloseTick((tick) => tick + 1);
     void (async () => {
       try {
@@ -1100,8 +1100,8 @@ export function Center({
   }, [finishReading]);
   useEffect(() => {
     if (!readerReturn || readerLaunch || !data) return;
-    // 从摘录本回到原文时，由摘录列表等最近一次重读落定后再恢复焦点或落标题；
-    // 否则会在异步列表返回前聚焦一条即将被移除的旧摘录，或静默聚焦陈旧入口。
+
+
     if (readerReturn.origin === 'excerpts') {
       if (route.destination !== 'excerpts') setReaderReturn(undefined);
       return;

@@ -66,10 +66,10 @@ export type InsightsEntryCopy = {
   errorMessage: string;
 };
 
-/**
- * 项目列表入口的薄状态文案。loading 永远不带旧数字，失败与摘要都只说
- * 当前快照能够支持的事实，不把未读取或已清空的数据当成零活动。
- */
+
+
+
+
 export function insightsEntryCopy(
   data: LearningInsights | null,
   loading: boolean,
@@ -110,7 +110,7 @@ export type InsightsRecordCopy =
   | { kind: 'empty'; text: string }
   | { kind: 'activity'; text: string };
 
-/** 「本周记录」事实句：无项目、有项目零活动、仅复习、仅测验、两者都有各自成句。 */
+
 export function insightsRecordCopy(data: LearningInsights): InsightsRecordCopy {
   if (data.projectCount === 0) {
     return {
@@ -169,7 +169,7 @@ export function insightRatingText(label: string, count: number, total: number): 
   return `${label} ${share.numerator} 次 · ${share.percent}%`;
 }
 
-/** 四档文字行严格沿用共享定义的顺序；分母为零时不把空样本写成 0%。 */
+
 export function insightRatingRows(
   review: Pick<InsightReviewActivity, 'ratings' | 'totalReviews'>,
 ): InsightRatingRow[] {
@@ -321,7 +321,7 @@ export type InsightsDueCopy = {
   disclaimer: string;
 };
 
-/** 「接下来」只读当前排程快照；零值不硬凑句子，暂停卡从不混入到期数字。 */
+
 export function insightsDueCopy(due: InsightDueSnapshot): InsightsDueCopy {
   const lines: string[] = [];
   if (due.cardCount === 0) {
@@ -363,7 +363,7 @@ export function insightsDueCopy(due: InsightDueSnapshot): InsightsDueCopy {
   };
 }
 
-/** 页脚口径小字：始终可见，不隐藏限定条件，也不提供预测或长期趋势结论。 */
+
 export function insightBasisNotes(range: InsightRange): string[] {
   const rangeText = formatInsightRange(range);
   const rangeSentence = rangeText

@@ -19,10 +19,10 @@ export type TodayEmptyCopy = {
 
 export type { TodayReviewSummary };
 
-/**
- * 项目列表页上方的今日提示文案：有到期时说明总量与构成，
- * 零到期时按“没有卡片 / 下一次到期 / 全部暂停 / 已排好”给出克制解释。
- */
+
+
+
+
 export function todayCueCopy(queue: TodayReviewQueue): TodayCueCopy {
   if (queue.totalDue > 0) {
     const counts: string[] = [];
@@ -53,7 +53,7 @@ export function todayCueCopy(queue: TodayReviewQueue): TodayCueCopy {
   };
 }
 
-/** 专注今日复习在零到期时的空态说明（与 Web 今日页一致）。 */
+
 export function todayEmptyCopy(
   queue: Pick<TodayReviewQueue, 'cardCount' | 'nextDue' | 'now' | 'pausedCount'>,
 ): TodayEmptyCopy {
@@ -82,7 +82,7 @@ export function todayEmptyCopy(
   };
 }
 
-/** 完成摘要只统计本轮快照里实际完成过的卡片，不读取父页之后刷新出的新队列。 */
+
 export function todayReviewSummary(
   items: Parameters<typeof summarizeTodayReviewItems>[0],
 ): TodayReviewSummary {

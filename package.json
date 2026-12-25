@@ -1,12 +1,11 @@
 {
   "name": "zhiyu",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "知屿 · 本地学习平台",
   "author": "知屿贡献者",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "main": "desktop/main.cjs",
   "packageManager": "pnpm@11.25.0",
   "engines": {
     "node": ">=24"
@@ -17,7 +16,6 @@
     "build:android": "pnpm typecheck && turbo run build:android --env-mode=loose --filter=@zhiyu/native",
     "build:windows": "pnpm typecheck && turbo run build:windows --env-mode=loose --filter=@zhiyu/native",
     "dev:web": "turbo run dev --filter=@zhiyu/web",
-    "dev": "vite --host 127.0.0.1",
     "test": "pnpm --filter @zhiyu/design build && pnpm --filter @zhiyu/appearance build && pnpm --filter @zhiyu/storage build && node --test tests/*.test.js packages/storage/tests/*.test.ts packages/design/tests/*.test.ts packages/appearance/tests/*.test.ts apps/native/tests/*.test.ts apps/web/tests/*.test.ts",
     "test:web:foundation": "node apps/web/scripts/foundation-smoke.mjs",
     "test:web:settings": "node apps/web/scripts/settings-smoke.mjs",
@@ -40,56 +38,21 @@
     "test:web:review-undo": "node apps/web/scripts/review-undo-smoke.mjs",
     "acceptance:web": "node apps/web/scripts/acceptance.mjs",
     "test:web:acceptance": "node apps/web/scripts/acceptance.mjs",
-    "build": "vite build",
-    "desktop": "npm run build && electron .",
-    "package:windows": "npm run build && electron-builder --win zip",
-    "android:sync": "npm run build && cap sync android",
-    "package:android": "npm run android:sync && node scripts/android.mjs",
-    "test:ui": "node scripts/smoke.mjs",
-    "test:ui:electron": "node scripts/smoke.mjs --electron",
-    "audit:ui": "node apps/web/scripts/acceptance.mjs",
-    "audit:ui:legacy": "npm run build && node scripts/ui-audit.mjs"
+    "audit:ui": "node apps/web/scripts/acceptance.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "^6.2.1",
-    "@capacitor/core": "^6.2.1",
-    "@capacitor/filesystem": "^6.0.3",
-    "@capacitor/share": "^6.0.3",
     "@zhiyu/design": "workspace:*",
     "@zip.js/zip.js": "^2.8.0",
     "fflate": "^0.8.2",
     "fzstd": "^0.1.1",
-    "pdfjs-dist": "^6.5.438",
-    "sql.js": "^1.13.0",
-    "ts-fsrs": "^5.2.3"
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
-    "@capacitor/cli": "^6.2.1",
-    "electron": "^44.11.5",
-    "electron-builder": "^26.0.12",
+    "@babel/parser": "7.29.18",
+    "postcss": "8.5.34",
     "playwright-core": "^1.65.1",
     "tsrs": "7.1.0-rc.3",
     "turbo": "2.11.14",
     "vite": "^7.2.0"
-  },
-  "build": {
-    "appId": "org.zhiyu.study",
-    "productName": "知屿",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "desktop/**/*",
-      "package.json",
-      "LICENSE",
-      "THIRD-PARTY.md",
-      "!**/node_modules/**"
-    ],
-    "npmRebuild": false,
-    "artifactName": "Zhiyu-${version}-${arch}.${ext}",
-    "win": {
-      "icon": "branding/icon.ico"
-    }
   }
 }

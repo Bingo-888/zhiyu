@@ -61,18 +61,18 @@ type WindowsKeyViewProps = ViewProps & {
   }[];
 };
 
-// React Native core does not declare RNW's keyboard props. Keep the extension
-// narrow and render through the same core View on Android.
+
+
 const WindowsKeyView = View as unknown as ComponentType<WindowsKeyViewProps>;
 
-/* ------------------------------------------------------------------ */
-/* Buttons                                                             */
-/* ------------------------------------------------------------------ */
+
+
+
 
 export type AppButtonVariant = 'primary' | 'secondary' | 'text' | 'danger' | 'dangerText';
 
 export type AppButtonProps = {
-  /** Visible label; also the stable accessible name unless accessibilityLabel overrides it. */
+
   label: string;
   accessibilityLabel?: string;
   accessibilityHint?: string;
@@ -108,7 +108,7 @@ function buttonColors(variant: AppButtonVariant, colors: ThemeColors) {
   }
 }
 
-/** Shared native button: primary / secondary / text / solid danger / quiet danger. */
+
 export const AppButton = forwardRef<View, AppButtonProps>(function AppButton(
   {
     label,
@@ -205,7 +205,7 @@ export type IconButtonProps = {
   style?: StyleProp<ViewStyle>;
 };
 
-/** Icon-only control with a required accessible name. */
+
 export const IconButton = forwardRef<View, IconButtonProps>(function IconButton(
   { label, onPress, appearanceStyle, motion, colors, disabled = false, children, style },
   ref,
@@ -245,7 +245,7 @@ export const IconButton = forwardRef<View, IconButtonProps>(function IconButton(
   );
 });
 
-/** Two local strokes drawn as a close (×) glyph, never an emoji. */
+
 export function CloseGlyph({ color }: { color: string }) {
   return (
     <View style={uiStyles.glyphBox} accessible={false} importantForAccessibility="no-hide-descendants">
@@ -255,9 +255,9 @@ export function CloseGlyph({ color }: { color: string }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Field / badge / card / progress                                     */
-/* ------------------------------------------------------------------ */
+
+
+
 
 export type AppTextFieldProps = Omit<TextInputProps, 'style'> & {
   label: string;
@@ -354,10 +354,10 @@ export function Badge({
   );
 }
 
-/**
- * 潮线：只表达真实任务点比例的海玻璃进度轨；数字与文字同时出现，
- * 当前节点不使用浮标橙（橙色留给下一项任务与当前卡）。
- */
+
+
+
+
 export function TideProgress({
   done,
   total,
@@ -461,9 +461,9 @@ export function SurfaceCard({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Empty / loading / error states                                      */
-/* ------------------------------------------------------------------ */
+
+
+
 
 export function LoadingState({
   label,
@@ -591,13 +591,13 @@ export function ErrorState({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Toast                                                               */
-/* ------------------------------------------------------------------ */
+
+
+
 
 export type ToastMessage = { id: number; message: string };
 
-/** Single-instance status message; a new result replaces the current one. */
+
 export function useToast(durationMs = notices.toastVisibleMs) {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -696,9 +696,9 @@ export function Toast({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Modal dialog / bottom sheet with shared presence                    */
-/* ------------------------------------------------------------------ */
+
+
+
 
 type MutablePresenceOptions = { -readonly [K in keyof PresenceOptions]: PresenceOptions[K] };
 
@@ -718,8 +718,8 @@ export function useNativePresence(
   const optionsRef = useRef<MutablePresenceOptions | null>(null);
   const controllerRef = useRef<PresenceController | null>(null);
 
-  // Create the controller inside the effect so React StrictMode's
-  // mount → cleanup → mount cycle gets a live controller, not a disposed one.
+
+
   useEffect(() => {
     const options: MutablePresenceOptions = {
       role,
@@ -761,8 +761,8 @@ export function useNativePresence(
     const controller = controllerRef.current;
     if (!controller) return undefined;
     const epoch = controller.getSnapshot().epoch;
-    // Component animation effects start in this commit; the next frame is
-    // when the native Animated value and this timer can advance together.
+
+
     const frame = requestAnimationFrame(() => {
       controller.beginExit(epoch);
     });
@@ -790,13 +790,13 @@ export type AppModalProps = {
   actions?: ReactNode;
 };
 
-/**
- * Shared native modal. Rounded style on a narrow viewport slides up as a
- * bottom sheet with a handle and safe-area padding; everything else is a
- * centered dialog. Entry/exit run through the shared presence controller so
- * rapid reopen never lets an old exit close the new instance, and reduced
- * motion lands directly in the final state.
- */
+
+
+
+
+
+
+
 export function AppModal({
   visible,
   title,
@@ -870,7 +870,7 @@ export function AppModal({
           const handle = findNodeHandle(target as never);
           if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
         } catch {
-          // accessibility focus is best-effort across Android and Windows
+
         }
       }
       return undefined;
@@ -883,7 +883,7 @@ export function AppModal({
           const handle = findNodeHandle(target as never);
           if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
         } catch {
-          // keep the dialog usable even if the platform refuses focus changes
+
         }
       }
       onClosedLatest.current?.();

@@ -36,10 +36,10 @@ async function requireExistingProject(db: SqlQueryExecutor, rawId: string) {
 
 export function excerptOperations(db: SqlDatabase, now: () => number) {
   return {
-    /**
-     * 项目级摘录读取：一次查询联结来源与真实关联卡。已失去来源的标注不会出现；
-     * 书签由纯模型过滤，避免各端重复实现联结与关联口径。
-     */
+
+
+
+
     async listProjectAnnotations(rawProjectId: string): Promise<ProjectAnnotationRecord[]> {
       const projectId = await requireExistingProject(db, rawProjectId);
       const rows = await db.all<Record<string, unknown>>(
@@ -90,10 +90,10 @@ export function excerptOperations(db: SqlDatabase, now: () => number) {
       return records;
     },
 
-    /**
-     * 将一条高亮/笔记转成所属项目内某牌组的一张抽认卡。关系只认 annotation id；
-     * 一摘录一卡由唯一索引与事务内查询共同保证；目标牌组同正反面去重返回既有卡。
-     */
+
+
+
+
     async createCardFromAnnotation(
       rawProjectId: string,
       input: CreateCardFromAnnotationInput,

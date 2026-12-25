@@ -11,8 +11,8 @@ function getSnapshot() {
   return NativeAppearance.getSystemTheme() === 'dark' ? 'dark' : 'light';
 }
 
-// RNW 0.85 compares theme changes against the startup theme. Subscribe to
-// Windows directly so a switch back to that theme is observable as well.
+
+
 export function useSystemTheme() {
   return useSyncExternalStore(subscribe, getSnapshot);
 }

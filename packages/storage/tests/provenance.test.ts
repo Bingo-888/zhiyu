@@ -338,7 +338,7 @@ test('删标注、换关联、失联、删来源与删卡后出处失效，卡�
       return card;
     };
 
-    // 正常删除标注：先解除关系，卡片与排程仍在。
+
     await repo.deleteAnnotation(project.id, annotationA.id);
     assert.deepEqual(await repo.getCardProvenance(project.id, cardId), {
       status: 'unavailable',
@@ -349,7 +349,7 @@ test('删标注、换关联、失联、删来源与删卡后出处失效，卡�
     let card = await keptAfter();
     assert.equal(card.sourceAnnotationId, undefined);
 
-    // 换关联到同项目另一条摘录：立即解析到新的摘录与资料。
+
     await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
       annotationB.id,
       project.id,
@@ -363,7 +363,7 @@ test('删标注、换关联、失联、删来源与删卡后出处失效，卡�
       assert.equal(provenance.source.filename, '资料乙.pdf');
     }
 
-    // 标注行失联（保留卡上指针）必须报告 removed，不能误开旧资料。
+
     await db.run('DELETE FROM annotations WHERE project_id = ? AND id = ?', [project.id, annotationB.id]);
     assert.deepEqual(await repo.getCardProvenance(project.id, cardId), {
       status: 'unavailable',
@@ -374,7 +374,7 @@ test('删标注、换关联、失联、删来源与删卡后出处失效，卡�
     card = await keptAfter();
     assert.equal(card.sourceAnnotationId, annotationB.id, '测试夹具保留失联指针以覆盖防御路径');
 
-    // 重新关联到来源 A，再走真实移除资料路径：连带解除关系但保留卡片。
+
     const annotationC = await repo.saveAnnotation(project.id, {
       sourceId: sourceA,
       kind: 'highlight',
@@ -456,7 +456,7 @@ test('跨项目标注/资料与书签的坏关联全部阻断，不返回别项�
         card.id,
       ]);
 
-    // 同项目卡手工指向别的项目摘录：即便另一项目确有该资料，也不能跨项目返回。
+
     await link(annotationSecond.id);
     assert.deepEqual(await repo.getCardProvenance(first.project.id, card.id), {
       status: 'unavailable',
@@ -471,7 +471,7 @@ test('跨项目标注/资料与书签的坏关联全部阻断，不返回别项�
       reason: 'not-linked',
     });
 
-    // 本项目标注的 source_id 被手工指向别项目资料：同样阻断。
+
     const crossSourceAnnotation = await repo.saveAnnotation(first.project.id, {
       sourceId: sourceFirst,
       kind: 'note',
@@ -494,7 +494,7 @@ test('跨项目标注/资料与书签的坏关联全部阻断，不返回别项�
       reason: 'removed',
     });
 
-    // 关联到不存在的摘录或来源：不抛普通查无，稳定报告 removed。
+
     await link('missing-annotation');
     assert.deepEqual(await repo.getCardProvenance(first.project.id, card.id), {
       status: 'unavailable',
@@ -515,7 +515,7 @@ test('跨项目标注/资料与书签的坏关联全部阻断，不返回别项�
       reason: 'removed',
     });
 
-    // 书签不是可回查摘录，即使坏关联也不应打开。
+
     const bookmark = await repo.saveAnnotation(first.project.id, {
       sourceId: sourceFirst,
       kind: 'bookmark',
@@ -531,7 +531,7 @@ test('跨项目标注/资料与书签的坏关联全部阻断，不返回别项�
       reason: 'not-linked',
     });
 
-    // 对照：项目二自己的真实关联仍正常可用，坏关联未污染其它项目。
+
     const validSecond = await repo.createCardFromAnnotation(second.project.id, {
       annotationId: annotationSecond.id,
       deckId: second.deck.deckId,

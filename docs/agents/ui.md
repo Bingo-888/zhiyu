@@ -99,7 +99,7 @@
 
 ## 全局外壳与导航
 
-- 全局导航仍只有「项目」「设置」，没有全局资料库/卡片/复习/AI 工作台入口。品牌入口由现有打包应用图标（`branding/icon.png`，Web 复制到 `public/branding/icon.png` 与 `app/icon.png`；原生 `assets/icons/brand.png`）和「知屿」字标组成，指向项目首页。
+- 全局导航仍只有「项目」「设置」，没有全局资料库/卡片/复习/AI 工作台入口。品牌入口由现有打包应用图标（Web `apps/web/public/branding/icon.png` 与 `apps/web/app/icon.png`；原生 `apps/native/assets/icons/brand.png`）和「知屿」字标组成，指向项目首页。
 - 图标为本地原创线性图标（项目：档案轮廓内两道等深线；设置：两条带圆点的滑杆），Web 用内联 SVG，原生生成本地 PNG 资源；图标按钮有可访问名称与提示（Web `title`/可见或 `sr-only` 标签，原生 `accessibilityLabel`/`accessibilityHint`）。
 - 导航骨架只由平台与视口决定（`navigationLayout`）：
 

@@ -204,7 +204,7 @@ function createReaderFullscreen({
     try {
       onActiveChange?.(on, mode);
     } catch {
-      // Fullscreen resizing must never interrupt the reader.
+
     }
   }
 
@@ -219,7 +219,7 @@ function createReaderFullscreen({
       try {
         await exitImmersive?.();
       } catch {
-        // Keep UI responsive even when the native immersive call rejects.
+
       }
       immersive = false;
       paint();
@@ -229,7 +229,7 @@ function createReaderFullscreen({
       try {
         await exitNativeDocument?.();
       } catch {
-        // Some embedded webviews exit fullscreen through their own window.
+
       }
       paint();
       return false;
@@ -246,7 +246,7 @@ function createReaderFullscreen({
           return true;
         }
       } catch {
-        // Permission, gesture and embedded-webview restrictions fall back below.
+
       }
     }
     if (enterImmersive && environment.nativeImmersive) {
@@ -256,7 +256,7 @@ function createReaderFullscreen({
         paint();
         return true;
       } catch {
-        // Continue to the explicit in-app fallback.
+
       }
     }
     if (environment.pseudoFullscreen) {
@@ -275,7 +275,7 @@ function createReaderFullscreen({
       try {
         await exitImmersive?.();
       } catch {
-        // ignore exit failures while tearing down
+
       }
       immersive = false;
     }
@@ -283,7 +283,7 @@ function createReaderFullscreen({
       try {
         await exitNativeDocument?.();
       } catch {
-        // WebView2 may exit through the host window.
+
       }
     }
     paint();
@@ -570,9 +570,9 @@ function createPanel({
         arm();
       };
       element.addEventListener('animationstart', onAnimationStart, { signal });
-      // Some environments suppress animation events (for example while the
-      // WebView is occluded). Two frames still arm the timer only after the
-      // exiting state has been committed and painted.
+
+
+
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           element.removeEventListener('animationstart', onAnimationStart);
@@ -601,12 +601,12 @@ function createPanel({
   };
 }
 
-// The web host passes an OPFS File. Native supplies the same slice API over HTTP ranges.
-/**
- * 视频播放器（Web HTML5 / Windows WebView2 共用）：倍速、播放列表、
- * 本地 SRT/VTT 多轨字幕、断点续播与进度回写。Android 走原生播放器，
- * 因此这里按 Blob（Web）或受控 Range 宿主 URL（Windows）确定媒体地址。
- */
+
+
+
+
+
+
 function mountVideo(root, file, source, opts) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   const onExit = typeof opts.onExit === 'function' ? opts.onExit : () => {};
@@ -783,7 +783,7 @@ function mountVideo(root, file, source, opts) {
   try {
     const duration = Number(JSON.parse(source.meta_json || '{}').duration);
     if (Number.isFinite(duration) && duration > 0) metaDuration = duration;
-  } catch { /* 元信息损坏时以播放器时长为准 */ }
+  } catch {                      }
   let ready = false;
   let lastSaved = 0;
   let tracks = [];
@@ -807,7 +807,7 @@ function mountVideo(root, file, source, opts) {
     status.setAttribute('aria-live', isError ? 'assertive' : 'polite');
   }
   function showVideoError(message) {
-    try { video.pause(); } catch { /* ignore pause errors */ }
+    try { video.pause(); } catch {                           }
     root.dataset.playback = 'error';
     setVideoStatus('播放失败', false);
     errorText.textContent = message;
@@ -850,7 +850,7 @@ function mountVideo(root, file, source, opts) {
   function applyTrackSelection() {
     tracks.forEach((track, index) => {
       track.node.default = index === selected;
-      try { track.node.track.mode = index === selected ? 'showing' : 'hidden'; } catch { /* 轨道尚未就绪 */ }
+      try { track.node.track.mode = index === selected ? 'showing' : 'hidden'; } catch {              }
     });
     subtitleSelect.value = String(selected);
     renderTranscript();
@@ -920,7 +920,7 @@ function mountVideo(root, file, source, opts) {
     clearVideoError();
     const position = Number(source.position);
     if (Number.isFinite(position) && position > 0 && position < video.duration) {
-      try { video.currentTime = position; } catch { /* 不可跳转时从头播放 */ }
+      try { video.currentTime = position; } catch {                 }
     }
     lastSaved = video.currentTime;
   }, { once: true, signal });
@@ -960,10 +960,10 @@ function mountVideo(root, file, source, opts) {
     persist();
     fullscreen.dispose();
     abort.abort();
-    try { video.pause(); } catch { /* 已释放时忽略 */ }
+    try { video.pause(); } catch {              }
     video.remove();
     video.removeAttribute('src');
-    try { video.load(); } catch { /* 已释放时忽略 */ }
+    try { video.load(); } catch {              }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     for (const track of tracks) URL.revokeObjectURL(track.url);
     root.replaceChildren();
@@ -1193,7 +1193,7 @@ export function mount(root, file, source, opts = {}) {
   const panelOrder = [];
   const panels = { nav: navPanel, settings: settingsPanel };
 
-  // Inner reader hooks populated by pdf() or book()
+
   let engine = {
     stepPage: async () => {},
     stepChapter: async () => {},
@@ -1217,8 +1217,8 @@ export function mount(root, file, source, opts = {}) {
     ? opts.initialAnnotationId.trim()
     : '';
 
-  // 「回到原文」只携带一次性标注 id：等真实引擎与宿主权威标注都就绪后再跳，
-  // 不写回 source.position，也不因重排/改外观再次触发。
+
+
   async function tryJumpInitialTarget() {
     if (signal.aborted || engineReady !== true || !annotationsReady || !pendingInitialAnnotationId) return;
     const targetId = pendingInitialAnnotationId;
@@ -1280,7 +1280,7 @@ export function mount(root, file, source, opts = {}) {
     statusToast.setAttribute('role', isError ? 'alert' : 'status');
     statusToast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
     statusToast.classList.toggle('is-error', isError);
-    // 底栏在窄屏可能换行变高：有可见底栏时把提示抬到它的上方，不遮住翻页/进度。
+
     const bottomBar = root.querySelector('.reader-bottombar');
     const spaceSm = Number.parseFloat(getComputedStyle(root).getPropertyValue('--space-sm'));
     const barRect = bottomBar?.getBoundingClientRect();
@@ -1435,7 +1435,7 @@ export function mount(root, file, source, opts = {}) {
     try {
       target.focus({ preventScroll: true });
     } catch {
-      // Focus can fail in detached iframes/windows; the panel stays usable.
+
     }
   }
 
@@ -1550,7 +1550,7 @@ export function mount(root, file, source, opts = {}) {
             try {
               target.focus({ preventScroll: true });
             } catch {
-              // focus return is best-effort inside embedded views
+
             }
           }
         }
@@ -1577,7 +1577,7 @@ export function mount(root, file, source, opts = {}) {
           try {
             target.focus({ preventScroll: true });
           } catch {
-            // ignore focus failures
+
           }
         }
         restored = true;
@@ -1658,10 +1658,10 @@ export function mount(root, file, source, opts = {}) {
         try {
           target.focus({ preventScroll: true });
         } catch {
-          // Return to the reading stage if the original selection target vanished.
+
         }
       } else {
-        try { stage.focus({ preventScroll: true }); } catch { /* ignore */ }
+        try { stage.focus({ preventScroll: true }); } catch {              }
       }
     }
   }
@@ -1762,10 +1762,10 @@ export function mount(root, file, source, opts = {}) {
     renderAnnotationTabs();
     if (target) {
       try {
-        // PDF 高亮/笔记由 refreshAnnotations 重绘；引擎清理失败不能把已提交删除误报为失败。
+
         await engine.removeAnnotation?.(target);
       } catch {
-        // 持久化已成功，随后仍须重绘，不向用户暴露引擎内部错误。
+
       }
     }
     engine.refreshAnnotations();
@@ -1830,8 +1830,8 @@ export function mount(root, file, source, opts = {}) {
           flashFeedback(b, 'saved');
           showToast('已添加高亮');
           if (selectionSnapshot === snap) {
-            // 保持选区的辅助操作栏可能让延迟的 selectionchange 在关闭后又把它打开。
-            // 保存成功后先真的清掉文档选区，再收起菜单；窄屏“连续换色”由用户重新选择文本触发。
+
+
             document.getSelection?.()?.removeAllRanges();
             hideSelectionMenu();
           }
@@ -2329,7 +2329,7 @@ export function mount(root, file, source, opts = {}) {
     syncSettingsControls();
   }
 
-  // Wire topbar / bottombar / keyboard / stage auto-hide events
+
   exitBtn.addEventListener('click', onExit, { signal });
   navBtn.addEventListener('click', () => {
     if (navPanel.isOpen) closePanel('nav');
@@ -2489,7 +2489,7 @@ export function mount(root, file, source, opts = {}) {
   }, { capture: true, signal });
   window.addEventListener('resize', syncPanelLayout, { signal });
 
-  // Auto-hide chrome interactions
+
   root.addEventListener('pointermove', (event) => {
     const topEdge = topbar.getBoundingClientRect().bottom;
     const bottomEdge = bottombar.getBoundingClientRect().top;
@@ -2850,7 +2850,7 @@ export function mount(root, file, source, opts = {}) {
       });
     }, { passive: true, signal });
 
-    // PDF text selection handling
+
     function checkPdfSelection() {
       if (signal.aborted) return;
       const sel = document.getSelection?.();
@@ -3127,7 +3127,7 @@ export function mount(root, file, source, opts = {}) {
           list.push(rec);
           bySection.set(resolved.index, list);
         } catch {
-          // ignore invalid CFI
+
         }
       }
     }
@@ -3141,7 +3141,7 @@ export function mount(root, file, source, opts = {}) {
         try {
           view.addAnnotation({ value: rec.cfi, annotation: rec });
         } catch {
-          // ignore
+
         }
       }
     }
@@ -3174,7 +3174,7 @@ export function mount(root, file, source, opts = {}) {
           detail.draw(Overlayer.underline, { color: currentPalette()?.link || '#005fb8', width: 2 });
         }
       } catch {
-        // ignore draw failures
+
       }
     }, { signal });
 
@@ -3257,8 +3257,8 @@ export function mount(root, file, source, opts = {}) {
         const cfi = typeof record?.cfi === 'string' ? record.cfi.trim() : '';
         if (!cfi) return false;
         try {
-          // Foliate 的 view.goTo 会吞掉解析/渲染异常并返回 undefined；仅当它
-          // 真正解析出所在 section 才视为已定位，不能对坏 CFI 虚报成功。
+
+
           const resolved = await view.goTo(cfi);
           return Boolean(
             resolved &&
@@ -3284,7 +3284,7 @@ export function mount(root, file, source, opts = {}) {
         try {
           view.deleteAnnotation({ value: record.cfi });
         } catch {
-          // ignore
+
         }
       },
       refreshPreferences: applyBookPreferences,
@@ -3293,7 +3293,7 @@ export function mount(root, file, source, opts = {}) {
       runSearch: async (query, token, onUpdate) => {
         const groups = [];
         let total = 0;
-        try { view.clearSearch?.(); } catch { /* ignore */ }
+        try { view.clearSearch?.(); } catch {              }
         for await (const group of view.search({ query })) {
           if (token !== searchToken || signal.aborted) break;
           const items = (group?.subitems || []).slice(0, 300 - total).map((it) => ({
@@ -3310,7 +3310,7 @@ export function mount(root, file, source, opts = {}) {
         onUpdate(groups, total, true);
       },
       clearSearch: () => {
-        try { view.clearSearch?.(); } catch { /* ignore */ }
+        try { view.clearSearch?.(); } catch {              }
       },
       toggleBookmark: async () => {
         if (!lastCfi) return;

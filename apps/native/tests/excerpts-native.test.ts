@@ -116,7 +116,7 @@ const records: ProjectAnnotationRecord[] = [
     },
     { sourceTitle: '长笔记资料', sourceKind: 'pdf' },
   ),
-  // 书签不进入摘录本，也不计入统计。
+
   makeRecord('bookmark-1', { kind: 'bookmark', quote: '仅书签', page: 1, updatedAt: now }),
 ];
 
@@ -303,7 +303,7 @@ test('excerptConversionCheck 用共享校验：缺牌组归属牌组区域，字
   assert.equal(copiedFront.ok, false);
   assert.equal(copiedFront.fieldError?.field, 'front');
   assert.equal(copiedFront.fieldError?.message, '请把正面改写成问题或提示，不要直接使用原文');
-  // 换一条引文作为对照：引文与正面不同即可通过，不设伪智能“改写度”校验。
+
   const differentFront = excerptConversionCheck(
     { ...base, item: a3, front: 'the quick brown fox jumps 之后怎样了？' },
     ['deck-1'],

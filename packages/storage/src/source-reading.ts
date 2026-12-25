@@ -1,4 +1,4 @@
-// 资料读取：范围校验、文字拼装与 6000 字分块；不做 OCR 与自动转写。
+
 
 import { timeLabel, type SubtitleCue } from './subtitles.js';
 
@@ -302,7 +302,7 @@ function findBookSections(
     if (!selected.length) return fail('READ_RANGE_NOT_FOUND', `电子书里找不到章节「${chapter}」`);
     return { ok: true, chapter, sections: selected };
   }
-  // CFI 只做定位：取前缀匹配最深的一节。
+
   const baseOf = (cfi: string) => (cfi.endsWith(')') ? cfi.slice(0, -1) : cfi);
   let best: ReadSection | null = null;
   for (const row of sections) {
@@ -436,7 +436,7 @@ export function readSourceText(source: ReadableSource, content: ReadSourceConten
   let end = Math.min(totalChars, offset + MAX_READ_CHARS);
   const truncated = end < totalChars;
   if (truncated) {
-    // 避免把一句话截成两半。
+
     const floor = offset + Math.floor(MAX_READ_CHARS * 0.6);
     const newline = full.lastIndexOf('\n', end - 1);
     if (newline >= floor) end = newline + 1;

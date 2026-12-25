@@ -1,4 +1,4 @@
-// 项目操作协议：JSON 回复校验、提示词与多轮执行循环。
+
 
 import {
   chatMessagesRequest,
@@ -57,7 +57,7 @@ export class AssistantReplyError extends Error {
   }
 }
 
-// --- 项目状态投影 ---------------------------------------------------------
+
 
 export interface AiProjectSummary {
   id: string;
@@ -196,7 +196,7 @@ interface OperationSpec {
   example: Record<string, unknown>;
 }
 
-// required 之外的字段可选；字段类型与提示用于构造系统提示和校验模型输出。
+
 export const ASSISTANT_OPERATIONS: Record<AiOperationType, OperationSpec> = {
   'chapter.create': {
     label: '创建章节',
@@ -315,7 +315,7 @@ export function operationLabel(type: string): string {
   return spec?.label ?? '未知操作';
 }
 
-// --- JSON 回复解析 --------------------------------------------------------
+
 
 function parseJsonValue(rawText: unknown): unknown {
   if (typeof rawText !== 'string' || !rawText.trim()) return undefined;
@@ -329,7 +329,7 @@ function parseJsonValue(rawText: unknown): unknown {
     try {
       return JSON.parse(candidate);
     } catch {
-      // 换下一种提取方式。
+
     }
   }
   return undefined;
@@ -370,7 +370,7 @@ export function parseAssistantReply(rawText: unknown): AssistantReply {
   };
 }
 
-// --- 项目状态辅助 ---------------------------------------------------------
+
 
 function textOf(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -431,7 +431,7 @@ function chapterSubtreeHeight(chapters: readonly AiChapterNode[], id: string): n
   return 1 + Math.max(...children.map((child) => chapterSubtreeHeight(chapters, child.id)));
 }
 
-// --- 资料范围 -------------------------------------------------------------
+
 
 export type MaterialResult =
   | { ok: true; material: MaterialGoal }
@@ -518,7 +518,7 @@ export function normalizeMaterial(source: AiProjectSource, raw: unknown): Materi
   return { ok: true, material: { sourceId, locator: { kind: 'time', start, end } } };
 }
 
-// --- 项目操作校验 ---------------------------------------------------------
+
 
 function invalidOperation(index: number, type: string, message: string): AssistantReplyError {
   const prefix = `第 ${index + 1} 个操作${type ? `「${type}」` : ''}`;
@@ -528,9 +528,9 @@ function invalidOperation(index: number, type: string, message: string): Assista
 export interface ValidateOperationsOptions {
   state: AiProjectState;
   projectId: string;
-  /** 只看这些资料；为空表示不限。 */
+
   sourceIds?: readonly string[] | null;
-  /** 本轮已确认没有可读文本的资料。 */
+
   blockedSourceIds?: ReadonlySet<string> | readonly string[];
   allowedTypes?: readonly string[];
 }
@@ -579,7 +579,7 @@ function virtualChapters(
   return rows;
 }
 
-// 只读校验；执行期失败留给操作结果回填。
+
 export function validateAssistantOperations(
   rawOperations: unknown,
   options: ValidateOperationsOptions,
@@ -630,9 +630,9 @@ export function validateAssistantOperations(
   const pendingParents = new Map<string, string | null>();
   const createdIds = new Set<string>();
   const deletedChapters = new Set<string>();
-  // 同一批里刚建的牌组任务点，可以在后面的 card.createMany 里立刻使用。
+
   const createdDeckTaskPoints = new Set<string>();
-  // 同一批里刚建的测验任务点，可以在后面的 quiz.createMany 里立刻使用。
+
   const createdQuizTaskPoints = new Set<string>();
   const operations: AiOperation[] = [];
 
@@ -722,7 +722,7 @@ export function validateAssistantOperations(
           if (!front.ok) throw invalidOperation(index, type, `${prefix}：${front.error}`);
           const back = validateCardText(cardRow.back, '背面');
           if (!back.ok) throw invalidOperation(index, type, `${prefix}：${back.error}`);
-          // 卡片必须写明依据：读过资料时是页码/章节/时间点，没有文本时是章节标题。
+
           const basis = validateCardBasis(cardRow.basis);
           if (!basis.ok) throw invalidOperation(index, type, `${prefix}：${basis.error}`);
           cards.push({ front: front.text, back: back.text, basis: basis.text });
@@ -747,7 +747,7 @@ export function validateAssistantOperations(
               throw invalidOperation(index, type, `${prefix}包含不支持的字段「${key}」`);
             }
           }
-          // 判断题可省略选项、用 true/false 表示正误；其余题型复用单题校验，错误整批拒绝。
+
           const candidate: Record<string, unknown> = { ...questionRow };
           if (candidate.type === 'boolean') {
             if (candidate.options === undefined) candidate.options = [...QUIZ_BOOLEAN_OPTIONS];
@@ -795,7 +795,7 @@ export function validateAssistantOperations(
         const virtual = virtualChapters(state, createdChapters, pendingParents);
         const parent = virtual.find((item) => item.id === parentId);
         if (!parent || deletedChapters.has(parentId)) throw invalidOperation(index, type, `找不到父章节「${parentId}」`);
-        // 虚拟树包含同批新建与移动，成环在这里暴露。
+
         if (chapterDescendantIds(virtual, chapter.id).includes(parent.id)) {
           throw invalidOperation(index, type, '不能把章节移动到自己的子章节下');
         }
@@ -821,7 +821,7 @@ export function validateAssistantOperations(
       }
       const taskType = (op.taskType as 'material' | 'deck' | 'quiz' | undefined) ?? 'material';
       if (taskType === 'deck' || taskType === 'quiz') {
-        // 牌组/测验任务点会自动生成同名牌组/空测验，因此不能带资料范围。
+
         const label = taskType === 'deck' ? '牌组任务点' : '测验任务点';
         if ('material' in op) {
           throw invalidOperation(index, type, `${label}不需要资料范围，请去掉 material`);
@@ -885,7 +885,7 @@ export function validateAssistantOperations(
   return operations;
 }
 
-// --- 提示词 ---------------------------------------------------------------
+
 
 function sourceKindLabel(kind: ReadableKind): string {
   return kind === 'video' ? '视频' : kind === 'pdf' ? 'PDF' : '电子书';
@@ -1039,10 +1039,10 @@ export function buildChatMessages(
     (message) => message && (message.role === 'user' || message.role === 'assistant'),
   );
   let recent = stored.slice(-limit);
-  // Anthropic 要求首条是用户消息。
+
   while (recent.length && recent[0].role === 'assistant') recent = recent.slice(1);
   const messages: AiChatMessage[] = [];
-  // 只回放最近一次读取正文，控制上下文。
+
   let lastReadIndex = -1;
   recent.forEach((message, index) => {
     if (message.role === 'assistant' && message.results.some((result) => textOf(result.text))) {
@@ -1080,7 +1080,7 @@ export function buildChatMessages(
   return messages;
 }
 
-// --- 执行与循环 -----------------------------------------------------------
+
 
 export interface AiOperationOutcome {
   ok: boolean;
@@ -1384,7 +1384,7 @@ async function reviewBatch(options: RunAssistantTurnOptions, state: AiProjectSta
       return { approved: verdict.approved, reason: verdict.reason.trim().slice(0, 500) };
     }
   } catch {
-    // 审核调用失败或返回格式无效，一律拒绝。
+
   }
   return { approved: false, reason: '无法读取独立审核结果，未执行任何操作' };
 }
@@ -1483,7 +1483,7 @@ export async function runAssistantTurn(options: RunAssistantTurnOptions): Promis
       });
     } catch (error) {
       if (!(error instanceof AssistantReplyError)) throw error;
-      // 分批提醒与格式修复各一次，互不挤占。
+
       const canBatch = error.code === 'OPERATION_LIMIT' && batchRetries < MAX_BATCH_ATTEMPTS;
       const canRepair = error.code !== 'OPERATION_LIMIT' && repairs < MAX_REPAIR_ATTEMPTS;
       if (canBatch || canRepair) {
@@ -1514,7 +1514,7 @@ export async function runAssistantTurn(options: RunAssistantTurnOptions): Promis
       return { status: 'done', messages: created };
     }
 
-    // 模型请求期间也可能修改项目设置，不用发请求前的权限放行写操作。
+
     if (options.getState) state = await options.getState();
     const mode = state.project?.permissionMode ?? 'confirm';
     const review = mode === 'review' ? await reviewBatch(options, state, thread, operations) : undefined;

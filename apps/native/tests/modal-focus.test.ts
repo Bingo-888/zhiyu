@@ -23,7 +23,7 @@ test('原生模态在可挂载后的首个 effect 立即聚焦，不等待入场
   assert.match(openBranch, /focusable\.focus\(\)/);
   assert.match(openBranch, /AccessibilityInfo\.setAccessibilityFocus/);
   const assistantFocus = assistant.slice(
-    assistant.indexOf('// Modal focus enters the composer'),
+    assistant.indexOf('wasOpenRef.current = true;'),
     assistant.indexOf('function requestClose()'),
   );
   assert.doesNotMatch(assistantFocus, /setTimeout\s*\(/);

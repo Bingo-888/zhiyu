@@ -8,7 +8,7 @@ type Read = (offset: number, length: number) => Promise<Uint8Array>;
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const limit = 8 * 1024 * 1024;
 
-// Read the EPUB directory, metadata and cover without transferring the full archive.
+
 async function epub(read: Read, size: number, meta: Metadata) {
   const tail = await read(Math.max(0, size - 65557), Math.min(size, 65557));
   const end = view(tail);
@@ -56,8 +56,8 @@ async function epub(read: Read, size: number, meta: Metadata) {
   return entries.get(image)!();
 }
 
-// Match Foliate's MOBI6 page-break sections. PalmDOC references only point
-// inside their current record, so decoded text can be discarded after each scan.
+
+
 function palmText(input: Uint8Array) {
   const out = new Uint8Array(65536);
   let used = 0;
@@ -175,7 +175,7 @@ export function generate(repo: ProjectRepository, project: string, s: Source) {
       if (result.duration) meta.duration = result.duration;
       bytes = result.bytes;
     } catch {
-      /* The persisted failed state exposes retry. */
+
     }
     await repo.cover(project, s.id, meta, bytes);
   }

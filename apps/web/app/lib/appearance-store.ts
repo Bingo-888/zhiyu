@@ -52,7 +52,7 @@ function notifyMotion(motion: DesignMotion) {
   for (const listener of [...motionListeners]) listener(motion);
 }
 
-/** Ends in-flight CSS transitions/animations and removes ripple remnants when reduced motion takes effect. */
+
 export function cancelRunningMotion(): void {
   if (typeof document === 'undefined') return;
   const animations = typeof document.getAnimations === 'function' ? document.getAnimations() : [];
@@ -67,7 +67,7 @@ export function cancelRunningMotion(): void {
       try {
         animation.cancel();
       } catch {
-        // ignore animation implementations that reject cancellation after finishing
+
       }
     }
   }
@@ -116,13 +116,13 @@ function persistMigrated(raw: string | null, appearance: Appearance) {
   try {
     window.localStorage.setItem(appearanceStorageKey, serialized);
   } catch {
-    // private mode / quota: the migrated value still applies for this session
+
   }
 }
 
 function syncFromStorage() {
   const { raw, appearance } = readStored();
-  // Reading storage in response to a storage event must not write back and loop.
+
   persistMigrated(raw, appearance);
   commit(appearance, systemPreferences(), false);
 }
@@ -133,7 +133,7 @@ function watchMedia(query: string, listener: () => void): () => void {
     media.addEventListener('change', listener);
     return () => media.removeEventListener('change', listener);
   }
-  // Older Chromium based Android WebViews only expose the deprecated methods.
+
   const legacy = media as MediaQueryList & {
     addListener?: (callback: () => void) => void;
     removeListener?: (callback: () => void) => void;
@@ -142,11 +142,11 @@ function watchMedia(query: string, listener: () => void): () => void {
   return () => legacy.removeListener?.(listener);
 }
 
-/**
- * Starts the single browser runtime: reads and migrates storage, applies the
- * effective theme/motion before React paints controls, and keeps following
- * system changes and other windows/tabs.
- */
+
+
+
+
+
 export function initializeAppearance(): () => void {
   if (typeof window === 'undefined') return () => {};
   if (stopRuntime) return stopRuntime;

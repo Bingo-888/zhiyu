@@ -12,15 +12,15 @@ import { useAppearanceSnapshot } from '../lib/appearance-store';
 
 type MutableOptions = { -readonly [K in keyof PresenceOptions]: PresenceOptions[K] };
 
-/**
- * React binding for the shared presence lifecycle. `open` is the requested
- * state; the returned phase also covers the interruptible exit. Motion/style
- * stay live so switching to reduced motion finishes an in-flight exit at once.
- *
- * The controller is created inside the effect (not during render) and disposed
- * in its cleanup, so React StrictMode's mount → cleanup → mount cycle gets a
- * fresh controller instead of reusing a disposed one.
- */
+
+
+
+
+
+
+
+
+
 export function usePresence(role: PresenceRole, open: boolean): {
   phase: PresencePhase;
   policy: (typeof presencePolicies)[PresenceRole];
@@ -49,8 +49,8 @@ export function usePresence(role: PresenceRole, open: boolean): {
     controller.setMotion(motionRef.current);
     if (openRef.current) controller.open();
     else controller.close();
-    // Keep React state aligned when a role change replaces the controller while
-    // the previous one was exiting (the new closed controller emits nothing).
+
+
     setPhase(controller.getPhase());
     return () => {
       controller.dispose();
@@ -79,9 +79,9 @@ export function usePresence(role: PresenceRole, open: boolean): {
     const controller = controllerRef.current;
     if (!controller) return undefined;
     const epoch = controller.getSnapshot().epoch;
-    // The DOM has committed and the CSS exit animation is running by the
-    // time this post-paint frame fires. Start the completion fallback here,
-    // rather than when the close request was made.
+
+
+
     const frame = requestAnimationFrame(() => {
       controller.beginExit(epoch);
     });

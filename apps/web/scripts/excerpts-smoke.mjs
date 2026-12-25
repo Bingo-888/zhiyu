@@ -146,7 +146,7 @@ try {
   await page.waitForURL(/\/project\/[^/]+$/);
   const projectId = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
 
-  // One real deck, then a real PDF imported through the source picker.
+
   await tab('目录').click();
   await button('新建章节').click();
   const chapterDialog = page.getByRole('dialog', { name: '新建章节' });
@@ -171,7 +171,7 @@ try {
   await page.waitForFunction(() => document.querySelector('dialog[open]') === null);
   await page.getByRole('heading', { name: DECK, exact: true }).waitFor();
 
-  // Empty notebook -> More shows the fourth real entry with 0 -> guide to sources.
+
   await tab('更多').click();
   const excerptEntry = page.locator('[data-entry="excerpts"]');
   await excerptEntry.waitFor();
@@ -202,8 +202,8 @@ try {
   const sourceRow = page.locator('.source-row').filter({ has: page.getByText(PDF, { exact: true }) });
   await sourceRow.waitFor({ timeout: 30000 });
 
-  // Produce both kinds of real annotations through the reader selection UI.
-  // Highlight on page 1, note on page 2, then return to page 1 before closing.
+
+
   await sourceRow.getByRole('button', { name: `阅读《${PDF}》`, exact: true }).click();
   await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 20000 });
   await page.locator('.reading .textLayer').getByText('Alpha Limit Page One', { exact: true }).waitFor();
@@ -211,10 +211,10 @@ try {
   const selectionMenu = page.getByRole('toolbar', { name: '选中文字操作' });
   await selectionMenu.getByRole('button', { name: '高亮黄色', exact: true }).click();
   await page.getByRole('status').filter({ hasText: '已添加高亮' }).first().waitFor();
-  // Desktop closes the selection menu after save; the narrow sheet can stay open to allow another color.
+
   if (viewportWidth <= 480) {
-    // The shared narrow reader intentionally keeps its color sheet open for
-    // quick recoloring; drive page turn through the button's DOM action.
+
+
     await button('下一页').evaluate((node) => node.click());
   } else {
     await selectionMenu.waitFor({ state: 'hidden' });
@@ -240,7 +240,7 @@ try {
   await progress(1);
   await closeReader(page);
 
-  // More summary reflects the real count; the notebook lists both records, newest first.
+
   await page.getByRole('heading', { name: '资料清单', exact: true }).waitFor();
   await tab('更多').click();
   await moreExcerptsCard.waitFor();
@@ -267,7 +267,7 @@ try {
   assert.equal(await page.getByRole('tab', { name: '摘录', exact: true }).count(), 0, '摘录不是第四顶层页签');
   assert.equal(await page.getByRole('tab', { name: '更多', exact: true }).getAttribute('aria-selected'), 'true');
 
-  // Long notes fold without losing data; expansion is real and reversible.
+
   const toggle = noteRow.getByRole('button', { name: '展开笔记', exact: true });
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
@@ -277,7 +277,7 @@ try {
   assert.equal(await noteRow.getByRole('button', { name: '收起笔记', exact: true }).getAttribute('aria-expanded'), 'true');
   await noteRow.getByRole('button', { name: '收起笔记', exact: true }).click();
 
-  // Search looks across quote/note/chapter/source, keeps state through filters and clears back to focus.
+
   const search = page.getByLabel('搜索摘录', { exact: true });
   await search.fill('趋近过程');
   await page.waitForFunction(() => document.querySelectorAll('li[data-excerpt-id]').length === 1);
@@ -310,11 +310,11 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('li[data-excerpt-id]').length === 2);
   await sourceSelect.selectOption('all');
 
-  // Conversion dialog: prefilled note as back, empty front, default editable basis, single deck preselected.
+
   await noteRow.getByRole('button', { name: '转为卡片', exact: true }).click();
   const convert = page.getByRole('dialog', { name: '转为抽认卡', exact: true });
   await convert.waitFor();
-  // 长笔记预填背面时，标题与主操作仍须在桌面首屏可见，只有中间内容滚动。
+
   const dialogFrame = await convert.evaluate((node) => {
     const title = node.querySelector('.ui-dialog-title')?.getBoundingClientRect();
     const submit = [...node.querySelectorAll('button')]
@@ -378,7 +378,7 @@ try {
   assert.match(await page.locator('.excerpts-status').innerText(), new RegExp(`已加入牌组「${DECK}」`));
   assert.match(await page.locator('.excerpts-summary').innerText(), /已转为卡片\s*1\s*条/);
 
-  // View the linked card: real card row receives focus, basis visible, no duplicate created.
+
   await noteRow.getByRole('button', { name: '查看卡片', exact: true }).click();
   await page.waitForURL(new RegExp(`/project/${projectId}/cards$`));
   const cardRow = page.locator('.cards-row').filter({ hasText: FIRST_FRONT });
@@ -390,7 +390,7 @@ try {
   assert.equal(await page.locator('.cards-row').count(), 1);
   assert.match(await page.locator('.workspace .sr-only[role="status"]').innerText(), /已定位到卡片/);
 
-  // Seed one ordinary card with the same Q/A as the coming draft to exercise duplicate protection.
+
   await page.getByRole('button', { name: `在牌组「${DECK}」中新增卡片`, exact: true }).click();
   const newCard = page.getByRole('dialog', { name: '新增卡片' });
   await newCard.getByLabel('正面', { exact: true }).fill('极限的 ε–δ 定义是什么？');
@@ -401,7 +401,7 @@ try {
   await newCard.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => document.querySelectorAll('.cards-row').length === 2);
 
-  // Return via More; the persisted link is visible again.
+
   await tab('更多').click();
   await excerptEntry.click();
   await page.locator('#excerpts-page-title').waitFor();
@@ -437,7 +437,7 @@ try {
   );
   assert.match(await page.locator('.excerpts-summary').innerText(), /已转为卡片\s*2\s*条/);
 
-  // Direct refresh keeps both real links, and the notebook stays at its own address.
+
   await page.reload();
   await page.locator('#excerpts-page-title').waitFor();
   await rows().first().waitFor();
@@ -446,7 +446,7 @@ try {
   await linked(highlightId);
   assert.equal(await page.locator('li[data-excerpt-id] [data-focus-key^="excerpt:view:"]').count(), 2);
 
-  // "Back to original" reopens the PDF at the annotation's page even though saved progress is page 1.
+
   await excerptRow(noteId).getByRole('button', { name: '回到原文', exact: true }).click();
   await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 20000 });
   const locatedToast = page.locator('.reader-status-toast').filter({ hasText: '已定位到摘录' });
@@ -479,9 +479,9 @@ try {
     fullPage: true,
   });
 
-  // Adversarial return: annotation disappears while reading AND Workspace refresh fails.
-  // The close tick must still reload the list, then land on the heading instead of focusing
-  // a stale「回到原文」button; the Workspace failure must be visible, not silently swallowed.
+
+
+
   await excerptRow(noteId).getByRole('button', { name: '回到原文', exact: true }).click();
   await page.locator('.reading[data-kind="pdf"]').waitFor({ timeout: 20000 });
   await page.evaluate((removedId) => {

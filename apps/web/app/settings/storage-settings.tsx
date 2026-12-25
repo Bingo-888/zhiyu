@@ -221,7 +221,7 @@ export function StorageSettings({
         setRestoreNotice(true);
       }
     } catch {
-      // The restored data is already safe; the notice is a progressive enhancement.
+
     }
     return () => {
       mountedRef.current = false;
@@ -358,7 +358,7 @@ export function StorageSettings({
         try {
           await abandoned.discard();
         } catch {
-          // The temp archive lives only in isolated work storage and can be swept on a later startup.
+
         }
       }
       endBackup();
@@ -445,8 +445,8 @@ export function StorageSettings({
       await service.restoreBackup(current);
     } catch (cause) {
       if (isBackupForwardRecoveryError(cause)) {
-        // The database transaction may already be committed. Staging is the durable journal;
-        // never treat cancel/discard as rollback in this branch.
+
+
         await settleForwardRecovery();
         return;
       }
@@ -462,7 +462,7 @@ export function StorageSettings({
     try {
       sessionStorage.setItem(RESTORE_SUCCESS_KEY, '1');
     } catch {
-      // Reload still refreshes all in-memory data; the banner is optional.
+
     }
     if (mountedRef.current) setRestoreError('');
     try {

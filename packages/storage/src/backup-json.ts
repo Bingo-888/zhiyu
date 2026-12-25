@@ -1,6 +1,6 @@
-// Strict untrusted-JSON pre-validation: rejects duplicate object member names at any nesting level,
-// including names that become equal only after JSON escape decoding (for example "a" and "\u0061").
-// Pure TypeScript and iterative-bounded so Web, Node and RN Hermes share identical behavior.
+
+
+
 
 import { StorageError } from './project.js';
 
@@ -12,11 +12,11 @@ export interface StrictJsonOptions {
   duplicateMessage?: string;
 }
 
-/**
- * Validate complete JSON syntax while tracking decoded member names for every object.
- * Returns false for malformed JSON; throws StorageError for any duplicate member name.
- * Callers may JSON.parse only after this returns true.
- */
+
+
+
+
+
 export function validateStrictJson(text: string, options: StrictJsonOptions = {}): boolean {
   if (typeof text !== 'string') return false;
   const maxDepth = options.maxDepth ?? 128;
@@ -37,7 +37,7 @@ export function validateStrictJson(text: string, options: StrictJsonOptions = {}
     }
   };
   const skipString = (): boolean => {
-    i += 1; // opening quote
+    i += 1;
     while (i < length) {
       const c = text.charCodeAt(i);
       i += 1;
@@ -77,7 +77,7 @@ export function validateStrictJson(text: string, options: StrictJsonOptions = {}
     return i - start;
   };
   const parseNumber = (): boolean => {
-    if (text.charCodeAt(i) === 0x2d) i += 1; // -
+    if (text.charCodeAt(i) === 0x2d) i += 1;
     if (i >= length) return false;
     if (text.charCodeAt(i) === 0x30) {
       i += 1;
@@ -100,7 +100,7 @@ export function validateStrictJson(text: string, options: StrictJsonOptions = {}
   };
   const parseArray = (depth: number): boolean => {
     if (depth > maxDepth) return false;
-    i += 1; // [
+    i += 1;
     skipWhitespace();
     if (i < length && text.charCodeAt(i) === 0x5d) {
       i += 1;
@@ -118,7 +118,7 @@ export function validateStrictJson(text: string, options: StrictJsonOptions = {}
   };
   const parseObject = (depth: number): boolean => {
     if (depth > maxDepth) return false;
-    i += 1; // {
+    i += 1;
     skipWhitespace();
     if (i < length && text.charCodeAt(i) === 0x7d) {
       i += 1;
@@ -141,7 +141,7 @@ export function validateStrictJson(text: string, options: StrictJsonOptions = {}
       seen.add(key);
       skipWhitespace();
       if (i >= length || text.charCodeAt(i) !== 0x3a) return false;
-      i += 1; // :
+      i += 1;
       if (!parseValue(depth)) return false;
       skipWhitespace();
       if (i >= length) return false;

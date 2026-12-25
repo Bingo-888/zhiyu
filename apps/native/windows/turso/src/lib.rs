@@ -48,7 +48,7 @@ fn ensure_directory(dir: &Path) -> Result<()> {
 
 fn files(root: &Path, delete: Option<&[Json]>) -> Result<Json> {
     let mut entries = vec![];
-    // Match keys against actual directory entries. Never join JS-supplied paths.
+
     for (folder, prefix) in [("sources", ""), ("covers", "thumb:")] {
         let dir = root.join(folder);
         ensure_directory(&dir)?;
@@ -189,7 +189,7 @@ fn request(input: &CStr) -> Result<Json> {
     rt.block_on(dispatch(serde_json::from_slice(input.to_bytes())?))
 }
 
-// The module supplies a NUL-terminated UTF-8 request and releases the response once.
+
 #[no_mangle]
 pub unsafe extern "C" fn zhiyu_request(input: *const c_char) -> *mut c_char {
     let response = match std::panic::catch_unwind(|| request(CStr::from_ptr(input))) {

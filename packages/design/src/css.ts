@@ -159,10 +159,10 @@ const reducedMotionVariables: Record<string, string> = {
   '--duration': '0ms',
 };
 
-/**
- * Complete stylesheet for Web. The same token objects also feed the native
- * StyleSheet/Animated parameters, so Web has no hand-maintained palette.
- */
+
+
+
+
 export function designTokenCss(): string {
   const blocks: string[] = [];
   blocks.push(
@@ -174,8 +174,8 @@ export function designTokenCss(): string {
   blocks.push(declarationBlock([":root,\n:root[data-theme='light']"], { ...colorVariables('light'), 'color-scheme': 'light' }));
   blocks.push(declarationBlock([":root[data-theme='dark']"], { ...colorVariables('dark'), 'color-scheme': 'dark' }));
 
-  // Compact (winui) is the default base; the rounded style only overrides
-  // shape, density, elevation and motion, never the navigation skeleton.
+
+
   blocks.push(declarationBlock([':root'], styleVariables('winui', 'light')));
   for (const style of ['md3', 'winui'] as const) {
     for (const scheme of ['light', 'dark'] as const) {
@@ -206,12 +206,12 @@ export function designTokenCss(): string {
   return blocks.join('\n');
 }
 
-/**
- * Scoped token variables for an embedded surface such as the shared reader
- * shell (which also runs in a standalone WebView document without the app
- * layout head). Selectors stay scoped so the reader's paper/PDF themes remain
- * independent from the app chrome.
- */
+
+
+
+
+
+
 export function scopedDesignTokenCss(scope: string): string {
   const blocks: string[] = [];
   blocks.push(

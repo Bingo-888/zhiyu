@@ -8,7 +8,7 @@ function jsonError(code: string, error: string, status: number): Response {
   return Response.json({ error, code }, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
-// 目标与请求头由 normalizeAiProxyRequest 约束；不跟随重定向。
+
 export async function POST(request: Request): Promise<Response> {
   let raw: unknown;
   try {

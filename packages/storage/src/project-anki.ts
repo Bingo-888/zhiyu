@@ -51,17 +51,17 @@ export function qaSignature(card: { front?: unknown; back?: unknown }): string {
   return `qa:${textOf(card.front)}${SEPARATOR}${textOf(card.back)}`;
 }
 
-/** 去重签名：有 Anki 标识时按标识，否则按正反面内容。 */
+
 export function projectCardSignature(card: { ankiKey?: unknown; front?: unknown; back?: unknown }): string {
   const ankiKey = textOf(card?.ankiKey);
   if (ankiKey) return `anki:${ankiKey}`;
   return qaSignature(card);
 }
 
-/**
- * 把 Anki 解析出的通用卡片映射为 `importCards` 载荷，并跳过与目标牌组已有卡片
- * （或同一文件内前面的卡片）重复的内容。按 Anki 标识或正反面去重。
- */
+
+
+
+
 export function importedProjectCards(
   imported: readonly ImportedCardInput[],
   existingCards: readonly { ankiKey?: unknown; front?: unknown; back?: unknown }[] = [],
@@ -102,10 +102,10 @@ export function importedProjectCards(
   return { cards, duplicates };
 }
 
-/**
- * 项目卡片映射为 Anki 导出的通用卡片：牌组名称取 `deck.title`。
- * 没有牌组记录的卡片回落到“默认牌组”，保证导出不会因单条脏数据失败。
- */
+
+
+
+
 export function exportableProjectCards(
   cards: readonly Card[],
   decks: readonly Deck[],

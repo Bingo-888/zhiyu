@@ -12,11 +12,11 @@ import { AppButton } from './ui';
 
 export type ReviewUndoControlProps = {
   visible: boolean;
-  /** 本轮任一评分或撤回写入在途。 */
+
   busy: boolean;
-  /** 仅撤回写入在途；按钮保留可访问名称并显示进度。 */
+
   undoing: boolean;
-  /** 出处阅读器独立窗口打开期间禁用，避免离开尚未归还的卡面。 */
+
   disabled?: boolean;
   error: string;
   notice: string;
@@ -28,10 +28,10 @@ export type ReviewUndoControlProps = {
   testID?: string;
 };
 
-/**
- * 项目专注复习与今日复习共用的撤回入口和行内持久反馈。
- * 仅在仍有待撤能力或留下持久错误/notice 时出现；不弹窗、不自动消失。
- */
+
+
+
+
 export function ReviewUndoControl({
   visible,
   busy,

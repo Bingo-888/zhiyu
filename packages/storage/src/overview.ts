@@ -84,7 +84,7 @@ async function collectAggregates(db: SqlDatabase, nowMs: number, projectId?: str
   return { sources, chapters, tasks, dueCards: due, latest };
 }
 
-/** 新建项目成功后可在写入确认后立即插入乐观总览，不新增任何数据。 */
+
 export function emptyProjectOverview(project: Project): ProjectOverview {
   return {
     project,

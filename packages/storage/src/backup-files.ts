@@ -1,39 +1,39 @@
 import type { FileStoreAdapter } from './types.js';
 
-/** Random-access archive input (for example a browser File.slice()-backed source). */
+
 export interface BackupByteSource {
   readonly size: number;
   read(offset: number, length: number): Promise<Uint8Array>;
 }
 
-/** Sequential archive output (for example a FileSystemWritableFileStream adapter). */
+
 export interface BackupByteSink {
   write(chunk: Uint8Array): Promise<void>;
 }
 
-/**
- * Isolated staging area outside the live managed-file root. The archive is fully validated and
- * sealed here before any database transaction or live file change occurs.
- */
+
+
+
+
 export interface BackupStagingArea {
   writeChunk(key: string, offset: number, bytes: Uint8Array): Promise<void>;
   seal(): Promise<void>;
-  /** Idempotent: clears live managed sources/covers and rebuilds them from the sealed staging set. */
+
   installManagedFiles(): Promise<void>;
   discard(): Promise<void>;
 }
 
-/**
- * Platform file capability used by the shared backup service. Implementations must place staging
- * outside the directory scanned by listFiles()/orphan cleanup and must validate keys themselves too.
- */
+
+
+
+
 export interface BackupFileSystem extends FileStoreAdapter {
   readChunk(key: string, offset: number, maxBytes: number): Promise<Uint8Array>;
   createStaging(token: string): Promise<BackupStagingArea>;
   openStaging(token: string): Promise<BackupStagingArea | null>;
 }
 
-/** Small in-memory convenience helpers for tests and small pure-TS callers, never for large live files. */
+
 export function createBytesBackupSource(bytes: Uint8Array): BackupByteSource {
   const owned = bytes.slice();
   return {

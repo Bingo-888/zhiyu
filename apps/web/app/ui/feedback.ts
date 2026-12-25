@@ -13,20 +13,20 @@ function resolveRippleHost(target: EventTarget | null): HTMLElement | null {
   }
   const host = target.closest(INTERACTIVE_SELECTOR);
   if (!(host instanceof HTMLElement)) return null;
-  // Larger composite targets (for example a stretched project-card title)
-  // provide their own card-level press state instead of a title-only ripple.
+
+
   if (host.hasAttribute('data-no-ripple')) return null;
   if (host.matches(':disabled, [aria-disabled="true"]')) return null;
   return host;
 }
 
-/**
- * Installs the shared control feedback for the whole Web shell:
- * - rounded style: Material ripple from the real pointer position or the
- *   centre of the focused control for keyboard activation;
- * - compact style: no ripple nodes at all (press scaling is CSS driven);
- * - reduced effective motion: neither ripple nor scaling is started.
- */
+
+
+
+
+
+
+
 export function installControlFeedback(): () => void {
   if (typeof document === 'undefined') return () => {};
   const timers = new Set<number>();

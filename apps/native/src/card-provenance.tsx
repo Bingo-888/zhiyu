@@ -30,16 +30,16 @@ export type NativeCardProvenanceProps = {
   colors: ThemeColors;
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
-  /** 打开该摘录所在资料的根层 Reader；返回的 Promise 在阅读器关闭后结束。 */
+
   openSource: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
-  /** 原文/摘录已失效时落到的卡面答案或卡片标题。 */
+
   fallbackTarget: () => View | null;
 };
 
-/**
- * 原生卡片出处低权重入口，供卡片列表、项目专注复习和今日复习共用。
- * 只在用户点击后读取真实关系；打开阅读器不卸载调用它的会话组件。
- */
+
+
+
+
 export function NativeCardProvenance({
   projectId,
   cardId,
@@ -114,9 +114,9 @@ export function NativeCardProvenance({
         source: outcome.source,
       });
       if (!mountedRef.current || request !== requestRef.current) return;
-      // 另一张卡已真正打开根级 Reader：本次只解除自身忙碌，不参与关闭后的复核与归焦。
+
       if (opened === 'busy') return;
-      // 阅读器关闭后重新核对真实关系：摘录被删则撤下入口，仍存活才归还触发焦点。
+
       const after = await repo.getCardProvenance(projectId, cardId);
       if (!mountedRef.current || request !== requestRef.current) return;
       const afterOutcome = resolveProvenanceOutcome(after, { projectId, cardId });

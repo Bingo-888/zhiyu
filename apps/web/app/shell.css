@@ -1,5 +1,5 @@
-/* 知屿 0.6.1 屿线 Web 外壳。所有颜色、字体、间距、圆角、抬升与动效值
-   来自 @zhiyu/design 生成的 CSS 自定义属性，不在组件样式里重复硬编码。 */
+
+
 
 :root {
   font-family: var(--font-sans);
@@ -112,9 +112,9 @@ time,
   transform: none;
 }
 
-/* ------------------------------------------------------------------ */
-/* Shell & navigation skeleton                                         */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .shell {
   --nav-width: var(--nav-web-expanded-width);
@@ -218,7 +218,7 @@ time,
   white-space: nowrap;
 }
 
-/* 圆润：胶囊选中的形状线索。 */
+
 :root[data-style='md3'] .nav-link[aria-current='page'] {
   background: var(--color-accent-soft);
   color: var(--color-accent);
@@ -233,7 +233,7 @@ time,
   background: var(--color-accent-soft);
 }
 
-/* 紧凑：无涟漪、低位移按压缩放与约 3px 的选中强调条。 */
+
 :root[data-style='winui'] .nav-link[aria-current='page'] {
   color: var(--color-accent);
   font-weight: var(--font-weight-display);
@@ -261,7 +261,7 @@ time,
   transform: scale(var(--motion-scale-press-button));
 }
 
-/* Medium viewport Web: icon rail with accessible labels and tooltips. */
+
 @media (min-width: 600px) and (max-width: 1007px) {
   .shell {
     --nav-width: var(--nav-web-rail-width);
@@ -311,7 +311,7 @@ time,
   }
 }
 
-/* Narrow Web: fixed bottom navigation, while the brand stays a top entry. */
+
 @media (max-width: 599px) {
   html {
     scroll-padding-top: calc(var(--nav-brand-bar-height) + env(safe-area-inset-top) + var(--space-xs));
@@ -401,9 +401,9 @@ time,
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Pages & surfaces                                                    */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .page {
   display: grid;
@@ -471,9 +471,9 @@ time,
   gap: var(--space-md);
 }
 
-/* ------------------------------------------------------------------ */
-/* Controls, forms & feedback                                          */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .button {
   display: inline-flex;
@@ -745,9 +745,9 @@ legend {
   gap: var(--space-xs);
 }
 
-/* ------------------------------------------------------------------ */
-/* Projects                                                            */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .projects-head {
   align-items: flex-start;
@@ -833,8 +833,8 @@ legend {
     text-decoration-color var(--motion-duration-response) var(--motion-ease-decelerate);
 }
 
-/* The title button stretches over the whole card, so the entire card is the
-   entry point without nesting clickable elements inside it. */
+
+
 .project-card-link::after {
   content: '';
   position: absolute;
@@ -916,9 +916,9 @@ legend {
   gap: var(--space-xs);
 }
 
-/* ------------------------------------------------------------------ */
-/* Storage settings                                                    */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .storage-panel {
   display: grid;
@@ -968,9 +968,9 @@ legend {
   background: var(--color-danger-soft);
 }
 
-/* ------------------------------------------------------------------ */
-/* Project workspace (inner pages are restyled in later slices)        */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .workspace {
   display: grid;
@@ -1006,11 +1006,11 @@ legend {
   min-width: 0;
 }
 
-/*
- * Legacy form styling for the 0.5 workspace editors. Shared @/ui controls
- * already carry their own surface, padding and variant colors; excluding
- * them here keeps their lower-specificity .ui-button-* classes in charge.
- */
+
+
+
+
+
 .workspace :is(button:not(.ui-button):not(.ui-icon-button), input, select, textarea) {
   max-width: 100%;
   min-height: var(--control-height);
@@ -1251,9 +1251,9 @@ legend {
   flex-wrap: wrap;
 }
 
-/* ------------------------------------------------------------------ */
-/* AI settings & assistant (restyled in later slices)                  */
-/* ------------------------------------------------------------------ */
+
+
+
 
 .ai-settings {
   display: grid;
@@ -1342,8 +1342,8 @@ legend {
   }
 }
 
-/* 200% text zoom / large system font: allow controls and labels to wrap
-   instead of clipping or pushing the layout out of the viewport. */
+
+
 @media (max-width: 440px) {
   .page {
     padding-inline: var(--space-md);
@@ -1368,10 +1368,10 @@ legend {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Shared Web UI primitives (#60): buttons, fields, cards, badges,     */
-/* tide progress, dialog/sheet, toast and page states                  */
-/* ------------------------------------------------------------------ */
+
+
+
+
 
 .ui-button {
   display: inline-flex;
@@ -1827,7 +1827,7 @@ legend {
   color: var(--color-danger);
 }
 
-/* Modal dialog: centered by default, rounded bottom sheet on narrow screens. */
+
 
 html:has(dialog.ui-dialog[open]) {
   overflow: hidden;
@@ -2033,7 +2033,7 @@ html:has(dialog.ui-dialog[open]) {
   accent-color: var(--color-accent);
 }
 
-/* Single-instance toast: never takes focus or intercepts pointer input. */
+
 
 .ui-toast-region {
   position: fixed;
@@ -2088,9 +2088,9 @@ html:has(dialog.ui-dialog[open]) {
   }
 }
 
-/* The base .page padding rule above is declared after the narrow navigation
-   media block, so repeat the fixed-brand/bottom-bar offsets here to keep page
-   content (and focus targets) clear of the fixed bars at <600px. */
+
+
+
 @media (max-width: 599px) {
   .page {
     padding-top: calc(var(--nav-brand-bar-height) + env(safe-area-inset-top) + var(--space-md));

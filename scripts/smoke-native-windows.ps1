@@ -450,8 +450,8 @@ function Set-CompactAppWindow($Process) {
 }
 
 function Assert-ClickablesInBounds($Process, [string]$Label) {
-    # 系统字号/窗口宽度切换后，UIA 的边框缓存可能短暂保留旧布局坐标。
-    # 在有界时间内重读真实控件矩形，直到布局稳定；超限仍逐控件失败，不放宽边界。
+
+
     $deadline = [DateTime]::UtcNow.AddSeconds(6)
     do {
         Start-Sleep -Milliseconds 250
@@ -833,7 +833,7 @@ function Add-SmokeCard($Process, [string]$Deck, [string]$Front, [string]$Back, [
 
 function Show-SmokeAnswer($Process, [string]$Back) {
     Invoke-Control (Wait-Control $Process '显示答案' ([System.Windows.Automation.ControlType]::Button))
-    # 普通卡的可访问名称是「答案：…」；带真实摘录依据的卡还附带「。依据：…」。
+
     $null = Wait-ControlLike $Process "答案：$Back*"
 }
 
@@ -841,12 +841,12 @@ function Invoke-GoodRating($Process) {
     Invoke-Control (Wait-ButtonLike $Process '良好（*')
 }
 
-# ---------------------------------------------------------------------------
-# 0.12 原生卡片出处回查：真实 UI 导入自造 PDF、鼠标拖选文字高亮、摘录本转卡，
-# 再验证卡片列表 / 项目专注 / 跨项目 Today。不写库、不改 Release 逻辑。
-# 0.12 UI 合同：testID card-provenance-root / card-provenance-action /
-# card-provenance-unavailable / card-provenance-error，按钮名「查看原文」。
-# ---------------------------------------------------------------------------
+
+
+
+
+
+
 function Wait-ButtonCount($Process, [string]$Name, [int]$Expected, [int]$TimeoutSeconds = 15) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
@@ -1139,7 +1139,7 @@ try {
     foreach ($name in @('紧凑', '深色', '减弱动效')) { Assert-Checked (Wait-Control $app $name $radio) }
     Assert-Check 'windows-appearance-persist-dark' $true '紧凑/深色/减弱动效重启后保持'
 
-    # 系统字号放大：记录按钮尺寸变化，并验证关键控件仍在窗口内。
+
     Select-Appearance $app @('圆润', '深色', '减弱动效')
     Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
     Set-CompactAppWindow $app
@@ -1159,7 +1159,7 @@ try {
     $app = Restart-SmokeApp $app '新建项目'
     Set-CompactAppWindow $app
 
-    # 宽布局截图：展开侧栏 + 设置 master-detail，覆盖两风格、两主题和选中非首项。
+
     Write-Host '[smoke] capturing wide settings categories'
     $null = Maximize-AppWindow $app 1008
     Open-Settings $app '线性代数'
@@ -1173,7 +1173,7 @@ try {
         Capture-SettingsCategorySurface $app $combo.StyleKey $combo.ThemeKey
     }
 
-    # 150% 系统字号下分类标题与摘要仍完整留在描边内。
+
     Select-Appearance $app @('圆润', '浅色', '标准动效')
     Set-SystemTextScale 150
     $app = Restart-SmokeApp $app '新建项目'
@@ -1182,7 +1182,7 @@ try {
     Capture-SettingsCategorySurface $app 'md3' 'light' '-font150'
     Select-Appearance $app @('紧凑', '浅色', '标准动效')
     Capture-SettingsCategorySurface $app 'winui' 'light' '-font150'
-    # 宽布局取证临时切换了外观，恢复后续既有断言使用的初始组合。
+
     Select-Appearance $app @('圆润', '深色', '减弱动效')
     Set-SystemTextScale $previousTextScale
     $app = Restart-SmokeApp $app '新建项目'
@@ -1195,12 +1195,12 @@ try {
     Assert-Checked (Wait-Control $app '黑体' $radio)
     Write-Host '[smoke] opening project'
 
-    # 打开项目并导入 PDF、建任务点，验证 Windows 独立阅读窗口与实时任务点同步
+
     Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
     Invoke-Control (Wait-Control $app '线性代数' ([System.Windows.Automation.ControlType]::Button))
     Write-Host '[smoke] opening sources tab'
     Invoke-Control (Wait-Control $app '更多' ([System.Windows.Automation.ControlType]::Button))
-    # 首页、更多和资料页都有同名按钮；先确认新页面已挂载，避免调用刚卸载的控件。
+
     $null = Wait-Control $app '查看牌组' ([System.Windows.Automation.ControlType]::Button)
     Invoke-Control (Wait-Control $app '导入资料' ([System.Windows.Automation.ControlType]::Button))
     Write-Host '[smoke] clicking import'
@@ -1283,7 +1283,7 @@ try {
         throw '阅读器未在独立窗口打开'
     }
     Write-Host '[smoke] reader window found, waiting for document load'
-    # 等到阅读器完成 PDF 加载并启用工具栏按钮（此时 engine.stepPage 已就绪，避免过早点击变成空操作）。
+
     $null = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
         [System.Windows.Automation.AndCondition]::new(
@@ -1298,8 +1298,8 @@ try {
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '阅读导航')
     )) 15
     Assert-HitTarget $navBtn
-    # WebView2 按 ARIA 语义把 aria-expanded/aria-pressed 按钮暴露为
-    # ExpandCollapse/Toggle 模式；它们不提供 Invoke，应走对应的无障碍动作。
+
+
     Expand-Control $navBtn
     $closeNav = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
@@ -1328,13 +1328,13 @@ try {
     )) 30
     Invoke-Control $nextBtn
 
-    # 独立阅读窗口保持开启时，主窗口实时同步进度与任务点完成状态。
-    # 同步依赖主窗口重载：先把主窗口带到前台触发焦点同步，慢速 runner 上给足等待。
+
+
     Write-Host '[smoke] checking live sync on main window'
     try { $mainUiWin.SetFocus() } catch {}
     $null = Wait-Control $app '已完成 1 / 1 个任务点' $null 90
 
-    # 从独立阅读窗口把当前页送入所属项目助手，不配置模型也应显示草稿。
+
     Write-Host '[smoke] sending PDF page to project assistant'
     $studyBtn = Wait-Descendant $readerWin ([System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
@@ -1372,7 +1372,7 @@ try {
     Assert-Checked (Wait-Control $app '黑体' $radio)
     Assert-Check 'windows-final-state-persisted' $true '删除后外观与阅读偏好仍保持'
 
-    # ===== 9. 原生单步评分撤回：真实 UI 播种 + 项目专注 / Today 跨项目 =====
+
     Write-Host '[smoke] review undo: reset appearance and seed real cards'
     Select-SettingsCategory $app '外观'
     Set-SystemTextScale 100
@@ -1594,9 +1594,9 @@ try {
     Wait-ControlGone $app '本轮今日复习完成' $null 12
     Wait-ControlLikeGone $app '本轮完成 2 张卡片*' 12
     Wait-ControlGone $app "答案：$secondBack" $null 12
-    # Completion notices belong to the completion view; returning to the
-    # re-opened question removes that view. Re-completing below proves that
-    # both decks are still listed exactly once rather than duplicating the restored one.
+
+
+
     Wait-ControlLikeGone $app '已完成牌组任务点：*' 12
     Wait-ButtonLikeGone $app '良好（*' 8
     $null = Save-WindowScreenshot $app 'windows-today-undo-completion-restored'
@@ -1622,7 +1622,7 @@ try {
     $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
     Wait-ControlGone $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button) 3
     Wait-ControlGone $app '本轮今日复习完成' $null 12
-    # 其他牌组的新卡可能真实到期；若入口仍可用，重新进入应为全新 0 起点会话，不能复活旧能力。
+
     $reopen = $null
     try {
         $reopen = Wait-Control $app '开始今日复习' ([System.Windows.Automation.ControlType]::Button) 3
@@ -1648,7 +1648,7 @@ try {
     $null = Save-WindowScreenshot $app 'windows-today-undo-persisted-clear'
     Assert-Check 'windows-today-undo-persisted-clear-after-restart' $true '重启后根页无旧撤回/完成会话残留，新会话从真实到期数据重新开始'
 
-    # ===== 10. 原生卡片出处回查：真实 PDF 拖选高亮→摘录本转卡→三入口查看原文 =====
+
     Write-Host '[smoke] card provenance: seed real PDF excerpts through UI'
     $app = Restart-SmokeApp $app '新建项目'
     $null = Maximize-AppWindow $app 1008
@@ -1717,7 +1717,7 @@ try {
     $provReader = Open-ProvenanceReader $app $provFocus
     Close-ReaderWindow $app $provReader
     $null = Wait-Control $app $provFocus.Front
-    # 有关联依据的答案节点可访问名称包含「答案：…。依据：…」；按真实完整可访问名称取前缀。
+
     $null = Wait-ControlLike $app "答案：$($provFocus.Back)*"
     $null = Wait-Control $app '已完成 1 / 2'
     $null = Wait-Control $app '撤回上一张评分' ([System.Windows.Automation.ControlType]::Button)
@@ -1802,7 +1802,7 @@ try {
     $null = Save-WindowScreenshot $app 'windows-provenance-today-completed-after-real-score'
     Assert-Check 'windows-provenance-today-scores-normally-after-return' $true 'Today 关闭两处出处阅读器后逐张真实评分，最终才进入本轮今日复习完成 2 / 2'
 
-    # ===== 11. 原生统一检索抵达卡片与回查会话 =====
+
     Write-Host '[smoke] search arrival: seed a real card and use the unified search entry'
     $app = Restart-SmokeApp $app '新建项目'
     $null = Maximize-AppWindow $app 1008
@@ -1817,7 +1817,7 @@ try {
     Add-SmokeCard $app 'SearchDeck' 'SearchFiller5' 'FillerBack5' $false
     Add-SmokeCard $app 'SearchDeck' 'SearchTargetCard' 'TargetBack' $false
 
-    # 侧栏「项目」是显式离开：回根项目页，不进入任何检索来源。
+
     Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
     $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
     Invoke-Control (Wait-Control $app '查找学习内容' ([System.Windows.Automation.ControlType]::Button))
@@ -1830,7 +1830,7 @@ try {
     $null = Wait-Control $app '按牌组整理，再专注复习' $null 30
     $null = Wait-Control $app '已定位到卡片' $null 20
     $targetCard = Wait-Control $app 'SearchTargetCard' $null 20
-    # 串接后是否真的把键盘/UIA 焦点放到卡片正面：仅看到 live 提示不算通过。
+
     Wait-ElementFocused $targetCard 8
     $targetWindow = Get-MainWindow $app
     $targetRect = $targetCard.Current.BoundingRectangle
@@ -1843,7 +1843,7 @@ try {
     $null = Save-WindowScreenshot $app 'windows-search-arrival-card'
     Assert-Check 'windows-search-arrival-card' $true '统一检索卡片结果进入卡片页：滚入可视区并聚焦真实卡片行，不自动打开编辑或复习'
 
-    # 到达页顶层返回：卡片返回上一级到更多，再点「返回项目」经 Workspace.back 回搜索。
+
     Invoke-Control (Wait-Control $app '返回上一级' ([System.Windows.Automation.ControlType]::Button))
     $null = Wait-Control $app '资料、抽认卡和测验各自保存真实内容，也可以从当前进度继续下一步。' $null 20
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
@@ -1863,7 +1863,7 @@ try {
     $null = Save-WindowScreenshot $app 'windows-search-return-restored'
     Assert-Check 'windows-search-return-restores-session' $true '顶层返回搜索：查询保留，重新读取语料后恢复原结果滚动位置并回到仍存在的原结果按钮'
 
-    # 搜索页自己的返回按钮回项目列表并清来源；普通项目顶层返回也不得误返搜索。
+
     Invoke-Control (Wait-Control $app '返回项目' ([System.Windows.Automation.ControlType]::Button))
     $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button) 20
     Wait-ControlGone $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit) 5

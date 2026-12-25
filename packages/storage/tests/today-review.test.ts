@@ -77,7 +77,7 @@ test('今日复习按统一时钟汇总多项目到期卡：已有学习记录�
     const firstLater = await repo.reviewCard(algebra.project.id, firstNew.id, 3);
     assert.ok(new Date(firstLater.card.schedule.due).getTime() > clock, '复习后的新卡应进入未来');
 
-    // Move the clock just past `reviewedDue` but keep the other scheduled cards in the future.
+
     const reviewedDueRow = (await repo.workspace(algebra.project.id)).cards.find(
       (card) => card.id === reviewedDue.id,
     );
@@ -129,7 +129,7 @@ test('今日复习按统一时钟汇总多项目到期卡：已有学习记录�
       '今日队列总数应与各项目总览的到期数之和一致',
     );
 
-    // 评分后本轮其余卡片不重排，但下一次读取立即反映真实到期变化。
+
     await repo.reviewCard(algebra.project.id, reviewedDue.id, 3);
     const after = await repo.getTodayReviewQueue();
     assert.equal(after.totalDue, 1);
@@ -409,7 +409,7 @@ test('今日队列只投影仍存活且同项目的摘录关系，不信任卡�
 
     assert.equal((await itemOf())?.sourceAnnotationId, own.annotation.id, '真实同项目关联才进入投影');
 
-    // 畸形旧指针：跨项目标注 id 不能成为 Today 的入口证明。
+
     await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
       foreign.annotation.id,
       own.project.id,
@@ -420,7 +420,7 @@ test('今日队列只投影仍存活且同项目的摘录关系，不信任卡�
     assert.equal('sourceAnnotationId' in stale, false);
     assert.equal((await repo.getCardProvenance(own.project.id, own.cardId)).status, 'unavailable');
 
-    // 标注行被外部损坏删除，卡片仍留有旧指针；Today 也不能声称出处仍可用。
+
     await db.run('UPDATE cards SET source_annotation_id = ? WHERE project_id = ? AND id = ?', [
       own.annotation.id,
       own.project.id,

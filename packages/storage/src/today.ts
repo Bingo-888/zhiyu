@@ -3,10 +3,10 @@ import type { CardSchedule } from './cards.js';
 import { cardDueState, type Card, type Deck } from './decks.js';
 import type { Project } from './types.js';
 
-/**
- * 跨项目「今日复习」的只读投影。项目仍然是卡片、牌组与任务点的所有者；
- * 这里只把已经到期的卡片按稳定顺序汇总成一个本轮快照。
- */
+
+
+
+
 export type TodayReviewBucket = 'review' | 'new';
 
 export type TodayReviewItem = {
@@ -18,13 +18,13 @@ export type TodayReviewItem = {
   front: string;
   back: string;
   basis?: string;
-  /** 仅由同一快照中仍存活、同项目的摘录关系证明的最小指针；不携带标注正文或来源。 */
+
   sourceAnnotationId?: string;
-  /** FSRS 调度快照，供评分前计算四档预计间隔。 */
+
   schedule: CardSchedule;
   bucket: TodayReviewBucket;
   bucketLabel: '待复习' | '新卡片';
-  /** 进入队列时卡片的到期时间（毫秒）。 */
+
   dueAt: number;
   createdAt: number;
 };
@@ -44,17 +44,17 @@ export type TodayReviewNextDue = {
 };
 
 export type TodayReviewQueue = {
-  /** 本次快照使用的统一时钟。 */
+
   now: number;
   items: TodayReviewItem[];
   totalDue: number;
   reviewCount: number;
   newCount: number;
-  /** 有到期卡片的项目数。 */
+
   projectCount: number;
-  /** 只包含有到期卡片的项目，按到期数降序、标题、项目 id 稳定排序。 */
+
   projects: TodayReviewProject[];
-  /** 未暂停且尚未到期的最近一张卡片，用于零到期时的说明。 */
+
   nextDue: TodayReviewNextDue | null;
   upcomingCount: number;
   pausedCount: number;
@@ -78,7 +78,7 @@ export type TodayReviewFacts = {
   projects: readonly Pick<Project, 'id' | 'title'>[];
   decks: readonly Pick<Deck, 'id' | 'projectId' | 'title'>[];
   cards: readonly Card[];
-  /** 仓储只读联结给出的真实关系证明；缺失时不得仅凭卡上的原始指针输出。 */
+
   provenance?: readonly Pick<TodayReviewItem, 'id' | 'projectId' | 'sourceAnnotationId'>[];
 };
 
@@ -92,12 +92,12 @@ function dueTimeOf(card: Pick<Card, 'schedule'>): number {
   return new Date(card.schedule.due).getTime();
 }
 
-/**
- * 从仓储事实纯派生今日队列：
- * - 只纳入仍然存在的项目，已删除项目的残留卡片不会出现；
- * - 到期与暂停判定复用 dueCards，不另造一套调度规则；
- * - 先列已有学习记录的到期卡，再列新卡；每组按到期时间、创建时间、id 稳定排序。
- */
+
+
+
+
+
+
 export function buildTodayReviewQueue(
   facts: TodayReviewFacts,
   nowMs: number = Date.now(),
@@ -242,9 +242,9 @@ function twoDigits(value: number) {
   return String(value).padStart(2, '0');
 }
 
-/**
- * 零到期时展示下一次到期时间。以本地日历日为单位，跨年给出年份。
- */
+
+
+
 export function formatUpcomingDue(timestamp: number, nowMs: number = Date.now()): string {
   const target = new Date(timestamp);
   const now = new Date(nowMs);
@@ -260,10 +260,10 @@ export function formatUpcomingDue(timestamp: number, nowMs: number = Date.now())
     : `${target.getFullYear()}年${date}`;
 }
 
-/**
- * 完成摘要只统计本轮快照实际完成的卡片；按项目 id 聚合，不依赖项目标题唯一。
- * 项目分布使用与队列相同的码点序稳定排序，Web 与原生共用这一份实现。
- */
+
+
+
+
 export function summarizeTodayReviewItems(
   items: readonly TodayReviewItem[],
 ): TodayReviewSummary {

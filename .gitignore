@@ -9,8 +9,6 @@ release/
 .tools/
 .npm-cache/
 *.local
-android/.gradle/
-android/local.properties
 apps/native/android/**/build/
 apps/native/android/**/.cxx/
 apps/native/android/.gradle/

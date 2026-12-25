@@ -142,7 +142,7 @@ test('归档中受管 source size_bytes=0 或 ready 封面 thumb_bytes=0 在 val
   assert.equal(fs1.stagings.has('zero-source-service-token-1'), false);
   assert.deepEqual(fs1.liveSnapshot(), liveBefore);
 
-  // Manifest itself has a positive size, but the DB row claims 0: still rejected before seal.
+
   const oneSource = snapshotWithSource(1, 'failed', 0);
   const oneSourceBytes = Buffer.from(JSON.stringify(oneSource), 'utf8');
   const zeroDbBytes = Buffer.from(JSON.stringify(zeroSource), 'utf8');
@@ -219,7 +219,7 @@ test('真实 Turso 导出前拒绝零字节受管原件/ready 零字节封面，
     await zeroCoverDb.close?.();
   }
 
-  // Orphan rows are preserved as raw DB data and never enter the managed file ledger.
+
   const orphanDb = await freshDb();
   try {
     await orphanDb.run(

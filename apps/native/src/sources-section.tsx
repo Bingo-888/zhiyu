@@ -457,7 +457,7 @@ export function NativeSourcesSection({
   const messageOf = (cause: unknown) =>
     cause instanceof Error && cause.message ? cause.message : '操作失败';
 
-  // 资料清单来自真实的 workspace；就绪后高亮资料行、滚入视野并聚焦资料标题（不打开阅读器）。
+
   useEffect(() => {
     if (!arrival || arrival.kind !== 'source') return undefined;
     if (arrivalHandledRef.current === arrival) return undefined;
@@ -726,7 +726,7 @@ export function NativeSourcesSection({
                     colors={colors}
                   />
                   <View style={styles.sourceCopy}>
-                    {/* 标题是真实行的可访问标题；打开阅读交给下方明确的「阅读/打开」按钮。 */}
+                    {                                        }
                     <View style={styles.titleButton}>
                       <Text
                         ref={(node) => {

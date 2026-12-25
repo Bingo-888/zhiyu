@@ -35,7 +35,7 @@ test('projectArrivalPath：非项目条目把 focus 编入查询，项目结果�
 });
 
 test('projectArrivalPath：目的地不匹配或无法编码时只返回干净地址', () => {
-  // 卡片不能抵达资料页；这里的保护同时阻止把坏 focus 带到错误弹窗/页面。
+
   assert.equal(
     projectArrivalPath(projectId, 'sources', card),
     '/project/%E9%A1%B9%E7%9B%AE%2F%E7%94%B2%20%E4%B9%99/sources',

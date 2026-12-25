@@ -31,7 +31,7 @@ type BrandProps = {
   onPress: () => void;
 };
 
-/** Brand entry built from the bundled application icon plus the 知屿 wordmark. */
+
 export function NativeBrand({ appearanceStyle, motion, colors, variant, onPress }: BrandProps) {
   const showWordmark = variant !== 'compact';
   const iconSize = variant === 'bar' ? 28 : variant === 'rail' ? 36 : 32;

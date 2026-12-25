@@ -1,5 +1,5 @@
-// Pure TypeScript SHA-256 and strict UTF-8 helpers shared by Web, Node and RN Hermes.
-// No WebCrypto / Node crypto dependency: backup integrity must work in every runtime.
+
+
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -21,7 +21,7 @@ function rotr(value: number, bits: number): number {
   return (value >>> bits) | (value << (32 - bits));
 }
 
-/** Incremental SHA-256. Feed arbitrary chunks with update(), then call digest once. */
+
 export class Sha256 {
   private readonly state = new Uint32Array(INITIAL);
   private readonly block = new Uint8Array(64);
@@ -160,7 +160,7 @@ export function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-/** Strict UTF-8 encoder (throws on lone UTF-16 surrogates instead of silently replacing). */
+
 export function utf8Encode(value: string): Uint8Array {
   if (typeof value !== 'string') throw new TypeError('UTF-8 input must be a string');
   const out: number[] = [];
@@ -189,7 +189,7 @@ export function utf8Encode(value: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
-/** Strict UTF-8 decoder: rejects overlong forms, surrogates, out-of-range scalars and truncation. */
+
 export function utf8Decode(bytes: Uint8Array): string {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('UTF-8 input must be Uint8Array');
   let out = '';

@@ -25,7 +25,7 @@ export interface Card {
   front: string;
   back: string;
   basis?: string;
-  /** 由项目摘录转为卡片时的真实来源标注 id；导入、AI 与普通建卡没有此关系。 */
+
   sourceAnnotationId?: string;
   suspended: boolean;
   schedule: CardSchedule;
@@ -179,7 +179,7 @@ export function isCardReviewed(card: Pick<Card, 'reviews'> | null | undefined): 
   return Array.isArray(card?.reviews) && card.reviews.length > 0;
 }
 
-/** 卡片是否在应用内经过实际复习（导入的 Anki 历史不视作应用内复习）。 */
+
 export function isCardReviewedInApp(card: Pick<Card, 'reviews'> | null | undefined): boolean {
   return Array.isArray(card?.reviews) && card.reviews.some((log) => !log?.imported);
 }
@@ -209,9 +209,9 @@ export function deckProgress(
   if (!deck) return { total: 0, reviewed: 0, percent: 0 };
   const list = deckCards(cards, deck.id);
   const total = list.length;
-  // Progress is the learning the user completed here. Imported Anki history
-  // still drives scheduling, but it must not claim a task is complete before
-  // the user actually reviews in this app.
+
+
+
   const reviewed = list.filter(isCardReviewedInApp).length;
   return {
     total,

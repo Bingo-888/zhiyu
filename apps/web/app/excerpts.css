@@ -1,4 +1,4 @@
-/* 项目摘录本：高亮与笔记回看、筛选和人工改写制卡。仅使用共享设计令牌。 */
+
 
 .excerpts-panel {
   display: grid;
@@ -360,8 +360,8 @@
   font-weight: var(--font-weight-label);
 }
 
-/* The legacy `.workspace form` rule makes every form a wrapping flex row.
-   Restore the shared dialog's vertical rhythm for this panel's convert modal. */
+
+
 .excerpts-panel .ui-dialog-form {
   display: grid;
   align-items: stretch;
@@ -515,7 +515,7 @@
   }
 }
 
-/* 制卡内容可能带着数百字笔记：让标题与操作栏留在视口内，只滚动中间内容。 */
+
 .ui-dialog:has(.excerpts-convert) {
   overflow: hidden;
 }
@@ -546,7 +546,7 @@
   }
 }
 
-/* 检索抵达摘录时只强调真实表面卡；外层可聚焦列表行不再叠加第二层框。 */
+
 .excerpts-item[data-search-arrival='true'] > .excerpts-card {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;

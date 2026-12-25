@@ -170,8 +170,8 @@ function NativeSlider({
 }) {
   const tokens = styleTokens[appearanceStyle];
   const widthRef = useRef(1);
-  // Fabric reads accessibility ranges as integers. Keep thousandths (including
-  // the off-step default 1.75) and announce the original formatted value.
+
+
   const scale = step < 1 || !Number.isInteger(value) ? 1000 : 1;
   const percent = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
 

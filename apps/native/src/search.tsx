@@ -77,12 +77,12 @@ export type NativeSearchProps = {
   onRetry: () => void;
   onExit: () => void;
   onOpenResult: (result: UnifiedSearchResult) => void;
-  /** 查询与项目范围由 App 持有：进入项目再回来时保留，根页主动打开时归零。 */
+
   query: string;
   scopeProjectId: string | null;
   onQueryChange: (query: string) => void;
   onScopeChange: (scopeProjectId: string | null) => void;
-  /** 从项目顶层返回搜索时的一次性恢复：滚动位置与仍要聚焦的原结果键。 */
+
   restore?: { resultKey: string; scrollY: number } | null;
   onRestoreScroll?: (scrollY: number) => void;
   onRestoreSettled?: (found: boolean) => void;
@@ -93,7 +93,7 @@ export type NativeSearchProps = {
   windowWidth: number;
 };
 
-/** 原生下一帧调度；纯重试逻辑在 search-arrival-native.ts 中可单测。 */
+
 const frameArrivalScheduler: ArrivalFocusScheduler = (run) => {
   const frame = requestAnimationFrame(run);
   return () => cancelAnimationFrame(frame);
@@ -149,10 +149,10 @@ function SearchScopeChip({
   );
 }
 
-/**
- * 跨项目统一检索的只读全屏页：只消费 App 持有的一次性语料快照，
- * 不接收仓储，也不调用任何读取或写入方法；输入变化只在内存中同步派生。
- */
+
+
+
+
 export function NativeSearch({
   corpus,
   loading,
@@ -179,8 +179,8 @@ export function NativeSearch({
   const retryFocusPendingRef = useRef(false);
   const [announcement, setAnnouncement] = useState('');
   const [restoreNotice, setRestoreNotice] = useState('');
-  // Windows 只在真正需要落标题时临时授权聚焦；返回搜索恢复原结果时，
-  // 标题不得先进入焦点顺序抢走原结果按钮的焦点。
+
+
   const [headingFocusable, setHeadingFocusable] = useState(false);
   const compact = windowWidth < 600;
 
@@ -243,25 +243,25 @@ export function NativeSearch({
     return () => clearTimeout(timer);
   }, [outcome]);
 
-  // 查询或范围被用户改变后，旧的“原结果已消失”提示不再适用。
+
   useEffect(() => {
     setRestoreNotice('');
   }, [query, scopeProjectId]);
 
-  // 从项目顶层返回搜索：等本次重新读取的语料派生结果后，滚回原位置并聚焦原结果。
-  // 原结果消失（或聚焦持续失败）则明确播报，焦点留在搜索标题上。
+
+
   useEffect(() => {
     if (!restore || loading || error) return undefined;
     const settleMissing = () => {
-      // 先真正回到搜索标题所在的顶部，再聚焦；不能保留旧结果的滚动偏移，
-      // 否则焦点在屏外标题、画面停在已不存在的结果位置。
+
+
       onRestoreScroll?.(0);
       setRestoreNotice(SEARCH_RESTORE_MISSING_MESSAGE);
       focusSearchHeading();
       onRestoreSettled?.(false);
     };
     if (!outcome) {
-      // 重新读取成功但已经没有任何可查内容：原结果自然不再存在，落标题并提示。
+
       settleMissing();
       return undefined;
     }
@@ -281,8 +281,8 @@ export function NativeSearch({
     );
     return () => {
       cancel();
-      // onRestoreSettled(false) 会让父级移除 restore；该清理不能同时取消
-      // 刚刚排入的标题聚焦帧，否则缺失回退的焦点会永远不落地。
+
+
     };
   }, [restore, loading, error, outcome]);
 

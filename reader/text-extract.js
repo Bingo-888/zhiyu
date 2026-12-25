@@ -1,4 +1,4 @@
-import { flattenToc } from '../src/reader/toc.js';
+import { flattenToc } from './toc.js';
 
 const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
 
@@ -7,7 +7,7 @@ export function textFromPdfItems(items) {
   for (const item of items) {
     const text = typeof item?.str === 'string' ? item.str : '';
     if (!text) continue;
-    // 中文按字排列时不要插空格；西文单词之间保留空格。
+
     const last = output.at(-1) || '';
     const needSpace = output && !/\s$/.test(output) && !CJK.test(last) && !CJK.test(text[0]);
     output += (needSpace ? ' ' : '') + text;
@@ -24,7 +24,7 @@ async function bookOutline(book) {
         const resolved = await book.resolveHref?.(item.href);
         const resolvedIndex = typeof resolved === 'number' ? resolved : resolved?.index;
         if (Number.isFinite(resolvedIndex)) index = resolvedIndex;
-      } catch { /* 目录项无法解析时退回到顺序下标 */ }
+      } catch {                       }
     }
     entries.push({ label: item.label, depth: item.depth, index });
   }
@@ -97,7 +97,7 @@ export async function chapterExcerpt(sections, { start, startAnchor, stop, stopA
         if (end) range.setEndBefore(node);
         else range.setStartBefore(node);
       } else if (end) {
-        // Foliate's no-fragment anchor returns 0 (the start of the section).
+
         range.setEnd(body, 0);
       }
     };
@@ -133,7 +133,7 @@ export async function bookSectionRows(book, locator) {
       const resolved = book.resolveCFI?.(locator.cfi);
       const resolvedIndex = typeof resolved === 'number' ? resolved : resolved?.index;
       if (Number.isFinite(resolvedIndex)) index = resolvedIndex;
-    } catch { /* 退回到匹配节 CFI 前缀 */ }
+    } catch {                     }
     if (!Number.isFinite(index)) {
       const cfiBase = (value) => (value.endsWith(')') ? value.slice(0, -1) : value);
       const base = cfiBase(locator.cfi);

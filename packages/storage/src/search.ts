@@ -2,16 +2,16 @@ import { formatRelativeTime } from './format.js';
 import type { SearchArrival } from './search-arrival.js';
 import { sourceKindLabel } from './sources.js';
 
-/** 展示配额：每个固定分组最多四条，五组共最多二十条；计数始终是截断前的真实总数。 */
+
 export const UNIFIED_SEARCH_GROUP_LIMIT = 4;
-/** 查询展示上限，按 Unicode 码点而非 UTF-16 单元截取，避免拆开代理对。 */
+
 export const MAX_UNIFIED_SEARCH_QUERY_LENGTH = 120;
-/** 单行预览/片段码点上限。这里是纯文本展示窗口，不是原始字段长度限制。 */
+
 export const UNIFIED_SEARCH_PREVIEW_LENGTH = 120;
-/**
- * 查询框旁的口径说明：上下文只补全已出现命中的查询，
- * 避免用户把“只搜项目名却带出全部记录”或“只搜项目名为何没有卡片”理解错。
- */
+
+
+
+
 export const UNIFIED_SEARCH_QUERY_RULE =
   '多个词需同时出现；项目名、牌组名等上下文只在至少一个词已命中内容时补全，单独搜索上下文不会列出其下全部内容。';
 
@@ -21,10 +21,10 @@ export type UnifiedSearchScopeOption = {
   duplicateTitle: boolean;
 };
 
-/**
- * 范围选择器的纯展示模型。只有同名项目才附带真实更新时间与短编号；
- * 不与检索排序混用，省略号/编号只用于让人和读屏区分两个同名范围。
- */
+
+
+
+
 export function buildUnifiedSearchScopeOptions(
   projects: readonly { id: unknown; title: unknown; updatedAt: unknown }[],
   nowMs: number,
@@ -157,7 +157,7 @@ export type UnifiedSearchFacts = {
 export type UnifiedSearchSnippet = {
   label: string;
   text: string;
-  /** true 表示这个次字段自身含命中词；false 仅为主字段命中时的识别摘要。 */
+
   matched: boolean;
 };
 
@@ -168,21 +168,21 @@ export type UnifiedSearchResult = {
   id: string;
   projectId: string;
   projectTitle: string;
-  /** 主字段的纯文本单行预览，最多约 120 个码点；长文本在命中附近截窗。 */
+
   title: string;
-  /** 命中的自身字段中文名，去重并按字段优先顺序。 */
+
   matchedFields: string[];
-  /** 首个命中的非主字段片段，或首个非空次字段的非命中识别摘要。 */
+
   snippet: UnifiedSearchSnippet | null;
-  /** 仅展示：牌组/测验/章节路径、资料名与位置等，不含项目名。 */
+
   context: string[];
   target: { projectId: string; destination: UnifiedSearchDestination };
-  /**
-   * 可定位条目的最小身份；项目结果直接到首页，因此没有 arrival。
-   * 页面只把它当作一次抵达意图，不据此跳过真实数据校验。
-   */
+
+
+
+
   arrival?: SearchArrival;
-  /** 真实更新时间；quiz 的更新时间被作答污染，因此为 null，不显示也不参与排序。 */
+
   updatedAt: number | null;
 };
 
@@ -195,10 +195,10 @@ export type UnifiedSearchGroup = {
 };
 
 export type UnifiedSearchOutcome = {
-  /** trim、NFKC、小写、空白折叠并裁到 120 码点后的查询。 */
+
   query: string;
   tokens: string[];
-  /** 实际生效的有效范围；未知/已删项目回退为 null（全部项目）。 */
+
   scopeProjectId: string | null;
   scopeFallback: boolean;
   groups: UnifiedSearchGroup[];
@@ -248,7 +248,7 @@ export function normalizeUnifiedSearchText(value: unknown): string {
     .trim();
 }
 
-/** 受控搜索框用：保留用户原始输入，只按码点限制长度，不在此处 trim/替换全角。 */
+
 export function clipUnifiedSearchQuery(raw: unknown): string {
   return Array.from(String(raw ?? '')).slice(0, MAX_UNIFIED_SEARCH_QUERY_LENGTH).join('');
 }
@@ -263,7 +263,7 @@ function cleanDisplay(value: unknown): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
 }
 
-/** 常规文本的线性快速路径；跨码点组合、上下文小写等会由整串规范化校验后走精确映射。 */
+
 function approximateNormalizedWithStarts(value: string): { text: string; starts: number[] } {
   let text = '';
   const starts: number[] = [];
@@ -294,13 +294,13 @@ function approximateNormalizedWithStarts(value: string): { text: string; starts:
   return { text, starts };
 }
 
-/**
- * 计算整串真实规范化文本（与实际 includes 匹配完全相同），并把每个规范化
- * UTF-16 单元映射回原始码点起点。常规文本用线性近似快路径；只有逐码点 NFKC
- * 与小写结果不同于整串规范化（如 NFD 组合字符、韩文分解、希腊词尾 sigma）时，
- * 才以各个原始前缀的整串规范化长度建立映射，避免“标记命中却截不到词”或把
- * 未命中的主字段居中到假命中。这里只决定预览窗口，不参与命中、层级或计数。
- */
+
+
+
+
+
+
+
 function normalizedWithStarts(value: string): { text: string; starts: number[] } {
   const actual = normalizeUnifiedSearchText(value);
   const approximate = approximateNormalizedWithStarts(value);
@@ -395,7 +395,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
     }
   }
 
-  // 目录只认可从根章节沿同项目父子链到达的节点；自环/失联章节及其任务不进入结果。
+
   const chapterRows = new Map<
     string,
     { id: string; projectId: string; parentId: string | null; title: string; updatedAt: number | null }
@@ -607,7 +607,7 @@ function collectCandidates(facts: UnifiedSearchFacts): Candidate[] {
       primaryDisplay: cleanDisplay(quiz.title) || '未命名测验',
       secondary: [],
       ...quizContext,
-      // quizzes.updated_at 随作答增长；不能用它显示“最近编辑”或排序。
+
       updatedAt: null,
       target: 'quizzes',
       arrival: { kind: 'quiz', id: quiz.id },
@@ -888,10 +888,10 @@ function compareWithinGroup(
   );
 }
 
-/**
- * 只读快照上的同步结构化检索：无 IO、无时钟、不改输入、不返回 HTML/浮点分数。
- * 空查询立即返回零结果；查询超过上限按码点裁剪；未知范围项目回退全部并标记。
- */
+
+
+
+
 export function buildUnifiedSearch(
   facts: UnifiedSearchFacts,
   input: { query: string; projectId?: string | null },

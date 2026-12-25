@@ -8,11 +8,11 @@ type NavigationGlyphProps = {
   size: number;
 };
 
-/**
- * Decorative line glyphs for the two primary destinations. Their paint is the
- * final semantic colour, so Android and Windows render the same foreground
- * without relying on Image tintColor. The parent pressable owns the label.
- */
+
+
+
+
+
 export function NavigationGlyph({ kind, color, size }: NavigationGlyphProps) {
   const unit = size / 24;
   const stroke = Math.max(1.75, 2 * unit);

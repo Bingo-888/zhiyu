@@ -3,7 +3,7 @@ import { material } from './storage';
 
 const TEMP_CHUNK_BYTES = 2 * 1024 * 1024;
 
-/** 将文本或二进制内容分块写入原生临时文件，供后续导出。 */
+
 export async function writeNativeTempBytes(tempId: string, bytes: Uint8Array): Promise<void> {
   if (bytes.length === 0) {
     await material('writeTemp', tempId, '');
@@ -18,7 +18,7 @@ export async function writeNativeTempBytes(tempId: string, bytes: Uint8Array): P
   }
 }
 
-/** 复用原生保存对话框导出临时文件。 */
+
 export async function exportNativeFile(tempId: string, filename: string): Promise<boolean> {
   return (await material('saveFile', tempId, filename)) === 'saved';
 }

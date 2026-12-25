@@ -14,10 +14,10 @@ export type ExcerptLinkedCard = {
 
 export type ExcerptLinkReason = 'already-converted' | 'duplicate';
 
-/**
- * 项目级标注视图：来源信息来自真实 sources 联结；关联卡只认同项目的
- * cards.source_annotation_id，不靠 basis 文案或正反面文本猜测。
- */
+
+
+
+
 export type ProjectAnnotationRecord = {
   annotation: Annotation;
   sourceTitle: string;
@@ -96,7 +96,7 @@ function clampPercent(value: unknown) {
   return Math.min(100, Math.max(0, Math.round(number)));
 }
 
-/** 与卡片查验一致的搜索归一：NFKC、小写、压缩空白。 */
+
 export function normalizeExcerptSearch(value: unknown): string {
   return String(value ?? '')
     .normalize('NFKC')
@@ -105,7 +105,7 @@ export function normalizeExcerptSearch(value: unknown): string {
     .trim();
 }
 
-/** 位置文案只描述主定位：PDF 用有效页码，电子书用章节或约百分比。 */
+
 export function excerptLocationLabel(
   annotation: Pick<Annotation, 'page' | 'chapter' | 'percent'>,
   sourceKind: string,
@@ -127,10 +127,10 @@ export function excerptLocationLabel(
   return percent > 0 ? `约 ${percent}%` : '资料';
 }
 
-/**
- * 项目摘录本唯一纯读取模型：只纳入本项目现存资料的 highlight / note，
- * 书签留给阅读器；按最近修改倒序，来源筛选成员按资料标题稳定排序。
- */
+
+
+
+
 export function buildProjectExcerpts(
   records: readonly ProjectAnnotationRecord[],
   nowMs: number = Date.now(),
@@ -213,7 +213,7 @@ export function buildProjectExcerpts(
   };
 }
 
-/** 组合搜索、资料与类型筛选；结果保持模型输入顺序，不改写输入数组。 */
+
 export function filterProjectExcerpts(
   items: readonly ProjectExcerpt[],
   filter: ExcerptFilter = {},
@@ -239,17 +239,17 @@ export function filterProjectExcerpts(
   });
 }
 
-/** 依据默认保留资料名与主位置，受 300 字上限约束。 */
+
 export function excerptBasisLabel(item: Pick<ProjectExcerpt, 'sourceTitle' | 'locationLabel'>): string {
   const text = `《${item.sourceTitle}》 · ${item.locationLabel}`;
   if (text.length <= MAX_CARD_BASIS_LENGTH) return text;
   return `${text.slice(0, MAX_CARD_BASIS_LENGTH - 1)}…`;
 }
 
-/**
- * 制卡草稿不替用户伪造问题：正面留空并提示改写成问题或提示；
- * 有笔记时把笔记预填为背面（按卡片上限截取），依据给出可编辑出处。
- */
+
+
+
+
 export function excerptCardDraft(
   item: Pick<ProjectExcerpt, 'sourceTitle' | 'locationLabel' | 'note'>,
 ): ExcerptCardDraft {
@@ -260,10 +260,10 @@ export function excerptCardDraft(
   };
 }
 
-/**
- * 摘录转卡的跨端同一校验。正面不得与原文引文完全相同（归一后比较），
- * 避免一键把整段高亮原句照搬成低质量抽认卡；不设伪智能的「改写度」分数。
- */
+
+
+
+
 export function validateExcerptCardDraft(
   draft: Partial<ExcerptCardDraft> | null | undefined,
   quote: string,

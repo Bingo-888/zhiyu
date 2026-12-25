@@ -154,7 +154,7 @@ async function main() {
     await page.goto(origin);
     await heading('项目').waitFor();
 
-    // 1. 设置页：多厂商入口、连通性测试、代理/直连切换与代理 SSRF 拒绝
+
     await page.getByRole('link', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置分类' })
       .getByRole('button', { name: '模型接口', exact: true }).click();
@@ -176,7 +176,7 @@ async function main() {
     await page.getByRole('button', { name: '测试 接口「Mock 模型」', exact: true }).click();
     await page.getByText(/连接成功/, { exact: false }).waitFor();
 
-    // 受控单选的选中态由异步保存驱动：点选后以切换成功文案为准，不强断言瞬时状态。
+
     await page.getByRole('radio', { name: '浏览器直连', exact: true }).click();
     await page.getByText('已切换为浏览器直连模式', { exact: true }).waitFor();
     mock.push('OK');
@@ -201,7 +201,7 @@ async function main() {
     await page.getByRole('listitem', { name: '模型接口「Mock 模型」' }).waitFor();
     await page.getByRole('link', { name: '项目', exact: true }).click();
 
-    // 2. 项目与资料：普通 PDF、超长 PDF、电子书
+
     await button('新建项目').first().click();
     await page.getByRole('textbox').fill('线性代数');
     await button('创建').click();
@@ -230,7 +230,7 @@ async function main() {
     });
     await page.getByText(/测试作者/).waitFor();
 
-    // 3. 对话、非法 JSON 修复与目录生成闭环
+
     await openAssistant();
     if (await button('新建对话').count()) await button('新建对话').click();
     await page.getByLabel('给 AI 助手发消息').fill('你好');
@@ -293,7 +293,7 @@ async function main() {
     await generatedTask.getByText('待学习', { exact: true }).waitFor();
     await tab('首页').click();
 
-    // 4. 分块读取：超长 PDF 第一次截断并回填 nextOffset，第二次续读
+
     await openAssistant();
     if (await button('新建对话').count()) await button('新建对话').click();
     mock.push((request) => {
@@ -325,7 +325,7 @@ async function main() {
     await button('发送').click();
     await page.getByText('长讲义已读完', { exact: true }).waitFor();
 
-    // 5. 对话改名与删除、刷新后持久化
+
     await button('重命名对话').click();
     const renameDialog = page.getByRole('dialog', { name: '重命名对话' });
     await renameDialog.waitFor();
@@ -350,10 +350,10 @@ async function main() {
       return !options.some((option) => option.textContent === '讲义目录');
     });
 
-    // 项目权限的默认值与变更都通过正式项目设置界面读取。
+
     const projectSettings = page.getByRole('dialog', { name: '项目设置' });
     const permission = (name) => projectSettings.getByRole('radio', { name, exact: true });
-    // 权限模式由异步加载/保存驱动：轮询等待选中态，给慢速 CI 留足加载时间。
+
     async function waitPermissionChecked(name) {
       await page.waitForFunction((label) => [...document.querySelectorAll('dialog[open] input[type="radio"]')]
         .some((radio) => radio.checked && (radio.closest('label')?.textContent || '').includes(label)), name, { timeout: 60000 });
@@ -374,7 +374,7 @@ async function main() {
     await button('项目设置').click();
     await waitPermissionChecked('完全信任');
 
-    // 逐次确认：先执行安全前缀，刷新后确认卡仍在；取消保留此前的安全操作。
+
     await setPermission('逐次确认');
     await openAssistant();
     await page.getByLabel('AI 助手面板').getByText('逐次确认', { exact: true }).waitFor();
@@ -430,7 +430,7 @@ async function main() {
     await chapter('确认后追加章节').waitFor();
     assert.equal(await chapter('1.1 定义').count(), 0);
 
-    // 自动审核：独立审核返回不可读文本时拒绝写入；合法批准后允许执行。
+
     await setPermission('自动审核');
     const review = (reply) => (request) => {
       assert.match(systemOf(request), /独立审核/);
@@ -475,7 +475,7 @@ async function main() {
     await page.getByText('自动审核通过：新增章节不涉及删除', { exact: true }).waitFor();
     await chapter('审核通过章节').waitFor();
 
-    // 完全信任：危险操作无需确认或审核；只能撤销最近一批且状态持久化。
+
     await setPermission('完全信任');
     mock.push((request) => JSON.stringify({
       reply: '直接删除审核通过章节',
@@ -503,7 +503,7 @@ async function main() {
     await page.getByText(/已撤销 · 恢复 1 项/).waitFor();
     assert.equal(await undo.count(), 0);
 
-    // 撤销不能移除其后已经手动增添子章节/任务点的父章节。
+
     mock.push(JSON.stringify({ reply: '生成父章节', operations: [{ type: 'chapter.create', title: '撤销保护父章节' }] }));
     mock.push(JSON.stringify({ reply: '父章节已添加', operations: [] }));
     await composer.fill('新建用于撤销测试的父章节');
@@ -530,7 +530,7 @@ async function main() {
     await chapter('撤销保护父章节').waitFor();
     await chapter('手动子章节').waitFor();
 
-    // AI 批量生成：同批建牌组/测验任务点并写入带依据卡片与题目，生成内容在界面内可编辑、复习与作答。
+
     mock.push((request) => JSON.stringify({
       reply: '生成牌组和测验',
       operations: [
@@ -590,7 +590,7 @@ async function main() {
     await button('查看测验').click();
     await heading('项目测验').waitFor();
     await page.getByText('AI 特征值测验', { exact: true }).waitFor();
-    // 生成的题目可在界面内编辑：修改题干并保存。
+
     await page.getByText('管理题目（3）', { exact: true }).click();
     await page.getByRole('button', { name: '编辑第 1 题', exact: true }).click();
     const quizEditor = page.getByRole('dialog', { name: '编辑题目' });
@@ -611,8 +611,8 @@ async function main() {
     await button('返回测验').click();
     await heading('项目测验').waitFor();
 
-    // 阅读器将原文置入所属项目的草稿，用户发送之前不发起模型请求。
-    // 专注作答会按设计关闭项目助手，因此只在它仍打开时才显式关闭。
+
+
     await closeAssistantIfOpen();
     await tab('更多').click();
     await button('查看资料').click();

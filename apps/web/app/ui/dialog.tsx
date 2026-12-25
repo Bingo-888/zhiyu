@@ -17,7 +17,7 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export type DialogProps = {
-  /** Requested open state; content stays rendered during the exit phase. */
+
   open: boolean;
   title: string;
   onRequestClose: () => void;
@@ -26,19 +26,19 @@ export type DialogProps = {
   children: ReactNode;
   actions?: ReactNode;
   describedBy?: string;
-  /** Trigger captured by the caller (for example a card action); otherwise the active element is remembered. */
+
   returnFocusTo?: HTMLElement | null;
-  /** Called once the exit finished and the dialog is fully closed. */
+
   onClosed?: () => void;
 };
 
-/**
- * Shared product dialog. Built on the native modal `<dialog>` so the rest of
- * the page is inert, Tab stays inside and Escape is delivered as `cancel`;
- * open/exit run through the shared interruptible presence controller.
- * Rounded style on narrow screens becomes a bottom sheet with a handle and
- * safe-area padding; everything else is a centered dialog.
- */
+
+
+
+
+
+
+
 export function Dialog({
   open,
   title,
@@ -61,8 +61,8 @@ export function Dialog({
   returnFocusRef.current = returnFocusTo;
   const { phase } = usePresence('modal', open);
 
-  // Remember where focus came from before the top layer took it. If the
-  // dialog reopens during its exit, keep the original trigger.
+
+
   useEffect(() => {
     if (open && triggerRef.current === null) {
       triggerRef.current =

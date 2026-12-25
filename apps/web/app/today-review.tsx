@@ -125,10 +125,10 @@ export function TodayReviewPage() {
   useEffect(() => {
     mountedRef.current = true;
     try {
-      // 浏览器后退也会回到项目页；由 ProjectsPanel 消费该一次性提示归还焦点。
+
       window.sessionStorage.setItem('zhiyu:today-return-focus', '1');
     } catch {
-      // 省略焦点增强不影响复习流程。
+
     }
     void loadQueue();
     return () => {
@@ -164,7 +164,7 @@ export function TodayReviewPage() {
     return () => window.removeEventListener('beforeunload', warnBeforeUnload);
   }, []);
 
-  // 进入、揭晓、切卡、完成与零到期都给出唯一的焦点落点；live region 只负责播报，不替代焦点。
+
   useEffect(() => {
     if (status !== 'ready' || !queue) return undefined;
     let frame = 0;
@@ -244,7 +244,7 @@ export function TodayReviewPage() {
       const result = await trackPendingReviewWrite(
         submitReviewWithUndo(repo, current.projectId, current.id, rating),
       );
-      // 即使用户已通过浏览器后退离开本页，也通知仍挂载的项目页重新汇总。
+
       window.dispatchEvent(new Event('zhiyu:reviews-updated'));
       if (!mountedRef.current) return;
       const nextPending = pendingUndoFromResult(

@@ -1,4 +1,4 @@
-// 项目仓储快照与 AI 操作执行器。
+
 
 import { materialRange, type AiOperationOutcome, type AiProjectSource, type AiProjectState, type AssistantExecute } from './ai-project.js';
 import { snapshotChapterDeletion, undoRows, type AiUndoStep } from './ai-undo.js';
@@ -75,7 +75,7 @@ async function createdRowUndo(
   return { table, id, before: null, after };
 }
 
-// 批量写入的撤销：子行整批新建（before 为 null），父行只还原批量写入带来的变化。
+
 async function batchCreateUndo(
   tx: SqlQueryExecutor,
   projectId: string,
@@ -96,7 +96,7 @@ export function createAiOperationExecutor(
   repo: ProjectRepository,
   projectId: string,
 ): AssistantExecute {
-  // refs：同批临时 id → 真实 id。
+
   return async (operation, refs, transaction, allowDangerous = true) => {
     try {
       if (operation.projectId !== projectId) throw new Error('不能操作其他项目');
@@ -169,7 +169,7 @@ export function createAiOperationExecutor(
         }
         if (operation.type === 'card.createMany') {
           const taskPointId = resolveId(refs, operation.taskPointId);
-          // 牌组更新时间会随写入变化，先快照，撤销时一并还原。
+
           const deckRow = await tx.get<{ id: string }>(
             'SELECT id FROM decks WHERE project_id=? AND task_point_id=?', [projectId, taskPointId],
           );
@@ -216,7 +216,7 @@ export function createAiOperationExecutor(
       }
       return outcome;
     } catch (error) {
-      // 续行与消息更新处于同一事务，异常必须交给外层回滚。
+
       if (transaction) throw error;
       return {
         ok: false,

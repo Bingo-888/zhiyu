@@ -32,7 +32,7 @@ android {
         applicationId "org.zhiyu.study"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 22
+        versionCode 23
         versionName releaseVersion
     }
 
@@ -55,7 +55,7 @@ android {
 
     buildTypes {
         release {
-            // Fall back to debug signing for CI and local smoke builds when release secrets are absent.
+
             signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
         }
     }

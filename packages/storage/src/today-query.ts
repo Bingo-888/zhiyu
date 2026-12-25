@@ -4,10 +4,10 @@ import { LIVE_CARD_PROVENANCE_LINKS_SQL } from './provenance.js';
 import { buildTodayReviewQueue, type TodayReviewQueue } from './today.js';
 import type { SqlDatabase } from './types.js';
 
-/**
- * 只读取今日队列所需的事实：项目顺序、牌组名称、卡片调度与存活出处联结证明。
- * 不读取章节、标注正文、测验或 AI 对话，也不执行任何写入。
- */
+
+
+
+
 export async function readTodayReviewQueue(
   db: SqlDatabase,
   now: () => number,

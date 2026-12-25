@@ -41,11 +41,11 @@ import type { ThemeColors } from './theme';
 import { todayEmptyCopy, todayReviewSummary } from './today-cue';
 import { AppButton, Badge, SurfaceCard } from './ui';
 
-/**
- * 跨项目「今日复习」专注会话。
- * 父页把已经读取好的今日队列快照交给这里，会话期间不回查仓储；
- * 每张卡的评分写回它所属的项目，退出后由父页统一刷新项目与今日计数。
- */
+
+
+
+
+
 export function NativeTodayReview({
   queue,
   repo,
@@ -66,13 +66,13 @@ export function NativeTodayReview({
   motion: DesignMotion;
   theme: 'light' | 'dark';
   onExit: () => void;
-  /** 评分或撤回已落盘的通知；若用户已在写入途中离开会话，父页据此补一次刷新。 */
+
   onReviewPersisted?: () => void;
-  /** 评分或撤回事务开始/结束通知，宿主据此在落盘前阻止切换页或重新进入旧队列。 */
+
   onPendingChange?: (pending: boolean) => void;
-  /** 按该队列项真实 projectId/cardId 打开根层阅读器；不退出今日会话或重载队列。 */
+
   onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
-  /** 根级出处阅读器打开期间，锁住评分、撤回、返回会话与硬件返回键。 */
+
   provenanceLocked?: boolean;
 }) {
   const [snapshot] = useState<TodayReviewItem[]>(() => queue.items);
@@ -136,7 +136,7 @@ export function NativeTodayReview({
     try {
       onPendingChange?.(pending);
     } catch {
-      // 宿主通知异常不能卡住 busyRef，也不能跳过 finally 的释放与平衡通知。
+
     }
   }
 
@@ -182,7 +182,7 @@ export function NativeTodayReview({
       try {
         focusNativeView(target);
       } finally {
-        // 即使平台焦点调用抛错，也必须解除自动聚焦 gate，不能让后续评分永远失焦。
+
         explicitFocusRef.current = false;
       }
     });
@@ -205,7 +205,7 @@ export function NativeTodayReview({
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      // 评分写入途中先不退出，避免父页在写入落盘前刷新出旧计数。
+
       if (busyRef.current || provenanceLockRef.current) return true;
       onExit();
       return true;
@@ -231,7 +231,7 @@ export function NativeTodayReview({
     return () => cancelAnimationFrame(frame);
   }, [total]);
 
-  // 换到下一张后评分按钮已卸载：把无障碍焦点交给新卡的「显示答案」。
+
   useEffect(() => {
     if (explicitFocusRef.current) return undefined;
     if (cursor === 0 || cursor >= total || shown) return undefined;
@@ -241,7 +241,7 @@ export function NativeTodayReview({
     return () => cancelAnimationFrame(frame);
   }, [cursor, shown, total]);
 
-  // 揭晓答案后「显示答案」卸载：焦点进入评分区的默认主操作「良好」。
+
   useEffect(() => {
     if (explicitFocusRef.current) return undefined;
     if (!shown || cursor >= total) return undefined;
@@ -366,7 +366,7 @@ export function NativeTodayReview({
       try {
         onReviewPersisted?.();
       } catch {
-        // 评分已经落盘；父页补刷失败不能误报为评分保存失败。
+
       }
       if (!mountedRef.current) return;
       const title = result.deck?.title || current.deckTitle || '牌组';
@@ -441,7 +441,7 @@ export function NativeTodayReview({
       try {
         onReviewPersisted?.();
       } catch {
-        // 撤回已经落盘；父页补刷失败不能误报为撤回失败。
+
       }
       if (!mountedRef.current) return;
       pendingUndoRef.current = null;

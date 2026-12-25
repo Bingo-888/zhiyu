@@ -66,7 +66,7 @@ function installHooks() {
         try {
           probe.workspaces[args[0]] = JSON.parse(JSON.stringify(result));
         } catch {
-          // Test evidence only.
+
         }
       }
       if (operation === 'reviewCard') probe.reviewResults.push(result);
@@ -75,7 +75,7 @@ function installHooks() {
         try {
           probe.overviews = JSON.parse(JSON.stringify(result));
         } catch {
-          // Test evidence only.
+
         }
       }
     },
@@ -147,10 +147,10 @@ try {
     return { projectId, title, deckTitle, cards };
   }
 
-  // -------------------------------------------------------------------
-  // Seed: project R has a two-card deck; Today has project T1 (single-card deck)
-  // and project T2 (two-card deck) so both can first complete a task point.
-  // -------------------------------------------------------------------
+
+
+
+
   const R = await createProjectWithDeck('撤回项目', '双卡牌组', [
     { front: '撤回甲卡', back: '撤回甲答案' },
     { front: '撤回乙卡', back: '撤回乙答案' },
@@ -178,10 +178,10 @@ try {
       window.__zhiyuProbe.workspaces[pid]?.tasks?.find((task) => task.task_type === 'deck')?.completed === value,
     { pid: projectId, value: completed });
 
-  // -------------------------------------------------------------------
-  // 1. Project review (project R, two cards / one deck): pending single undo,
-  //    temp failure retry, back to unrevealed previous card, focus, DB restore.
-  // -------------------------------------------------------------------
+
+
+
+
   await page.goto(`${origin}/project/${R.projectId}/cards`);
   await heading(R.deckTitle).waitFor();
   await page.waitForFunction((pid) =>
@@ -213,7 +213,7 @@ try {
   assert.equal(await page.locator('.review-focus .review-progress').getAttribute('aria-valuenow'), '1');
   assert.equal(await page.locator('.review-card-answer').count(), 0, 'next card starts unrevealed');
 
-  // Required layout / appearance / 200% matrix on an actually pending undo state.
+
   const originalDataset = await probe(() => ({
     style: document.documentElement.dataset.style,
     theme: document.documentElement.dataset.theme,
@@ -302,7 +302,7 @@ try {
   await page.waitForTimeout(80);
   assert.equal(await undoButton().count(), 1, 'unrelated appearance changes never cleared pending handle');
 
-  // Temporary undo error keeps the current card, answer state and retryable button.
+
   await probe(() => {
     window.__zhiyuProbe.failUndoOnce = { code: 'SQLITE_BUSY', message: 'SQLITE_INTERNAL_SECRET_DRIVER' };
   });
@@ -338,7 +338,7 @@ try {
   await waitTaskCompleted(R.projectId, 0);
   assert.equal((await probe(() => window.__zhiyuProbe.undoResults.at(-1)?.card?.reviews?.length)), 0);
 
-  // Re-rate with a different grade: only one fresh log, old undone log gone.
+
   await button('显示答案').click();
   await page.getByRole('button', { name: /^简单/ }).click();
   await page.waitForFunction(({ cid }) => window.__zhiyuProbe.counts.reviewCard === 2
@@ -346,7 +346,7 @@ try {
   await undoButton().waitFor();
   await waitWorkspaceCard(R.projectId, cardA, { count: 1, rating: 4 });
 
-  // Rate B -> completion page; both cards now complete the deck task point.
+
   await button('显示答案').click();
   await page.getByRole('button', { name: /^良好/ }).click();
   await page.locator('.review-complete').waitFor();
@@ -358,7 +358,7 @@ try {
   assert.equal(await undoButton().count(), 1, 'completion page exposes pending undo');
   await page.screenshot({ path: join(artifactsDir, 'review-undo-smoke-complete.png') });
 
-  // Real undo from completion page -> back to last card, summary/task notice disappear, task_point restored.
+
   await undoButton().click();
   await page.waitForFunction(() => document.querySelector('.review-complete') === null);
   assert.equal(await page.locator('#review-current-question').innerText(), R.cards[1].front);
@@ -372,7 +372,7 @@ try {
   await waitTaskCompleted(R.projectId, 0);
   assert.ok((await probe(() => window.__zhiyuProbe.undoResults.at(-1)?.taskPointRestored?.id)));
 
-  // Re-rate B with Again -> exactly one fresh log and task completion returns once.
+
   await button('显示答案').click();
   await page.getByRole('button', { name: /^重来/ }).click();
   await page.locator('.review-complete').waitFor();
@@ -382,7 +382,7 @@ try {
   assert.equal((await counts()).reviewCard || 0, 4);
   assert.equal(await undoButton().count(), 1);
 
-  // Deterministic conflict injection: current completion screen remains, no cursor change, alert persistent, focus retained.
+
   await probe(() => {
     window.__zhiyuProbe.failUndoOnce = { code: 'REVIEW_UNDO_CONFLICT', message: 'INTERNAL_CONFLICT_SQL_DETAIL' };
   });
@@ -421,11 +421,11 @@ try {
   assert.equal(page.url().includes('undo'), false);
   assert.deepEqual(storageAfterProject.local, storageBeforeProject.local);
 
-  // -------------------------------------------------------------------
-  // 2. Today across two projects: cross-project undo returns to exact card;
-  //    double-click/delay guards one call; completion undo restores only the
-  //    last task point while keeping the other project's completed deck.
-  // -------------------------------------------------------------------
+
+
+
+
+
   await page.goto(`${origin}/today`);
   await page.locator('[data-today-state="active"]').waitFor();
   await page.locator('[data-today-card-id]').waitFor();
@@ -445,7 +445,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.review-card-stage')?.getAttribute('data-swapping') === 'false');
   assert.equal((await counts()).reviewCard || 0, 2);
   assert.equal(await undoButton().count(), 1);
-  // Reveal the current third card so rating buttons exist while undoing the previous one.
+
   await button('显示答案').click();
   await page.locator('.review-rating-grid').waitFor();
   const reviewsUpdatedBeforeRapidUndo = await probe(() => window.__zhiyuProbe.reviewsUpdated);
@@ -479,7 +479,7 @@ try {
   const todayUndoAnnouncement = page.locator('.today-review-focus [role="status"]').filter({ hasText: '已撤回上一张评分，请重新作答。本轮已完成 1 / 3 张；更早的评分不能再撤回' });
   await todayUndoAnnouncement.waitFor();
 
-  // Re-answer the undone card with Again, then finish the remaining card.
+
   await button('显示答案').click();
   await page.getByRole('button', { name: /^重来/ }).click();
   await page.waitForFunction((front) => document.querySelector('#review-current-question')?.textContent === front, T2.cards[1].front);
@@ -502,7 +502,7 @@ try {
   await page.screenshot({ path: join(artifactsDir, 'review-undo-smoke-today-complete.png') });
   const updatedBeforeCompletionUndo = await probe(() => window.__zhiyuProbe.reviewsUpdated);
 
-  // Completion-page undo returns to card 3; only T2's just-completed task point is restored.
+
   await undoButton().click();
   await page.locator('[data-today-state="active"]').waitFor();
   await page.waitForFunction((front) => document.querySelector('#review-current-question')?.textContent === front, T2.cards[1].front);
@@ -519,7 +519,7 @@ try {
   const todayCompletionUndoAnnouncement = page.locator('.today-review-focus [role="status"]').filter({ hasText: '已撤回上一张评分，请重新作答。本轮已完成 2 / 3 张；更早的评分不能再撤回' });
   await todayCompletionUndoAnnouncement.waitFor();
 
-  // Re-rate final card with Again: T2 completes again, T1 still listed, each once.
+
   await button('显示答案').click();
   await page.getByRole('button', { name: /^重来/ }).click();
   await page.locator('[data-today-state="complete"]').waitFor();
@@ -531,7 +531,7 @@ try {
   assert.equal((await counts()).reviewCard || 0, 5);
   assert.equal(await undoButton().count(), 1);
 
-  // UNAVAILABLE injection on this final pending handle: only remove button + generic notice, keep completion view & focus.
+
   await probe(() => {
     window.__zhiyuProbe.failUndoOnce = { code: 'REVIEW_UNDO_UNAVAILABLE', message: 'INTERNAL_UNAVAILABLE_HANDLE' };
   });
@@ -549,7 +549,7 @@ try {
   assert.equal((await counts()).getTodayReviewQueue || 0, todayQueueCalls);
   await page.screenshot({ path: join(artifactsDir, 'review-undo-smoke-today-unavailable.png') });
 
-  // Reload/mount clears the pending handle; storage/URL never carry it.
+
   const todayStorageBeforeReload = await probe(() => ({
     local: Object.keys(localStorage).sort(),
     session: Object.keys(sessionStorage).sort(),
@@ -579,7 +579,7 @@ try {
   );
   assert.equal(page.url().includes('undo'), false);
 
-  // Cross-project DB result after exiting: T1 and T2 both actually have their deck task completed.
+
   await page.goto(`${origin}/project/${T1.projectId}/cards`);
   await heading(T1.deckTitle).waitFor();
   await page.waitForFunction((pid) => window.__zhiyuProbe.workspaces[pid]?.tasks?.find((task) => task.task_type === 'deck')?.completed === 1, T1.projectId);
@@ -592,11 +592,11 @@ try {
       && view.cards.find((card) => card.front === '今日乙第二卡')?.reviews?.length === 1;
   }, T2.projectId);
 
-  // -------------------------------------------------------------------
-  // 3. Slow project-review undo followed immediately by repeated browser Back
-  //    to the project list: the pending write keeps the new root mount waiting
-  //    and its completion event refreshes overview/due data without a reload.
-  // -------------------------------------------------------------------
+
+
+
+
+
   const BACK = await createProjectWithDeck('后退项目', '后退牌组', [
     { front: '后退题面', back: '后退答案' },
   ]);
@@ -694,7 +694,7 @@ try {
       await pages[0].screenshot({ path: join(artifactsDir, 'review-undo-smoke-failure.png'), fullPage: true });
     }
   } catch {
-    // Best-effort failure artifact only.
+
   }
 } finally {
   await browser.close();

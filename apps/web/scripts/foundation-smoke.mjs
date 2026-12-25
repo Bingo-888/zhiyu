@@ -42,7 +42,7 @@ const contrast = (a, b) => {
 
 let failure;
 try {
-  // 1. Default follows the system truth table before and after paint.
+
   {
     const context = await browser.newContext({ colorScheme: 'dark', reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
@@ -72,7 +72,7 @@ try {
     assert.equal(reducedState.transition, '0s');
     assert.equal(reducedState.animations, 0);
 
-    // 2. Rounded style: pointer ripple from the real pointer, keyboard ripple from the centre.
+
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
     await choose(page, '界面风格', '圆润');
     let rootAfter = await readRoot(page);
@@ -112,7 +112,7 @@ try {
     const centre = { x: keyboardRipple.left + keyboardRipple.size / 2, y: keyboardRipple.top + keyboardRipple.size / 2 };
     assert.ok(Math.abs(centre.x - box.width / 2) <= 1 && Math.abs(centre.y - box.height / 2) <= 1, '键盘涟漪从焦点中心扩散');
 
-    // 3. Compact style: no ripple nodes, 3px selection bar and press scale tokens.
+
     await choose(page, '界面风格', '紧凑');
     await page.waitForFunction(() => !document.querySelector('.ripple'), null, { timeout: 2000 });
     await page.evaluate(() => {
@@ -138,7 +138,7 @@ try {
     assert.equal(compact.rootScale, '0.985');
     assert.equal(compact.iconScale, '0.95');
 
-    // 4. Reduced effective motion: no ripple, zero transition, selection still clear.
+
     await choose(page, '界面风格', '圆润');
     await choose(page, '动效', '减弱动效');
     await page.evaluate(() => {
@@ -153,7 +153,7 @@ try {
     assert.equal(await current.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(213, 233, 224)', '减弱动效仍保留圆润选中形状');
     assert.equal(await page.locator('.nav-link[aria-current="page"]').getAttribute('aria-current'), 'page');
 
-    // 5. Live system following when choices are auto/system.
+
     await choose(page, '主题', '跟随系统');
     await choose(page, '动效', '跟随系统');
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
@@ -166,7 +166,7 @@ try {
     assert.equal(live.motion, 'reduced');
     assert.deepEqual(await page.locator('.appearance-effective').allTextContents(), ['当前生效：浅色', '当前生效：减弱动效']);
 
-    // 6. Explicit standard after upgrade overrides system reduced, before and after reload.
+
     await choose(page, '动效', '标准动效');
     assert.equal((await readRoot(page)).motion, 'standard');
     await page.reload();
@@ -179,7 +179,7 @@ try {
     await context.close();
   }
 
-  // 7. Legacy migration: old standard->auto, old reduced preserved, written back as v2.
+
   {
     const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce', viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
@@ -203,7 +203,7 @@ try {
     await context.close();
   }
 
-  // 8. Inline bootstrap works without the Next.js client bundles.
+
   {
     const context = await browser.newContext({ colorScheme: 'dark', reducedMotion: 'no-preference', viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
@@ -225,7 +225,7 @@ try {
     await context.close();
   }
 
-  // 9. Cross-tab storage sync and save failure feedback.
+
   {
     const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'no-preference', viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
@@ -252,7 +252,7 @@ try {
     await context.close();
   }
 
-  // 10. Responsive shell matrix: 390 / 600 / 1008 / 1440, light/dark, standard/reduced, both styles.
+
   {
     const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'no-preference', viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
@@ -319,12 +319,12 @@ try {
     await context.close();
   }
 
-  // 11. 200% text zoom at 390px must not cause horizontal overflow or clip navigation labels.
+
   {
     const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'no-preference', viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     await openSettings(page);
-    // Simulate 200% text size by doubling the shared typography variables.
+
     await page.evaluate(() => {
       const style = document.createElement('style');
       style.textContent = ':root{--font-size-body:30px;--line-height-body:48px;--font-size-label:26px;--line-height-label:40px;--font-size-meta:24px;--line-height-meta:36px;--font-size-card-title:32px;--line-height-card-title:48px;--font-size-page-title:48px;--line-height-page-title:64px;--font-size-section:40px;--line-height-section:56px;}';

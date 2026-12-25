@@ -10,9 +10,9 @@ import type {
 
 export const THUMB_PREFIX = 'thumb:';
 
-/**
- * 所有归属项目的子表（按安全清理顺序排列，先删子表再删父表）。
- */
+
+
+
 export const PROJECT_CHILD_TABLE_SPECS = [
   { table: 'annotations', key: 'annotations', orphanByProjectOnly: false },
   { table: 'messages', key: 'messages', orphanByProjectOnly: true },
@@ -67,9 +67,9 @@ async function countByScope(
   return Number(row?.count) || 0;
 }
 
-/**
- * 统计指定项目（传入 `projectId`）或全部现存项目下的子记录数量。
- */
+
+
+
 export async function readScopedChildCounts(
   executor: SqlQueryExecutor,
   projectId?: string,

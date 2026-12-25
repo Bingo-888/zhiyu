@@ -70,13 +70,13 @@ export function NativeReviewSection({
   motion: DesignMotion;
   theme: 'light' | 'dark';
   onBackToCards: () => void;
-  /** 评分或撤回同步开始/结束通知；父级仅在 kind === 'undo' 时锁返回与导航。 */
+
   onPendingChange?: (pending: boolean, kind: 'rate' | 'undo') => void;
-  /** 评分或撤回已落盘；即使本组件已卸载也通知宿主刷新根数据。 */
+
   onReviewPersisted?: () => void;
-  /** 答案揭晓后按真实摘录关系打开根层阅读器；不提交评分或重建冻结队列。 */
+
   onOpenProvenance: (request: ProvenanceOpenRequest) => Promise<ProvenanceOpenResult>;
-  /** 宿主根级出处阅读器打开期间，锁住评分、撤回、返回与重复入口。 */
+
   provenanceLocked?: boolean;
 }) {
   const decks = storedSortDecks(data.decks);
@@ -147,7 +147,7 @@ export function NativeReviewSection({
     try {
       onPendingChange?.(pending, kind);
     } catch {
-      // 宿主通知异常不能卡住 busyRef，也不能跳过 finally 的释放与平衡通知。
+
     }
   }
 
@@ -318,7 +318,7 @@ export function NativeReviewSection({
       try {
         onReviewPersisted?.();
       } catch {
-        // 评分已经落盘；宿主刷新通知失败不能误报为评分保存失败。
+
       }
       if (!mountedRef.current) return;
       const title = result.deck?.title || deck?.title || '牌组';
@@ -397,7 +397,7 @@ export function NativeReviewSection({
       try {
         onReviewPersisted?.();
       } catch {
-        // 撤回已经落盘；宿主刷新通知失败不能改写真实结果。
+
       }
       if (!mountedRef.current) return;
       pendingUndoRef.current = null;
