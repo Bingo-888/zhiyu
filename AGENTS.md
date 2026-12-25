@@ -2,6 +2,20 @@
 
 知屿（Zhiyu）是以「项目」为中心的本地学习应用：导入本地视频、PDF 与电子书资料，用 AI 生成学习目录和任务点，通过 FSRS 抽认卡与测验学习。当前 0.15.0：pnpm workspace，Next.js Web（`apps/web`）与 React Native Android/Windows（`apps/native`）共享 TypeScript 领域层和阅读器内核。使用 Node >= 24、pnpm 11.25.0，schema v5；界面用简体中文。
 
+## 基本原则
+
+- 严禁修改AGENTS.md的【基本原则】部分及其子部分，如有必要应当给予用户修改建议；用户可选择接受或不接受建议，最终决定以用户意见为准。
+- 严禁修改README，如有必要应当给予用户修改建议；用户可选择接受或不接受建议，最终决定以用户意见为准。
+- AI编程遵循零注释原则，即所有AI编写的源码文件严禁出现说明性注释（功能指令、程序自动生成的注释、第三方模板等除外）。
+
+### 子迭代工作流
+
+当用户对AI提出【自行迭代产品】等类似要求时，请按照工作流进行：
+确定选题 => 规划方案 => 开启工作分支 => 完成工作 => 创建PR => 等待Build CI 全绿 => 合并PR => 等待Release CI 全绿
+
+- 若 Build CI 未全绿，继续修改并提交到该PR中，检查Build CI状态直到全绿为止。
+- 若 Release CI 未全绿，继续修改并创建新PR，新PR Build CI 全绿后合并，检查Release CI状态直到全绿为止。
+
 ## 目录结构
 
 - `apps/web/`：Next.js 16.5.1 + React 19.2 App Router；`app/` 页面/组件/样式，`app/lib/` 适配，`app/ui/` 原语，`scripts/` 19 个冒烟与验收，`tests/` 纯逻辑。
