@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import {
   layout,
@@ -8,7 +8,14 @@ import {
   type DesignMotion,
   type DesignStyle,
 } from '@zhiyu/design';
-import { formatInsightRange, type LearningInsights } from '@zhiyu/storage';
+import {
+  formatInsightRange,
+  insightAttentionTarget,
+  insightErrorFocusTarget,
+  insightQuizTarget,
+  type InsightEntryTarget,
+  type LearningInsights,
+} from '@zhiyu/storage';
 import { focusNativeView } from './accessibility-focus';
 import {
   INSIGHT_ATTENTION_EMPTY_COPY,
@@ -18,10 +25,12 @@ import {
   INSIGHTS_PAGE_EYEBROW,
   INSIGHTS_PAGE_TITLE,
   INSIGHTS_REPORT_ERROR_TITLE,
+  INSIGHTS_RESTORE_MISSING_MESSAGE,
   INSIGHTS_SECTION_TITLES,
   insightAttentionOverflowCopy,
   insightAttentionRows,
   insightBasisNotes,
+  insightEntryAccessibilityLabel,
   insightErrorFocusOverflowCopy,
   insightErrorFocusRows,
   insightQuizRows,
@@ -30,6 +39,14 @@ import {
   insightsDueCopy,
   insightsRecordCopy,
 } from './insights-copy';
+import {
+  restoredInsightsEntryKey,
+  type NativeInsightsRestore,
+} from './insights-session';
+import {
+  scheduleSearchArrivalFocus,
+  type ArrivalFocusScheduler,
+} from './search-arrival-native';
 import type { ThemeColors } from './theme';
 import {
   AppButton,
@@ -40,11 +57,19 @@ import {
   SurfaceCard,
 } from './ui';
 
+const frameArrivalScheduler: ArrivalFocusScheduler = (run) => {
+  const frame = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(frame);
+};
+
 type ReportProps = {
   data: LearningInsights;
   appearanceStyle: DesignStyle;
+  motion: DesignMotion;
   theme: 'light' | 'dark';
   colors: ThemeColors;
+  onOpenEntry?: (target: InsightEntryTarget) => void;
+  entryRefs: { current: Record<string, View | null> };
 };
 
 function SectionTitle({ title, colors }: { title: string; colors: ThemeColors }) {
@@ -131,9 +156,12 @@ function RatingSection({
 function AttentionSection({
   data,
   appearanceStyle,
+  motion,
   theme,
   colors,
-}: Pick<ReportProps, 'data' | 'appearanceStyle' | 'theme' | 'colors'>) {
+  onOpenEntry,
+  entryRefs,
+}: ReportProps) {
   const tokens = styleTokens[appearanceStyle];
   const rows = insightAttentionRows(data.review.attentionCards);
   const overflow = insightAttentionOverflowCopy(
@@ -154,25 +182,44 @@ function AttentionSection({
         </Text>
       ) : (
         <View style={insightsStyles.rows}>
-          {rows.map((row) => (
-            <View
-              key={row.cardId}
-              style={[
-                insightsStyles.itemBox,
-                { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
-              ]}
-            >
-              <Text style={[insightsStyles.itemTitle, { color: colors.ink }]}>
-                {row.front}
-              </Text>
-              <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
-                {row.context}
-              </Text>
-              <Text style={[insightsStyles.counts, { color: colors.ink }]}>
-                {row.counts}
-              </Text>
-            </View>
-          ))}
+          {rows.map((row, index) => {
+            const sourceCard = data.review.attentionCards[index];
+            const target = sourceCard ? insightAttentionTarget(sourceCard) : null;
+            return (
+              <View
+                key={row.cardId}
+                style={[
+                  insightsStyles.itemBox,
+                  { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
+                ]}
+              >
+                <Text style={[insightsStyles.itemTitle, { color: colors.ink }]}>
+                  {row.front}
+                </Text>
+                <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
+                  {row.context}
+                </Text>
+                <Text style={[insightsStyles.counts, { color: colors.ink }]}>
+                  {row.counts}
+                </Text>
+                {onOpenEntry && target ? (
+                  <AppButton
+                    ref={(node) => {
+                      entryRefs.current[target.key] = node;
+                    }}
+                    label={target.actionLabel}
+                    accessibilityLabel={insightEntryAccessibilityLabel(target.actionLabel, row.front)}
+                    variant="text"
+                    onPress={() => onOpenEntry(target)}
+                    appearanceStyle={appearanceStyle}
+                    motion={motion}
+                    colors={colors}
+                    style={insightsStyles.entryAction}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
         </View>
       )}
       {!!overflow && (
@@ -188,9 +235,12 @@ function AttentionSection({
 function QuizSection({
   data,
   appearanceStyle,
+  motion,
   theme,
   colors,
-}: Pick<ReportProps, 'data' | 'appearanceStyle' | 'theme' | 'colors'>) {
+  onOpenEntry,
+  entryRefs,
+}: ReportProps) {
   const tokens = styleTokens[appearanceStyle];
   const summary = insightQuizSummaryText(data.quiz);
   const rows = insightQuizRows(data.quiz.quizzes, data.range);
@@ -209,32 +259,51 @@ function QuizSection({
     >
       <SectionTitle title={INSIGHTS_SECTION_TITLES.quiz} colors={colors} />
       <Text style={[insightsStyles.body, { color: colors.ink }]}>{summary}</Text>
-      {rows.map((row) => (
-        <View
-          key={row.quizId}
-          style={[
-            insightsStyles.itemBox,
-            { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
-          ]}
-        >
-          <Text style={[insightsStyles.itemTitle, { color: colors.ink }]}>
-            {row.quizTitle}
-          </Text>
-          <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
-            {row.context}
-          </Text>
-          <Text style={[insightsStyles.body, { color: colors.ink }]}>{row.latestText}</Text>
-          <Text style={[insightsStyles.body, { color: colors.ink }]}>{row.bestText}</Text>
-          <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
-            {row.retainedText}
-          </Text>
-          {row.incompleteText ? (
-            <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
-              {row.incompleteText}
+      {rows.map((row, index) => {
+        const sourceQuiz = data.quiz.quizzes[index];
+        const target = sourceQuiz ? insightQuizTarget(sourceQuiz) : null;
+        return (
+          <View
+            key={row.quizId}
+            style={[
+              insightsStyles.itemBox,
+              { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
+            ]}
+          >
+            <Text style={[insightsStyles.itemTitle, { color: colors.ink }]}>
+              {row.quizTitle}
             </Text>
-          ) : null}
-        </View>
-      ))}
+            <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
+              {row.context}
+            </Text>
+            <Text style={[insightsStyles.body, { color: colors.ink }]}>{row.latestText}</Text>
+            <Text style={[insightsStyles.body, { color: colors.ink }]}>{row.bestText}</Text>
+            <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
+              {row.retainedText}
+            </Text>
+            {row.incompleteText ? (
+              <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
+                {row.incompleteText}
+              </Text>
+            ) : null}
+            {onOpenEntry && target ? (
+              <AppButton
+                ref={(node) => {
+                  entryRefs.current[target.key] = node;
+                }}
+                label={target.actionLabel}
+                accessibilityLabel={insightEntryAccessibilityLabel(target.actionLabel, row.quizTitle)}
+                variant="text"
+                onPress={() => onOpenEntry(target)}
+                appearanceStyle={appearanceStyle}
+                motion={motion}
+                colors={colors}
+                style={insightsStyles.entryAction}
+              />
+            ) : null}
+          </View>
+        );
+      })}
       {hasRetainedInRange && (
         <View
           style={[
@@ -254,44 +323,63 @@ function QuizSection({
             </Text>
           ) : (
             <View style={insightsStyles.rows}>
-              {errorRows.map((row) => (
-                <View
-                  key={row.key}
-                  style={[
-                    insightsStyles.itemBox,
-                    { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
-                  ]}
-                >
-                  <Text style={[insightsStyles.itemTitle, { color: colors.ink }]}>
-                    {row.prompt}
-                  </Text>
-                  <View style={insightsStyles.metaRow}>
-                    <Badge
-                      label={row.typeLabel}
-                      appearanceStyle={appearanceStyle}
-                      colors={colors}
-                    />
-                    <Text
-                      style={[
-                        insightsStyles.meta,
-                        insightsStyles.metaGrow,
-                        { color: colors.inkSecondary },
-                      ]}
-                    >
-                      {row.context}
+              {errorRows.map((row, index) => {
+                const sourceError = data.quiz.errorFocus[index];
+                const target = sourceError ? insightErrorFocusTarget(sourceError) : null;
+                return (
+                  <View
+                    key={row.key}
+                    style={[
+                      insightsStyles.itemBox,
+                      { backgroundColor: colors.inset, borderRadius: tokens.radii.inset },
+                    ]}
+                  >
+                    <Text style={[insightsStyles.itemTitle, { color: colors.ink }]}>
+                      {row.prompt}
                     </Text>
+                    <View style={insightsStyles.metaRow}>
+                      <Badge
+                        label={row.typeLabel}
+                        appearanceStyle={appearanceStyle}
+                        colors={colors}
+                      />
+                      <Text
+                        style={[
+                          insightsStyles.meta,
+                          insightsStyles.metaGrow,
+                          { color: colors.inkSecondary },
+                        ]}
+                      >
+                        {row.context}
+                      </Text>
+                    </View>
+                    <Text style={[insightsStyles.body, { color: colors.ink }]}>
+                      {row.counts}
+                    </Text>
+                    <Text style={[insightsStyles.body, { color: colors.ink }]}>
+                      {row.wrongSelections}
+                    </Text>
+                    <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
+                      {row.correctAnswer}
+                    </Text>
+                    {onOpenEntry && target ? (
+                      <AppButton
+                        ref={(node) => {
+                          entryRefs.current[target.key] = node;
+                        }}
+                        label={target.actionLabel}
+                        accessibilityLabel={insightEntryAccessibilityLabel(target.actionLabel, row.prompt)}
+                        variant="text"
+                        onPress={() => onOpenEntry(target)}
+                        appearanceStyle={appearanceStyle}
+                        motion={motion}
+                        colors={colors}
+                        style={insightsStyles.entryAction}
+                      />
+                    ) : null}
                   </View>
-                  <Text style={[insightsStyles.body, { color: colors.ink }]}>
-                    {row.counts}
-                  </Text>
-                  <Text style={[insightsStyles.body, { color: colors.ink }]}>
-                    {row.wrongSelections}
-                  </Text>
-                  <Text style={[insightsStyles.meta, { color: colors.inkSecondary }]}>
-                    {row.correctAnswer}
-                  </Text>
-                </View>
-              ))}
+                );
+              })}
             </View>
           )}
           {!!errorOverflow && (
@@ -379,8 +467,11 @@ function BasisSection({
 function InsightsReport({
   data,
   appearanceStyle,
+  motion,
   theme,
   colors,
+  onOpenEntry,
+  entryRefs,
 }: ReportProps) {
   return (
     <View style={insightsStyles.report}>
@@ -402,15 +493,21 @@ function InsightsReport({
         <AttentionSection
           data={data}
           appearanceStyle={appearanceStyle}
+          motion={motion}
           theme={theme}
           colors={colors}
+          onOpenEntry={onOpenEntry}
+          entryRefs={entryRefs}
         />
       )}
       <QuizSection
         data={data}
         appearanceStyle={appearanceStyle}
+        motion={motion}
         theme={theme}
         colors={colors}
+        onOpenEntry={onOpenEntry}
+        entryRefs={entryRefs}
       />
       <DueSection
         data={data}
@@ -434,6 +531,10 @@ export type NativeInsightsProps = {
   error: string;
   onRetry: () => void;
   onExit: () => void;
+  onOpenEntry?: (target: InsightEntryTarget) => void;
+  restore?: NativeInsightsRestore | null;
+  onRestoreScroll?: (offset: number) => void;
+  onRestoreSettled?: (found: boolean) => void;
   colors: ThemeColors;
   appearanceStyle: DesignStyle;
   motion: DesignMotion;
@@ -451,6 +552,10 @@ export function NativeInsights({
   error,
   onRetry,
   onExit,
+  onOpenEntry,
+  restore,
+  onRestoreScroll,
+  onRestoreSettled,
   colors,
   appearanceStyle,
   motion,
@@ -458,8 +563,29 @@ export function NativeInsights({
   windowWidth,
 }: NativeInsightsProps) {
   const headingRef = useRef<View>(null);
+  const entryRefs = useRef<Record<string, View | null>>({});
   const retryFocusPendingRef = useRef(false);
+  const [restoreNotice, setRestoreNotice] = useState('');
+  const [headingFocusable, setHeadingFocusable] = useState(false);
   const compact = windowWidth < 600;
+
+  const availableEntryKeys = useMemo(() => {
+    if (!data) return [];
+    const keys: string[] = [];
+    for (const card of data.review.attentionCards) {
+      const target = insightAttentionTarget(card);
+      if (target) keys.push(target.key);
+    }
+    for (const quiz of data.quiz.quizzes) {
+      const target = insightQuizTarget(quiz);
+      if (target) keys.push(target.key);
+    }
+    for (const entry of data.quiz.errorFocus) {
+      const target = insightErrorFocusTarget(entry);
+      if (target) keys.push(target.key);
+    }
+    return keys;
+  }, [data]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -479,6 +605,38 @@ export function NativeInsights({
     });
     return () => cancelAnimationFrame(frame);
   }, [loading, data, error]);
+
+  useEffect(() => {
+    if (!restore || loading || error) return undefined;
+    const settleMissing = () => {
+      onRestoreScroll?.(0);
+      setRestoreNotice(INSIGHTS_RESTORE_MISSING_MESSAGE);
+      setHeadingFocusable(true);
+      requestAnimationFrame(() => focusNativeView(headingRef.current));
+      onRestoreSettled?.(false);
+    };
+    if (!data) {
+      settleMissing();
+      return undefined;
+    }
+    const presentKey = restoredInsightsEntryKey(availableEntryKeys, restore.entryKey);
+    if (presentKey === null) {
+      settleMissing();
+      return undefined;
+    }
+    onRestoreScroll?.(restore.scrollY);
+    const cancel = scheduleSearchArrivalFocus(
+      () => focusNativeView(entryRefs.current[presentKey] ?? null),
+      (found) => {
+        if (found) onRestoreSettled?.(true);
+        else settleMissing();
+      },
+      { scheduler: frameArrivalScheduler },
+    );
+    return () => {
+      cancel();
+    };
+  }, [restore, loading, error, data, availableEntryKeys]);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
@@ -524,8 +682,11 @@ export function NativeInsights({
       <InsightsReport
         data={data}
         appearanceStyle={appearanceStyle}
+        motion={motion}
         theme={theme}
         colors={colors}
+        onOpenEntry={onOpenEntry}
+        entryRefs={entryRefs}
       />
     );
   } else {
@@ -551,6 +712,7 @@ export function NativeInsights({
           <View
             ref={headingRef}
             accessible
+            focusable={headingFocusable}
             accessibilityRole="header"
             accessibilityLabel={`${INSIGHTS_PAGE_EYEBROW}，${INSIGHTS_PAGE_TITLE}`}
             style={insightsStyles.titleBlock}
@@ -582,6 +744,15 @@ export function NativeInsights({
         <Text style={[insightsStyles.range, { color: colors.inkSecondary }]}>
           {rangeLine}
         </Text>
+        {Boolean(restoreNotice) && (
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={[insightsStyles.meta, { color: colors.inkSecondary }]}
+          >
+            {restoreNotice}
+          </Text>
+        )}
       </View>
       {content}
     </View>
@@ -702,6 +873,7 @@ const insightsStyles = StyleSheet.create({
     minWidth: 0,
   },
   metaGrow: { flexGrow: 1, flexShrink: 1, minWidth: 140 },
+  entryAction: { alignSelf: 'flex-start' },
   days: { gap: space.xxs, minWidth: 0 },
   dayText: {
     fontSize: typography.body.size,

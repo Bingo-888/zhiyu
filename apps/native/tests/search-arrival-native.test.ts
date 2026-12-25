@@ -403,8 +403,8 @@ test('源码契约：查询/范围受控，回查重新读取语料后才恢复�
     assert.match(app.slice(from, to), /setSearchOrigin\(null\);/, `${name} 必须清掉检索来源`);
   }
   const nav = app.slice(app.indexOf('function navigate(next: typeof page)'), app.indexOf('function update(key:'));
-  assert.match(nav, /if \(active\) \{\s*setAssistantOpen\(false\);\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*open\(undefined\);/, '底栏/品牌切回项目是显式离开');
-  assert.match(nav, /setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*if \(insightsOpen\) setInsightsOpen\(false\);/, '切到设置等其它页面也清来源');
+  assert.match(nav, /if \(active\) \{\s*setAssistantOpen\(false\);\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*(?:clearInsightsOrigin\(\);\s*)?open\(undefined\);/, '底栏/品牌切回项目是显式离开');
+  assert.match(nav, /setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*(?:clearInsightsOrigin\(\);\s*)?if \(insightsOpen\) setInsightsOpen\(false\);/, '切到设置等其它页面也清来源');
   assert.match(nav, /if \(searchOpen\) \{\s*setAssistantOpen\(false\);\s*exitSearch\(\);\s*return;\s*\}/, '搜索页同页品牌点击走 exitSearch（回列表并清来源）');
 
 

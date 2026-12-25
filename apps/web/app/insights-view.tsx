@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   formatInsightDateLabel,
@@ -8,11 +9,23 @@ import {
   INSIGHT_ATTENTION_MIN_REVIEWS,
   INSIGHT_ATTENTION_MIN_STRUGGLES,
   INSIGHT_RATING_DEFS,
+  insightAttentionTarget,
+  insightErrorFocusTarget,
+  insightQuizTarget,
   insightShare,
   MAX_QUIZ_ATTEMPTS,
   type InsightAttemptSummary,
+  type InsightEntryTarget,
   type LearningInsights,
 } from '@zhiyu/storage';
+import {
+  INSIGHTS_RETURN_ENTRY_KEY,
+  INSIGHTS_RETURN_FOCUS_KEY,
+  insightsMarkerActionForPath,
+  parseInsightsReturnMarker,
+  serializeInsightsReturnMarker,
+} from './lib/insights-return';
+import { projectArrivalPath } from './lib/search-arrival';
 import { getWebRepository } from './lib/storage';
 import { Button } from './ui/button';
 import { Badge } from './ui/primitives';
@@ -20,7 +33,41 @@ import { ErrorState, LoadingState } from './ui/states';
 
 type LoadStatus = 'loading' | 'ready' | 'error';
 
-const INSIGHTS_RETURN_FOCUS_KEY = 'zhiyu:insights-return-focus';
+const INSIGHTS_RESTORE_MISSING_MESSAGE = '原来的复盘条目已不在当前列表中';
+
+function shortLabel(value: string, limit = 28): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(normalized);
+  return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : normalized;
+}
+
+function InsightArrivalLink({
+  target,
+  subject,
+  onTargetClick,
+}: {
+  target: InsightEntryTarget | null;
+  subject: string;
+  onTargetClick: (event: ReactMouseEvent<HTMLAnchorElement>, target: InsightEntryTarget) => void;
+}) {
+  if (!target) return null;
+  const href = projectArrivalPath(target.projectId, target.destination, target.arrival);
+  const label = shortLabel(subject);
+  return (
+    <Link
+      href={href}
+      prefetch={false}
+      className="insights-target-link"
+      data-insights-target-key={target.key}
+      data-insights-target-kind={target.kind}
+      data-no-ripple
+      aria-label={label ? `${target.actionLabel}「${label}」` : target.actionLabel}
+      onClick={(event) => onTargetClick(event, target)}
+    >
+      {target.actionLabel}
+    </Link>
+  );
+}
 
 function dateTimeAttribute(timestamp: number): string | undefined {
   const date = new Date(timestamp);
@@ -119,7 +166,13 @@ function RatingsSection({ data }: { data: LearningInsights }) {
   );
 }
 
-function AttentionSection({ data }: { data: LearningInsights }) {
+function AttentionSection({
+  data,
+  onTargetClick,
+}: {
+  data: LearningInsights;
+  onTargetClick: (event: ReactMouseEvent<HTMLAnchorElement>, target: InsightEntryTarget) => void;
+}) {
   const { review } = data;
   if (review.totalReviews <= 0) return null;
   const hiddenCount = Math.max(0, review.attentionTotal - review.attentionCards.length);
@@ -154,6 +207,11 @@ function AttentionSection({ data }: { data: LearningInsights }) {
                   重来 {card.againCount} 次 · 困难 {card.hardCount} 次 · 本周期应用内评分{' '}
                   {card.totalReviews} 次
                 </p>
+                <InsightArrivalLink
+                  target={insightAttentionTarget(card)}
+                  subject={card.front}
+                  onTargetClick={onTargetClick}
+                />
               </li>
             ))}
           </ol>
@@ -192,7 +250,13 @@ function AttemptRow({
   );
 }
 
-function QuizSection({ data }: { data: LearningInsights }) {
+function QuizSection({
+  data,
+  onTargetClick,
+}: {
+  data: LearningInsights;
+  onTargetClick: (event: ReactMouseEvent<HTMLAnchorElement>, target: InsightEntryTarget) => void;
+}) {
   const { quiz, range } = data;
 
   if (quiz.retainedAttemptsInRange === 0) {
@@ -260,6 +324,11 @@ function QuizSection({ data }: { data: LearningInsights }) {
                 ? `累计共提交 ${item.attemptCount} 次，早期记录未保留；每份测验最多保留最近 ${MAX_QUIZ_ATTEMPTS} 次并另保最高分。当前仍保留 ${item.retainedCount} 条。`
                 : `累计共提交 ${item.attemptCount} 次，当前仍保留 ${item.retainedCount} 条作答记录。`}
             </p>
+            <InsightArrivalLink
+              target={insightQuizTarget(item)}
+              subject={item.quizTitle}
+              onTargetClick={onTargetClick}
+            />
           </article>
         ))}
       </div>
@@ -315,6 +384,11 @@ function QuizSection({ data }: { data: LearningInsights }) {
                       提交时正确选项：{entry.correctAnswerLabel}
                     </p>
                   )}
+                  <InsightArrivalLink
+                    target={insightErrorFocusTarget(entry)}
+                    subject={entry.prompt}
+                    onTargetClick={onTargetClick}
+                  />
                 </li>
               ))}
             </ol>
@@ -424,9 +498,11 @@ export function InsightsPage() {
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [data, setData] = useState<LearningInsights | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const mountedRef = useRef(true);
   const requestRef = useRef(0);
   const inFlightRef = useRef(false);
+  const restoreDoneRef = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const loadInsights = useCallback(async () => {
@@ -467,19 +543,24 @@ export function InsightsPage() {
       mountedRef.current = false;
       inFlightRef.current = false;
       requestRef.current += 1;
-
-
-
-      window.setTimeout(() => {
+      let attempts = 0;
+      const checkReturnMarkers = () => {
         try {
-          const path = window.location.pathname;
-          if (path !== '/' && path !== '/insights') {
-            window.sessionStorage.removeItem(INSIGHTS_RETURN_FOCUS_KEY);
+          const decision = insightsMarkerActionForPath(window.location.pathname);
+          if (decision.settled) {
+            if (!decision.keepFocusMarker) window.sessionStorage.removeItem(INSIGHTS_RETURN_FOCUS_KEY);
+            if (!decision.keepReturnMarker) window.sessionStorage.removeItem(INSIGHTS_RETURN_ENTRY_KEY);
+            return;
           }
         } catch {
-
+          return;
         }
-      }, 80);
+        attempts += 1;
+        if (attempts < 16) {
+          window.setTimeout(checkReturnMarkers, attempts === 1 ? 80 : 200);
+        }
+      };
+      window.setTimeout(checkReturnMarkers, 0);
     };
   }, [loadInsights]);
 
@@ -490,8 +571,56 @@ export function InsightsPage() {
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
+  useEffect(() => {
+    if (status !== 'ready' || !data || restoreDoneRef.current) return undefined;
+    let rawMarker: string | null = null;
+    try {
+      rawMarker = window.sessionStorage.getItem(INSIGHTS_RETURN_ENTRY_KEY);
+    } catch {
+      rawMarker = null;
+    }
+    if (!rawMarker) {
+      restoreDoneRef.current = true;
+      return undefined;
+    }
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(() => {
+      if (cancelled || !mountedRef.current) return;
+      restoreDoneRef.current = true;
+      let stored: string | null = null;
+      try {
+        stored = window.sessionStorage.getItem(INSIGHTS_RETURN_ENTRY_KEY);
+        window.sessionStorage.removeItem(INSIGHTS_RETURN_ENTRY_KEY);
+      } catch {
 
-
+      }
+      const marker = parseInsightsReturnMarker(stored);
+      if (!marker) {
+        setAnnouncement(INSIGHTS_RESTORE_MISSING_MESSAGE);
+        headingRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      let target: HTMLElement | null = null;
+      try {
+        target = document.querySelector<HTMLElement>(
+          `[data-insights-target-key="${CSS.escape(marker.key)}"]`,
+        );
+      } catch {
+        target = null;
+      }
+      if (!target) {
+        setAnnouncement(INSIGHTS_RESTORE_MISSING_MESSAGE);
+        headingRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      window.scrollTo(0, marker.scrollY);
+      target.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [status, data]);
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -502,9 +631,36 @@ export function InsightsPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [status]);
 
+  function handleTargetClick(
+    event: ReactMouseEvent<HTMLAnchorElement>,
+    target: InsightEntryTarget,
+  ) {
+    if (event.defaultPrevented) return;
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    setAnnouncement('');
+    try {
+      window.sessionStorage.removeItem(INSIGHTS_RETURN_FOCUS_KEY);
+      window.sessionStorage.setItem(
+        INSIGHTS_RETURN_ENTRY_KEY,
+        serializeInsightsReturnMarker({ key: target.key, scrollY: window.scrollY }),
+      );
+    } catch {
+
+    }
+  }
+
   function returnToProjects() {
     try {
       window.sessionStorage.setItem(INSIGHTS_RETURN_FOCUS_KEY, '1');
+      window.sessionStorage.removeItem(INSIGHTS_RETURN_ENTRY_KEY);
     } catch {
 
     }
@@ -560,6 +716,9 @@ export function InsightsPage() {
 
       {status === 'ready' && data && (
         <>
+          <p className="sr-only" role="status" aria-live="polite" data-insights-announcement>
+            {announcement}
+          </p>
           <div className="insights-ledger">
             <section
               className="insights-section"
@@ -572,8 +731,8 @@ export function InsightsPage() {
               <WeekRecord data={data} />
             </section>
             <RatingsSection data={data} />
-            <AttentionSection data={data} />
-            <QuizSection data={data} />
+            <AttentionSection data={data} onTargetClick={handleTargetClick} />
+            <QuizSection data={data} onTargetClick={handleTargetClick} />
             <DueSection data={data} />
           </div>
           <MethodologyFooter />

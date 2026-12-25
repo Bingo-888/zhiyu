@@ -25,6 +25,18 @@ export const INSIGHTS_REPORT_ERROR_TITLE = '学习复盘读取失败';
 export const INSIGHTS_REPORT_RETRY_LABEL = '重试读取';
 export const INSIGHTS_PAGE_EYEBROW = '跨项目学习记录';
 export const INSIGHTS_PAGE_TITLE = '学习复盘';
+export const INSIGHTS_RESTORE_MISSING_MESSAGE = '原来的复盘条目已不在当前列表中';
+
+export function insightEntryAccessibilityLabel(
+  actionLabel: string,
+  subject: string,
+  limit = 28,
+): string {
+  const normalized = subject.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(normalized);
+  const clipped = chars.length > limit ? `${chars.slice(0, limit).join('')}…` : normalized;
+  return clipped ? `${actionLabel}「${clipped}」` : actionLabel;
+}
 
 export const INSIGHTS_NO_PROJECTS_COPY = {
   title: '还没有可复盘的项目',

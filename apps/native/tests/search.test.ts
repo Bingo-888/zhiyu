@@ -441,7 +441,7 @@ test('App 独立维护搜索状态与请求代次：每次打开清旧重读、�
     /if \(!repo\) return;\s*setAssistantOpen\(false\);\s*setSearchLanding\(null\);\s*setSearchQuery\(''\);\s*setSearchScopeProjectId\(null\);\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*setSearchOpen\(true\);\s*workspaceScrollRef\.current\?\.scrollTo\(\{ y: 0, animated: false \}\);\s*workspaceScrollY\.current = 0;\s*void loadSearchCorpus\(repo\);/,
     '根项目页主动打开搜索：查询与范围归零、清来源/回查会话并重读语料',
   );
-  assert.doesNotMatch(openSlice, /reviewPendingRef|today|Today|insights|Insights|getSearchCorpus|refreshProjectData/);
+  assert.doesNotMatch(openSlice, /reviewPendingRef|today|Today|getSearchCorpus|refreshProjectData|loadInsights|setInsightsData|setInsightsOpen/);
 
   const retrySlice = between(appSource, 'function retrySearch() {', 'function openProject(');
   assert.match(retrySlice, /if \(repo\) void loadSearchCorpus\(repo\);/);
@@ -840,7 +840,7 @@ test('统一检索结果只做页级 landing：纯映射初始栈、Center 一�
   assert.doesNotMatch(resultSlice, /reviewPendingRef|todaySession|todaySessionRef|insights|loadToday|loadInsights|refreshProjectData|quizId|reviewDeck/);
   assert.match(
     appSource,
-    /function openProject\(project: Project\) \{\s*setSearchLanding\(null\);\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*open\(project\);\s*\}/,
+    /function openProject\(project: Project\) \{\s*setSearchLanding\(null\);\s*clearInsightsOrigin\(\);\s*setSearchOrigin\(null\);\s*setSearchRestore\(null\);\s*open\(project\);\s*\}/,
     '普通打开项目必须清掉检索来源',
   );
   assert.match(

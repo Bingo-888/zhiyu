@@ -27,6 +27,7 @@ import {
   emptyProjectOverview,
   validateProjectTitle,
   type AiSettings,
+  type InsightEntryTarget,
   type LearningInsights,
   type Project,
   type ProjectOverview,
@@ -46,6 +47,14 @@ import { Insets } from './insets';
 import { AssistantPanel } from './assistant-panel';
 import { Center } from './workspace';
 import { NativeInsights } from './insights';
+import {
+  createInsightsOrigin,
+  createInsightsSession,
+  insightsBackTarget,
+  insightsReturnState,
+  type NativeInsightsOrigin,
+  type NativeInsightsRestore,
+} from './insights-session';
 import { ProjectsSection, type ProjectDialogState } from './projects-section';
 import type { ProvenanceOpenRequest, ProvenanceOpenResult } from './provenance-native';
 import { Reader } from './reader';
@@ -112,6 +121,8 @@ export function App() {
   const [insightsLoading, setInsightsLoading] = useState(true);
   const [insightsError, setInsightsError] = useState('');
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsOrigin, setInsightsOrigin] = useState<NativeInsightsOrigin | null>(null);
+  const [insightsRestore, setInsightsRestore] = useState<NativeInsightsRestore | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchCorpus, setSearchCorpus] = useState<UnifiedSearchFacts | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -408,14 +419,20 @@ export function App() {
     requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
   }, [repo, loadProjectOverviews, loadTodayQueue, loadInsights]);
 
+  const clearInsightsOrigin = useCallback(() => {
+    setInsightsOrigin(null);
+    setInsightsRestore(null);
+  }, []);
+
   const exitInsights = useCallback(() => {
     setInsightsOpen(false);
+    clearInsightsOrigin();
     setSearchOrigin(null);
     setSearchRestore(null);
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
     requestAnimationFrame(() => focusNativeView(pageHeadingRef.current));
-  }, []);
+  }, [clearInsightsOrigin]);
 
 
 
@@ -638,6 +655,7 @@ export function App() {
       if (insightsOpen) {
         setInsightsOpen(false);
         setAssistantOpen(false);
+        clearInsightsOrigin();
         setSearchOrigin(null);
         setSearchRestore(null);
         workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -656,6 +674,7 @@ export function App() {
         setAssistantOpen(false);
         setSearchOrigin(null);
         setSearchRestore(null);
+        clearInsightsOrigin();
         open(undefined);
         if (repo) refreshProjectData(repo);
       }
@@ -673,6 +692,7 @@ export function App() {
 
     setSearchOrigin(null);
     setSearchRestore(null);
+    clearInsightsOrigin();
     if (insightsOpen) setInsightsOpen(false);
     if (todaySession) exitTodayReview();
     setPage(next);
@@ -787,6 +807,7 @@ export function App() {
 
   function openInsights() {
     setAssistantOpen(false);
+    clearInsightsOrigin();
     setSearchOrigin(null);
     setSearchRestore(null);
     setInsightsOpen(true);
@@ -794,9 +815,38 @@ export function App() {
     workspaceScrollY.current = 0;
   }
 
+  function openInsightsEntry(target: InsightEntryTarget) {
+    if (!repo) return;
+    const project = overviews.find((row) => row.project.id === target.projectId)?.project;
+    if (!project) {
+      setPage('项目');
+      setStorageError('这条复盘记录所属的项目已不存在，已返回项目列表。');
+      exitInsights();
+      return;
+    }
+    const session = createInsightsSession({
+      entryKey: target.key,
+      scrollY: workspaceScrollY.current,
+    });
+    setInsightsOrigin(createInsightsOrigin(project.id, session));
+    setInsightsRestore(null);
+    clearSearchOrigin();
+    setSearchLanding({
+      projectId: project.id,
+      destination: target.destination,
+      arrival: target.arrival,
+    });
+    setAssistantOpen(false);
+    setInsightsOpen(false);
+    open(project);
+    workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+    workspaceScrollY.current = 0;
+  }
+
   function startTodayReview() {
     if (reviewPendingRef.current || todayLoading || !todayQueue || todayQueue.totalDue === 0) return;
     setAssistantOpen(false);
+    clearInsightsOrigin();
     setSearchOrigin(null);
     setSearchRestore(null);
     open(undefined);
@@ -819,6 +869,7 @@ export function App() {
     workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
     workspaceScrollY.current = 0;
     void loadSearchCorpus(repo);
+    clearInsightsOrigin();
   }
 
   function retrySearch() {
@@ -827,7 +878,7 @@ export function App() {
 
   function openProject(project: Project) {
     setSearchLanding(null);
-
+    clearInsightsOrigin();
     setSearchOrigin(null);
     setSearchRestore(null);
     open(project);
@@ -852,6 +903,7 @@ export function App() {
     setSearchOrigin(createSearchOrigin(project.id, session));
     setSearchRestore(null);
     setSearchLanding({ projectId: project.id, destination, arrival: result.arrival });
+    clearInsightsOrigin();
     setAssistantOpen(false);
     open(project);
     searchRequestRef.current += 1;
@@ -872,9 +924,23 @@ export function App() {
     if (!repo) return;
     setAssistantOpen(false);
     setSearchLanding(null);
+    const savedInsights = insightsOrigin;
+    if (savedInsights && insightsBackTarget(savedInsights, active?.id) === 'insights') {
+      const returned = insightsReturnState(savedInsights);
+      clearInsightsOrigin();
+      clearSearchOrigin();
+      setInsightsRestore(returned);
+      open(undefined);
+      setInsightsOpen(true);
+      workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+      workspaceScrollY.current = 0;
+      void loadInsights(repo, 'refresh');
+      return;
+    }
     const origin = searchOrigin;
     if (origin && workspaceBackTarget(origin, active?.id) === 'search') {
       const returned = searchReturnState(origin);
+      clearInsightsOrigin();
       clearSearchOrigin();
       setSearchQuery(returned.query);
       setSearchScopeProjectId(returned.scopeProjectId);
@@ -889,6 +955,7 @@ export function App() {
       void loadSearchCorpus(repo);
       return;
     }
+    clearInsightsOrigin();
     clearSearchOrigin();
     open(undefined);
     refreshProjectData(repo);
@@ -897,6 +964,7 @@ export function App() {
   function exitAfterProjectDeleted(projectId: string) {
     setAssistantOpen(false);
     setSearchLanding(null);
+    clearInsightsOrigin();
     clearSearchOrigin();
     setSearchQuery('');
     setSearchScopeProjectId(null);
@@ -1157,6 +1225,10 @@ export function App() {
                     error={insightsError}
                     onRetry={retryInsights}
                     onExit={exitInsights}
+                    onOpenEntry={openInsightsEntry}
+                    restore={insightsRestore}
+                    onRestoreScroll={restoreWorkspaceScroll}
+                    onRestoreSettled={() => setInsightsRestore(null)}
                     colors={colors}
                     appearanceStyle={style}
                     motion={motion}
