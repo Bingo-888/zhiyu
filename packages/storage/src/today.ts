@@ -82,6 +82,13 @@ export type TodayReviewFacts = {
   provenance?: readonly Pick<TodayReviewItem, 'id' | 'projectId' | 'sourceAnnotationId'>[];
 };
 
+const TODAY_REVIEW_ROUND_LIMIT = 20;
+
+export function buildTodayReviewRound(items: readonly TodayReviewItem[]) {
+  const snapshot = items.slice(0, TODAY_REVIEW_ROUND_LIMIT);
+  return { snapshot, deferredCount: items.length - snapshot.length };
+}
+
 function textOrder(left: string, right: string) {
   if (left < right) return -1;
   if (left > right) return 1;

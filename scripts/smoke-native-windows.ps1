@@ -1574,6 +1574,7 @@ try {
     $null = Wait-Control $app '本轮今日复习完成'
     $null = Wait-Control $app '已完成 2 / 2'
     $null = Wait-ControlLike $app '本轮完成 2 张卡片*来自 2 个项目*'
+    $null = Wait-Control $app '新到期或需要再次巩固的卡片，会在下次进入时重新汇总。'
     $bothDeckLine = Wait-ControlLike $app '已完成牌组任务点：*'
     $bothDeckText = $bothDeckLine.Current.Name
     if (-not $bothDeckText.Contains("「$firstDeck」") -or -not $bothDeckText.Contains("「$secondDeck」")) {

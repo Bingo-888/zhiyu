@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { TEXT_ZOOM_CSS } from './lib/acceptance-plan.mjs';
 
 const origin =
   process.env.ZHIYU_WEB_ORIGIN ??
@@ -581,8 +582,58 @@ try {
   const cardTexts = await page.locator('.project-card').allInnerTexts();
   assert.ok(cardTexts.every((text) => /到期卡片 0/.test(text)), `清零后各项目到期数应刷新：${cardTexts}`);
 
+  await createProject('分轮冒烟');
+  const roundCards = Array.from({ length: 21 }, (_, index) => ({
+    front: `分轮题目 ${index + 1}`,
+    back: `分轮答案 ${index + 1}`,
+  }));
+  await seedProject('分轮冒烟', '分轮牌组', roundCards);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(origin);
+  await page.getByRole('heading', { name: '有 21 张卡片等你复习' }).waitFor();
+  await button('开始今日复习').click();
+  const roundNotice = page.getByText('进入本轮时，另有 1 张到期卡片未纳入。', { exact: false });
+  await roundNotice.waitFor();
+  assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuemax'), '20');
+  const roundZoomStyle = await page.addStyleTag({ content: TEXT_ZOOM_CSS });
+  const noticeFits = await roundNotice.evaluate((node) => {
+    const { left, right } = node.getBoundingClientRect();
+    return left >= 0 && right <= window.innerWidth && node.scrollWidth <= node.clientWidth;
+  });
+  assert.ok(noticeFits, '390px 下 200% 文本的余量提示应完整换行');
+  await roundZoomStyle.evaluate((node) => node.remove());
+  for (const card of roundCards.slice(0, 20)) {
+    await page.waitForFunction(
+      (front) => document.querySelector('#review-current-question')?.textContent === front,
+      card.front,
+    );
+    await button('显示答案').click();
+    await page.getByRole('button', { name: /^简单/ }).click();
+  }
+  const completedRound = page.locator('[data-today-state="complete"]');
+  await completedRound.waitFor();
+  await roundNotice.waitFor();
+  assert.match(await completedRound.innerText(), /本轮完成 20 张卡片：新卡片 20 张/);
+  await button('撤回上一张评分').click();
+  await page.waitForFunction(
+    () => document.querySelector('#review-current-question')?.textContent === '分轮题目 20',
+  );
+  assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'), '19');
+  await button('显示答案').click();
+  await page.getByRole('button', { name: /^简单/ }).click();
+  await completedRound.waitFor();
+  await button('返回项目').click();
+  await page.getByRole('heading', { name: '有 1 张卡片等你复习' }).waitFor();
+  await button('开始今日复习').click();
+  await page.waitForFunction(
+    () => document.querySelector('#review-current-question')?.textContent === '分轮题目 21',
+  );
+  assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuemax'), '1');
+  assert.equal(await roundNotice.count(), 0);
+
   assert.deepEqual(errors, [], `页面运行错误：${errors.join('\n')}`);
-  console.log('今日复习：跨项目汇总、入口隔离、失败重试、防重、完成分布、真实计数与 390/1440 外观矩阵全部通过');
+  console.log('今日复习：跨项目汇总、入口隔离、失败重试、防重、完成分布、真实计数、390/1440 外观矩阵与分轮续接全部通过');
 } catch (error) {
   failure = error;
 }

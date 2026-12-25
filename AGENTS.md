@@ -1,6 +1,6 @@
 # AGENTS.md
 
-知屿（Zhiyu）是以「项目」为中心的本地学习应用：导入本地视频、PDF 与电子书资料，用 AI 生成学习目录和任务点，通过 FSRS 抽认卡与测验学习。当前 0.14.0：pnpm workspace，Next.js Web（`apps/web`）与 React Native Android/Windows（`apps/native`）共享 TypeScript 领域层和阅读器内核。使用 Node >= 24、pnpm 11.25.0，schema v5；界面用简体中文。
+知屿（Zhiyu）是以「项目」为中心的本地学习应用：导入本地视频、PDF 与电子书资料，用 AI 生成学习目录和任务点，通过 FSRS 抽认卡与测验学习。当前 0.15.0：pnpm workspace，Next.js Web（`apps/web`）与 React Native Android/Windows（`apps/native`）共享 TypeScript 领域层和阅读器内核。使用 Node >= 24、pnpm 11.25.0，schema v5；界面用简体中文。
 
 ## 目录结构
 
@@ -42,7 +42,7 @@
 - **AI 批次与撤销**：`PROJECT_ASSISTANT_OPERATION_TYPES` 完整白名单，`SAFE_ASSISTANT_OPERATION_TYPES` 更窄默认集合；权限 `confirm/review/trust`（默认 `confirm`）。`recordAiBatch` 同事务执行变更、写助手消息、更新 `projects.ai_undo_message_id` 并校验权限未变；`undoAiMessage` 只撤销最近一批已执行、未待确认、未撤销且有 `undo` 步骤者；`source.read` 用预加载快照。`applyAiUndo` 逆序核对写入后原值，不一致抛 `UNDO_CONFLICT` 整体回滚；恢复被删卡片时，关联标注已不存在则置空后恢复，仍在但被其它卡占用则 `UNDO_CONFLICT`；章节删除快照含全部后代/关联行。
 - **AI 设置与传输**：`settings.ai-providers` 存供应商/密钥/模式 `proxy/direct`（`ai-settings.ts` 唯一校验）；Web `/api/ai-proxy` 仅 POST、不跟随重定向、白名单头、限响应体；密钥不回显。
 - **摘录与真实来源**：摘录只含 `highlight/note`（书签留在阅读器）。`createCardFromAnnotation` 单事务校验同项目归属/非书签/草稿，按 `qaSignature` 去重并拒绝同摘录重复关联，成功才写 `source_annotation_id`。编辑/暂停/复习不改关系；删标注/移资料/孤儿清理前先置空关联卡该列，保留卡片与 FSRS，绝不级联删卡；删卡/牌组/章节后可重转；不要去掉唯一索引或允许多卡无幂等方案。
-- **今日复习**（`today*.ts`）：`readTodayReviewQueue(db, now)` 仅批量读项目/牌组/卡片/存活出处联结生成瞬时队列，不建表/缓存；仅到期且未暂停卡，先列已有应用内复习的到期卡再列新卡，组内 `dueAt→createdAt→id`，已删项目残留忽略。评分仍逐张调 `repo.reviewCard`；`summarizeTodayReviewItems` 两端共用，活跃会话摘要只计已提交前缀，撤回只移除本次恢复任务点。
+- **今日复习**（`today*.ts`）：`readTodayReviewQueue(db, now)` 仅批量读项目/牌组/卡片/存活出处联结生成瞬时队列，不建表/缓存；仅到期且未暂停卡，先列已有应用内复习的到期卡再列新卡，组内 `dueAt→createdAt→id`，已删项目残留忽略。项目页使用完整队列，专注页经共享 `buildTodayReviewRound` 取前 20 张，显示进入时未纳入的张数；返回项目时重新读取队列。评分仍逐张调 `repo.reviewCard`；`summarizeTodayReviewItems` 两端共用，活跃会话摘要只计已提交前缀，撤回只移除本次恢复任务点。
 - **学习复盘**（`insights*.ts`）：只读投影，不建表/迁移/缓存/写库；范围为设备本地周一 00:00 至 `nowMs+1` 的自然周，不按 UTC/他时区回放。应用内复习只计现存项目卡片 `imported !== true`、评分 1–4、日志在区间内者（Anki 导入历史不计，之后应用内评分照计）；`INSIGHT_RATING_DEFS` 与 `FSRS_GRADES` 一致，`MAX_QUIZ_ATTEMPTS=20` 唯一来源。注意力线索仅 `totalReviews>=3 && again+hard>=2`，按重来/困难/最近重来/困难/id 取前 5 并报总候选；不读 `schedule.reps/lapses`。到期复用 `dueCards`/`cardDueState`，`laterToday` 单列、`upcomingDays` 为明天起 7 个本地日历日、暂停排除；不做负荷预测。
 - **统一检索与抵达**（`search*.ts`）：`readSearchCorpus` 只读白名单 SQL；`buildUnifiedSearch` 纯内存：NFKC→小写→压缩空白、查询/预览按码点截 120；字面多词 AND，至少一个自身 token 命中才允许上下文补全；九类分五组、每组最多 4 条，计数为全量；排序按 `updatedAt` 降序、码点 id 升序（quiz 为 `null`），不读正文/字幕/答案下标/日志/AI 设置。`SearchArrival` 仅八类（题目 `parentId` 为所属 quizId）。Web `?focus=` 两端都校验、重复参数无效；就绪后定位，缺失聚焦标题并播报；旧返回快照优先；抵达不得自动作答/复习/编辑/弹窗/开阅读器，高亮只用 accent 令牌。原生 `searchLanding.arrival` 一次性落地、不进 `routeStack`；顶层返回恢复查询/范围/滚动/原焦点，显式离开清来源。
 - **单步复习撤回**（`review-undo.ts`、`decks-repo.ts`）：不建持久撤销历史；`reviewCard` 成功后返回冻结的不透明内存 `undo` 句柄，仓储单槽，新评分替换，成功撤回/确定性冲突/不可用后失效。`undoLastReview` 同事务按原始 `SELECT *` 行逐列比对该次评分后的目标卡、所属牌组、任务点与同牌组全部卡片，全一致才恢复原 `due_at/reps/lapses/state_json/logs_json`，仅在本次自动完成任务点时恢复该任务点；任何变化抛 `REVIEW_UNDO_CONFLICT` 零写入。两端仅可撤回当前会话紧邻一张，回到该卡正面未揭晓，重评追加日志。
@@ -81,7 +81,7 @@
 ## 发布流程（当前仓库惯例）
 
 1. 从 `master` 开 `dev/<version>-<topic>`，小步提交且只含本次改动；未经用户明确要求不要 push、合并或发布。
-2. 版本同步：根 `package.json`、`apps/web/package.json`、`apps/native/package.json`、`packages/{design,appearance,storage}/package.json` 同版本；`apps/native/windows/turso/Cargo.toml` 与 `Cargo.lock` 同步 `zhiyu_turso`；`android/app/build.gradle` 的 `versionName` 自动读根包版本，`versionCode` 必须递增（当前 23）；更新 `tests/release-version.test.js` 的版本/`versionCode`/门禁断言。
+2. 版本同步：根 `package.json`、`apps/web/package.json`、`apps/native/package.json`、`packages/{design,appearance,storage}/package.json` 同版本；`apps/native/windows/turso/Cargo.toml` 与 `Cargo.lock` 同步 `zhiyu_turso`；`android/app/build.gradle` 的 `versionName` 自动读根包版本，`versionCode` 必须递增（当前 24）；更新 `tests/release-version.test.js` 的版本/`versionCode`/门禁断言。
 3. 文档：`docs/CHANGELOG.md` 顶部追加 `## X.Y.Z`；新增 `docs/agents/plan-X.Y.Z.md`、`release-X.Y.Z.md`；架构/工程决策新增 ADR；同步当前 `ui.md`/`motion-probe.md` 受影响事实；不改写历史 `release-*.md`/计划/ADR 旧数字与旧路径；不改 `README.md`。
 4. 本地验证：`pnpm typecheck`、`pnpm test`、`pnpm build:web`、`pnpm acceptance:web` 及可跑的原生静态/纯测试；真实命令与结果写入当前 `release-X.Y.Z.md`，未跑的构建/设备标为待 CI/未验证。
 5. 推送并开 PR 到 `master`。`.github/workflows/build.yml` 跑三端：Web（`pnpm test`、`build:web`、`acceptance:web`）、Android（`pnpm build:android` + API 36 模拟器 `scripts/smoke-native-android.py`）、Windows（`pnpm build:windows` + `scripts/smoke-native-windows.ps1`）。必须等三端全绿并以真实 artifacts（`summary.json`/`results.json`/截图/设备日志）为准；不把本机未跑写成通过。
@@ -91,6 +91,6 @@
 ## 文档指针与维护
 
 - `README.md`：用户维护，禁止修改。`docs/CHANGELOG.md`：按版本倒序追加。`docs/agents/GLOSSARY.md`：产品术语。
-- `docs/agents/ui.md`：界面/令牌/布局/控件/焦点与证据；`docs/agents/motion-probe.md`：动效探针、降级规则与验证命令；`docs/agents/adr/`：ADR 索引（`0001`–`0024`），新决策新增 ADR。
+- `docs/agents/ui.md`：界面/令牌/布局/控件/焦点与证据；`docs/agents/motion-probe.md`：动效探针、降级规则与验证命令；`docs/agents/adr/`：ADR 索引（`0001`–`0025`），新决策新增 ADR。
 - `docs/agents/plan-<version>.md`、`release-<version>.md`：当前版本计划与验收；更早版本只作历史保留，不要重写。
 - 维护：改代码同步测试、冒烟、CHANGELOG 与当前文档；历史发布记录与 ADR 保持原样；设计解释写文档不写源码注释；发布前确认当前计划、验收、ADR 与测试门禁一致。

@@ -255,7 +255,9 @@ test('原生今日复习专注会话使用快照、FSRS 评分与四档防重，
     'utf8',
   );
   assert.doesNotMatch(source, /getTodayReviewQueue/);
-  assert.match(source, /useState<TodayReviewItem\[\]>\(\(\) => queue\.items\)/);
+  assert.match(source, /useState\(\(\) => buildTodayReviewRound\(queue\.items\)\)/);
+  assert.match(source, /const total = snapshot\.length/);
+  assert.match(source, /另有 \$\{deferredCount\} 张到期卡片未纳入/);
   assert.match(source, /function notifyPending\(pending: boolean\) \{\s*try \{\s*onPendingChange\?\.\(pending\);\s*\} catch \{/);
   assert.match(source, /notifyPending\(true\)/);
   assert.match(source, /notifyPending\(false\)/);
