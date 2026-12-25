@@ -9,9 +9,9 @@ const root = process.cwd();
 const text = (relativePath) => readFileSync(join(root, relativePath), 'utf8');
 const json = (relativePath) => JSON.parse(text(relativePath));
 
-test('0.14.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
+test('0.15.0 发布版本在 workspace 包与原生发布元数据中保持一致', () => {
   const version = json('package.json').version;
-  assert.equal(version, '0.14.0');
+  assert.equal(version, '0.15.0');
   for (const manifest of [
     'apps/web/package.json',
     'apps/native/package.json',
@@ -33,17 +33,18 @@ test('0.14.0 发布版本在 workspace 包与原生发布元数据中保持一�
   const versionCode = Number(
     /versionCode\s+(\d+)/.exec(text('apps/native/android/app/build.gradle'))?.[1],
   );
-  assert.equal(versionCode, 23, `Android versionCode 未随 0.14.0 递增：${versionCode}`);
+  assert.equal(versionCode, 24, `Android versionCode 未随 0.15.0 递增：${versionCode}`);
 });
 
-test('0.14.0 发布文档、验收门禁与 CI 入口一致', () => {
+test('0.15.0 发布文档、验收门禁与 CI 入口一致', () => {
   const changelog = text('docs/CHANGELOG.md');
+  assert.match(changelog, /^## 0\.15\.0$/m);
   assert.match(changelog, /^## 0\.14\.0$/m);
   assert.match(changelog, /^## 0\.13\.0$/m);
-  const plan = text('docs/agents/plan-0.14.0.md');
-  assert.match(plan, /0\.14\.0/);
-  const release = text('docs/agents/release-0.14.0.md');
-  assert.match(release, /0\.14\.0/);
+  const plan = text('docs/agents/plan-0.15.0.md');
+  assert.match(plan, /0\.15\.0/);
+  const release = text('docs/agents/release-0.15.0.md');
+  assert.match(release, /0\.15\.0/);
   assert.match(release, /验收/);
   const pkg = json('package.json');
   for (const script of [
@@ -91,6 +92,7 @@ test('0.14.0 发布文档、验收门禁与 CI 入口一致', () => {
     file.startsWith('0024-'),
   );
   assert.equal(adrFiles.length, 1, '应存在一条 0024 ADR 记录 0.14.0 清理取舍');
+  assert.match(text('docs/agents/adr/0025-today-review-rounds.md'), /buildTodayReviewRound/);
 });
 
 test('旧技术栈冗余代码已移除且仍在使用的模块留有唯一实现', () => {

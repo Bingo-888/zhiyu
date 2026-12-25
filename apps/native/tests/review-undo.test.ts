@@ -341,7 +341,7 @@ test('今日复习保持冻结快照与真实摘要前缀，撤回只移除被�
     today,
     /if \(\s*!pending\s*\|\| busyRef\.current\s*\|\| provenanceLockRef\.current\s*\|\| pending\.submittedCursor !== cursor - 1\s*\) return;/,
   );
-  assert.match(today, /const \[snapshot\] = useState<TodayReviewItem\[\]>\(\(\) => queue\.items\)/);
+  assert.match(today, /const \[\{ snapshot, deferredCount \}\] = useState\(\(\) => buildTodayReviewRound\(queue\.items\)\)/);
   assert.match(today, /const submittedSummary = todayReviewSummary\(snapshot\.slice\(0, progressDone\)\);/);
   assert.match(today, /if \(cursor >= total\) \{\s*const summary = submittedSummary;/);
   assert.doesNotMatch(today, /todayReviewSummary\(snapshot\)/);

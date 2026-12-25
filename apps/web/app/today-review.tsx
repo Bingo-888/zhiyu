@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   FSRS_GRADES,
+  buildTodayReviewRound,
   formatUpcomingDue,
   intervalLabel,
   reviewChoices,
@@ -54,7 +55,10 @@ export function TodayReviewPage() {
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [loadError, setLoadError] = useState('');
   const [queue, setQueue] = useState<TodayReviewQueue | null>(null);
-  const [snapshot, setSnapshot] = useState<TodayReviewItem[]>([]);
+  const { snapshot, deferredCount } = useMemo(
+    () => buildTodayReviewRound(queue?.items ?? []),
+    [queue],
+  );
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -99,7 +103,6 @@ export function TodayReviewPage() {
     setCursor(0);
     setSwap(null);
     setCompletedDecks([]);
-    setSnapshot([]);
     setQueue(null);
     try {
       const repo = await getWebRepository();
@@ -107,12 +110,11 @@ export function TodayReviewPage() {
       if (!mountedRef.current || request !== requestRef.current) return;
       busyRef.current = false;
       setBusy(false);
-      setSnapshot(next.items);
       setQueue(next);
       setStatus('ready');
       setAnnouncement(
         next.totalDue > 0
-          ? `今日复习已就绪，共 ${next.totalDue} 张卡片，来自 ${next.projectCount} 个项目`
+          ? `今日复习已就绪，共 ${next.totalDue} 张到期卡片`
           : '今天没有到期卡片',
       );
     } catch (cause) {
@@ -271,7 +273,7 @@ export function TodayReviewPage() {
       const next = snapshot[nextCursor];
       const nextMessage =
         !next
-          ? `今日复习完成，共复习 ${snapshot.length} 张卡片`
+          ? `本轮今日复习完成，共复习 ${snapshot.length} 张卡片`
           : `第 ${nextCursor + 1} / ${snapshot.length} 张卡片已就绪：${next.projectTitle}，${next.deckTitle}`;
       moveTo(current, nextCursor, nextMessage);
     } catch (cause) {
@@ -385,6 +387,9 @@ export function TodayReviewPage() {
   const progressPercent = total ? Math.round((progressDone / total) * 100) : 0;
   const submittedSummary = summarizeTodayReviewItems(snapshot.slice(0, progressDone));
   const undoAvailable = Boolean(pendingUndo && pendingUndo.submittedCursor === cursor - 1);
+  const deferredNotice = deferredCount > 0
+    ? `进入本轮时，另有 ${deferredCount} 张到期卡片未纳入。`
+    : '';
 
   const focusHeader = (done = progressDone, count = total) => (
     <header className="review-focus-header">
@@ -481,6 +486,7 @@ export function TodayReviewPage() {
               本轮完成 {total} 张卡片：{countParts.join('，')}，来自 {origins.length} 个项目。评分已保存，下次复习已排好。
             </p>
             <p className="today-review-hint">
+              {deferredNotice && `${deferredNotice} `}
               新到期或需要再次巩固的卡片，会在下次进入时重新汇总。
             </p>
             <ul className="today-review-origins" aria-label="本轮复习分布">
@@ -529,6 +535,7 @@ export function TodayReviewPage() {
         data-today-state="active"
       >
         {focusHeader()}
+        {deferredNotice && <p className="today-review-hint">{deferredNotice}</p>}
 
         <div
           className="review-progress"

@@ -57,3 +57,6 @@ pnpm build:windows
 - `apps/web/app/lib/assistant-layout.ts`、`apps/web/app/assistant-panel.tsx`、`apps/web/app/workspace.tsx`、`apps/web/app/workspace.css`。
 - `apps/native/src/theme.ts`、`apps/native/src/feedback.tsx`、`apps/native/src/navigation.tsx`、`apps/native/src/app.tsx`、`apps/native/src/assistant-panel.tsx`、`apps/native/src/ui.tsx`、`apps/native/src/sheet-safe-area*.tsx`。
 - `reader/core.js`、`reader/styles.js`、`reader/native.js`、`apps/web/app/source-reader-host.tsx`、`apps/native/src/reader.tsx`、`apps/native/src/reader-bridge.ts`、`apps/native/src/video.tsx`。
+## 0.15.0 今日复习分轮
+
+分轮复用卡片换入、进度与完成页的既有动效。今日复习冒烟覆盖标准和减弱动效，并在 390px、200% 文本下检查余量提示的换行。本轮最后一张撤回后回到题面，重评才重新显示完成页。见 [0.15.0 验收记录](./release-0.15.0.md)。

@@ -4,11 +4,37 @@ import { connect } from '@tursodatabase/database';
 import {
   adaptTursoDatabase,
   buildTodayReviewQueue,
+  buildTodayReviewRound,
   createProjectRepository,
   formatUpcomingDue,
   summarizeTodayReviewItems,
   type ProjectRepository,
+  type TodayReviewItem,
 } from '../dist/index.js';
+
+test('今日复习取有序队列的前 20 张，保留余量且不改动队列', () => {
+  const queue = Object.freeze(Array.from({ length: 21 }, (_, index): TodayReviewItem => ({
+    id: String(index),
+    projectId: index < 19 ? 'linear' : 'english',
+    projectTitle: index < 19 ? '线性代数' : '英语精读',
+    deckId: 'deck',
+    deckTitle: '第一章',
+    front: String(index),
+    back: '答案',
+    schedule: { due: new Date(0) } as TodayReviewItem['schedule'],
+    bucket: index < 19 ? 'review' : 'new',
+    bucketLabel: index < 19 ? '待复习' : '新卡片',
+    dueAt: 0,
+    createdAt: index,
+  })));
+  assert.deepEqual(buildTodayReviewRound([]), { snapshot: [], deferredCount: 0 });
+  assert.equal(buildTodayReviewRound(queue.slice(0, 20)).deferredCount, 0);
+  const round = buildTodayReviewRound(queue);
+  assert.equal(round.deferredCount, 1);
+  assert.deepEqual(round.snapshot, queue.slice(0, 20));
+  assert.equal(summarizeTodayReviewItems(round.snapshot).newCount, 1);
+  assert.equal(queue.length, 21);
+});
 
 async function seedProject(
   repo: ProjectRepository,

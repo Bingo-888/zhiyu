@@ -1211,6 +1211,7 @@ def check_review_undo_android():
     find('已完成 2 / 2')
     find_contains('本轮完成 2 张卡片')
     find_contains('来自 2 个项目')
+    find_contains('新到期或需要再次巩固的卡片，会在下次进入时重新汇总。')
     both_decks = f'已完成牌组任务点：「{first["deck"]}」、「{second["deck"]}」'
     line = completed_decks_line()
     if line != both_decks:

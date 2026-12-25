@@ -226,6 +226,7 @@ export {
 export { emptyProjectOverview } from './overview.js';
 export {
   buildTodayReviewQueue,
+  buildTodayReviewRound,
   formatUpcomingDue,
   summarizeTodayReviewItems,
   type TodayReviewBucket,

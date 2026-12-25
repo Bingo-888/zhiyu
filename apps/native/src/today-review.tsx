@@ -18,6 +18,7 @@ import {
 } from '@zhiyu/design';
 import {
   FSRS_GRADES as STORED_FSRS_GRADES,
+  buildTodayReviewRound,
   intervalLabel as storedIntervalLabel,
   reviewChoices as storedReviewChoices,
   type ProjectRepository,
@@ -75,7 +76,7 @@ export function NativeTodayReview({
 
   provenanceLocked?: boolean;
 }) {
-  const [snapshot] = useState<TodayReviewItem[]>(() => queue.items);
+  const [{ snapshot, deferredCount }] = useState(() => buildTodayReviewRound(queue.items));
   const [cursor, setCursor] = useState(0);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -91,7 +92,7 @@ export function NativeTodayReview({
   const [failedRating, setFailedRating] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState(() =>
     queue.totalDue > 0
-      ? `今日复习已就绪，共 ${queue.totalDue} 张卡片，来自 ${queue.projectCount} 个项目`
+      ? `今日复习已就绪，共 ${queue.totalDue} 张到期卡片`
       : '今天没有到期卡片',
   );
   const [completedDecks, setCompletedDecks] = useState<{ id: string; title: string }[]>([]);
@@ -119,6 +120,9 @@ export function NativeTodayReview({
   const effective = motionTokens(appearanceStyle, motion);
   const tokens = styleTokens[appearanceStyle];
   const total = snapshot.length;
+  const deferredNotice = deferredCount > 0
+    ? `进入本轮时，另有 ${deferredCount} 张到期卡片未纳入。`
+    : '';
 
   function clearSwapFallback() {
     if (swapFallbackRef.current) {
@@ -393,7 +397,7 @@ export function NativeTodayReview({
       const next = snapshot[nextCursor];
       const nextAnnouncement = next
         ? `第 ${nextCursor + 1} / ${total} 张卡片已就绪：${next.projectTitle}，${next.deckTitle}`
-        : `今日复习完成，共复习 ${total} 张卡片`;
+        : `本轮今日复习完成，共复习 ${total} 张卡片`;
       moveTo(current, nextCursor, nextAnnouncement);
     } catch (cause) {
       if (mountedRef.current) {
@@ -574,6 +578,11 @@ export function NativeTodayReview({
             已完成 {done} / {count}
           </Text>
         </View>
+        {done < count && deferredNotice !== '' && (
+          <Text style={[todayStyles.snapshotHint, { color: colors.inkTertiary }]}>
+            {deferredNotice}
+          </Text>
+        )}
         <View
           accessible
           accessibilityRole="progressbar"
@@ -687,6 +696,7 @@ export function NativeTodayReview({
             个项目。评分已保存，下次复习已排好。
           </Text>
           <Text style={[todayStyles.snapshotHint, { color: colors.inkTertiary }]}>
+            {deferredNotice && `${deferredNotice} `}
             新到期或需要再次巩固的卡片，会在下次进入时重新汇总。
           </Text>
           <View style={todayStyles.distribution}>
