@@ -13,4 +13,4 @@
 
 ## 状态
 
-代码、本地验证与文档已完成。337 项单测、5 包类型检查、Web 生产构建、7,392 格矩阵与全部 19 项冒烟（含 `insights-smoke` 抵达/返回/缺失回退与删除快照题目提示）已通过。Android 和 Windows 构建及设备冒烟待 PR Build CI 验证。见 [验收记录](./release-0.16.0.md) 与 [ADR 0026](./adr/0026-insights-entry-arrival-and-return.md)。
+已完成并发布 `v0.16.0`。PR #87 Build CI 与 Release CI 均三端全绿，tag 与公开下载产物已核验。见 [验收记录](./release-0.16.0.md) 与 [ADR 0026](./adr/0026-insights-entry-arrival-and-return.md)。
