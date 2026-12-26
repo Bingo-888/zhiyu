@@ -358,6 +358,38 @@ try {
 
 
 
+  assert.equal(await page.locator('[data-insights-target-kind="quiz"]').count(), 1);
+  assert.equal(await page.locator('[data-insights-target-kind="error"]').count(), 1);
+  const quizLink = page.locator('[data-insights-target-kind="quiz"]');
+  assert.match(await quizLink.getAttribute('href'), /\/project\/[^/]+\/quizzes\?focus=quiz%3A/);
+  const errorLink = page.locator('[data-insights-target-kind="error"]');
+  assert.match(await errorLink.getAttribute('href'), /\/project\/[^/]+\/quizzes\?focus=question%3A/);
+
+  const quizLinkBox = await quizLink.boundingBox();
+  assert.ok(quizLinkBox && quizLinkBox.height >= 44, '测验定位链接命中高度至少 44px');
+  const errorLinkBox = await errorLink.boundingBox();
+  assert.ok(errorLinkBox && errorLinkBox.height >= 44, '错题定位链接命中高度至少 44px');
+
+  await quizLink.click();
+  await page.waitForURL(/\/project\/[^/]+\/quizzes\?focus=quiz%3A/);
+  await page.locator('.quiz-card[data-search-arrival="true"]').waitFor();
+  await page.goBack();
+  await page.waitForURL(/\/insights$/);
+  await ready();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('data-insights-target-kind') === 'quiz',
+  );
+
+  await errorLink.click();
+  await page.waitForURL(/\/project\/[^/]+\/quizzes\?focus=question%3A/);
+  await page.locator('[data-question-id][data-search-arrival="true"]').waitFor();
+  await page.goBack();
+  await page.waitForURL(/\/insights$/);
+  await ready();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('data-insights-target-kind') === 'error',
+  );
+
   await button('返回项目').click();
   await page.waitForURL((url) => url.pathname === '/');
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-insights-entry'));
@@ -455,6 +487,12 @@ try {
         .filter((node) => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible')
         .map((node) => `${node.tagName}.${node.className || ''}`);
       const buttons = [...root.querySelectorAll('button')].filter((node) => visible(node));
+      const targetLinks = [...root.querySelectorAll('.insights-target-link')]
+        .filter((node) => visible(node))
+        .map((node) => {
+          const rect = node.getBoundingClientRect();
+          return { text: node.textContent?.trim(), width: rect.width, height: rect.height };
+        });
       const animated = [...root.querySelectorAll('.insights-ledger *, .insights-methodology, .insights-methodology *')]
         .filter((node) => node instanceof HTMLElement)
         .filter((node) => {
@@ -474,6 +512,7 @@ try {
           const rect = node.getBoundingClientRect();
           return { text: node.textContent?.trim(), width: rect.width, height: rect.height };
         }),
+        targetLinks,
         primary: [...root.querySelectorAll('.ui-button-primary')].filter((node) => visible(node)).length,
         animated,
         staticBar: getComputedStyle(document.querySelector('[data-insights-rating-bar]')).animationName,
@@ -489,6 +528,10 @@ try {
     assert.equal(state.buttons.length, 1, `${label} 就绪页只应有返回按钮`);
     assert.equal(state.buttons[0].text, '返回项目');
     assert.ok(state.buttons[0].width >= 44 && state.buttons[0].height >= 44, `${label} 返回命中区不足 44`);
+    assert.equal(state.targetLinks.length, 2, `${label} 应显示测验与错题两个定位链接`);
+    for (const link of state.targetLinks) {
+      assert.ok(link.width >= 44 && link.height >= 44, `${label} 定位链接 ${link.text} 命中区不足 44`);
+    }
     assert.equal(state.primary, 0, `${label} 不应出现 primary`);
     assert.deepEqual(state.animated, [], `${label} 内容区不应有自动动画/过渡：${state.animated.join(', ')}`);
     assert.equal(state.staticBar, 'none');
@@ -506,6 +549,36 @@ try {
     await ready();
     await page.screenshot({ path: `.artifacts/insights-smoke-${name}.png`, fullPage: true });
   }
+
+  await page.evaluate(() => {
+    sessionStorage.setItem(
+      'zhiyu:insights-return',
+      JSON.stringify({ key: 'card:missing-card-id', scrollY: 0 }),
+    );
+  });
+  await page.reload();
+  await ready();
+  await page.waitForFunction(() => document.activeElement?.id === 'insights-title');
+  assert.equal(
+    await page.locator('[data-insights-announcement]').textContent(),
+    '原来的复盘条目已不在当前列表中',
+  );
+
+  await page.locator('[data-insights-target-kind="error"]').click();
+  await page.waitForURL(/\/project\/[^/]+\/quizzes\?focus=question%3A/);
+  const questionRow = page.locator('[data-question-id][data-search-arrival="true"]');
+  await questionRow.waitFor();
+  await questionRow.getByRole('button', { name: '删除第 1 题', exact: true }).click();
+  const deleteDialog = page.getByRole('dialog', { name: '删除题目' });
+  await deleteDialog.getByRole('checkbox').check();
+  await deleteDialog.getByRole('button', { name: '确认删除题目', exact: true }).click();
+  await deleteDialog.waitFor({ state: 'hidden' });
+  await page.goBack();
+  await page.waitForURL(/\/insights$/);
+  await ready();
+  await page.locator('[data-insights-target-kind="error"]').click();
+  await page.waitForURL(/\/project\/[^/]+\/quizzes\?focus=question%3A/);
+  await page.getByText('未找到这条题目，可能已被删除或修改', { exact: false }).waitFor();
 
   assert.deepEqual(errors, [], `页面不应抛出未捕获异常：${errors.join(' | ')}`);
   await context.close();

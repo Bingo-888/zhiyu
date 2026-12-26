@@ -405,6 +405,37 @@
   line-height: var(--line-height-label);
 }
 
+.insights-target-link {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-width: var(--min-target);
+  min-height: var(--min-target);
+  padding: var(--space-xxs) var(--space-xxs);
+  margin-inline-start: calc(var(--space-xxs) * -1);
+  border-radius: var(--radius-control);
+  color: var(--color-ink-secondary);
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: var(--font-weight-label);
+  text-decoration: underline;
+  text-decoration-color: var(--color-control-border);
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+
+.insights-target-link:hover {
+  color: var(--color-accent);
+  text-decoration-color: var(--color-accent);
+}
+
+.insights-target-link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 .insights-error-origin {
   display: flex;
   flex-wrap: wrap;

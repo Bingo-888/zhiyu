@@ -72,6 +72,14 @@ export {
   type LearningInsights,
 } from './insights.js';
 export {
+  insightAttentionTarget,
+  insightEntryReturnKey,
+  insightErrorFocusTarget,
+  insightQuizTarget,
+  type InsightEntryKind,
+  type InsightEntryTarget,
+} from './insights-arrival.js';
+export {
   buildUnifiedSearch,
   buildUnifiedSearchScopeOptions,
   clipUnifiedSearchQuery,
