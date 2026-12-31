@@ -289,6 +289,13 @@ test('纯文本预览按码点居中且安全：长文本不切代理对、标�
     ],
   };
   const clone = structuredClone(facts);
+  const span = '起点' + '😀'.repeat(110) + '终点';
+  const phrase = '长'.repeat(99) + '尾';
+  const extended = { ...facts, cards: [{ ...facts.cards[0], front: '😀'.repeat(180) + 'e\u0301' + span + '余'.repeat(90), back: '前'.repeat(90) + phrase + '后'.repeat(90) }] };
+  const result = buildUnifiedSearch(extended, { query: '终点 起点' }).items[0];
+  assert.ok(result.title.includes(span));
+  assert.equal(Array.from(result.title).length, UNIFIED_SEARCH_PREVIEW_LENGTH);
+  assert.ok(buildUnifiedSearch(extended, { query: phrase }).items[0].snippet?.text.includes(phrase));
   const titleHit = buildUnifiedSearch(facts, { query: '目标词' }).items.find((item) => item.id === 'long')!;
   assert.ok(Array.from(titleHit.title).length <= UNIFIED_SEARCH_PREVIEW_LENGTH);
   assert.equal(titleHit.title.startsWith('…'), true);

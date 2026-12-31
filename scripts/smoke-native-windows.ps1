@@ -1816,13 +1816,16 @@ try {
     Add-SmokeCard $app 'SearchDeck' 'SearchFiller3' 'FillerBack3' $false
     Add-SmokeCard $app 'SearchDeck' 'SearchFiller4' 'FillerBack4' $false
     Add-SmokeCard $app 'SearchDeck' 'SearchFiller5' 'FillerBack5' $false
-    Add-SmokeCard $app 'SearchDeck' 'SearchTargetCard' 'TargetBack' $false
+    $phrase = 'Preview' + ('x' * 89) + 'Tail'
+    Add-SmokeCard $app 'SearchDeck' 'SearchTargetCard' (('a' * 50) + $phrase + ('b' * 40)) $false
 
 
     Invoke-Control (Wait-Control $app '项目' ([System.Windows.Automation.ControlType]::TabItem))
     $null = Wait-Control $app '新建项目' ([System.Windows.Automation.ControlType]::Button)
     Invoke-Control (Wait-Control $app '查找学习内容' ([System.Windows.Automation.ControlType]::Button))
     $searchInput = Wait-Control $app '搜索学习内容' ([System.Windows.Automation.ControlType]::Edit)
+    $searchInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($phrase)
+    $null = Wait-Control $app ('命中「背面」：…' + ('a' * 18) + $phrase + '…') $null 30
     $searchInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('SearchTargetCard')
     Start-Sleep -Milliseconds 500
     $resultLabel = '定位到卡片：项目「SearchProject」的结果「SearchTargetCard」'

@@ -1706,13 +1706,14 @@ def check_search_arrival_android():
     chapter = 'SearchChapter'
     deck = 'SearchDeck'
     result_front = 'SearchTargetCard'
+    phrase = 'Preview' + 'x' * 89 + 'Tail'
     fillers = [f'SearchFiller{index}' for index in range(1, 6)]
     create_undo_project_android(
         project,
         chapter,
         deck,
         [(front, f'FillerBack{index}') for index, front in enumerate(fillers, 1)]
-        + [(result_front, 'TargetBack')],
+        + [(result_front, 'a' * 50 + phrase + 'b' * 40)],
     )
 
 
@@ -1720,6 +1721,10 @@ def check_search_arrival_android():
     find('新建项目', control=True, timeout=20)
     tap_bounds(reveal_control('查找学习内容')['bounds'])
     find('输入关键词开始查找')
+    type_into('搜索学习内容', phrase)
+    find('命中「背面」：…' + 'a' * 18 + phrase + '…')
+    adb('shell', 'input', 'keycombination', '113', '29')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_DEL')
     type_into('搜索学习内容', result_front)
     result_label = f'定位到卡片：项目「{project}」的结果「{result_front}」'
 
