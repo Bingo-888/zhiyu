@@ -1727,6 +1727,15 @@ def check_search_arrival_android():
     adb('shell', 'input', 'keyevent', 'KEYCODE_DEL')
     type_into('搜索学习内容', result_front)
     result_label = f'定位到卡片：项目「{project}」的结果「{result_front}」'
+    if find_edit('搜索学习内容').get('text') != result_front:
+        raise AssertionError('长词查询后未切换到目标卡片')
+    if 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        deadline = time.monotonic() + 5
+        while 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
+            if time.monotonic() >= deadline:
+                raise AssertionError('搜索输入法未收起')
+            time.sleep(0.2)
 
     attrs = visible_modal_control(result_label, attempts=16)
     tap_bounds(attrs['bounds'])
