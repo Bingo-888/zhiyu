@@ -61,6 +61,22 @@ const appearance = (style, theme, motion) =>
 
 let failure;
 try {
+  for (const [instant, expected] of [
+    ['2026-12-16T10:25:00Z', '12月14日（周一）00:00 至 12月16日（周三）18:25'],
+    ['2026-12-31T16:05:00Z', '2026年12月28日（周一）00:00 至 2027年1月1日（周五）00:05'],
+    ['2027-01-03T16:00:00Z', '1月4日（周一）00:00 至 1月4日（周一）00:00'],
+  ]) {
+    const probe = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
+    try {
+      await probe.clock.setFixedTime(new Date(instant));
+      await probe.goto(`${origin}/insights`);
+      await probe.locator('.insights-page[data-insights-state="ready"]').waitFor();
+      assert.equal(await probe.locator('[data-insights-range]').innerText(), '本周至今 · ' + expected);
+    } finally {
+      await probe.close();
+    }
+  }
+
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     colorScheme: 'light',
@@ -274,7 +290,10 @@ try {
   await heading('学习复盘').waitFor();
   await page.waitForFunction(() => document.activeElement?.id === 'insights-title');
   const headerText = await page.locator('.insights-header').innerText();
-  assert.match(headerText, /本周至今 · \d+月\d+日（周[一二三四五六日]）\d\d:\d\d 至 \d+月\d+日（周[一二三四五六日]）\d\d:\d\d/);
+  const range = await page.locator('[data-insights-range]').innerText();
+  assert.match(range, /^本周至今 · (?:\d{4}年)?\d+月\d+日（周一）00:00 至 (?:\d{4}年)?\d+月\d+日（周[一二三四五六日]）\d\d:\d\d$/);
+  const years = range.match(/\d{4}年/g) ?? [];
+  assert.ok(years.length === 0 || (years.length === 2 && parseInt(years[1], 10) === parseInt(years[0], 10) + 1));
   assert.match(headerText, /设备本地|只统计这台设备/);
   assert.match(await page.locator('[data-insights-narrative]').innerText(), /本周至今，共完成 4 次应用内复习，涉及 4 张卡片、1 个项目；另有 1 条仍保存的测验作答记录可回看。/);
 
