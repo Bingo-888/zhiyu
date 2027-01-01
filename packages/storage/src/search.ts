@@ -271,7 +271,7 @@ function approximateNormalizedWithStarts(value: string): { text: string; starts:
   let lastSpace = true;
   for (const original of Array.from(value)) {
     const originalStart = offset;
-    offset += original.length;
+    offset += 1;
     const normalized = original.normalize('NFKC').toLowerCase();
     for (const unit of Array.from(normalized)) {
       if (/\s/u.test(unit)) {
@@ -322,31 +322,27 @@ function previewAround(raw: unknown, tokens: readonly string[], maxCodePoints: n
   if (!cleaned) return '';
   const codePoints = Array.from(cleaned);
   if (codePoints.length <= maxCodePoints) return cleaned;
-  let firstCodePoint = -1;
+  const contentLength = maxCodePoints - 2;
+  let start = 0;
   if (tokens.length > 0) {
     const { text, starts } = normalizedWithStarts(cleaned);
-    let normalizedIndex = -1;
-    for (const token of tokens) {
+    const hits = tokens.flatMap((token) => {
       const found = text.indexOf(token);
-      if (found >= 0 && (normalizedIndex < 0 || found < normalizedIndex)) normalizedIndex = found;
-    }
-    if (normalizedIndex >= 0 && starts.length > normalizedIndex) {
-      const utf16Start = starts[normalizedIndex];
-      let offset = 0;
-      for (let index = 0; index < codePoints.length; index += 1) {
-        if (offset + codePoints[index].length > utf16Start) {
-          firstCodePoint = index;
-          break;
+      if (found < 0 || starts.length === 0) return [];
+      return [{ first: starts[found], end: starts[found + token.length] ?? codePoints.length }];
+    }).sort((a, b) => a.first - b.first);
+    if (hits.length) {
+      const first = hits[0].first;
+      start = Math.max(0, first - 32);
+      for (const hit of hits) {
+        if (hit.end - first <= contentLength || hit.first === first) {
+          start = Math.max(start, Math.min(first, hit.end - contentLength));
         }
-        offset += codePoints[index].length;
       }
     }
   }
-  const contentLength = Math.max(1, maxCodePoints - 2);
-  let start = 0;
-  if (firstCodePoint > 32) start = firstCodePoint - 32;
-  start = Math.min(start, Math.max(0, codePoints.length - contentLength));
-  const end = Math.min(codePoints.length, start + contentLength);
+  start = Math.min(start, codePoints.length - contentLength);
+  const end = start + contentLength;
   const prefix = start > 0 ? '…' : '';
   const suffix = end < codePoints.length ? '…' : '';
   return `${prefix}${codePoints.slice(start, end).join('')}${suffix}`;

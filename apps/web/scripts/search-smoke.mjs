@@ -401,7 +401,7 @@ try {
     ['矩阵乘法满足交换律吗？', '一般不满足。'],
     ['单位矩阵有什么特点？', '主对角线上的元素都是一。'],
     ['矩阵转置满足什么运算律？', '(AB)^T=B^T A^T。'],
-    ['正交矩阵的定义是什么？', '满足 Q^T Q=I 的实方阵。'],
+    ['正交矩阵的定义是什么？', '满足 Q^T Q=I 的实方阵。' + '前'.repeat(100) + '首词' + '中'.repeat(100) + '末词' + '后'.repeat(100)],
   ];
   for (let index = 0; index < cards.length; index += 1) {
     if (index === 0) await button('新增卡片').click();
@@ -1018,6 +1018,11 @@ try {
   await excerptTab.close();
 
 
+
+  await searchFor('末词 首词');
+  const preview = page.locator('a[data-result-kind="card"] [data-snippet-matched="true"]');
+  await preview.waitFor();
+  assert.ok((await preview.textContent()).includes('首词' + '中'.repeat(100) + '末词'));
 
   await searchFor('正交矩阵');
   await page.waitForFunction(() => document.querySelectorAll('a.search-result-link').length === 1);

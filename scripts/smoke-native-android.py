@@ -1706,13 +1706,14 @@ def check_search_arrival_android():
     chapter = 'SearchChapter'
     deck = 'SearchDeck'
     result_front = 'SearchTargetCard'
+    phrase = 'Preview' + 'x' * 89 + 'Tail'
     fillers = [f'SearchFiller{index}' for index in range(1, 6)]
     create_undo_project_android(
         project,
         chapter,
         deck,
         [(front, f'FillerBack{index}') for index, front in enumerate(fillers, 1)]
-        + [(result_front, 'TargetBack')],
+        + [(result_front, 'a' * 50 + phrase + 'b' * 40)],
     )
 
 
@@ -1720,8 +1721,21 @@ def check_search_arrival_android():
     find('新建项目', control=True, timeout=20)
     tap_bounds(reveal_control('查找学习内容')['bounds'])
     find('输入关键词开始查找')
+    type_into('搜索学习内容', phrase)
+    find('命中「背面」：…' + 'a' * 18 + phrase + '…')
+    adb('shell', 'input', 'keycombination', '113', '29')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_DEL')
     type_into('搜索学习内容', result_front)
     result_label = f'定位到卡片：项目「{project}」的结果「{result_front}」'
+    if find_edit('搜索学习内容').get('text') != result_front:
+        raise AssertionError('长词查询后未切换到目标卡片')
+    if 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        deadline = time.monotonic() + 5
+        while 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
+            if time.monotonic() >= deadline:
+                raise AssertionError('搜索输入法未收起')
+            time.sleep(0.2)
 
     attrs = visible_modal_control(result_label, attempts=16)
     tap_bounds(attrs['bounds'])
